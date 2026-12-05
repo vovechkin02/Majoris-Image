@@ -32,6 +32,10 @@ namespace ImageNative {
     [CCode (cname = "image_codec_jxl_gain_map_write_profile")]
     public bool jxl_gain_map_write_profile (Vips.Image image, string path, bool hdr_base,
         bool rgb_map) throws GLib.Error;
+    /** Encodes independent SDR and HDR renditions in an isolated worker. */
+    [CCode (cname = "image_codec_jxl_gain_map_write_pair")]
+    public bool jxl_gain_map_write_pair (Vips.Image sdr, Vips.Image hdr, string path,
+                                         int transfer) throws GLib.Error;
     [CCode (cname = "image_codec_jxl_gain_map_write_hlg")]
     public bool jxl_gain_map_write_hlg (Vips.Image image, string path, bool rgb_map)
         throws GLib.Error;
@@ -223,6 +227,13 @@ namespace ImageNative {
     [CCode (cname = "image_codec_write_apng_hdr")]
     public bool write_apng_hdr (string source, string target, int transfer, string compression,
         string display, double minimum, double maximum, int cll, int fall) throws GLib.Error;
+    /** Reports the qualified AVIF sequence content-light capability. */
+    [CCode (cname = "image_codec_avif_sequence_hdr_available")]
+    public bool avif_sequence_hdr_available ();
+    /** Writes explicit content-light metadata into the final AVIF animation. */
+    [CCode (cname = "image_codec_write_avif_hdr")]
+    public bool write_avif_hdr (string source, string target, int depth, int transfer,
+        int quality, int cll, int fall) throws GLib.Error;
     /** Retains common source mastering metadata across staged HDR PNG frames. */
     [CCode (cname = "image_codec_write_apng_retaining_mastering")]
     public bool write_apng_retaining_mastering (string source, string target, int transfer,

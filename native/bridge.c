@@ -113,18 +113,3 @@ gboolean image_codec_develop_raw(const char *source, const char *target, GError 
 {
     return image_codec_develop_raw_options(source, target, 1, TRUE, error);
 }
-
-/** Converts a normalized PQ transfer value into linear light. */
-double image_codec_pq_to_linear(double v)
-{
-    const double m1 = 2610.0 / 16384, m2 = 2523.0 / 32, c1 = 3424.0 / 4096, c2 = 2413.0 / 128,
-                 c3 = 2392.0 / 128;
-    double p = pow(CLAMP(v, 0, 1), 1 / m2);
-    return pow(MAX(p - c1, 0) / (c2 - c3 * p), 1 / m1) * 10000;
-}
-
-/** Converts an HLG transfer value into linear light. */
-double image_codec_hlg_to_linear(double v)
-{
-    return v <= 0.5 ? v * v / 3 : (exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12;
-}

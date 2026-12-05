@@ -292,8 +292,9 @@ gboolean image_codec_write_sequence_metadata(const char *source, const char *tar
 {
     if (!image_sequence_write_metadata(source, target, format, depth, transfer, quality,
                                       lossless, compression, retain_metadata)) {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                            "Sequence metadata or container verification failed");
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                    "Sequence encoding or verification failed: %s, depth %d, transfer %d",
+                    format, depth, transfer);
         return FALSE;
     }
     return TRUE;
@@ -308,6 +309,29 @@ gboolean image_codec_write_apng_hdr(const char *source, const char *target, int 
                                       minimum, maximum, cll, fall)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "HDR APNG metadata or container verification failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/** Reports the qualified AVIF sequence metadata capability to the worker catalog. */
+gboolean image_codec_avif_sequence_hdr_available(void)
+{
+    return image_sequence_avif_hdr_available() && image_codec_animation_encoder_available("avif");
+}
+
+/** Writes explicit global content-light metadata into the final AVIF animation. */
+gboolean image_codec_write_avif_hdr(const char *source, const char *target, int depth,
+    int transfer, int quality, int cll, int fall, GError **error)
+{
+    if (!image_codec_avif_sequence_hdr_available()) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                            "AVIF sequence content-light metadata is not qualified");
+        return FALSE;
+    }
+    if (!image_sequence_write_avif_hdr(source, target, depth, transfer, quality, cll, fall)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "HDR AVIF content-light metadata or container verification failed");
         return FALSE;
     }
     return TRUE;

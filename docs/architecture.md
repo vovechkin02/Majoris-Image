@@ -706,3 +706,13 @@ from earlier workers. The HLG-specific private entry point delegates to the
 same codec adapter; no extra pattern abstraction is introduced. HLG gain-map
 decoding derives system gamma from the source intensity target and rejects
 unsupported targets, rather than using an unrelated default display.
+
+### Independent rendition pair boundary
+
+The Core registry owns input staging, capability negotiation and destination
+publication. `WorkerClient` binds the two private MIF1 inputs read-only inside
+the existing sandbox. `WorkerDispatcher` validates the request before opening
+either raster. The native gain-map module owns signed per-channel mathematics
+and the existing JPEG XL adapter owns serialization and reopen validation. No
+new process-wide state or parallel codec abstraction is introduced. The new
+public method is additive; existing export and protocol identities are retained.

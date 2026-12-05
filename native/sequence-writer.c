@@ -700,7 +700,7 @@ static bool verify_tiff(const char *path, uint32_t count, int depth, int transfe
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
 /** Adds a quantized full-range RGB(A) frame with explicit color and alpha signaling. */
 static bool avif_frame(avifEncoder *encoder, const Raster *raster, int depth,
-                       int transfer, uint32_t delay)
+                       int transfer, uint32_t delay, const ImageHdrPngMetadata *metadata)
 {
     avifImage *image = avifImageCreate(raster->width, raster->height, depth,
                                       AVIF_PIXEL_FORMAT_YUV444);
@@ -712,6 +712,10 @@ static bool avif_frame(avifEncoder *encoder, const Raster *raster, int depth,
     image->transferCharacteristics = (avifTransferCharacteristics)transfer;
     image->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
     image->yuvRange = AVIF_RANGE_FULL;
+    if (metadata && metadata->has_clli) {
+        image->clli.maxCLL = (uint16_t)(read_be32(metadata->clli) / 10000);
+        image->clli.maxPALL = (uint16_t)(read_be32(metadata->clli + 4) / 10000);
+    }
     avifRGBImage rgb;
     avifRGBImageSetDefaults(&rgb, image);
     rgb.format = AVIF_RGB_FORMAT_RGBA;
@@ -742,7 +746,8 @@ static bool avif_frame(avifEncoder *encoder, const Raster *raster, int depth,
 
 /** Independently decodes the AVIF output and checks every frame's timing and signal. */
 static bool verify_avif(const char *path, uint32_t width, uint32_t height, int depth,
-                        int transfer, uint32_t count, uint32_t loops, const uint32_t *delays)
+                        int transfer, uint32_t count, uint32_t loops, const uint32_t *delays,
+                        const ImageHdrPngMetadata *metadata)
 {
     avifDecoder *decoder = avifDecoderCreate();
     if (!decoder) {
@@ -765,6 +770,8 @@ static bool verify_avif(const char *path, uint32_t width, uint32_t height, int d
                  AVIF_COLOR_PRIMARIES_BT2020) &&
              decoder->image->transferCharacteristics == transfer &&
              decoder->image->yuvRange == AVIF_RANGE_FULL &&
+             (!metadata || (decoder->image->clli.maxCLL == read_be32(metadata->clli) / 10000 &&
+                            decoder->image->clli.maxPALL == read_be32(metadata->clli + 4) / 10000)) &&
              decoder->imageTiming.timescale > 0 &&
              decoder->imageTiming.durationInTimescales <= UINT64_MAX / 1000 &&
              decoder->imageTiming.timescale <= UINT64_MAX / delays[index] &&
@@ -828,8 +835,11 @@ static bool write_sequence(const char *source, const char *target, const char *f
 {
     bool apng = !strcmp(format, "png"), tiff = !strcmp(format, "tiff");
     bool jxl = !strcmp(format, "jxl"), heif = !strcmp(format, "heif");
+    bool avif = !strcmp(format, "avif");
     if (!image_sequence_writer_available(format) || (retain_metadata && !tiff) ||
-        ((metadata || retain_mastering) && (!apng || transfer == 13)) ||
+        (metadata && (transfer == 13 || (!apng && !avif))) ||
+        (avif && metadata && metadata->has_mdcv) ||
+        (retain_mastering && (!apng || transfer == 13)) ||
         (retain_mastering && metadata && metadata->has_mdcv) ||
         quality < 1 || quality > 100 ||
         !(transfer == 13 || transfer == 16 || transfer == 18) ||
@@ -958,7 +968,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
 #endif
                 } else if (ok) {
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
-                    ok = avif_frame(encoder, &raster, depth, transfer, delays[index]);
+                    ok = avif_frame(encoder, &raster, depth, transfer, delays[index], metadata);
 #else
                     ok = false;
 #endif
@@ -1033,7 +1043,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
                              profile_crc);
         } else if (!jxl && !heif) {
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
-            ok = verify_avif(target, width, height, depth, transfer, count, loops, delays);
+            ok = verify_avif(target, width, height, depth, transfer, count, loops, delays, metadata);
 #endif
         }
     }
@@ -1086,6 +1096,31 @@ bool image_sequence_write_apng_hdr(const char *source, const char *target, int t
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "png", 16, transfer, 100, false,
                           compression, false, &metadata, false);
+}
+
+/** Checks the opt-in qualification gate and actual AVIF codec availability. */
+bool image_sequence_avif_hdr_available(void)
+{
+#if defined(IMAGE_CODEC_AVIF_SEQUENCE) && defined(IMAGE_CODEC_AVIF_SEQUENCE_STATIC_HDR)
+    return image_sequence_writer_available("avif");
+#else
+    return false;
+#endif
+}
+
+/** Writes verified sequence-wide AVIF content-light values, never source measurements. */
+bool image_sequence_write_avif_hdr(const char *source, const char *target, int depth,
+                                   int transfer, int quality, int cll, int fall)
+{
+    ImageHdrPngMetadata metadata = {0};
+    if (!image_sequence_avif_hdr_available() ||
+        (transfer != 16 && transfer != 18) || (depth != 10 && depth != 12) ||
+        !image_codec_hdr_metadata_pack("none", 0, 0, cll, fall, metadata.mdcv, metadata.clli)) {
+        return false;
+    }
+    metadata.has_clli = cll != 0;
+    return write_sequence(source, target, "avif", depth, transfer, quality, false,
+                          "deflate", false, &metadata, false);
 }
 
 /** Assembles HDR APNG retaining exact mastering bytes, never source content-light values. */

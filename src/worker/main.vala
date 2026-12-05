@@ -25,7 +25,8 @@ namespace ImageKit {
             var exporting = args[1] == "export" || args[1] == "export-buffer" ||
                 args[1] == "export-animation" || args[1] == "export-staged" ||
                 args[1] == "export-sequence-frame" || args[1] == "export-media-frame" ||
-                args[1] == "export-media-source" || args[1] == "export-apng-range";
+                args[1] == "export-media-source" || args[1] == "export-apng-range" ||
+                args[1] == "export-jxl-pair";
             stderr.printf ("%s\n", WorkerFailure.serialize (e, exporting));
             return 1;
         }

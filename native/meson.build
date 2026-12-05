@@ -115,8 +115,22 @@ if avif_sequence.found()
   native_deps += avif_sequence
   native_c_args += '-DIMAGE_CODEC_AVIF_SEQUENCE=1'
 endif
+if get_option('avif_sequence_static_hdr')
+  if not avif_sequence.found()
+    error('AVIF sequence content-light metadata requires libavif')
+  endif
+  native_c_args += '-DIMAGE_CODEC_AVIF_SEQUENCE_STATIC_HDR=1'
+endif
 if heif_sequence
   native_c_args += '-DIMAGE_CODEC_HEIF_SEQUENCE=1'
+  if c_compiler.has_member(
+    'heif_decoding_options',
+    'output_image_nclx_profile_passthrough',
+    prefix: '#include <libheif/heif.h>',
+    dependencies: dependency('libheif'),
+  )
+    native_c_args += '-DIMAGE_CODEC_HEIF_NCLX_PASSTHROUGH=1'
+  endif
 endif
 if uhdr.found()
   native_c_args += ['-DIMAGE_CODEC_UHDR_AVAILABLE=1']

@@ -17,6 +17,8 @@ namespace ImageKit {
         internal const int64 MAX_INCREMENTAL_BYTES = 536870912;
         /** Maximum sum of canvas pixels across an animated export. */
         internal const int64 MAX_ANIMATION_PIXELS = 33554432;
+        /** Native HEVC sequence writer canvas limit, distinct from aggregate work. */
+        private const int64 MAX_HEIF_ANIMATION_FRAME_PIXELS = 16777216;
         /** Maximum encoded staging bytes for the entire animation. */
         internal const int MAX_ANIMATION_BYTES = 134217728;
         /** Maximum encoded bytes for a single staged PNG. */
@@ -202,6 +204,12 @@ namespace ImageKit {
             return supports_incremental_output () ? MAX_INCREMENTAL_IMAGES : MAX_SEQUENCE_IMAGES;
         }
 
+        /** Returns the native per-frame pixel limit for timed output. */
+        internal int64 animation_frame_pixel_limit () {
+            return kind == EncoderKind.HEIF ? MAX_HEIF_ANIMATION_FRAME_PIXELS :
+                MAX_ANIMATION_PIXELS;
+        }
+
         /** Returns the cumulative source and output work limit. */
         internal int64 sequence_pixel_limit () {
             return supports_incremental_output () ? MAX_INCREMENTAL_PIXELS : MAX_ANIMATION_PIXELS;
@@ -230,9 +238,12 @@ namespace ImageKit {
                 (options.metadata != "remove-all" && !(pages && options.retain_page_metadata)) ||
                 (options.retain_hdr_mastering && !(kind == EncoderKind.PNG && direct)) ||
                 options.width > MAX_ANIMATION_EDGE || options.height > MAX_ANIMATION_EDGE ||
+                (!pages && (int64) options.width * options.height >
+                    animation_frame_pixel_limit ()) ||
                 (kind == EncoderKind.GIF && options.alpha_mode == "preserve") ||
                 (pages && options.has_sequence_policy ()) ||
-                (options.has_hdr_metadata () && !(kind == EncoderKind.PNG && direct))) {
+                (options.has_hdr_metadata () && !(direct && (kind == EncoderKind.PNG ||
+                    (kind == EncoderKind.AVIF && options.mastering_display == "none"))))) {
                 throw new ImageError.EXPORT (
                     "Incompatible sequence range, profile or timing policy");
             }
@@ -256,7 +267,7 @@ namespace ImageKit {
             still.lossless = false;
             // Timing is carried only by IAS1, never by an individual still request.
             // Static HDR metadata describes the final animation, not a staged frame.
-            if (kind == EncoderKind.PNG && !pages) {
+            if ((kind == EncoderKind.PNG || kind == EncoderKind.AVIF) && !pages) {
                 still.mastering_display = "none";
                 still.mastering_min_nits = 0;
                 still.mastering_max_nits = 0;
@@ -762,6 +773,7 @@ namespace ImageKit {
             if (supports_animation ()) {
                 animation.set_int_member ("max-frames", incremental_available ?
                     sequence_image_limit () : MAX_SEQUENCE_IMAGES);
+                animation.set_int_member ("max-frame-pixels", animation_frame_pixel_limit ());
                 animation.set_int_member ("max-total-pixels", incremental_available ?
                     sequence_pixel_limit () : MAX_ANIMATION_PIXELS);
                 animation.set_int_member ("max-staging-bytes", incremental_available ?
@@ -916,12 +928,15 @@ namespace ImageKit {
             root.set_boolean_member ("heif-static-hdr", true);
             root.set_boolean_member ("extended-sequence-hdr", true);
             root.set_boolean_member ("apng-static-hdr", true);
+            root.set_boolean_member ("avif-sequence-content-light",
+                ImageNative.avif_sequence_hdr_available ());
             root.set_boolean_member ("apng-source-mastering", true);
             root.set_boolean_member ("heif-collection-static-hdr", true);
             root.set_boolean_member ("jxl-gain-map", ImageNative.jxl_gain_map_available ());
             root.set_boolean_member ("jxl-gain-map-profiles",
                 ImageNative.jxl_gain_map_available ());
             root.set_boolean_member ("jxl-gain-map-hlg", ImageNative.jxl_gain_map_available ());
+            root.set_boolean_member ("jxl-gain-map-pair", ImageNative.jxl_gain_map_available ());
             root.set_array_member ("encoders", entries);
             var node = new Json.Node (Json.NodeType.OBJECT);
             node.set_object (root);

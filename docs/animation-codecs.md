@@ -113,3 +113,21 @@ Direct PQ/HLG APNG export can author a single sequence-wide mDCV and cLLI pair
 final assembly verifies the exact payload and CRC, and native HDR frame reads
 expose the metadata. These are caller-supplied values; no automatic sequence
 content-light measurement or copying is performed.
+
+### Explicit AVIF sequence content-light information
+
+The native AVIF adapter can attach explicit output MaxCLL and MaxFALL to
+sequence images and verify the decoded track metadata. It does not copy stale
+source measurements or claim mastering-display support. The capability is
+disabled by default: libavif 1.2.1 crashes during the nonzero-CLL encode
+fixture. The opt-in build requires a dependency that passes the registered
+round-trip test. Existing AVIF output without content-light values is unaffected.
+
+### Timed frame budget
+
+The installed encoder catalog reports `animation.max-frame-pixels` separately
+from `max-total-pixels`. HEIF timed frames are limited to 16,777,216 pixels by
+the native sequence writer; the host checks source geometry and explicitly
+specified output dimensions against that limit before staging. Other timed
+formats retain their existing 33,554,432-pixel per-frame ceiling. Independent
+HEIF collections retain their existing limits.

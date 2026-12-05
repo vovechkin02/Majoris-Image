@@ -604,6 +604,13 @@ gboolean image_codec_jxl_gain_map_write_profile(VipsImage *image, const char *pa
 gboolean image_codec_jxl_gain_map_write_hlg(VipsImage *image, const char *path,
                                            gboolean rgb_map, GError **error);
 
+/** Encodes matching SDR/HDR working-light images with a signed RGB gain map.
+ * Transfer is the base's CICP 13, 16 or 18. Both images remain borrowed.
+ * The path must be private staging storage. Returns success after native reopen.
+ */
+gboolean image_codec_jxl_gain_map_write_pair(VipsImage *sdr, VipsImage *hdr, const char *path,
+                                            int transfer, GError **error);
+
 /**
  * image_codec_jxl_encode:
  * @image: Image whose pixel data or metadata is inspected or transformed.
@@ -720,6 +727,13 @@ gboolean image_codec_write_sequence_metadata(const char *source, const char *tar
 gboolean image_codec_write_apng_hdr(const char *source, const char *target, int transfer,
     const char *compression, const char *display, double minimum, double maximum,
     int cll, int fall, GError **error);
+
+/** Reports availability of explicitly enabled AVIF sequence content-light metadata. */
+gboolean image_codec_avif_sequence_hdr_available(void);
+
+/** Writes verified AVIF sequence-wide content-light values. */
+gboolean image_codec_write_avif_hdr(const char *source, const char *target, int depth,
+    int transfer, int quality, int cll, int fall, GError **error);
 
 /** Retains a common validated mastering payload in the assembled direct HDR APNG. */
 gboolean image_codec_write_apng_retaining_mastering(const char *source, const char *target,

@@ -221,6 +221,8 @@ private async void verify_extended_animation (DecoderRegistry registry, ImageDoc
     var directory = DirUtils.make_tmp ("imagekit-sequence-test-XXXXXX");
     var target = File.new_for_path (Path.build_filename (directory, "sequence." + format));
     try {
+        stderr.printf ("Qualifying %s animation (%s, %d-bit)\n",
+            format, hdr ? "HDR" : "SDR", options.bit_depth);
         yield encoder.encode_animation (document, target, 1, 2, options);
         var result = yield registry.open (new ImageSource (target));
         assert (result.animated && result.hdr == hdr && result.frame_count == 2);
@@ -461,8 +463,34 @@ private async void verify_overlapping_apng (ImageDocument animation,
         expected_later.preview.bytes) == 0);
 }
 
+/** Confirms texture arrays are advertised as multi-image decoder capabilities. */
+private async void verify_texture_catalog (DecoderRegistry registry) throws Error {
+    var parser = new Json.Parser ();
+    parser.load_from_data (yield registry.installed_codecs ());
+    var entries = parser.get_root ().get_array ();
+    foreach (var mime in new string[] { "image/vnd-ms.dds", "image/ktx", "image/ktx2" }) {
+        var found = false;
+        for (uint index = 0; index < entries.get_length (); index++) {
+            var entry = entries.get_object_element (index);
+            if (entry.get_string_member ("operation") != "raster-native") {
+                continue;
+            }
+            var types = entry.get_array_member ("mime-types");
+            for (uint item = 0; item < types.get_length (); item++) {
+                if (types.get_string_element (item) == mime) {
+                    assert ((entry.get_int_member ("capability-flags") &
+                        (int64) ImageCapabilities.MULTI_IMAGE) != 0);
+                    found = true;
+                }
+            }
+        }
+        assert (found);
+    }
+}
+
 async void verify_decoder_selection_and_frames (string[] args) throws Error {
     var registry = new DecoderRegistry ();
+    yield verify_texture_catalog (registry);
     var registration = new KeyFile ();
     registration.load_from_file (args[9], KeyFileFlags.NONE);
     var registered = registration.get_string_list ("Thumbnailer Entry", "MimeType");
@@ -872,7 +900,8 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
 
     var frame_options = new DecodeOptions ();
     frame_options.page = 2;
-    var third = yield registry.open (apng, frame_options);
+    // Use native routing for this direct APNG open, without the PNG fault backend.
+    var third = yield new DecoderRegistry ().open (apng, frame_options);
     assert (third.frame == 2 && third.frame_duration_ms == 250);
     assert (sample_float_channel (third.preview, 0, 0) > 0.99f &&
         sample_float_channel (third.preview, 0, 1) < 0.01f);

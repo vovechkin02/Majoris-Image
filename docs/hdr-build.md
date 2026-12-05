@@ -61,3 +61,19 @@ expanded output are each limited to 16 MiB. The unit suite includes matrix
 inversion, budget exhaustion and an actual compressed alternate ICC fixture
 when the five-symbol link probe succeeds. This fixture does not replace
 independent interoperability qualification.
+
+### AVIF timed-sequence content-light qualification
+
+The local libavif 1.2.1 build crashes in `avifEncoderFinish()` when encoding
+our two-frame HDR sequence with nonzero content-light metadata, while the same
+sequence without that metadata encodes and decodes correctly. Accordingly,
+`-Davif_sequence_static_hdr=false` (default) does not advertise this capability
+and rejects the new operation before writing. Do not enable it in a production
+build until a matching libavif build passes the native PQ and HLG sequence
+metadata round-trip test with `-Davif_sequence_static_hdr=true`. This option
+is an explicit dependency qualification gate, not a claim that a particular
+newer version is fixed. Ordinary AVIF sequence authoring remains available.
+
+The JPEG XL native round-trip suite also includes independent SDR/HDR inputs
+with sRGB, PQ and HLG bases. Run it with the matching five-symbol dependency
+and qualify the additive Core API through the installed ABI/GIR checks.

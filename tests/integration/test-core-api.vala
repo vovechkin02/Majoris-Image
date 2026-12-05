@@ -474,6 +474,50 @@ private async void verify_media_interop (DecoderRegistry registry, ImageDocument
     }
 }
 
+/** Qualifies the restored public dual-rendition export and its publication guard. */
+private async void verify_gain_map_pair (DecoderRegistry registry) throws Error {
+    var encoder = new EncoderRegistry ();
+    var parser = new Json.Parser ();
+    parser.load_from_data (yield encoder.installed_encoders ());
+    if (!parser.get_root ().get_object ().get_boolean_member ("jxl-gain-map-pair")) {
+        return; // Reduced builds have no JPEG XL gain-map bundle API.
+    }
+    float[] low = { 0.1f, 0.4f, 0.9f, 0.5f, 0.0f, 0.7f, 0.4f, 1.0f };
+    float[] high = { 1.5f, 0.2f, 0.5f, 0.5f, 2.0f, 0.1f, 0.0f, 1.0f };
+    var low_bytes = new uint8[32];
+    var high_bytes = new uint8[32];
+    Memory.copy (low_bytes, low, 32);
+    Memory.copy (high_bytes, high, 32);
+    var sdr = new PixelBuffer (2, 1, new Bytes (low_bytes));
+    var hdr = new PixelBuffer (2, 1, new Bytes (high_bytes));
+    var directory = DirUtils.make_tmp ("imagekit-pair-XXXXXX");
+    var target = File.new_for_path (Path.build_filename (directory, "pair.jxl"));
+    try {
+        foreach (var transfer in new string[] { "srgb", "pq", "hlg" }) {
+            yield encoder.encode_gain_map_pair (sdr, hdr, target, transfer);
+            var decoded = yield registry.open (new ImageSource (target));
+            assert (decoded.hdr && decoded.width == 2 && decoded.height == 1);
+            for (var x = 0; x < 2; x++) {
+                for (var channel = 0; channel < 4; channel++) {
+                    assert (Math.fabs (sample (decoded.preview, x, 0, channel) -
+                        high[x * 4 + channel]) < 0.01);
+                }
+            }
+        }
+        var before = yield target.load_bytes_async (null, null);
+        try {
+            yield encoder.encode_gain_map_pair (hdr, sdr, target);
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            // An invalid rendition must not replace a previously published image.
+        }
+        assert ((yield target.load_bytes_async (null, null)).compare (before) == 0);
+    } finally {
+        FileUtils.unlink (target.get_path ());
+        DirUtils.remove (directory);
+    }
+}
+
 async void verify_headless_core_api (string directory, string large_path) throws Error {
     yield verify_failed_stream_ownership ();
     yield verify_selected_page_export (new DecoderRegistry (), directory);
@@ -493,6 +537,7 @@ async void verify_headless_core_api (string directory, string large_path) throws
     assert (rgb8.bit_depth == 8);
     yield verify_direct_rendering (registry, source, document.preview);
     yield verify_media_interop (registry, document);
+    yield verify_gain_map_pair (registry);
     yield verify_source_replacement (registry, source, rgb8.source);
     var pixels = yield document.render_region (0, 0, 1, 1, 1);
     assert (pixels.width == 1 && pixels.height == 1 && pixels.bytes.get_size () == 16);
@@ -1080,18 +1125,38 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
             assert (Math.fabs (sample (linear.preview, 16, 8, channel) -
                 sample (flattened.preview, 16, 8, channel)) < 0.001);
         }
-        // The portable HDR writers must retain extended samples from the original source.
+        // PFM retains signed HDR samples. RGBE rejects negatives and keeps positive HDR.
         settings.dynamic_range = "hdr";
         settings.alpha_mode = "discard";
         var original = yield registry.open (source);
+        settings.format = "hdr";
+        try {
+            yield encoder.encode (source, rgbe, settings);
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            assert (!rgbe.query_exists ());
+        }
+        float[] positive = { 2.0f, 1.0f, 0.5f, 1.0f };
+        var positive_bytes = new uint8[original.width * original.height * 16];
+        for (var offset = 0; offset < positive_bytes.length; offset += 16) {
+            Memory.copy (&positive_bytes[offset], positive, 16);
+        }
+        var positive_pixels = new PixelBuffer (original.width, original.height,
+            new Bytes (positive_bytes));
+        var positive_frame = new MediaFrame (positive_pixels, true, 0, 1);
         foreach (var file in new File[] { rgbe, pfm }) {
-            settings.format = file.equal (rgbe) ? "hdr" : "pfm";
-            yield encoder.encode (source, file, settings);
+            var radiance = file.equal (rgbe);
+            settings.format = radiance ? "hdr" : "pfm";
+            if (radiance) {
+                yield encoder.encode_media_frame (positive_frame, file, settings);
+            } else {
+                yield encoder.encode (source, file, settings);
+            }
             var decoded_hdr = yield registry.open (new ImageSource (file));
             assert (decoded_hdr.hdr && decoded_hdr.bit_depth == 32 && !decoded_hdr.has_alpha);
             assert (decoded_hdr.width == original.width && decoded_hdr.height == original.height);
             for (var channel = 0; channel < 3; channel++) {
-                var expected = sample (original.preview, 16, 8, channel);
+                var expected = radiance ? positive[channel] : sample (original.preview, 16, 8, channel);
                 var actual = sample (decoded_hdr.preview, 16, 8, channel);
                 assert (Math.fabs (actual - expected) < double.max (0.02, expected * 0.02));
             }

@@ -2,6 +2,7 @@ namespace ImageKit {
     /** Coordinates encoding, source protection, and safe destination publication. */
     public sealed class EncoderRegistry : Object {
         private const int64 MAX_EXPORT_BYTES = 268435456;
+        private const int64 MAX_GAIN_MAP_PAIR_PIXELS = 160 * 1024 * 1024 / 14;
 
         private WorkerClient worker = new WorkerClient ();
 
@@ -95,6 +96,10 @@ namespace ImageKit {
             }
             var supports_extended_sequence = supports_extended_hdr && extended_sequence != null &&
                 extended_sequence.get_boolean ();
+            var avif_light = object.get_member ("avif-sequence-content-light");
+            if (avif_light != null && avif_light.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid AVIF content-light capability");
+            }
             var apng_static = object.get_member ("apng-static-hdr");
             if (apng_static != null && apng_static.get_value_type () != typeof (bool)) {
                 throw new ImageError.INVALID_RESPONSE ("Invalid APNG static HDR capability");
@@ -141,6 +146,11 @@ namespace ImageKit {
             }
             var supports_jxl_hlg = supports_jxl_profiles && jxl_hlg != null &&
                 jxl_hlg.get_boolean ();
+            var jxl_pair = object.get_member ("jxl-gain-map-pair");
+            if (jxl_pair != null && jxl_pair.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid JPEG XL rendition pair capability");
+            }
+            var supports_jxl_pair = supports_jxl_hlg && jxl_pair != null && jxl_pair.get_boolean ();
             var entries = encoders.get_array ();
             var formats = EncoderFormat.all ();
             if (entries.get_length () != formats.length) {
@@ -219,6 +229,8 @@ namespace ImageKit {
             catalog.set_boolean_member ("extended-hdr", supports_extended_hdr);
             catalog.set_boolean_member ("heif-static-hdr", supports_heif_static_hdr);
             catalog.set_boolean_member ("extended-sequence-hdr", supports_extended_sequence);
+            catalog.set_boolean_member ("avif-sequence-content-light", supports_extended_sequence &&
+                avif_light != null && avif_light.get_boolean ());
             catalog.set_boolean_member ("apng-static-hdr", supports_extended_sequence &&
                 apng_static != null && apng_static.get_boolean ());
             catalog.set_boolean_member ("apng-source-mastering", supports_source_metadata &&
@@ -230,6 +242,7 @@ namespace ImageKit {
             catalog.set_boolean_member ("jxl-gain-map", supports_jxl_gain_map);
             catalog.set_boolean_member ("jxl-gain-map-profiles", supports_jxl_profiles);
             catalog.set_boolean_member ("jxl-gain-map-hlg", supports_jxl_hlg);
+            catalog.set_boolean_member ("jxl-gain-map-pair", supports_jxl_pair);
             catalog.set_boolean_member ("source-metadata", supports_source_metadata);
             catalog.set_array_member ("encoders", result);
             var node = new Json.Node (Json.NodeType.OBJECT);
@@ -361,6 +374,58 @@ namespace ImageKit {
             yield require_gain_map_profile (settings, stop);
             var input = yield WorkerClient.stage_pixels (frame.pixels, stop);
             yield encode_media_input (input, frame.hdr, destination, settings, recipe, stop, false);
+        }
+
+        /**
+         * Authors a JPEG XL RGB gain map from independently supplied, aligned SDR and HDR
+         * linear RGBA buffers. Samples use the 203-nit working-white convention; dimensions
+         * and alpha must match. Base transfer is srgb, pq, or hlg (1000-nit reference display).
+         * No resizing, tone mapping or source metadata is applied. The worker rejects invalid
+         * samples and publishes only a successfully reopened staged result.
+         */
+        public async void encode_gain_map_pair (PixelBuffer sdr, PixelBuffer hdr,
+                                               File destination, string base_transfer = "srgb",
+                                               Cancellable? cancel = null) throws Error {
+            if (sdr.width != hdr.width || sdr.height != hdr.height ||
+                (int64) sdr.width * sdr.height > MAX_GAIN_MAP_PAIR_PIXELS ||
+                !(base_transfer in new string[] { "srgb", "pq", "hlg" })) {
+                throw new ImageError.EXPORT ("Invalid gain-map rendition geometry or base transfer");
+            }
+            // Both input buffers are immutable and staged before binding into the sandbox.
+            var stop = cancel ?? new Cancellable ();
+            var parser = new Json.Parser ();
+            parser.load_from_data (yield installed_encoders (stop));
+            if (!parser.get_root ().get_object ().get_boolean_member_with_default (
+                "jxl-gain-map-pair", false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for JPEG XL rendition pairs");
+            }
+            var settings = new ExportOptions ();
+            settings.format = "jxl";
+            settings.hdr = true;
+            settings.bit_depth = 0;
+            settings.metadata = "remove-all";
+            settings.hdr_representation = base_transfer == "srgb" ? "gain-map-rgb" :
+                base_transfer == "pq" ? "gain-map-hdr-base-rgb" : "gain-map-hlg-base-rgb";
+            settings.validate ();
+            var low = yield WorkerClient.stage_pixels (sdr, stop);
+            var high = yield WorkerClient.stage_pixels (hdr, stop);
+            void* protected_source = null;
+            string? output = null;
+            try {
+                protected_source = yield prepare_export (low.file, destination, stop);
+                output = yield worker.run (low.file, "export-jxl-pair", null, stop, 0,
+                    null, settings, false, protected_source, "none", high.file);
+                var payload = yield transfer_output (output + ".jxl", destination,
+                    protected_source, MAX_EXPORT_BYTES, stop);
+                if (payload != null) {
+                    yield publish_non_native_async (destination, payload, stop);
+                }
+            } finally {
+                if (output != null) {
+                    WorkerClient.cleanup (output);
+                }
+                release_export_source (protected_source);
+            }
         }
 
         /** Encodes a file-backed canonical frame without an intermediate PixelBuffer. */
@@ -577,7 +642,7 @@ namespace ImageKit {
                 document.page_count, 2, capability.kind == EncoderKind.ICNS ? 7 :
                     capability.sequence_image_limit ());
             if (!pages && ((int64) document.width * document.height >
-                EncoderFormat.MAX_ANIMATION_PIXELS ||
+                capability.animation_frame_pixel_limit () ||
                 (int64) document.width * document.height * count >
                 capability.sequence_pixel_limit ())) {
                 throw new ImageError.MEMORY ("Animation source exceeds the total pixel budget");
@@ -718,8 +783,9 @@ namespace ImageKit {
                 }
             } else {
                 if (settings.has_hdr_metadata () &&
-                    !root.get_boolean_member_with_default ("apng-static-hdr", false)) {
-                    throw new ImageError.CODEC_MISSING ("Update the worker for APNG HDR metadata");
+                    !root.get_boolean_member_with_default (id == "avif" ?
+                        "avif-sequence-content-light" : "apng-static-hdr", false)) {
+                    throw new ImageError.CODEC_MISSING ("Update the worker for sequence HDR metadata");
                 }
                 if (settings.retain_hdr_mastering &&
                     !root.get_boolean_member_with_default ("apng-source-mastering", false)) {
@@ -862,7 +928,8 @@ namespace ImageKit {
                             capability.sequence_delay (duration_us, settings);
                         int64 frame_pixels = (int64) probe.width * probe.height;
                         total_pixels += frame_pixels;
-                        if (frame_pixels > EncoderFormat.MAX_ANIMATION_PIXELS ||
+                        if (frame_pixels > (pages ? EncoderFormat.MAX_ANIMATION_PIXELS :
+                            capability.animation_frame_pixel_limit ()) ||
                             total_pixels > capability.sequence_pixel_limit ()) {
                             throw new ImageError.MEMORY ("Sequence source exceeds the pixel budget");
                         }

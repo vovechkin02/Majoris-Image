@@ -53,6 +53,7 @@ namespace ImageKit {
                 "Exif.Photo.InteroperabilityTag", "Exif.Photo.PixelXDimension",
                 "Exif.Photo.PixelYDimension", "Exif.Photo.ColorSpace",
                 "Exif.Photo.ExifVersion", "Exif.Photo.FlashpixVersion",
+                "Exif.Photo.ComponentsConfiguration",
                 "Exif.Image.JPEGInterchangeFormat", "Exif.Image.JPEGInterchangeFormatLength",
                 "Exif.Image.XResolution", "Exif.Image.YResolution", "Exif.Image.ResolutionUnit",
                 "Exif.Image.YCbCrPositioning", "Exif.Image.YCbCrSubSampling",

@@ -312,6 +312,64 @@ static void check_primary_conversion(void)
     assert(!image_codec_hdr_convert_primaries(invalid, 1, 9, output));
 }
 
+/** Verifies independent endpoints, signed gains, black samples and invalid input rejection. */
+static void check_independent_pairs(void)
+{
+    const double sdr[][3] = {{0, .8, .5}, {.9, .1, 0}, {.2, .3, .4}, {0, 0, 0}};
+    const double hdr[][3] = {{3, 0, .25}, {.1, 2, 0}, {.7, .02, 1.5}, {0, 0, 0}};
+    const int transfers[] = {13, 16, 18};
+    for (unsigned mode = 0; mode < 3; mode++) {
+        int transfer = transfers[mode];
+        uint8_t data[77];
+        assert(image_codec_gain_map_pack_pair(2, transfer != 13, data));
+        ImageGainMapMetadata metadata;
+        assert(image_codec_gain_map_parse(data, sizeof(data), &metadata));
+        assert(metadata.channels == 3 && metadata.minimum[0] == -16);
+        for (unsigned pixel = 0; pixel < 4; pixel++) {
+            uint16_t base[3], gain[3];
+            double peak;
+            assert(image_codec_gain_map_author_pair(sdr[pixel], hdr[pixel], transfer,
+                                                    base, gain, &peak));
+            double decoded[3], samples[3], output[3], expected[3];
+            for (unsigned channel = 0; channel < 3; channel++) {
+                double code = base[channel] / 65535.0;
+                samples[channel] = gain[channel] / 65535.0;
+                if (transfer == 13) {
+                    decoded[channel] = code <= .04045 ? code / 12.92 :
+                        pow((code + .055) / 1.055, 2.4);
+                } else if (transfer == 16) {
+                    decoded[channel] = image_codec_pq_to_linear(code) / 203;
+                } else {
+                    decoded[channel] = image_codec_hlg_to_linear(code);
+                }
+            }
+            if (transfer == 18) {
+                double scale = image_codec_hlg_display_scale(decoded, 9);
+                for (unsigned channel = 0; channel < 3; channel++) {
+                    decoded[channel] *= scale;
+                }
+            }
+            for (unsigned endpoint = 0; endpoint < 2; endpoint++) {
+                const double *target = endpoint ? hdr[pixel] : sdr[pixel];
+                assert(image_codec_hdr_convert_primaries(target, 1, transfer == 18 ? 9 : 1,
+                                                         expected));
+                assert(image_codec_gain_map_apply(&metadata, decoded, samples, endpoint * 2,
+                                                  output));
+                for (unsigned channel = 0; channel < 3; channel++) {
+                    assert(fabs(output[channel] - expected[channel]) < .003);
+                }
+            }
+        }
+    }
+    uint16_t base[3], gain[3];
+    double peak;
+    const double invalid[] = {NAN, 0, 0};
+    const double excessive[] = {1.1, 0, 0};
+    assert(!image_codec_gain_map_author_pair(invalid, hdr[0], 13, base, gain, &peak));
+    assert(!image_codec_gain_map_author_pair(excessive, hdr[0], 16, base, gain, &peak));
+    assert(!image_codec_gain_map_author_pair(sdr[0], hdr[0], 8, base, gain, &peak));
+}
+
 /** Runs deterministic standalone HDR reference tests. */
 int main(void)
 {
@@ -322,6 +380,7 @@ int main(void)
     check_authored_profiles();
     check_hlg_gain_map_authoring();
     check_primary_conversion();
+    check_independent_pairs();
     puts("HLG references, gain-map authoring/reconstruction, and malformed metadata: passed");
     return 0;
 }

@@ -907,3 +907,32 @@ versions 14 and 15, downgrade rejection, sequence rejection, format restrictions
 composition with HLG render recipe version 4. Native codec and worker tests
 require the complete development/runtime toolchain and are not replaced by
 the standalone reference tests.
+
+### Priority 2 rendition-pair and AVIF qualification
+
+The native HDR reference tests exercise both reconstruction endpoints of
+independent SDR/HDR RGB pairs, all three base transfers, negative gains,
+black-to-bright transitions and invalid samples. The JPEG XL native codec
+fixture checks original base color signaling, reopened HDR pixels and rejection
+of swapped invalid SDR input. It requires the matched libjxl bundle interface.
+The sequence metadata fixture checks ordinary AVIF PQ/HLG encodes and verifies
+that disabled content-light export fails before writing; the explicitly enabled
+configuration must additionally pass nonzero CLL read-back checks. Run the
+complete Meson, worker, security, ABI/GIR, packaging and formatter suites before
+shipping.
+
+### Post-Codex regression rerun
+
+Run the full build and existing qualification suite without disabling any
+features or changing the public ABI baseline. In particular, rerun the
+`Headless Core API`, `Decoder selection and composited APNG frames`,
+`Installed encoder catalog and option validation`, `HDR display and ISO
+gain-map references`, `JPEG XL gain-map raster round trip`, and `PQ and HLG
+sequence static metadata round trip` targets. The headless test now exercises
+all three independent rendition base transfers through the public export API.
+The sequence target also tests staged SDR, PQ, and HLG JPEG XL output with exact
+sample and timeline read-back. The AVIF sequence content-light test rejects
+unsupported authoring by default; enable `-Davif_sequence_static_hdr=true` only
+on a dependency build that passes that specific round trip. Preserve the
+original 293-symbol Core ABI expectation and run installed consumer checks
+before reporting release qualification.

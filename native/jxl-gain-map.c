@@ -545,6 +545,50 @@ static gboolean prepare_rasters(VipsImage *linear, uint16_t *base, uint16_t *map
     return TRUE;
 }
 
+/** Prepares co-registered SDR/HDR rasters with matching straight-alpha samples. */
+static gboolean prepare_pair_rasters(VipsImage *hdr, VipsImage *sdr, uint16_t *base,
+                                    uint16_t *map, int transfer, double *headroom)
+{
+    VipsRegion *hdr_region = vips_region_new(hdr);
+    VipsRegion *sdr_region = vips_region_new(sdr);
+    gboolean valid = FALSE;
+    if (!hdr_region || !sdr_region) {
+        goto done;
+    }
+    double maximum = 0;
+    for (int y = 0; y < hdr->Ysize; y++) {
+        VipsRect rect = {0, y, hdr->Xsize, 1};
+        if (vips_region_prepare(hdr_region, &rect) || vips_region_prepare(sdr_region, &rect)) {
+            goto done;
+        }
+        const float *high = (const float *)VIPS_REGION_ADDR(hdr_region, 0, y);
+        const float *low = (const float *)VIPS_REGION_ADDR(sdr_region, 0, y);
+        for (int x = 0; x < hdr->Xsize; x++, high += hdr->Bands, low += sdr->Bands) {
+            size_t index = (size_t)y * hdr->Xsize + x;
+            const double high_rgb[] = {high[0], high[1], high[2]};
+            const double low_rgb[] = {low[0], low[1], low[2]};
+            double peak;
+            if (!image_codec_gain_map_author_pair(low_rgb, high_rgb, transfer,
+                base + index * hdr->Bands, map + index * 3, &peak)) {
+                goto done;
+            }
+            if (hdr->Bands == 4) {
+                if (!isfinite(high[3]) || high[3] < 0 || high[3] > 1 || high[3] != low[3]) {
+                    goto done;
+                }
+                base[index * 4 + 3] = (uint16_t)lround(high[3] * UINT16_MAX);
+            }
+            maximum = fmax(maximum, peak);
+        }
+    }
+    *headroom = fmax(1.0 / 65536, log2(fmax(1, maximum)));
+    valid = TRUE;
+done:
+    g_clear_object(&hdr_region);
+    g_clear_object(&sdr_region);
+    return valid;
+}
+
 /** Returns the raw codestream from the single-frame encoder output. */
 static gboolean gain_map_codestream(const GByteArray *encoded, const uint8_t **data,
                                     uint32_t *length)
@@ -577,7 +621,7 @@ static gboolean gain_map_codestream(const GByteArray *encoded, const uint8_t **d
 }
 
 /** Authors a selected base transfer with an ISO gain-map bundle, then reopens it. */
-static gboolean write_profile(VipsImage *image, const char *path,
+static gboolean write_profile(VipsImage *image, VipsImage *alternate_image, const char *path,
                               JxlTransferFunction base_transfer, gboolean rgb_map,
                               GError **error)
 {
@@ -594,8 +638,21 @@ static gboolean write_profile(VipsImage *image, const char *path,
                             "JPEG XL gain-map output exceeds the supported raster budget");
         return FALSE;
     }
+    g_autoptr(VipsImage) alternate = NULL;
+    if (alternate_image) {
+        alternate = image_codec_to_linear(alternate_image, error);
+        if (!alternate) {
+            return FALSE;
+        }
+        if (alternate->BandFmt != VIPS_FORMAT_FLOAT || alternate->Bands != linear->Bands ||
+            alternate->Xsize != linear->Xsize || alternate->Ysize != linear->Ysize) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                                "Gain-map renditions must have matching geometry and channels");
+            return FALSE;
+        }
+    }
     size_t count = (size_t)linear->Xsize * linear->Ysize;
-    unsigned map_channels = rgb_map ? 3 : 1;
+    unsigned map_channels = rgb_map || alternate ? 3 : 1;
     if (count > MAX_AUTHOR_RASTER_BYTES /
         ((linear->Bands + map_channels) * sizeof(uint16_t))) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
@@ -614,9 +671,18 @@ static gboolean write_profile(VipsImage *image, const char *path,
     double headroom;
     uint8_t metadata[77];
     size_t metadata_size = 17 + 20 * map_channels;
-    if (!base || !map || !prepare_rasters(linear, base, map, base_transfer, map_channels, &headroom) ||
-        !image_codec_gain_map_pack_rendition(headroom, 6, hdr_base, map_channels,
-                                            metadata, metadata_size)) {
+    if (!base || !map) {
+        goto done;
+    }
+    if (alternate) {
+        int transfer = base_transfer == JXL_TRANSFER_FUNCTION_HLG ? 18 : hdr_base ? 16 : 13;
+        if (!prepare_pair_rasters(linear, alternate, base, map, transfer, &headroom) ||
+            !image_codec_gain_map_pack_pair(headroom, hdr_base, metadata)) {
+            goto done;
+        }
+    } else if (!prepare_rasters(linear, base, map, base_transfer, map_channels, &headroom) ||
+               !image_codec_gain_map_pack_rendition(headroom, 6, hdr_base, map_channels,
+                                                   metadata, metadata_size)) {
         goto done;
     }
     map_encoder = create_encoder(map, linear->Xsize, linear->Ysize, map_channels, TRUE,
@@ -685,7 +751,7 @@ gboolean image_codec_jxl_gain_map_write_profile(VipsImage *image, const char *pa
                                                gboolean hdr_base, gboolean rgb_map,
                                                GError **error)
 {
-    return write_profile(image, path, hdr_base ? JXL_TRANSFER_FUNCTION_PQ :
+    return write_profile(image, NULL, path, hdr_base ? JXL_TRANSFER_FUNCTION_PQ :
                          JXL_TRANSFER_FUNCTION_SRGB, rgb_map, error);
 }
 
@@ -693,7 +759,7 @@ gboolean image_codec_jxl_gain_map_write_profile(VipsImage *image, const char *pa
 gboolean image_codec_jxl_gain_map_write_hlg(VipsImage *image, const char *path,
                                            gboolean rgb_map, GError **error)
 {
-    return write_profile(image, path, JXL_TRANSFER_FUNCTION_HLG, rgb_map, error);
+    return write_profile(image, NULL, path, JXL_TRANSFER_FUNCTION_HLG, rgb_map, error);
 }
 
 #else
@@ -717,6 +783,30 @@ gboolean image_codec_jxl_gain_map_write_hlg(VipsImage *image, const char *path,
     return image_codec_jxl_gain_map_write_profile(image, path, TRUE, rgb_map, error);
 }
 #endif
+
+/** Encodes independently supplied SDR/HDR working-light renditions with a signed RGB map. */
+gboolean image_codec_jxl_gain_map_write_pair(VipsImage *sdr, VipsImage *hdr, const char *path,
+                                            int transfer, GError **error)
+{
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+    if (!sdr || !hdr || (transfer != 13 && transfer != 16 && transfer != 18)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Invalid JPEG XL rendition pair or base transfer");
+        return FALSE;
+    }
+    JxlTransferFunction base_transfer = transfer == 13 ? JXL_TRANSFER_FUNCTION_SRGB :
+        transfer == 16 ? JXL_TRANSFER_FUNCTION_PQ : JXL_TRANSFER_FUNCTION_HLG;
+    return write_profile(hdr, sdr, path, base_transfer, TRUE, error);
+#else
+    (void)sdr;
+    (void)hdr;
+    (void)path;
+    (void)transfer;
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                        "JPEG XL gain-map bundle API is unavailable");
+    return FALSE;
+#endif
+}
 
 /** Preserves the original SDR-base authoring contract for existing callers. */
 gboolean image_codec_jxl_gain_map_write(VipsImage *image, const char *path, GError **error)

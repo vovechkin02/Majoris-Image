@@ -1569,3 +1569,23 @@ policies remain unchanged. The encoder catalog exposes `source-metadata`, `page-
 and `source-mastering-retention` facts for the compatible worker. See
 [metadata preservation](metadata-preservation.md) for the allowlist, ICC and
 privacy contract and remaining limitations.
+
+## Independent JPEG XL rendition pairs
+
+Use `EncoderRegistry.encode_gain_map_pair(sdr, hdr, destination, base_transfer, cancel)`
+with two aligned linear sRGB RGBA `PixelBuffer` instances. Both buffers use
+203 nits per working-light unit; SDR RGB samples must be in [0, 1] and HDR
+samples must be nonnegative and within the selected representation. Alpha must
+match exactly. The `base_transfer` argument is `srgb` (default), `pq`, or `hlg`
+(Rec.2020, 1,000 nits, system gamma 1.2). The signed three-channel gain map
+supports channels that become darker as well as brighter. Inputs are not tone
+mapped, resized, or metadata-transferred. The 160 MiB combined encoded-raster
+budget applies before container assembly. Nonfinite, invalid, or out-of-range
+samples fail rather than clip. The old six generated-rendition profiles are
+unchanged. The new `jxl-gain-map-pair` catalog flag and isolated operation are
+required; existing protocol 14/15 option validation is reused.
+
+For AVIF timed HDR sequences, explicit `max_cll_nits` and `max_fall_nits`
+are accepted only when the installed worker advertises
+`avif-sequence-content-light`. Mastering-display authoring and source content-light
+copying are not supported in that path. See the dependency qualification gate.

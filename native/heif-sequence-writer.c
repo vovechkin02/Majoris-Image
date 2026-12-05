@@ -202,17 +202,29 @@ static bool verify_output(const HeifSequenceWriter *writer, const char *path, un
         goto done;
     }
     options->ignore_sequence_editlist = 1;
+    enum heif_colorspace colorspace = heif_colorspace_RGB;
+    enum heif_chroma chroma = heif_chroma_444;
+    enum heif_channel channel = heif_channel_R;
+#ifdef IMAGE_CODEC_HEIF_NCLX_PASSTHROUGH
+    if (options->version >= 10) {
+        // Verify the original NCLX before libheif's RGB conversion removes it.
+        options->output_image_nclx_profile_passthrough = 1;
+        colorspace = heif_colorspace_undefined;
+        chroma = heif_chroma_undefined;
+        channel = heif_channel_Y;
+    }
+#endif
     for (unsigned i = 0; i <= count; i++) {
         heif_image *image = NULL;
-        heif_error result = heif_track_decode_next_image(track, &image, heif_colorspace_RGB,
-                                                        heif_chroma_444, options);
+        heif_error result = heif_track_decode_next_image(track, &image, colorspace, chroma,
+                                                        options);
         if (i == count) {
             ok = result.code == heif_error_End_of_sequence && !image;
         } else if (result.code == heif_error_Ok && image) {
             heif_color_profile_nclx *profile = NULL;
-            ok = heif_image_get_width(image, heif_channel_R) == (int)writer->width &&
-                heif_image_get_height(image, heif_channel_R) == (int)writer->height &&
-                heif_image_get_bits_per_pixel_range(image, heif_channel_R) == (int)writer->depth &&
+            ok = heif_image_get_width(image, channel) == (int)writer->width &&
+                heif_image_get_height(image, channel) == (int)writer->height &&
+                heif_image_get_bits_per_pixel_range(image, channel) == (int)writer->depth &&
                 (uint64_t)heif_image_get_duration(image) * 1000 == (uint64_t)delays[i] * timescale &&
                 heif_image_get_nclx_color_profile(image, &profile).code == heif_error_Ok &&
                 profile && profile->color_primaries == (writer->transfer == 13 ? 1 : 9) &&

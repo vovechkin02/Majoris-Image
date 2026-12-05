@@ -90,3 +90,12 @@ is unchanged. The exact payload length is verified, and region capability is
 advertised. Input is bounded to 67,108,863 pixels; output to 33,554,430 pixels
 so its 16-byte header and 8-byte pixels fit the 256 MiB publication limit.
 Other raster adapters retain their previous budgets.
+
+### Independent HDR rendition pairs
+
+JPEG XL additionally accepts independently supplied aligned SDR/HDR linear
+RGBA renditions for signed RGB gain-map authoring with an sRGB, PQ or HLG base.
+This is a source implementation pending full native codec qualification.
+Arbitrary LUT-based HDR ICC and iccMAX transformations are not advertised.
+PNG gain-map interoperability is not advertised because no finalized interoperable
+PNG gain-map representation is available in the reviewed specification.

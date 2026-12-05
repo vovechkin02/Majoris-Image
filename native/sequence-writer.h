@@ -20,6 +20,13 @@ bool image_sequence_write_apng_hdr(const char *source, const char *target, int t
                                    const char *compression, const char *display,
                                    double minimum, double maximum, int cll, int fall);
 
+/** Checks whether AVIF sequence content-light authoring was explicitly enabled. */
+bool image_sequence_avif_hdr_available(void);
+
+/** Assembles HDR AVIF with explicit sequence-wide content-light information. */
+bool image_sequence_write_avif_hdr(const char *source, const char *target, int depth,
+                                   int transfer, int quality, int cll, int fall);
+
 /** Assembles HDR APNG from records sharing the same verified mastering-display payload.
  * Content-light values are explicit output values; staged source values are not copied.
  */

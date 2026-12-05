@@ -7,6 +7,8 @@
 
 #define GAIN_MAP_MAX_LOG2 16.0
 #define GAIN_MAP_AUTHOR_STOPS 6.0
+#define GAIN_MAP_PAIR_OFFSET (1.0 / 512.0)
+#define GAIN_MAP_PAIR_RANGE 16.0
 #define GAIN_MAP_WORKING_WHITE_NITS 203.0
 #define GAIN_MAP_PQ_PEAK_NITS 10000.0
 #define GAIN_MAP_MAX_GAMMA 16.0
@@ -172,6 +174,115 @@ bool image_codec_gain_map_pack_rendition(double headroom, double maximum,
         write_u32(parameters + 4, (uint32_t)ceil(maximum * GAIN_MAP_DENOMINATOR));
         write_u32(parameters + 8, GAIN_MAP_DENOMINATOR);
     }
+    return true;
+}
+
+/** Writes the signed common-denominator metadata for independently supplied renditions. */
+bool image_codec_gain_map_pack_pair(double headroom, bool hdr_base, uint8_t data[77])
+{
+    if (!image_codec_gain_map_pack_rendition(headroom, GAIN_MAP_PAIR_RANGE, hdr_base,
+                                             3, data, 77)) {
+        return false;
+    }
+    for (unsigned channel = 0; channel < 3; channel++) {
+        uint8_t *parameters = data + 17 + 20 * channel;
+        write_u32(parameters, (uint32_t)(int32_t)(-GAIN_MAP_PAIR_RANGE * GAIN_MAP_DENOMINATOR));
+        write_u32(parameters + 12, (uint32_t)(GAIN_MAP_PAIR_OFFSET * GAIN_MAP_DENOMINATOR));
+        write_u32(parameters + 16, (uint32_t)(GAIN_MAP_PAIR_OFFSET * GAIN_MAP_DENOMINATOR));
+    }
+    return true;
+}
+
+/** Quantizes the chosen base rendition and recovers its actual encoded linear samples. */
+static bool pair_base_codes(const double values[3], int transfer, uint16_t base[3],
+                            double decoded[3])
+{
+    double codes[3];
+    if (transfer == 18 && !image_codec_hdr_hlg_encode_rec2020(values, codes)) {
+        return false;
+    }
+    for (unsigned channel = 0; channel < 3; channel++) {
+        if (transfer == 13) {
+            double value = values[channel];
+            codes[channel] = value <= .0031308 ? 12.92 * value :
+                1.055 * pow(value, 1 / 2.4) - .055;
+        } else if (transfer == 16) {
+            codes[channel] = image_codec_hdr_pq_encode(values[channel] *
+                                                      GAIN_MAP_WORKING_WHITE_NITS);
+        }
+        base[channel] = (uint16_t)lround(fmin(1, fmax(0, codes[channel])) * UINT16_MAX);
+        double code = base[channel] / (double)UINT16_MAX;
+        if (transfer == 13) {
+            decoded[channel] = code <= .04045 ? code / 12.92 :
+                pow((code + .055) / 1.055, 2.4);
+        } else if (transfer == 16) {
+            decoded[channel] = image_codec_pq_to_linear(code) / GAIN_MAP_WORKING_WHITE_NITS;
+        } else {
+            decoded[channel] = image_codec_hlg_to_linear(code);
+        }
+    }
+    if (transfer == 18) {
+        double scale = image_codec_hlg_display_scale(decoded, 9);
+        for (unsigned channel = 0; channel < 3; channel++) {
+            decoded[channel] *= scale;
+        }
+    }
+    return true;
+}
+
+/** Authors signed ratios against the quantized base rather than the unencoded input. */
+bool image_codec_gain_map_author_pair(const double sdr[3], const double hdr[3], int transfer,
+                                     uint16_t base[3], uint16_t gain[3], double *peak)
+{
+    if (!sdr || !hdr || !base || !gain || !peak ||
+        (transfer != 13 && transfer != 16 && transfer != 18)) {
+        return false;
+    }
+    double low[3], high[3];
+    for (unsigned channel = 0; channel < 3; channel++) {
+        if (!isfinite(sdr[channel]) || sdr[channel] < 0 || sdr[channel] > 1 ||
+            !isfinite(hdr[channel]) || hdr[channel] < 0 ||
+            hdr[channel] > GAIN_MAP_PQ_PEAK_NITS / GAIN_MAP_WORKING_WHITE_NITS) {
+            return false;
+        }
+        low[channel] = sdr[channel];
+        high[channel] = hdr[channel];
+    }
+    if (transfer == 18 && (!image_codec_hdr_convert_primaries(low, 1, 9, low) ||
+                           !image_codec_hdr_convert_primaries(high, 1, 9, high))) {
+        return false;
+    }
+    for (unsigned channel = 0; channel < 3; channel++) {
+        if (low[channel] < -0.000001 || high[channel] < -0.000001) {
+            return false;
+        }
+        low[channel] = fmax(0, low[channel]);
+        high[channel] = fmax(0, high[channel]);
+    }
+    uint16_t base_result[3], gain_result[3];
+    double decoded[3];
+    if (!pair_base_codes(transfer == 13 ? low : high, transfer, base_result, decoded)) {
+        return false;
+    }
+    double maximum = 0;
+    for (unsigned channel = 0; channel < 3; channel++) {
+        double numerator = (transfer == 13 ? high[channel] : decoded[channel]) +
+            GAIN_MAP_PAIR_OFFSET;
+        double denominator = (transfer == 13 ? decoded[channel] : low[channel]) +
+            GAIN_MAP_PAIR_OFFSET;
+        double ratio = log2(numerator / denominator);
+        if (!isfinite(ratio) || fabs(ratio) > GAIN_MAP_PAIR_RANGE) {
+            return false;
+        }
+        // Round toward a nonnegative alternate when the intended channel is black.
+        double normalized = (ratio + GAIN_MAP_PAIR_RANGE) / (2 * GAIN_MAP_PAIR_RANGE);
+        double sample = normalized * UINT16_MAX;
+        gain_result[channel] = (uint16_t)(transfer == 13 ? ceil(sample) : floor(sample));
+        maximum = fmax(maximum, high[channel]);
+    }
+    memcpy(base, base_result, sizeof(base_result));
+    memcpy(gain, gain_result, sizeof(gain_result));
+    *peak = maximum;
     return true;
 }
 

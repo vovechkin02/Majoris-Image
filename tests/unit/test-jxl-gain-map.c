@@ -82,6 +82,55 @@ static void check_base_transfer(const uint8_t *data, size_t size, JxlTransferFun
     JxlDecoderDestroy(decoder);
 }
 
+/** Verifies independent rendition authoring through the actual JPEG XL container. */
+static void check_independent_renditions(void)
+{
+    const float low_samples[] = {.1f, .4f, .9f, .5f, 0, .7f, .4f, 1};
+    const float high_samples[] = {1.5f, .2f, .5f, .5f, 2, .1f, 0, 1};
+    g_autoptr(VipsImage) low = vips_image_new_from_memory_copy(low_samples,
+        sizeof(low_samples), 2, 1, 4, VIPS_FORMAT_FLOAT);
+    g_autoptr(VipsImage) high = vips_image_new_from_memory_copy(high_samples,
+        sizeof(high_samples), 2, 1, 4, VIPS_FORMAT_FLOAT);
+    g_assert_nonnull(low);
+    g_assert_nonnull(high);
+    low->Type = high->Type = VIPS_INTERPRETATION_scRGB;
+    vips_image_set_int(low, "majoris-image-working-linear", 1);
+    vips_image_set_int(high, "majoris-image-working-linear", 1);
+    g_autoptr(GError) error = NULL;
+    g_autofree char *path = NULL;
+    int descriptor = g_file_open_tmp("imagekit-jxl-pair-XXXXXX", &path, &error);
+    g_assert_no_error(error);
+    g_assert_cmpint(descriptor, >=, 0);
+    close(descriptor);
+    const int transfers[] = {13, 16, 18};
+    const JxlTransferFunction base_profiles[] = {JXL_TRANSFER_FUNCTION_SRGB,
+        JXL_TRANSFER_FUNCTION_PQ, JXL_TRANSFER_FUNCTION_HLG};
+    for (unsigned index = 0; index < G_N_ELEMENTS(transfers); index++) {
+        g_assert_true(image_codec_jxl_gain_map_write_pair(low, high, path, transfers[index],
+            &error));
+        g_assert_no_error(error);
+        g_autofree char *encoded = NULL;
+        size_t encoded_size = 0;
+        g_assert_true(g_file_get_contents(path, &encoded, &encoded_size, &error));
+        g_assert_no_error(error);
+        check_base_transfer((const uint8_t *)encoded, encoded_size, base_profiles[index]);
+        g_autoptr(VipsImage) decoded = image_codec_jxl_gain_map_read(path, &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(decoded);
+        size_t length = 0;
+        g_autofree float *actual = vips_image_write_to_memory(decoded, &length);
+        g_assert_nonnull(actual);
+        g_assert_cmpuint(length, ==, sizeof(high_samples));
+        for (unsigned sample = 0; sample < G_N_ELEMENTS(high_samples); sample++) {
+            g_assert_cmpfloat(fabs(actual[sample] - high_samples[sample]), <, .01);
+        }
+    }
+    g_assert_false(image_codec_jxl_gain_map_write_pair(high, low, path, 13, &error));
+    g_assert_nonnull(error);
+    g_clear_error(&error);
+    g_assert_cmpint(g_unlink(path), ==, 0);
+}
+
 /** Checks every additional native authoring profile, including the actual bundle fields. */
 static void check_extended_profiles(void)
 {
@@ -335,6 +384,7 @@ int main(int argc, char **argv)
 #ifdef IMAGE_CODEC_JXL_GAIN_MAP
     g_test_add_func("/jxl-gain-map/alternate-icc", check_alternate_icc);
     g_test_add_func("/jxl-gain-map/extended-profiles", check_extended_profiles);
+    g_test_add_func("/jxl-gain-map/independent-renditions", check_independent_renditions);
 #endif
     int status = g_test_run();
     vips_shutdown();

@@ -217,7 +217,11 @@ char *image_codec_catalog_json(void)
     for (guint i = 0; i < G_N_ELEMENTS(raster_formats); i++) {
         if (image_codec_raster_available(raster_formats[i].format)) {
             unsigned flags = IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_THUMBNAIL;
-            if (!strcmp(raster_formats[i].format, "ico") || !strcmp(raster_formats[i].format, "icns")) {
+            if (!strcmp(raster_formats[i].format, "ico") ||
+                !strcmp(raster_formats[i].format, "icns") ||
+                !strcmp(raster_formats[i].format, "dds") ||
+                !strcmp(raster_formats[i].format, "ktx") ||
+                !strcmp(raster_formats[i].format, "ktx2")) {
                 flags |= IMAGE_CAPABILITY_MULTI_IMAGE;
             }
             if (!strcmp(raster_formats[i].format, "pam") ||

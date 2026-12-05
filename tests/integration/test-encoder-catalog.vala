@@ -47,6 +47,7 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (root.get_boolean_member ("extended-sequence-hdr"));
     assert (root.get_boolean_member ("apng-static-hdr"));
     assert (root.get_boolean_member ("apng-source-mastering"));
+    assert (root.get_boolean_member ("jxl-gain-map-pair") == jxl_gain_maps);
     assert (root.get_boolean_member ("heif-collection-static-hdr"));
     foreach (var id in new string[] { "jpeg", "png", "tiff", "webp", "avif", "heif",
         "jxl", "gif", "jp2", "bmp", "ico", "qoi", "tga", "dds", "pbm", "pgm", "ppm",
@@ -81,6 +82,8 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
         assert (animation.get_boolean_member ("required-baseline"));
         assert (animation.get_int_member ("delay-quantum-ms") == (id == "gif" ? 10 : 1));
         assert (animation.get_int_member ("max-frames") == (id == "png" ? 1024 : 128));
+        assert (animation.get_int_member ("max-frame-pixels") ==
+            (id == "heif" ? 16777216 : 33554432));
         assert (animation.get_boolean_member ("incremental-output") == (id == "png"));
         assert (animation.get_int_member ("max-staging-bytes") ==
             (id == "png" ? 536870912 : 134217728));

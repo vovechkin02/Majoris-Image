@@ -70,8 +70,9 @@ hdr_sequence_metadata_test = executable(
   'test-hdr-sequence-metadata',
   'test-hdr-sequence-metadata.c',
   dependencies: native_api,
+  c_args: native_c_args,
 )
-test('PQ and HLG APNG static metadata round trip', hdr_sequence_metadata_test, suite: 'unit')
+test('PQ and HLG sequence static metadata round trip', hdr_sequence_metadata_test, suite: 'unit')
 
 jxl_gain_map_test = executable(
   'test-jxl-gain-map',

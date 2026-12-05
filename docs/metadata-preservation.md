@@ -153,3 +153,10 @@ metadata aborts the complete export. The worker fact
 `heif-collection-static-hdr` and request version 13 guard compatibility.
 Selected native HDR HEIF/AVIF items can also retain mastering when exported
 individually to direct HDR PNG, HEIF or AVIF using the existing options.
+
+
+AVIF timed-sequence content-light values are explicit output measurements,
+not retained source values. Their native writer and read-back verification are
+behind a dependency qualification gate. See `hdr-build.md` for the observed
+libavif failure. Independent JPEG XL rendition-pair export does not transfer
+source metadata.

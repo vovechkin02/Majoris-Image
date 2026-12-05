@@ -64,6 +64,17 @@ bool image_codec_gain_map_pack_rendition(double headroom, double maximum,
                                         bool hdr_base, unsigned channels,
                                         uint8_t *data, size_t length);
 
+/** Serializes a three-component, signed-gain pair with equal positive offsets. */
+bool image_codec_gain_map_pack_pair(double headroom, bool hdr_base, uint8_t data[77]);
+
+/** Authors independent SDR/HDR linear BT.709 samples in the selected base transfer.
+ * Transfer is CICP 13, 16 or 18. Both inputs are in 203-nit white units.
+ * SDR is bounded to [0,1], HDR to the selected transfer's representable range.
+ * The map stores three signed logarithmic ratios; peak is in the math space.
+ */
+bool image_codec_gain_map_author_pair(const double sdr[3], const double hdr[3], int transfer,
+                                     uint16_t base[3], uint16_t gain[3], double *peak);
+
 /** Prepares normalized base codes and logarithmic gain for a nonnegative RGB pixel.
  * HDR bases use PQ in BT.709; SDR bases use the existing sRGB shoulder.
  * One gain channel preserves hue; three apply an independent channel shoulder.

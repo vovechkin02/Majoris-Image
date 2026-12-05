@@ -22,6 +22,11 @@ namespace ImageKit {
                     return;
                 }
                 if (settings.has_hdr_metadata ()) {
+                    if (capability.id == "avif") {
+                        ImageNative.write_avif_hdr (source, output + ".avif", settings.bit_depth,
+                            transfer, settings.quality, settings.max_cll_nits, settings.max_fall_nits);
+                        return;
+                    }
                     ImageNative.write_apng_hdr (source, output + "." + capability.id,
                         transfer, settings.compression, settings.mastering_display,
                         settings.mastering_min_nits, settings.mastering_max_nits,
@@ -117,8 +122,12 @@ namespace ImageKit {
             var options = request.options;
             if ((request.version == 14 || request.version == 15) &&
                 !(operation in new string[] { "export", "export-buffer", "export-staged",
-                    "export-media-frame", "export-media-source" })) {
+                    "export-media-frame", "export-media-source", "export-jxl-pair" })) {
                 throw new ImageError.DECODE ("JPEG XL gain-map profiles require a still export");
+            }
+            if (operation == "export-jxl-pair") {
+                write_gain_map_pair (source, output, request, edge_argument);
+                return;
             }
             if (request.transform.version == 4 && operation != "decode" && operation != "export") {
                 throw new ImageError.INVALID_RECIPE ("HLG reference display requires a source still");
@@ -345,6 +354,40 @@ namespace ImageKit {
                 }
             }
             return error;
+        }
+
+        /** Validates both canonical inputs and the fixed independent-pair export contract. */
+        private static void write_gain_map_pair (string source, string output,
+                                                WorkerRequest request, string edge) throws Error {
+            var settings = request.export_options;
+            var mode = settings.hdr_representation;
+            if (edge != "0" || request.export_selection != "none" ||
+                !(request.version in new int[] { 14, 15 }) || request.options.page != 0 ||
+                request.sequence_frames != 0 || request.hdr_hint != -1 ||
+                !request.transform.is_default () || settings.format != "jxl" ||
+                !settings.hdr || settings.dynamic_range != "legacy" ||
+                settings.metadata != "remove-all" || settings.retain_hdr_mastering ||
+                settings.retain_page_metadata || settings.has_hdr_metadata () ||
+                settings.has_sequence_policy () || settings.profile != "source" ||
+                settings.reference_white_nits != 203 || settings.peak_luminance_nits != 0 ||
+                settings.hdr_gamut_policy != "reject" || settings.bit_depth != 0 ||
+                settings.width != 0 || settings.height != 0 || settings.scale != 1 ||
+                settings.alpha_mode != "legacy" ||
+                !(mode in new string[] { "gain-map-rgb", "gain-map-hdr-base-rgb",
+                    "gain-map-hlg-base-rgb" }) ||
+                ImageNative.media_validate_pixels (source) != 1 ||
+                ImageNative.media_validate_pixels ("/alternate-source") != 1) {
+                throw new ImageError.EXPORT ("Invalid JPEG XL rendition pair request");
+            }
+            settings.validate ();
+            var low = ImageNative.read_pixels (source);
+            var high = ImageNative.read_pixels ("/alternate-source");
+            int transfer = mode == "gain-map-rgb" ? 13 : mode == "gain-map-hdr-base-rgb" ? 16 : 18;
+            try {
+                ImageNative.jxl_gain_map_write_pair (low, high, output + ".jxl", transfer);
+            } catch (Error error) {
+                throw new ImageError.EXPORT ("JPEG XL rendition pair: %s", error.message);
+            }
         }
 
         /** Validates the source-dependent output mode before pixel transforms. */

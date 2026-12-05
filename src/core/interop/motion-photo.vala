@@ -30,7 +30,11 @@ namespace ImageKit {
         /** Declared still-frame presentation time in microseconds, or -1 when unknown. */
         public int64 timestamp_us { get; private set; }
         /** Recognized container relationship. */
-        public MotionPhotoLayout layout { get; private set; }
+        public MotionPhotoLayout layout {
+            get;
+            private set;
+            default = MotionPhotoLayout.GOOGLE_XMP;
+        }
         /** Caller-verified pairing identifier, empty for an embedded companion. */
         public string pair_identifier { get; private set; }
 

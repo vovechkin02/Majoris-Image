@@ -638,3 +638,20 @@ identified in [tests/fixtures/README.md](tests/fixtures/README.md) are
 CC0-1.0. Consumers should assess GPL distribution obligations for their
 particular combination and distribution model.
 
+### Independent HDR rendition authoring
+
+`EncoderRegistry.encode_gain_map_pair()` accepts aligned linear SDR and HDR
+`PixelBuffer` inputs and writes a JPEG XL RGB gain map with an sRGB, PQ, or HLG
+base. Both inputs use the 203-nit working-white convention. The worker must
+advertise `jxl-gain-map-pair`; see [API documentation](docs/api-2.md).
+AVIF sequence content-light authoring requires an explicitly qualified libavif
+build and is disabled by default (see [HDR build requirements](docs/hdr-build.md)).
+
+### Post-Codex regression closure
+
+The restored rendition-pair API and its two public ABI symbols, guarded AVIF
+sequence content-light implementation, texture-array catalog flags, and HEIF
+frame limit are covered by the regression pass described in
+[the current verification report](docs/verification/verification-post-codex-priority1.md).
+The historical Codex logs in `build-qualification/logs` describe the input
+revision, not a successful build of this updated source.

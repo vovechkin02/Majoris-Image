@@ -220,6 +220,49 @@ static heif_track *presentation_track(heif_context *context)
     return chosen;
 }
 
+#ifdef IMAGE_CODEC_HEIF_NCLX_PASSTHROUGH
+/** Reads the selected sample's original NCLX when RGB conversion omits its tag. */
+static heif_error read_heif_sequence_color(const char *path, uint32_t track_id, int sample_index,
+    const heif_security_limits *limits, const heif_decoding_options *options,
+    heif_color_profile_nclx **color)
+{
+    heif_context *context = heif_context_alloc();
+    if (!context) {
+        return (heif_error){heif_error_Memory_allocation_error, heif_suberror_Unspecified,
+                            "Could not allocate HEIF color reader"};
+    }
+    heif_track *track = NULL;
+    heif_error result = heif_context_set_security_limits(context, limits);
+    if (result.code == heif_error_Ok) {
+        result = heif_context_read_from_file(context, path, NULL);
+    }
+    if (result.code == heif_error_Ok) {
+        track = heif_context_get_track(context, track_id);
+        if (!track) {
+            result = (heif_error){heif_error_Invalid_input, heif_suberror_Unspecified,
+                                  "Could not reopen HEIF color track"};
+        }
+    }
+    for (int index = 0; result.code == heif_error_Ok && index <= sample_index; index++) {
+        heif_image *sample = NULL;
+        result = heif_track_decode_next_image(track, &sample, heif_colorspace_undefined,
+                                              heif_chroma_undefined, options);
+        if (sample) {
+            if (result.code == heif_error_Ok && index == sample_index) {
+                heif_image_get_nclx_color_profile(sample, color);
+            }
+            heif_image_release(sample);
+        }
+    }
+    heif_track_release(track);
+    heif_context_free(context);
+    if (result.code != heif_error_Ok) {
+        result.message = "Could not decode original HEIF color information";
+    }
+    return result;
+}
+#endif
+
 /** Loads the requested HEIF sequence frame and its color information. */
 static VipsImage *load_heif(const char *path, int frame, int known_count, GError **error)
 {
@@ -303,6 +346,11 @@ static VipsImage *load_heif(const char *path, int frame, int known_count, GError
     }
     // Only factor out whole-track repetition explicitly recognized by libheif.
     options->ignore_sequence_editlist = frames->len || (uses_libheif && repetitions > 1);
+#ifdef IMAGE_CODEC_HEIF_NCLX_PASSTHROUGH
+    if (options->version >= 10) {
+        options->output_image_nclx_profile_passthrough = 1;
+    }
+#endif
     gboolean alpha = heif_track_has_alpha_channel(decode_track);
     int count = 0;
     uint64_t elapsed = 0, timestamp = 0;
@@ -452,6 +500,16 @@ static VipsImage *load_heif(const char *path, int frame, int known_count, GError
         }
     }
     heif_image_get_nclx_color_profile(decoded, &color);
+#ifdef IMAGE_CODEC_HEIF_NCLX_PASSTHROUGH
+    if (!color && !blank && options->version >= 10) {
+        result = read_heif_sequence_color(path, heif_track_get_id(decode_track), sample_index,
+                                          &limits, options, &color);
+        if (result.code != heif_error_Ok) {
+            g_clear_object(&image);
+            goto failed;
+        }
+    }
+#endif
     if (!set_color(image, profile, size, color ? color->color_primaries : 1,
                    color ? color->transfer_characteristics : 13, error)) {
         g_clear_object(&image);

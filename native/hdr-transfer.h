@@ -63,6 +63,12 @@ bool image_codec_hlg_display_scale_configured(const double scene[3], int primari
 bool image_codec_hlg_display_scale_for_peak(const double scene[3], int primaries,
                                              double peak_nits, double *scale);
 
+/** Decodes SMPTE ST 2084 into absolute luminance in nits. */
+double image_codec_pq_to_linear(double value);
+
+/** Decodes a BT.2100 HLG code into scene-linear light. */
+double image_codec_hlg_to_linear(double value);
+
 /** Encodes absolute luminance in nits (0..10000) using SMPTE ST 2084. */
 double image_codec_hdr_pq_encode(double nits);
 

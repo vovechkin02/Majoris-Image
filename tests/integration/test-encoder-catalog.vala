@@ -40,7 +40,7 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     var root = parser.get_root ().get_object ();
     assert (root.get_int_member ("version") == 1);
     var entries = root.get_array_member ("encoders");
-    assert (entries.get_length () == 33);
+    assert (entries.get_length () == 34);
     assert (root.get_boolean_member ("incremental-sequence"));
     assert (root.get_boolean_member ("apng-range"));
     assert (root.get_boolean_member ("source-metadata"));
@@ -49,10 +49,11 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (root.get_boolean_member ("apng-source-mastering"));
     assert (root.get_boolean_member ("jxl-gain-map-pair") == jxl_gain_maps);
     assert (root.get_boolean_member ("heif-collection-static-hdr"));
+    assert (root.get_boolean_member ("bc-data-textures"));
     foreach (var id in new string[] { "jpeg", "png", "tiff", "webp", "avif", "heif",
         "jxl", "gif", "jp2", "bmp", "ico", "qoi", "tga", "dds", "pbm", "pgm", "ppm",
         "pam", "pcx", "xbm", "xpm", "icns", "wbmp", "farbfeld", "psd", "psb",
-        "ktx", "ktx2", "astc" }) {
+        "ktx", "ktx2", "astc", "j2k" }) {
         var mode = find_format (entries, id).get_object_member ("sdr");
         assert (mode.get_boolean_member ("available"));
         assert (mode.get_boolean_member ("required-baseline"));
@@ -63,9 +64,51 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
         assert (mode.get_int_member ("automatic-bit-depth") == 32);
     }
     var icns = find_format (entries, "icns").get_object_member ("sdr");
-    assert (icns.get_array_member ("square-icon-sizes").get_length () == 7);
+    assert (icns.get_array_member ("square-icon-sizes").get_length () == 8);
+    assert (find_format (entries, "ktx2").get_object_member ("multipage")
+        .get_boolean_member ("zlib-compression"));
+    assert (find_format (entries, "ktx2").get_object_member ("multipage")
+        .get_boolean_member ("zstd-compression"));
+    assert (find_format (entries, "dds").get_object_member ("multipage")
+        .get_boolean_member ("block-compression"));
+    assert (find_format (entries, "dds").get_object_member ("sdr")
+        .get_int_member ("bc2-alpha-bits") == 4);
+    assert (icns.get_array_member ("compression-options").get_length () == 5);
+    assert (root.get_boolean_member ("icns-indexed"));
+    assert (root.get_boolean_member ("texture-layouts-v2"));
+    assert (root.get_boolean_member ("texture-cube-arrays"));
+    assert (root.get_boolean_member ("ktx2-bc-supercompression"));
+    assert (find_format (entries, "ktx2").get_object_member ("multipage")
+        .get_boolean_member ("bc-supercompression"));
+    assert (root.get_boolean_member ("generated-mipmaps"));
+    assert (root.get_boolean_member ("generated-bc-mipmaps"));
+    assert (root.get_boolean_member ("jp2-precision-layouts"));
+    assert (root.get_boolean_member ("tiff-sample-layouts"));
+    assert (root.get_boolean_member ("tiff-linear-sample-layouts"));
+    assert (root.get_boolean_member ("tiff-linear-gray-layouts"));
+    assert (root.get_boolean_member ("tiff-collection-layouts"));
+    assert (root.get_boolean_member ("jp2-lossy-precision-layouts"));
+    assert (root.get_boolean_member ("bmp-bitfield-variants"));
+    assert (root.get_boolean_member ("pam-gray"));
+    foreach (var id in new string[] { "dds", "ktx", "ktx2" }) {
+        var layout = find_format (entries, id).get_object_member ("multipage");
+        assert (layout.get_boolean_member ("cube-mip-chain"));
+        assert (layout.get_boolean_member ("cube-array"));
+        assert (layout.get_array_member ("layout-compression-options").get_length () == 8);
+    }
+    assert (find_format (entries, "bmp").get_object_member ("sdr")
+        .get_array_member ("compression-options").get_length () == 9);
+    assert (find_format (entries, "ico").get_object_member ("sdr")
+        .get_array_member ("compression-options").get_length () == 5);
+    assert (find_format (entries, "ktx2").get_object_member ("multipage")
+        .get_boolean_member ("block-compression"));
+    assert (find_format (entries, "ktx").get_object_member ("multipage")
+        .get_boolean_member ("block-compression"));
     var psd = find_format (entries, "psd").get_object_member ("sdr");
     assert (psd.get_string_member ("document-mode") == "flattened-composite");
+    assert (psd.get_boolean_member ("continuous-alpha"));
+    assert (find_format (entries, "psb").get_object_member ("sdr")
+        .get_boolean_member ("continuous-alpha"));
     var astc = find_format (entries, "astc").get_object_member ("sdr");
     assert (astc.get_string_member ("sample-type") == "block-compressed");
     assert (astc.get_string_member ("lossless") == "unsupported");
@@ -314,12 +357,33 @@ int main (string[] args) {
     check_options ("gif", false, 16, false);
     check_options ("gif", false, 8, false, "deflate", true);
     check_options ("jp2", false, 16, true);
+    check_options ("j2k", false, 16, true);
+    foreach (var depth in new int[] { 10, 12 }) {
+        check_options ("jp2", false, depth, true, "deflate", true);
+        check_options ("j2k", false, depth, true, "grayscale", true);
+        check_options ("jp2", false, depth, true, "rgba", true);
+        check_options ("jp2", false, depth, true, "deflate", false);
+        check_options ("j2k", false, depth, true, "grayscale", false);
+        check_options ("jp2", false, depth, false, "rgba", false);
+        check_options ("j2k", false, depth, false, "grayscale-alpha", true);
+    }
+    foreach (var layout in new string[] { "grayscale", "grayscale-alpha", "planar", "tiled" }) {
+        check_options ("tiff", false, 8, true, layout, true);
+        check_options ("tiff", false, 16, true, layout, true);
+        check_options ("tiff", true, 32, true, layout);
+    }
     check_options ("bmp", false, 8, true);
     check_options ("bmp", false, 16, false);
     check_options ("ico", false, 8, true);
     check_options ("qoi", false, 8, true);
     check_options ("tga", false, 8, true);
     check_options ("dds", false, 8, true);
+    check_options ("dds", false, 8, true, "bc1");
+    check_options ("dds", false, 8, true, "bc2");
+    check_options ("dds", false, 8, true, "bc3");
+    check_options ("dds", false, 8, false, "bc1", true);
+    check_options ("dds", false, 8, false, "bc2", true);
+    check_options ("dds", false, 8, false, "bc3", true);
     check_options ("pbm", false, 1, true);
     check_options ("pbm", false, 8, false);
     check_options ("pgm", false, 16, true);
@@ -334,6 +398,55 @@ int main (string[] args) {
     check_options ("xbm", false, 8, false);
     check_options ("xpm", false, 8, false, "deflate", true);
     check_options ("icns", false, 8, true);
+    check_options ("icns", false, 8, true, "mono", true);
+    check_options ("icns", false, 8, true, "jp2", true);
+    check_options ("icns", false, 8, true, "indexed4", true);
+    check_options ("icns", false, 8, true, "indexed8", true);
+    check_options ("ico", false, 8, true, "dib", true);
+    check_options ("bmp", false, 8, true, "rgb555");
+    check_options ("bmp", false, 8, false, "rgb555", true);
+    check_options ("bmp", false, 8, true, "bgra", true);
+    check_options ("pam", false, 8, true, "grayscale", true);
+    check_options ("pam", false, 16, true, "grayscale-alpha", true);
+    check_options ("png", false, 8, false, "generate-mipmaps");
+    foreach (var id in new string[] { "dds", "ktx", "ktx2" }) {
+        check_options (id, false, 8, true, "generate-mipmaps", true);
+        foreach (var profile in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
+            "bc4-snorm", "bc5-snorm" }) {
+            check_options (id, false, 8, true, "generate-mipmaps-" + profile);
+            check_options (id, false, 8, false, "generate-mipmaps-" + profile, true);
+        }
+    }
+    check_options ("bmp", false, 8, true, "rgb565");
+    check_options ("bmp", false, 8, false, "rgb565", true);
+    foreach (var compression in new string[] { "indexed1", "indexed4", "indexed8" }) {
+        check_options ("bmp", false, 8, true, compression, true);
+        check_options ("ico", false, 8, true, compression, true);
+        check_options ("png", false, 8, false, compression);
+    }
+    foreach (var compression in new string[] { "bc1", "bc2", "bc3" }) {
+        check_options ("ktx", false, 8, true, compression);
+        check_options ("ktx", false, 8, false, compression, true);
+        check_options ("ktx2", false, 8, true, compression);
+        check_options ("ktx2", false, 8, false, compression, true);
+    }
+    foreach (var compression in new string[] { "bc4", "bc5", "bc4-snorm", "bc5-snorm" }) {
+        foreach (var format in new string[] { "dds", "ktx", "ktx2" }) {
+            check_options (format, false, 8, true, compression);
+            check_options (format, false, 8, false, compression, true);
+        }
+        check_options ("png", false, 8, false, compression);
+    }
+    foreach (var compression in new string[] { "packbits", "zstd" }) {
+        check_options ("tiff", false, 16, true, compression, true);
+        check_options ("tiff", true, 32, true, compression, true);
+        check_options ("png", false, 8, false, compression);
+    }
+    foreach (var compression in new string[] { "rle4", "rle8" }) {
+        check_options ("bmp", false, 8, true, compression, true);
+        check_options ("ico", false, 8, false, compression);
+    }
+    check_options ("png", false, 8, false, "dib");
     check_options ("wbmp", false, 1, true);
     check_options ("wbmp", false, 1, false, "deflate", true);
     check_options ("ff", false, 16, true);
@@ -342,6 +455,11 @@ int main (string[] args) {
     check_options ("psb", false, 16, true);
     check_options ("ktx", false, 8, true);
     check_options ("ktx2", false, 8, true);
+    check_options ("ktx2", false, 8, true, "zlib", true);
+    check_options ("ktx2", false, 8, true, "zstd", true);
+    check_options ("ktx", false, 8, false, "zstd");
+    check_options ("ktx", false, 8, false, "zlib");
+    check_options ("png", false, 8, false, "bc3");
     check_options ("astc", false, 8, true);
     check_options ("astc", false, 8, false, "deflate", true);
     verify_policy_validation ();

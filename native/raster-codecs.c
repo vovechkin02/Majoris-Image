@@ -11,18 +11,42 @@
 #include "bridge.h"
 #include "farbfeld.h"
 #include "icon-container.h"
+#include "raster-variants.h"
 #include "texture-codecs.h"
 
 #define RASTER_PIXEL_LIMIT (32ULL * 1024 * 1024)
 #define RASTER_PAGE_LIMIT 256
 
+/** Identifies an explicitly selected exact palette depth. */
+static unsigned indexed_depth(const char *format)
+{
+    if (strncmp(format, "bmp-indexed", 11) && strncmp(format, "ico-indexed", 11)) {
+        return 0;
+    }
+    const char *suffix = format + 11;
+    if (!strcmp(suffix, "1")) {
+        return 1;
+    }
+    if (!strcmp(suffix, "4")) {
+        return 4;
+    }
+    if (!strcmp(suffix, "8")) {
+        return 8;
+    }
+    return 0;
+}
+
 /** Maps only the explicitly supported still raster identifiers to Magick coders. */
 static const char *raster_coder(const char *format)
 {
-    if (!strcmp(format, "bmp")) {
+    if (!strcmp(format, "bmp") || !strcmp(format, "bmp-rgb565") ||
+        !strcmp(format, "bmp-rgb555") || !strcmp(format, "bmp-bgra") ||
+        !strcmp(format, "bmp-rle4") || !strcmp(format, "bmp-rle8") ||
+        (indexed_depth(format) && !strncmp(format, "bmp", 3))) {
         return "BMP";
     }
-    if (!strcmp(format, "ico")) {
+    if (!strcmp(format, "ico") || !strcmp(format, "ico-dib") ||
+        (indexed_depth(format) && !strncmp(format, "ico", 3))) {
         return "ICO";
     }
     if (!strcmp(format, "qoi")) {
@@ -31,16 +55,20 @@ static const char *raster_coder(const char *format)
     if (!strcmp(format, "tga")) {
         return "TGA";
     }
-    if (!strcmp(format, "dds")) {
+    if (!strcmp(format, "dds") || !strcmp(format, "dds-bc1") ||
+        !strcmp(format, "dds-bc2") || !strcmp(format, "dds-bc3") ||
+        !strcmp(format, "ktx-bc1") || !strcmp(format, "ktx-bc2") || !strcmp(format, "ktx-bc3") ||
+        !strcmp(format, "ktx2-bc1") || !strcmp(format, "ktx2-bc2") || !strcmp(format, "ktx2-bc3")) {
         return "DDS";
     }
     static const struct {
         const char *format;
         const char *coder;
     } extensions[] = {
-        {"pam", "PAM"}, {"pcx", "PCX"}, {"xbm", "XBM"}, {"xpm", "XPM"},
+        {"pam", "PAM"}, {"pam-grayscale", "PAM"}, {"pam-grayscale-alpha", "PAM"}, {"pcx", "PCX"}, {"xbm", "XBM"}, {"xpm", "XPM"},
         {"wbmp", "WBMP"}, {"psd", "PSD"}, {"psb", "PSB"},
-        {"icns", "PNG"},
+        {"icns", "PNG"}, {"icns-mono", "PNG"}, {"icns-jp2", "PNG"},
+        {"icns-indexed4", "PNG"}, {"icns-indexed8", "PNG"},
     };
     for (unsigned index = 0; index < G_N_ELEMENTS(extensions); index++) {
         if (!strcmp(format, extensions[index].format)) {
@@ -50,10 +78,68 @@ static const char *raster_coder(const char *format)
     return NULL;
 }
 
+/** Identifies unsigned single- and dual-channel texture selectors. */
+static gboolean is_data_texture(const char *format)
+{
+    return !strcmp(format, "dds-bc4") || !strcmp(format, "dds-bc5") ||
+        !strcmp(format, "ktx-bc4") || !strcmp(format, "ktx-bc5") ||
+        !strcmp(format, "ktx2-bc4") || !strcmp(format, "ktx2-bc5") ||
+        !strcmp(format, "dds-bc4-snorm") || !strcmp(format, "dds-bc5-snorm") ||
+        !strcmp(format, "ktx-bc4-snorm") || !strcmp(format, "ktx-bc5-snorm") ||
+        !strcmp(format, "ktx2-bc4-snorm") || !strcmp(format, "ktx2-bc5-snorm");
+}
+
+/** Resolves explicit automatic mip-chain selectors to a validated container codec. */
+static const char *mipmap_family(const char *format)
+{
+    static const struct {
+        const char *selector;
+        const char *codec;
+    } modes[] = {
+        {"dds-generate-mipmaps", "dds"}, {"ktx-generate-mipmaps", "ktx"},
+        {"ktx2-generate-mipmaps", "ktx2"},
+        {"dds-generate-mipmaps-bc1", "dds-bc1"},
+        {"dds-generate-mipmaps-bc2", "dds-bc2"},
+        {"dds-generate-mipmaps-bc3", "dds-bc3"},
+        {"dds-generate-mipmaps-bc4", "dds-bc4"},
+        {"dds-generate-mipmaps-bc5", "dds-bc5"},
+        {"dds-generate-mipmaps-bc4-snorm", "dds-bc4-snorm"},
+        {"dds-generate-mipmaps-bc5-snorm", "dds-bc5-snorm"},
+        {"ktx-generate-mipmaps-bc1", "ktx-bc1"},
+        {"ktx-generate-mipmaps-bc2", "ktx-bc2"},
+        {"ktx-generate-mipmaps-bc3", "ktx-bc3"},
+        {"ktx-generate-mipmaps-bc4", "ktx-bc4"},
+        {"ktx-generate-mipmaps-bc5", "ktx-bc5"},
+        {"ktx-generate-mipmaps-bc4-snorm", "ktx-bc4-snorm"},
+        {"ktx-generate-mipmaps-bc5-snorm", "ktx-bc5-snorm"},
+        {"ktx2-generate-mipmaps-bc1", "ktx2-bc1"},
+        {"ktx2-generate-mipmaps-bc2", "ktx2-bc2"},
+        {"ktx2-generate-mipmaps-bc3", "ktx2-bc3"},
+        {"ktx2-generate-mipmaps-bc4", "ktx2-bc4"},
+        {"ktx2-generate-mipmaps-bc5", "ktx2-bc5"},
+        {"ktx2-generate-mipmaps-bc4-snorm", "ktx2-bc4-snorm"},
+        {"ktx2-generate-mipmaps-bc5-snorm", "ktx2-bc5-snorm"},
+    };
+    for (unsigned index = 0; index < G_N_ELEMENTS(modes); index++) {
+        if (!strcmp(format, modes[index].selector)) {
+            return modes[index].codec;
+        }
+    }
+    return NULL;
+}
+
 /** Identifies formats handled by the bounded native texture container adapter. */
 static gboolean is_texture(const char *format)
 {
-    return !strcmp(format, "ktx") || !strcmp(format, "ktx2") || !strcmp(format, "astc");
+    char payload[24];
+    bool zstd;
+    return image_texture_supercompressed_bc(format, payload, &zstd) ||
+        mipmap_family(format) || is_data_texture(format) || !strcmp(format, "ktx") ||
+        !strcmp(format, "ktx2") ||
+        !strcmp(format, "ktx-bc1") || !strcmp(format, "ktx-bc2") || !strcmp(format, "ktx-bc3") ||
+        !strcmp(format, "ktx2-bc1") || !strcmp(format, "ktx2-bc2") || !strcmp(format, "ktx2-bc3") ||
+        !strcmp(format, "ktx2-zlib") || !strcmp(format, "ktx2-zstd") ||
+        !strcmp(format, "astc");
 }
 
 /** Identifies bitmap formats whose file samples are intrinsically monochrome. */
@@ -85,7 +171,18 @@ static void initialize_magick(void)
 /** Checks the exact coder's read and write entry points rather than file suffixes. */
 gboolean image_codec_raster_available(const char *format)
 {
-    if (is_texture(format) || !strcmp(format, "farbfeld")) {
+    char payload[24];
+    bool zstd;
+    if (image_texture_supercompressed_bc(format, payload, &zstd)) {
+        return image_codec_raster_available(payload);
+    }
+    const char *mipmap = mipmap_family(format);
+    if (mipmap && strchr(mipmap, '-')) {
+        return image_codec_raster_available(mipmap);
+    }
+    if (is_data_texture(format) || (is_texture(format) && strncmp(format, "ktx-bc", 6) &&
+         strncmp(format, "ktx2-bc", 7)) ||
+        !strcmp(format, "farbfeld")) {
         return TRUE; // Native Farbfeld/KTX and the required linked ASTC library.
     }
     const char *coder = raster_coder(format);
@@ -170,7 +267,7 @@ gboolean image_codec_xbm_signature(const char *path)
         strstr(text, "_width ") && strstr(text, "_height ") && strstr(text, "_bits[");
 }
 
-/** Converts a native single-level texture to the standard worker raster representation. */
+/** Converts a selected native texture surface to the standard worker raster. */
 static VipsImage *read_texture(const char *path, const char *format, int page, GError **error)
 {
     uint32_t width = 0, height = 0, count = 0;
@@ -191,7 +288,7 @@ static VipsImage *read_texture(const char *path, const char *format, int page, G
         g_clear_object(&output);
     }
     g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                        "Unsupported or invalid single-level texture");
+                        "Unsupported or invalid texture surface");
     return NULL;
 }
 
@@ -314,7 +411,7 @@ VipsImage *image_codec_raster_read(const char *path, const char *format, int pag
     if (!strcmp(format, "icns")) {
         if (!image_icon_read(wand, path, page, &pages)) {
             g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                                "Unsupported or invalid PNG-backed ICNS icon");
+                                "Unsupported or invalid ICNS icon");
             goto done;
         }
         goto decoded;
@@ -463,13 +560,17 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
         return write_farbfeld(image, path, error);
     }
     gboolean wide = image->BandFmt == VIPS_FORMAT_USHORT;
-    gboolean allows_wide = !strcmp(format, "pam") || is_adobe(format);
+    gboolean allows_wide = !strcmp(format, "pam") || !strcmp(format, "pam-grayscale") ||
+        !strcmp(format, "pam-grayscale-alpha") || is_adobe(format);
     if (!valid_geometry(image->Xsize, image->Ysize) ||
         (image->BandFmt != VIPS_FORMAT_UCHAR && !(wide && allows_wide)) ||
         (image->Bands != 3 && image->Bands != 4) ||
-        (!strcmp(format, "ico") && (image->Xsize > 256 || image->Ysize > 256)) ||
+        ((!strcmp(format, "ico") || !strcmp(format, "ico-dib") ||
+          (indexed_depth(format) && !strncmp(format, "ico", 3))) &&
+         (image->Xsize > 256 || image->Ysize > 256)) ||
         (!strcmp(format, "icns") && (image->Xsize != image->Ysize ||
-         image->Xsize < 16 || image->Xsize > 1024 || (image->Xsize & (image->Xsize - 1)))) ||
+         image->Xsize < 16 || image->Xsize > 1024 ||
+         (image->Xsize != 48 && (image->Xsize & (image->Xsize - 1))))) ||
         (!strcmp(format, "tga") && (image->Xsize > 65535 || image->Ysize > 65535)) ||
         (!strcmp(format, "pcx") && (image->Xsize > 65534 || image->Ysize > 65535)) ||
         (!strcmp(format, "psd") && (image->Xsize > 30000 || image->Ysize > 30000)) ||
@@ -484,15 +585,25 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Cannot materialize raster");
         return FALSE;
     }
-    // The Magick flattened PSD/PSB writer cannot reliably round-trip partial
-    // alpha in merged composites. Reject it rather than publishing corrupted colors.
+    // A generated layer record is necessary to identify merged transparency.
+    // Preserve the existing opaque flattened encoding when all alpha is opaque.
+    gboolean adobe_alpha = FALSE;
     if (is_adobe(format) && image->Bands == 4) {
         size_t samples = length / (wide ? 2 : 1);
         for (size_t index = 3; index < samples; index += 4) {
             if (wide ? ((const uint16_t *)pixels)[index] != UINT16_MAX :
                        ((const uint8_t *)pixels)[index] != UINT8_MAX) {
+                adobe_alpha = TRUE;
+                break;
+            }
+        }
+    }
+    if (!strcmp(format, "dds-bc1") && image->Bands == 4) {
+        const uint8_t *samples = pixels;
+        for (size_t index = 3; index < length; index += 4) {
+            if (samples[index] != UINT8_MAX) {
                 g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                                    "Flattened PSD/PSB output requires an opaque composite");
+                                    "BC1 DDS requires an opaque composite");
                 return FALSE;
             }
         }
@@ -513,11 +624,14 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
             }
             samples = rgba;
         }
-        if (image_texture_write(path, format, image->Xsize, image->Ysize, samples)) {
+        const char *mipmap = mipmap_family(format);
+        if (mipmap ? image_texture_generate_mipmaps(path, mipmap, image->Xsize, image->Ysize,
+                                                    samples) :
+            image_texture_write(path, format, image->Xsize, image->Ysize, samples)) {
             return TRUE;
         }
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                            "Cannot encode single-level texture");
+                            "Cannot encode requested texture layout");
         return FALSE;
     }
     MagickWand *wand = NewMagickWand();
@@ -532,9 +646,10 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
         MagickStripImage(wand) == MagickFalse) {
         goto done;
     }
-    if (!strcmp(format, "dds") &&
-        (MagickSetOption(wand, "dds:compression", "none") == MagickFalse ||
-         MagickSetOption(wand, "dds:mipmaps", "0") == MagickFalse)) {
+    const char *dds_compression = !strcmp(format, "dds") ? "none" :
+        !strcmp(format, "dds-bc1") ? "dxt1" : !strcmp(format, "dds-bc2") ? "dxt3" :
+        !strcmp(format, "dds-bc3") ? "dxt5" : NULL;
+    if (dds_compression && !image_raster_configure_dds(wand, dds_compression)) {
         goto done;
     }
     if (is_bitmap(format) &&
@@ -543,17 +658,48 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
         goto done;
     }
     // Keep the explicit precision for portable and flattened document output.
-    if ((!strcmp(format, "pam") || is_adobe(format)) &&
-        MagickSetImageType(wand, image->Bands == 4 && !is_adobe(format) ?
-                           TrueColorAlphaType : TrueColorType) ==
+    if (!strcmp(format, "pam") &&
+        MagickSetImageType(wand, image->Bands == 4 ? TrueColorAlphaType : TrueColorType) ==
             MagickFalse) {
         goto done;
     }
-    if (is_adobe(format) && MagickSetOption(wand, "psd:write-layers", "false") == MagickFalse) {
+    if (is_adobe(format) && !image_raster_configure_adobe(wand, adobe_alpha)) {
         goto done;
     }
-    success = !strcmp(format, "icns") ? image_icon_write(wand, path) :
-        MagickWriteImage(wand, target) != MagickFalse;
+    if (!strcmp(format, "dds-bc2")) {
+        success = image_raster_write_dds_bc2(wand, path);
+    } else if (indexed_depth(format)) {
+        success = image_raster_write_indexed(wand, path, indexed_depth(format),
+                                             !strncmp(format, "ico", 3));
+    } else if (!strcmp(format, "bmp-rle4") || !strcmp(format, "bmp-rle8")) {
+        success = image_raster_write_bmp_rle(wand, path, format[7] == '4' ? 4 : 8);
+    } else if (!strcmp(format, "bmp-rgb565")) {
+        success = image_raster_write_bmp_rgb565(wand, path);
+    } else if (!strcmp(format, "bmp-rgb555")) {
+        success = image_raster_write_bmp_rgb555(wand, path);
+    } else if (!strcmp(format, "bmp-bgra")) {
+        success = image_raster_write_bmp_bgra(wand, path);
+    } else if (!strcmp(format, "pam-grayscale") || !strcmp(format, "pam-grayscale-alpha")) {
+        success = image_raster_write_pam_gray(wand, path, wide ? 16 : 8,
+                                               !strcmp(format, "pam-grayscale-alpha"));
+    } else if (!strcmp(format, "ico-dib")) {
+        success = image_raster_write_ico_dib(wand, path);
+    } else if (!strcmp(format, "icns-jp2")) {
+        success = image_icon_write_jp2(wand, path);
+    } else if (!strcmp(format, "icns-indexed4") || !strcmp(format, "icns-indexed8")) {
+        success = image_icon_write_indexed(wand, path, format[12] == '4' ? 4 : 8);
+    } else if (!strcmp(format, "icns-mono")) {
+        success = image_icon_write_monochrome(wand, path);
+    } else if (!strcmp(format, "icns")) {
+        success = image_icon_write(wand, path);
+    } else {
+        success = MagickWriteImage(wand, target) != MagickFalse;
+    }
+    if (success && dds_compression && strcmp(dds_compression, "none") &&
+        !image_raster_verify_dds(path, image->Xsize, image->Ysize, dds_compression)) {
+        g_unlink(path);
+        success = FALSE;
+    }
 done:
     if (!success) {
         raster_error(wand, error);

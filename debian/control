@@ -3,7 +3,7 @@ Section: libs
 Priority: optional
 Maintainer: Majoris contributors <packages@majoris.invalid>
 Build-Depends: debhelper-compat (= 13), meson (>= 1.4), ninja-build, valac, pkgconf,
- libglib2.0-dev, libgee-0.8-dev, libjson-glib-dev, zlib1g-dev,
+ libglib2.0-dev, libgee-0.8-dev, libjson-glib-dev, zlib1g-dev, libzstd-dev, libopenjp2-7-dev,
  libgtk-4-dev (>= 4.16), libwayland-dev (>= 1.23), libwayland-bin,
  wayland-protocols (>= 1.41), libglycin-1-dev, glycin-loaders,
  libvips-dev, libpng-dev, libxml2-dev, libssl-dev, libtiff-dev, libmagickwand-dev, libastcenc-dev (>= 5.2), libturbojpeg0-dev, libraw-dev, liblcms2-dev, libheif-dev (>= 1.19), libbrotli-dev, libjxl-dev (>= 0.11), libopenexr-dev,

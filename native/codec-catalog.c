@@ -61,7 +61,7 @@ static const struct NativeLoader {
     },
     {
         .operation = "jp2kload",
-        .mimes = "image/jp2",
+        .mimes = "image/jp2;image/x-jp2-codestream",
         .capabilities = IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_HIGH_DEPTH |
                         IMAGE_CAPABILITY_THUMBNAIL | IMAGE_CAPABILITY_METADATA,
         .desktop_baseline = NULL,

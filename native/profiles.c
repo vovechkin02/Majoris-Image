@@ -1,6 +1,8 @@
 #include <unistd.h>
 #include <stdlib.h>
 
+#include <glib/gstdio.h>
+
 #include <lcms2.h>
 #include <libheif/heif.h>
 #ifdef IMAGE_CODEC_UHDR_AVAILABLE
@@ -10,16 +12,30 @@
 #include "bridge.h"
 #include "sequence-writer.h"
 #include "collection-writer.h"
+#include "jp2-codestream.h"
+#include "jp2-precision.h"
 #include "sequence-codecs.h"
+#include "texture-codecs.h"
+#include "tiff-compression.h"
+#include "tiff-layout.h"
 
-/** Tags the output image with linear-light sRGB profile metadata. */
-void image_codec_tag_linear(VipsImage *image)
+/** Constructs a linear-light sRGB ICC profile for floating-point output. */
+static cmsHPROFILE create_linear_profile(void)
 {
     cmsCIExyY white = {.3127, .3290, 1};
     cmsCIExyYTRIPLE primaries = {{.64, .33, 1}, {.30, .60, 1}, {.15, .06, 1}};
     cmsToneCurve *curve = cmsBuildGamma(NULL, 1.0), *curves[3] = {curve, curve, curve};
-    cmsHPROFILE profile = cmsCreateRGBProfile(&white, &primaries, curves);
-    cmsFreeToneCurve(curve);
+    cmsHPROFILE profile = curve ? cmsCreateRGBProfile(&white, &primaries, curves) : NULL;
+    if (curve) {
+        cmsFreeToneCurve(curve);
+    }
+    return profile;
+}
+
+/** Tags the output image with linear-light sRGB profile metadata. */
+void image_codec_tag_linear(VipsImage *image)
+{
+    cmsHPROFILE profile = create_linear_profile();
     if (!profile) {
         return;
     }
@@ -181,9 +197,114 @@ fail:
     return NULL;
 }
 
+/** Writes a raw JPEG 2000 stream from the established JP2 encoder without container metadata. */
+gboolean image_codec_j2k_write(VipsImage *image, const char *target, int quality,
+                               gboolean lossless, GError **error)
+{
+    g_autofree char *stage = g_strconcat(target, ".jp2-XXXXXX", NULL);
+    int descriptor = g_mkstemp(stage);
+    if (descriptor < 0) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                            "Cannot create JPEG 2000 staging file");
+        return FALSE;
+    }
+    gboolean success = g_close(descriptor, NULL) &&
+        !vips_jp2ksave(image, stage, "Q", quality, "lossless", lossless, "strip", TRUE, NULL) &&
+        image_jp2_extract_codestream(stage, target);
+    g_unlink(stage);
+    if (!success) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Cannot encode or extract raw JPEG 2000 codestream");
+        vips_error_clear();
+    }
+    return success;
+}
+
+/** Builds the standard color profile for a neutral-gray, encoded RGB, or linear RGB TIFF. */
+static void *create_layout_icc(bool gray, bool floating, cmsUInt32Number *length)
+{
+    cmsHPROFILE rgb = floating ? create_linear_profile() : cmsCreate_sRGBProfile();
+    if (!rgb) {
+        return NULL;
+    }
+    cmsHPROFILE profile = rgb;
+    if (gray) {
+        const cmsToneCurve *curve = cmsReadTag(rgb, cmsSigRedTRCTag);
+        profile = curve ? cmsCreateGrayProfile(cmsD50_xyY(), curve) : NULL;
+    }
+    void *bytes = NULL;
+    if (profile && cmsSaveProfileToMem(profile, NULL, length) && *length) {
+        bytes = g_try_malloc(*length);
+        if (bytes && !cmsSaveProfileToMem(profile, bytes, length)) {
+            g_clear_pointer(&bytes, g_free);
+        }
+    }
+    if (profile && profile != rgb) {
+        cmsCloseProfile(profile);
+    }
+    cmsCloseProfile(rgb);
+    return bytes;
+}
+
+/** Bridges normalized SDR or linear HDR pixels to explicit still layouts. */
+gboolean image_codec_precision_write_quality(VipsImage *image, const char *target,
+                                             const char *format, int depth, const char *layout,
+                                             gboolean lossless, int quality, GError **error)
+{
+    gboolean tiff = !strcmp(format, "tiff");
+    gboolean raw = !strcmp(format, "j2k");
+    gboolean wide = image->BandFmt == VIPS_FORMAT_USHORT;
+    gboolean floating = tiff && image->BandFmt == VIPS_FORMAT_FLOAT;
+    unsigned input_depth = floating ? 32 : wide ? 16 : 8;
+    guint64 pixel_limit = (floating ? 16ULL : tiff ? 32ULL : 8ULL) * 1024 * 1024;
+    if ((!tiff && !raw && strcmp(format, "jp2")) || image->Xsize <= 0 || image->Ysize <= 0 ||
+        (guint64)image->Xsize * image->Ysize > pixel_limit ||
+        (image->Bands != 3 && image->Bands != 4) ||
+        (!wide && !floating && image->BandFmt != VIPS_FORMAT_UCHAR) || depth <= 0 ||
+        (tiff && (unsigned)depth != input_depth)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Explicit sample layout exceeds its normalized raster contract");
+        return FALSE;
+    }
+    size_t length = 0;
+    g_autofree void *pixels = vips_image_write_to_memory(image, &length);
+    gboolean valid = pixels && length == (size_t)image->Xsize * image->Ysize * image->Bands *
+        (input_depth / 8);
+    if (valid) {
+        if (tiff) {
+            cmsUInt32Number icc_size = 0;
+            g_autofree void *icc = create_layout_icc(!strncmp(layout, "grayscale", 9), floating,
+                                                       &icc_size);
+            valid = icc && image_tiff_write_layout(target, image->Xsize, image->Ysize,
+                image->Bands, input_depth, pixels, layout, icc, icc_size);
+        } else {
+            valid = image_jp2_write_samples_quality(target, image->Xsize, image->Ysize,
+                image->Bands, input_depth, pixels, depth, layout, raw, lossless, quality);
+        }
+    }
+    if (!valid) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Cannot encode requested sample layout");
+    }
+    return valid;
+}
+
+/** Preserves the original reversible sample-layout adapter. */
+gboolean image_codec_precision_write(VipsImage *image, const char *target, const char *format,
+                                     int depth, const char *layout, GError **error)
+{
+    return image_codec_precision_write_quality(image, target, format, depth, layout, TRUE, 100,
+                                                error);
+}
+
 /** Reports whether the codec can encode the requested output extension. */
 gboolean image_codec_encoder_available(const char *extension)
 {
+    if (!strcmp(extension, "tiff-packbits") || !strcmp(extension, "tiff-zstd") ||
+        !strcmp(extension, "tiff-deflate")) {
+        return image_tiff_compression_from_name(extension + 5) &&
+            image_codec_encoder_available("tiff");
+    }
     if (!strcmp(extension, "avif") && !heif_have_encoder_for_format(heif_compression_AV1)) {
         return FALSE;
     }
@@ -208,7 +329,7 @@ gboolean image_codec_encoder_available(const char *extension)
     } else if (!strcmp(extension, "gif")) {
         required_saver = "gifsave";
         required_loader = "gifload";
-    } else if (!strcmp(extension, "jp2")) {
+    } else if (!strcmp(extension, "jp2") || !strcmp(extension, "j2k")) {
         required_saver = "jp2ksave";
         required_loader = "jp2kload";
     } else if (!strcmp(extension, "jxl")) {
@@ -231,7 +352,7 @@ gboolean image_codec_encoder_available(const char *extension)
     if (required_saver && !required_type) {
         return FALSE;
     }
-    char *filename = g_strconcat("output.", extension, NULL);
+    char *filename = g_strconcat("output.", !strcmp(extension, "j2k") ? "jp2" : extension, NULL);
     const char *operation = vips_foreign_find_save(filename);
     g_free(filename);
     gboolean result = operation != NULL && (!required_type ||
@@ -353,7 +474,14 @@ gboolean image_codec_write_apng_retaining_mastering(const char *source, const ch
 /** Checks the independent collection encoder and required normalized staging backend. */
 gboolean image_codec_collection_available(const char *format)
 {
+    char payload[24];
+    bool cube, mip;
+    bool zstd;
+    const char *codec = image_collection_texture_layout(format, payload, &cube, &mip) ||
+        image_texture_supercompressed_bc(format, payload, &zstd) ? payload : format;
     return image_collection_available(format) &&
+        ((strncmp(codec, "dds-bc", 6) && strncmp(codec, "ktx-bc", 6) &&
+          strncmp(codec, "ktx2-bc", 7)) || image_codec_raster_available(codec)) &&
         (!strcmp(format, "exr") || image_codec_encoder_available("png"));
 }
 
@@ -362,7 +490,8 @@ gboolean image_codec_write_collection(const char *source, const char *target, co
                                       int depth, int transfer, int quality, gboolean lossless,
                                       GError **error)
 {
-    if (!image_collection_write(source, target, format, depth, transfer, quality, lossless)) {
+    if (!image_codec_collection_available(format) ||
+        !image_collection_write(source, target, format, depth, transfer, quality, lossless)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "Collection encoding or container verification failed");
         return FALSE;

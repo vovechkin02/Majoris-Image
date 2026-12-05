@@ -126,6 +126,21 @@ namespace ImageNative {
     /** Encodes normalized SDR pixels with the explicit coder. */
     [CCode (cname = "image_codec_raster_write")]
     public bool raster_write (Vips.Image image, string path, string format) throws GLib.Error;
+    /** Writes a raw JPEG 2000 codestream from normalized SDR samples. */
+    [CCode (cname = "image_codec_j2k_write")]
+    public bool j2k_write (Vips.Image image, string path, int quality, bool lossless)
+        throws GLib.Error;
+    /** Reads the maximum JPEG 2000 source component precision without decoding pixels. */
+    [CCode (cname = "image_jp2_sample_depth")]
+    public uint jp2_sample_depth (string path);
+    /** Writes explicit SDR JPEG 2000 or SDR/linear HDR TIFF sample layouts. */
+    [CCode (cname = "image_codec_precision_write")]
+    public bool precision_write (Vips.Image image, string target, string format, int depth,
+        string layout) throws GLib.Error;
+    /** Writes explicit JPEG 2000 samples using the requested quality and reversibility. */
+    [CCode (cname = "image_codec_precision_write_quality")]
+    public bool precision_write_quality (Vips.Image image, string target, string format,
+        int depth, string layout, bool lossless, int quality) throws GLib.Error;
     [CCode (cname = "image_codec_encoder_available")]
     public bool encoder_available (string extension);
     /** Checks the timed saver, verification decoder, and PNG staging support. */

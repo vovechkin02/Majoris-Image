@@ -3,6 +3,7 @@
 #include "hdr-metadata.h"
 #include "hdr-icc-matrix.h"
 #include "heif-hdr-metadata.h"
+#include "tiff-compression.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -368,8 +369,7 @@ static gboolean write_tiff(VipsImage *image, const char *path, int transfer, dou
         !TIFFSetField(file, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG) ||
         !TIFFSetField(file, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_RGB) ||
         !TIFFSetField(file, TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT) ||
-        !TIFFSetField(file, TIFFTAG_COMPRESSION, compression == 0 ? COMPRESSION_NONE :
-            compression == 5 ? COMPRESSION_LZW : COMPRESSION_ADOBE_DEFLATE) ||
+        !TIFFSetField(file, TIFFTAG_COMPRESSION, image_tiff_compression_from_wire(compression)) ||
         !TIFFSetField(file, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(file, 0)) ||
         !TIFFSetField(file, TIFFTAG_ICCPROFILE, size, icc)) {
         goto done;
@@ -403,7 +403,14 @@ done:
     if (ok) {
         g_autoptr(VipsImage) actual = vips_image_new_from_file(path, NULL);
         int actual_transfer = 0;
-        ok = actual && actual->Xsize == image->Xsize && actual->Ysize == image->Ysize &&
+        TIFF *encoded = TIFFOpen(path, "r");
+        uint16_t method = 0;
+        ok = encoded && TIFFGetFieldDefaulted(encoded, TIFFTAG_COMPRESSION, &method) &&
+            method == image_tiff_compression_from_wire(compression);
+        if (encoded) {
+            TIFFClose(encoded);
+        }
+        ok = ok && actual && actual->Xsize == image->Xsize && actual->Ysize == image->Ysize &&
             actual->Bands == image->Bands && image_codec_annotate_tiff_hdr(actual, error) &&
             !vips_image_get_int(actual, "majoris-image-transfer", &actual_transfer) &&
             actual_transfer == transfer;
@@ -441,7 +448,7 @@ static gboolean write_hdr_policy(VipsImage *image, const char *path, const char 
         ((png || jxl || tiff) ? depth != 16 : (depth != 10 && depth != 12)) ||
         (lossless && !(png || jxl || tiff)) || quality < 1 || quality > 100 ||
         (png && (compression < 0 || compression > 9)) ||
-        (tiff && compression != 0 && compression != 5 && compression != 6) ||
+        (tiff && !image_tiff_compression_from_wire(compression)) ||
         !image_codec_hdr_metadata_pack(display, mastering_min, mastering_max, max_cll,
                                        max_fall, mdcv, clli) ||
         (!static_metadata && (has_mastering || max_cll)) ||

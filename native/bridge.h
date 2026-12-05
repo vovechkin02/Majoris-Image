@@ -216,6 +216,28 @@ VipsImage *image_codec_raster_read(const char *path, const char *format, int pag
 gboolean image_codec_raster_write(VipsImage *image, const char *path, const char *format,
                                    GError **error);
 /**
+ * image_codec_j2k_write:
+ * @image: Normalized SDR RGB samples.
+ * @target: Private worker output path.
+ * @quality: JPEG 2000 quality setting.
+ * @lossless: Whether to use the reversible transform.
+ * @error: Receives staging, encoding or verification failures.
+ *
+ * Writes a raw JPEG 2000 codestream without container color or descriptive metadata.
+ * Returns: whether encoding succeeded.
+ */
+gboolean image_codec_j2k_write(VipsImage *image, const char *target, int quality,
+                               gboolean lossless, GError **error);
+/** Reports maximum source component precision from a JPEG 2000 header. */
+unsigned image_jp2_sample_depth(const char *path);
+/** Writes an explicit SDR JPEG 2000 or SDR/linear HDR TIFF sample layout. */
+gboolean image_codec_precision_write(VipsImage *image, const char *target, const char *format,
+                                     int depth, const char *layout, GError **error);
+/** Writes explicit layouts with an optional irreversible JPEG 2000 quality target. */
+gboolean image_codec_precision_write_quality(VipsImage *image, const char *target,
+                                             const char *format, int depth, const char *layout,
+                                             gboolean lossless, int quality, GError **error);
+/**
  * image_codec_encoder_available:
  * @extension: Output format extension used to select an encoder.
  *

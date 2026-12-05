@@ -97,6 +97,20 @@ are `unsupported`, `selectable` and `intrinsic-compression`. An empty
 precision, not a configurable depth. JPEG coefficient transforms have a
 separate flag and source-specific restrictions (see the lossless JPEG section).
 
+For legacy still variants, `compression="dib"` selects a 32-bit ICO bitmap
+and AND mask; `compression="mono"` selects an ICNS one-bit image and mask
+(16, 32, or 48 pixels, binary grayscale and alpha only); and
+`compression="rgb565"` and `"rgb555"` select opaque 5:6:5 and 5:5:5 BMP
+output. These modes are quantized, so `lossless=true` is rejected.
+`compression="bgra"` writes top-down V4 bitfields with straight RGBA8 alpha.
+The RGB555 and BGRA modes require `bmp-bitfield-variants`. The input bit-depth setting remains 8 bits per
+channel, not the packed bitmap word size. KTX2 multipage output accepts
+`compression="zlib"` or `"zstd"` when the corresponding
+`multipage.zlib-compression` or `multipage.zstd-compression` capability is true.
+DDS collections accept `bc1`, `bc2` or `bc3` when `multipage.block-compression`
+is true. These are lossy modes; BC1 requires opaque staged samples.
+All variants retain the existing default behavior and metadata policy.
+
 The current export families are JPEG, PNG, TIFF, WebP, AVIF, HEIF/HEIC,
 JPEG XL, OpenEXR, Ultra HDR JPEG, GIF, JPEG 2000 (JP2), BMP, ICO, QOI, TGA, DDS, PBM, PGM, PPM/PNM, Radiance HDR, PFM, PAM, PCX, XBM, XPM, ICNS, WBMP, Farbfeld, PSD, PSB, KTX, KTX2 and ASTC. OpenEXR and
 Ultra HDR JPEG use their
@@ -139,39 +153,86 @@ same closed catalog. Use `dynamic_range="sdr"` for SDR conversion and
 `metadata="remove-all"`; these are fixed-sRGB output modes. PAM supports
 RGB/RGBA 8/16-bit and Farbfeld requires 16-bit RGBA. PCX is RGB8, XBM and
 WBMP are monochrome (depth 1), XPM is palette output. PSD and PSB decode the
-merged composite and write opaque RGB8/RGB16 composites, not editable layers.
-Choose explicit alpha compositing or discarding for opaque modes; meaningful
-alpha with `preserve` is rejected. PSD/PSB `legacy` rejects partial alpha too:
-local coder checks found a merged-color mismatch on partially transparent
-exports. These modes do not advertise lossless palette/monochrome/ASTC output.
+merged composite and write RGB8/RGB16 or RGBA8/RGBA16. Transparent output
+uses a generated straight-alpha layer and a white-matted merged preview;
+this is not an editable-layer authoring API. Merged-preview quantization can
+lose hidden RGB at zero alpha. Use explicit compositing or discarding for
+opaque-only modes. Palette/monochrome/ASTC output is not advertised lossless.
 
-ICNS reads PNG-backed entries in directory order and exports one square icon
-with edge 16, 32, 64, 128, 256, 512 or 1024 pixels. The catalog advertises
-`square-icon-sizes`. Legacy ICNS masks and JPEG 2000-backed icons are outside
-this profile. KTX and KTX2 read/write a little-endian uncompressed 2D sRGB
-RGBA8 level with straight alpha, without arrays, cubemaps, mipmaps, or
-supercompression. KTX2 requires the canonical RGBSDA descriptor and contiguous
-level framing. Orientation metadata is checked; vertical flips are normalized.
+ICNS reads PNG, JPEG 2000 and legacy RGB, indexed-color and monochrome icons.
+With the `icns-indexed` worker capability, `compression="indexed4"` or
+`"indexed8"` writes exact Macintosh fixed-palette colors at 16, 32, 48
+pixel square sizes or 16×12. Colors outside the fixed palette are rejected.
+Square indexed icons use an 8-bit mask; mini icons require binary alpha
+and include an independently readable monochrome fallback entry. Legacy RGB supports
+raw xRGB and planar RLE with eight-bit or fallback one-bit masks. Default
+single-icon export accepts 16, 32, 48, 64, 128, 256, 512 and 1024 pixels;
+48 uses a legacy raw RGB entry and mask, other sizes use PNG. Explicit
+`compression="jp2"` writes a lossless boxed JPEG 2000 RGBA8 icon at a modern
+standard size (not 48). The JP2 reader accepts unsigned full-resolution
+RGB or grayscale samples up to 16 bits and explicitly signaled straight
+alpha. Other component layouts and premultiplied alpha are rejected.
+KTX and KTX2 read/write little-endian 2D sRGB RGBA8 with straight alpha.
+KTX 1 and KTX2 additionally accept explicit `bc1`, `bc2`, and `bc3` stills and
+single-level arrays with sRGB signaling. BC1 authoring requires opaque samples;
+BC2 and BC3 preserve alpha with lossy quantization. All BC modes reject
+lossless requests. KTX2 accepts `compression="zlib"` or `"zstd"` for stills and
+single-level arrays. Use collection-only `cubemap`, `mip-chain` or
+`cube-mip-chain` for explicit RGBA8 layouts, optionally followed by a BC1–BC5
+compression suffix; see the image-collections contract. For still export,
+`compression="generate-mipmaps"` generates RGBA8 levels down to 1×1, with
+linear-light alpha-weighted area filtering and unchanged base samples. This
+requires `generated-mipmaps`; it is not a collection selector. Appending a
+BC1–BC5 suffix (including signed BC4/BC5) selects lossy compressed generated
+levels and requires `generated-bc-mipmaps`. Data channels use normalized
+area averaging; color channels retain alpha-weighted linear-light filtering.
+BC6H and BC7 remain outside these modes.
+PAM `compression="grayscale"` or `"grayscale-alpha"` selects exact neutral
+8/16-bit gray samples, with or without straight alpha (`pam-gray` capability).
+Non-neutral samples fail explicitly; no silent grayscale conversion is used.
+BMP/ICO accept `compression="indexed1"`, `"indexed4"`, or `"indexed8"`
+with normalized 8-bit input. The exact palette is limited to 2, 16, or 256
+entries respectively; overflow fails rather than quantizing. BMP is opaque; ICO
+accepts binary alpha and normalizes hidden RGB to zero. Indexed ICO is still-only.
+BMP also accepts `rle4` and `rle8` with the same exact opaque palette limits.
+KTX2 requires a matching canonical RGBSDA or BC descriptor and checked level
+alignment and framing. BC-compressed levels are not additionally supercompressed.
+Orientation metadata is checked; vertical flips are normalized.
 Raw ASTC uses the required astcenc 5.2 library for 2D LDR sRGB, emits 4x4
 blocks and rejects HDR/error blocks. Raw ASTC has no transfer or primaries
 signaling, so LDR sRGB is an explicit assumption. Its compression is lossy.
 These are bounded still-image modes, not GPU texture authoring APIs.
 
-`installed_encoders()` retains its version-1 schema with 33 canonical families.
+`installed_encoders()` retains its version-1 schema with 34 canonical families.
 Each mode now includes `required-baseline`: true for required still modes,
 false for unsupported modes; missing required gain-map/direct modes fail full-profile qualification.
 `available` remains an actual installation fact. A required mode with
 `available=false` is a deployment defect; do not fabricate capability flags.
-Core and the worker must be installed together.
+Core and the worker must be installed together. The additive `j2k` format
+selects a raw JPEG 2000 codestream, not a boxed JP2 alias. Its baseline
+accepts 8/16-bit RGB SDR, explicit metadata removal, and no alpha or embedded
+ICC. Quality and lossless options remain available for baseline JP2/J2K.
+With `jp2-precision-layouts`, select `bit_depth=10` or `12` with `lossless=true`
+for reversible RGB JP2/J2K. Select `compression="grayscale"` for neutral gray
+JP2/J2K at 8/10/12/16 bits, or `rgba` / `grayscale-alpha` for boxed JP2 only.
+All explicit profiles require metadata removal and use fixed sRGB samples.
+The reversible guarantee is for the selected integer grid, not the original
+floating-point working image. The header probe reports actual component depth.
+These profiles are bounded to 8 Mi pixels and do not author subsampled or
+signed components. With `tiff-sample-layouts`, select `compression="grayscale"`,
+`"grayscale-alpha"`, `"planar"` or `"tiled"` for 8/16-bit SDR TIFF stills using
+Deflate, explicit sample layout and matching standard ICC. The gray profiles
+require neutral RGB. These four selectors also support float32 linear HDR stills and independently
+staged multipage TIFF collections; see the layout capabilities below.
 
 The new explicit raster paths use ImageMagick 7 MagickWand in the existing
 isolated worker, not in Core. BMP, ICO, QOI, TGA and DDS write 8-bit sRGB
-samples; DDS uses uncompressed single-image output, ICO is a single icon
+samples; DDS defaults to uncompressed single-image output; `compression="bc1"` (opaque), `"bc2"` (four-bit alpha) or `"bc3"` (interpolated alpha) selects lossy block compression, ICO is a single icon
 (maximum 256 by 256), TGA uses its 16-bit dimension fields, and QOI uses its
 standard RGB/RGBA layout. The bounded adapter accepts ordinary raster images
 up to 33,554,432 aggregate decoded pixels and 256 entries; unusual variants
 remain subject to the coder's capabilities. The adapter does not implement
-GPU-specific texture authoring, texture arrays or mipmap export. BMP output
+general GPU-specific texture authoring or mipmap export. BMP output
 is opaque; ICO, QOI, TGA and DDS expose alpha. For unprofiled legacy inputs,
 sRGB is assumed and color verification is not claimed. Valid RGB ICC
 profiles are retained for color conversion; incompatible profiles fail.
@@ -620,7 +681,10 @@ lossless pixel promise. PNG supports `none` or `deflate` compression.
 `bit_depth=0` selects 16 bits for PNG/JPEG XL/TIFF or 12 bits for HEIF/AVIF.
 JPEG XL supports `lossless=true` for exact **quantized transfer-coded** samples;
 this is not lossless recovery of the original floating-point working pixels.
-TIFF supports `none`, `deflate` or `lzw`; both TIFF and PNG use lossless storage.
+TIFF supports `none`, `deflate`, `lzw`, `packbits` and `zstd`; both TIFF and
+PNG use lossless storage. Check the installed catalog's `tiff-packbits` and
+`tiff-zstd` flags before selecting the additional TIFF modes. These modes
+apply to SDR, linear HDR and PQ/HLG TIFF, including multipage export.
 The TIFF matrix/TRC ICC fallback maps PQ to normalized luminance and HLG to
 scene-linear samples. ICC CICP-aware readers (including ImageKit's TIFF path)
 apply the correct absolute display reconstruction; generic ICC-only readers may
@@ -1359,7 +1423,7 @@ supply a still preview with a diagnostic.
 | PNG / APNG | libvips PNG, native composited frames, Glycin | Yes | APNG native/fallback | 8/16-bit SDR; 16-bit direct PQ/HLG HDR | ICC or cICP | — | Yes | PNG/APNG SDR and direct HDR |
 | GIF / WebP | libvips | Required | GIF and WebP | SDR | WebP where present | — | Yes | Required still encoding; timed output |
 | TIFF | libvips TIFF | Yes | Pages | 16-bit and float HDR | Yes | Tiled | Yes | TIFF |
-| JPEG 2000 | libvips JPEG 2000 loader | Required | — | High depth | Loader-dependent | — | Yes | Required 8/16-bit JP2 |
+| JPEG 2000 | libvips JPEG 2000 loader | Required | — | High depth | Loader-dependent | — | Yes | Required 8/16-bit baseline; explicit reversible 10/12-bit and gray/boxed alpha layouts |
 | JPEG XL | libvips and libjxl | Required | Coalesced integer animation | Float-aware still HDR; PQ/HLG animation | Native ICC for stills | — | Yes | JPEG XL still and animation |
 | HEIF / HEIC / AVIF | libvips, required libheif plugins; sequence extensions | Required | Timed tracks; still collections where decoded | High depth, PQ/HLG and gain maps | ICC or NCLX | — | Yes | Required SDR, direct PQ/HLG and gain-map still output; SDR/PQ/HLG image sequences |
 | OpenEXR | Native OpenEXR | Yes | Multipart | Float HDR | Native chromaticities | Yes | Yes | OpenEXR |
@@ -1371,9 +1435,9 @@ supply a still preview with a diagnostic.
 | BMP, ICO, QOI, TGA, DDS | Required MagickWand raster adapter | Required | ICO image selection | Integer SDR | Valid RGB ICC or assumed sRGB | Crop via re-decode | Yes | Required 8-bit SDR writers |
 | PAM, Farbfeld | Required MagickWand raster adapter | Required | Still | 8/16-bit SDR; Farbfeld 16-bit RGBA | sRGB output | Crop via re-decode | Yes | Required still writers |
 | PCX, XBM, XPM, WBMP | Required MagickWand raster adapter | Required | Still | Monochrome, palette or RGB8 | Assumed sRGB | Crop via re-decode | Yes | Required still writers |
-| PSD, PSB | Required MagickWand raster adapter | Required | Flattened composite | 8/16-bit SDR | Valid RGB ICC or assumed sRGB | Crop via re-decode | Yes | Required opaque composite writers |
-| ICNS | Native PNG icon directory | Required | PNG entry selection | 8-bit SDR output | Valid RGB ICC or assumed sRGB | Crop via re-decode | Yes | Required single-icon writer |
-| KTX, KTX2, ASTC | Native texture adapter / astcenc | Required | Single 2D level | RGBA8 SDR | sRGB | Crop via re-decode | Yes | Required single-level writers |
+| PSD, PSB | Required MagickWand raster adapter | Required | Flattened composite | 8/16-bit SDR | Valid RGB ICC or assumed sRGB | Crop via re-decode | Yes | Required RGB/RGBA composite writers |
+| ICNS | Native icon directory | Required | PNG and legacy RGB entry selection | 8-bit SDR output | Valid RGB ICC or assumed sRGB | Crop via re-decode | Yes | Required single-icon writer |
+| KTX, KTX2, ASTC | Native texture adapter / astcenc | Required | Single 2D level | RGBA8 SDR | sRGB | Crop via re-decode | Yes | Required single-level writers; KTX2 optional zlib/Zstandard |
 | Other recognized raster families | Installed decoders | Per-file | Per-file | Decoder-specific | Decoder-specific | Per-file | Per-file | Outside baseline |
 
 Conditional entries require the named installed backend and a compatible input.
@@ -1589,3 +1653,88 @@ For AVIF timed HDR sequences, explicit `max_cll_nits` and `max_fall_nits`
 are accepted only when the installed worker advertises
 `avif-sequence-content-light`. Mastering-display authoring and source content-light
 copying are not supported in that path. See the dependency qualification gate.
+
+#### BC4 and BC5 data textures
+
+`compression="bc4"` and `compression="bc5"` select unsigned R and RG block
+textures in DDS DX10, KTX 1 and KTX2 stills and equal-sized arrays. They require
+`lossless=false`, 8-bit SDR samples, and `bc-data-textures` in the installed
+worker catalog. Unless alpha is explicitly composited or discarded, meaningful
+transparency is rejected. Nonzero omitted color channels are rejected. The
+existing display/export pipeline normalizes source images before native block
+encoding; it does not promise bit-exact numerical data preservation.
+
+#### Signed data blocks and explicit texture layouts
+
+`bc4-snorm` and `bc5-snorm` require `bc-signed-textures` in the installed
+worker catalog. The normalized 8-bit visual data adapter maps 0 to -1 and
+255 to +1; signed endpoint -128 is clamped to -127 for normalized decoding.
+Omitted channels must be zero and alpha opaque. Block compression is lossy.
+
+For `encode_multipage`, `compression="cubemap"` accepts six equal square
+images in +X, -X, +Y, -Y, +Z, -Z order. `compression="mip-chain"`
+accepts already supplied levels from largest to smallest, each halving each
+edge (minimum 1); explicit resizing is rejected for mip layouts.
+`compression="cube-mip-chain"` accepts six faces per level, largest first,
+with the same face order. Append `-bc1`, `-bc2`, `-bc3`, `-bc4`, `-bc5`,
+`-bc4-snorm`, or `-bc5-snorm` for block compression. These modes require SDR
+8-bit output and removed metadata. The original uncompressed modes require
+`texture-layouts`; combined and compressed modes require `texture-layouts-v2`. These
+selectors are not valid for still export. The decoder exposes surfaces in
+level-major, layer-major, face-major order, with each surface independently
+selectable. This is a normalized image interface, not a raw GPU-data API.
+
+### Cube arrays, BC supercompression, and linear TIFF still layouts
+
+For `encode_multipage`, set `format` to `dds`, `ktx`, or `ktx2` and `compression`
+to `cube-array` or append one of `-bc1`, `-bc2`, `-bc3`, `-bc4`, `-bc5`,
+`-bc4-snorm`, and `-bc5-snorm`. Supply 12 to 126 images in groups of six equal
+square faces, ordered by cube and then +X, -X, +Y, -Y, +Z, -Z. Only a single
+mip level is authored by this selector. Existing channel and alpha policies apply.
+Compressed profiles require `lossless = false`. Geometry and resource checks
+apply before output publication. The worker must advertise `texture-cube-arrays`.
+
+For a KTX2 still or regular 2D array, append `-zlib` or `-zstd` to any of the
+seven BC selectors above (for example, `bc3-zstd`). Supercompression is lossless
+with respect to the already encoded BC blocks, not the original image samples;
+`lossless` must still be false. The selected layer is retained during bounded
+stream decompression and then decoded with the same native BC implementation.
+The worker must advertise `ktx2-bc-supercompression`.
+
+For a linear HDR TIFF still, use `format = "tiff"`, `dynamic_range = "hdr"`,
+`hdr_representation = "linear"`, `profile = "linear-srgb"`, `bit_depth = 32`,
+`metadata = "remove-all"`, and `compression = "planar"` or `"tiled"`.
+The selector uses lossless Deflate, float32 RGB or straight-alpha RGBA and an
+explicit linear sRGB ICC profile. Tiled output uses 64 x 64 tiles. Finite negative
+and extended-range color samples are retained; alpha must remain in [0, 1].
+The float layout writer limits input to 16 Mi pixels. The worker must advertise
+`tiff-linear-sample-layouts`. Linear neutral gray and gray-alpha use
+`tiff-linear-gray-layouts`. Explicit multipage layouts require
+`tiff-collection-layouts`. PQ/HLG explicit layout selections remain outside
+this contract. Source-preserving range requests with these layout
+selectors also require the new capability, so older workers cannot silently
+handle an HDR request as an older SDR layout.
+
+
+### Irreversible precision and TIFF collection layouts
+
+Explicit opaque RGB and neutral-gray JP2/J2K profiles can use
+`lossless = false` with `quality = 1..100`, including 10- and 12-bit samples.
+The native OpenJPEG writer selects irreversible 9/7 coding and a 20–60 dB
+quality target; this is not a guaranteed PSNR or byte-size bound. Boxed
+alpha profiles still require reversible coding; raw J2K does not author alpha.
+The `jp2-lossy-precision-layouts` capability is required for this path.
+Existing default 8/16-bit paths and reversible output remain unchanged.
+
+The `tiff-collection-layouts` capability permits `grayscale`,
+`grayscale-alpha`, `planar`, and `tiled` selections on `encode_multipage()`
+for 8/16-bit SDR and 32-bit linear HDR. Every page is staged using the
+corresponding still layout. The assembler copies decoded scanlines, separate
+planes or 64 x 64 tiles, validates page geometry and sample layout, preserves
+the generated ICC bytes, and verifies directory order and layout after encoding.
+These selectors require `metadata = "remove-all"` and use lossless Deflate.
+Float gray must have identical R/G/B and finite samples; gray without alpha
+requires opacity, while gray-alpha preserves straight alpha or synthesizes 1.
+The generated linear D50 gray ICC contract is converted to neutral working RGB
+without clipping finite negative and extended-range samples. General gray ICC
+profiles and transfer-coded PQ/HLG explicit layouts are not newly supported.

@@ -14,16 +14,55 @@ family is now required in the full profile, alongside HEIF/AVIF gain maps
 and direct PQ/HLG PNG, TIFF, JPEG XL, HEIF and AVIF still output. Per-file format limits and unsupported representations must
 be distinguished from an optional installed codec.
 
-The expanded still profile uses bounded Magick coders, a PNG-backed ICNS
+The expanded still profile uses bounded Magick coders, an ICNS
 adapter and a native KTX/KTX2/ASTC texture adapter. Texture decoding and writing
-remain still-image operations; uncompressed DDS/KTX/KTX2 arrays are supported; compressed texture collections
-and mipmap generation are not included. PSD/PSB output is opaque flattened RGB,
-not layered document authoring. See the API format matrix for supported depth,
+remain still-image operations. Uncompressed DDS/KTX/KTX2 arrays are supported;
+KTX2 also reads and writes zlib- and Zstandard-supercompressed single-level
+RGBA8 arrays and still images. DDS offers explicit BC1/BC2/BC3 still and DX10
+array compression. KTX 1 and KTX2 also support explicit sRGB BC1/BC2/BC3 still and
+array compression; BC1 authoring requires opaque samples. BC4 and BC5 UNORM
+stills and arrays are available in DDS DX10, KTX 1 and KTX2, with opaque
+R/RG data and zero-valued omitted channels. Signed BC4/BC5 use explicit
+`bc4-snorm` and `bc5-snorm` selectors. The native decoder also accepts bounded
+canonical RGBA8 and BC1–BC5 cubemaps and mip chains. Collection export supports
+uncompressed and BC1–BC5 single cubemaps, supplied mip chains and combined
+cube/mip chains, including signed BC4/BC5. Still export can generate a complete
+RGBA8 mip chain with `compression="generate-mipmaps"`. The base samples are
+unchanged; lower levels use linear-light, alpha-weighted area filtering.
+Automatic BC1–BC5 mip generation is available with explicit
+`generate-mipmaps-<block>` selectors, including signed data blocks; data
+channels are area averaged without an sRGB transfer curve. Cube arrays and
+supercompressed cube/mip layouts remain unsupported. BC6H, BC7, additional GPU block
+formats and other texture layouts remain incomplete.
+TIFF supports PackBits and Zstandard lossless compression when configured,
+including transfer-coded HDR and floating-point pages. Explicit SDR TIFF
+still layouts are grayscale, grayscale-alpha, separate RGB(A) planes and
+64×64 RGB(A) tiles at 8/16 bits, using lossless Deflate and sRGB/gray ICC.
+PSD/PSB output
+supports transparent flattened composites using a generated layer, not layered
+document authoring. ICNS supports legacy RGB/RLE with 8-bit masks, one-bit
+mask fallback, and exact monochrome icons at 16, 32 and 48 pixels.
+Legacy fixed-palette 4-bit and 8-bit icons support 16, 32 and 48 pixel squares
+and 16×12 mini icons. Square indexed icons retain 8-bit alpha; mini icons
+require binary alpha. Modern
+JP2 entries support bounded RGB(A) or grayscale decoding; explicit JP2 still
+output is lossless RGBA8. Select
+`compression="mono"` only for binary grayscale and alpha. ICO offers explicit
+32-bit DIB output (`compression="dib"`); BMP offers opaque RGB565 bitfields
+(`compression="rgb565"`, lossy), opaque RGB555 (`rgb555`, lossy), and
+straight-alpha top-down V4 BGRA8 (`bgra`). PAM accepts `grayscale` and
+`grayscale-alpha` for exact neutral RGB samples at 8 or 16 bits. BMP and ICO offer exact indexed 1-, 4-, and
+8-bit stills (`indexed1`, `indexed4`, `indexed8`). These modes reject palette
+overflow and partial alpha; transparent ICO pixels use zero XOR color and a
+one-bit AND mask. BMP also offers exact opaque `rle4` and `rle8` palette
+compression. Default encodings are unchanged. Raw J2K is a distinct fixed-sRGB codestream export mode. Explicit
+JP2/J2K profiles support 8/10/12/16-bit RGB or neutral gray, with straight
+alpha layouts in boxed JP2 only. The existing baseline JP2/J2K defaults remain unchanged. See the API format matrix for supported depth,
 alpha, color, and variant restrictions.
 
 The new raster writers produce conventional, interoperable still subsets,
 not every variant of each container. ICO and ICNS support independent icon collections; DDS supports
-uncompressed 2D texture arrays; PNM output is PPM; PBM and grayscale conversions
+uncompressed and BC1–BC5 2D texture arrays; PNM output is PPM; PBM and grayscale conversions
 are explicit. All new writers require explicit metadata removal. Raster
 materialization is bounded to 32 Mi pixels and 256 image entries, ICO output
 has a 256-pixel edge limit, and TGA has 16-bit dimension limits. Radiance RGBE
@@ -99,3 +138,19 @@ This is a source implementation pending full native codec qualification.
 Arbitrary LUT-based HDR ICC and iccMAX transformations are not advertised.
 PNG gain-map interoperability is not advertised because no finalized interoperable
 PNG gain-map representation is available in the reviewed specification.
+
+### Cube-array and linear HDR layout continuation
+
+DDS, KTX and KTX2 now include single-level cube-array authoring using uncompressed
+RGBA8 or the existing seven BC1–BC5 profiles. KTX2 regular 2D stills and arrays
+add BC/zlib and BC/Zstandard combinations. The block encoder, not the outer
+stream, determines sample fidelity. These bounded profiles do not include
+BC6H, BC7, Basis Universal, or HDR ASTC. Mipmapped cube arrays and
+supercompressed cube/mip authoring are not included.
+
+Linear HDR TIFF supports float32 neutral grayscale, grayscale-alpha, RGB/RGBA
+separate-plane and tiled storage with Deflate. These explicit layouts also
+support multipage output at SDR 8/16-bit and linear HDR 32-bit precision.
+Transfer-coded PQ/HLG explicit layouts are not included. Existing default TIFF
+modes remain unchanged. Explicit JPEG 2000 RGB and gray precision profiles
+support reversible or irreversible coding; explicit alpha remains reversible.

@@ -152,6 +152,34 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
         var combined_page = yield combined.open_page (1);
         assert (combined_page.width == selected.width && combined_page.height == selected.height);
         assert (sample (combined_page.preview, 0, 0, 0) > 0.99);
+        var catalog = new Json.Parser ();
+        catalog.load_from_data (yield encoder.installed_encoders ());
+        var capabilities = catalog.get_root ().get_object ();
+        foreach (var compression in new string[] { "packbits", "zstd" }) {
+            if (!capabilities.get_boolean_member ("tiff-" + compression)) {
+                continue;
+            }
+            settings.compression = compression;
+            yield encoder.encode_document (selected, destination, settings);
+            var compressed_still = yield registry.open (new ImageSource (destination));
+            assert (compressed_still.page_count == 1);
+            assert (sample (compressed_still.preview, 0, 0, 0) > 0.99);
+            yield encoder.encode_multipage (first, destination, 0, 2, settings);
+            var compressed_pages = yield registry.open (new ImageSource (destination));
+            assert (compressed_pages.page_count == 2);
+            var compressed_page = yield compressed_pages.open_page (1);
+            assert (sample (compressed_page.preview, 0, 0, 0) > 0.99);
+        }
+        foreach (var layout in new string[] { "planar", "tiled" }) {
+            settings.compression = layout;
+            yield encoder.encode_multipage (first, destination, 0, 2, settings);
+            var layout_collection = yield registry.open (new ImageSource (destination));
+            assert (layout_collection.page_count == 2);
+            var layout_page = yield layout_collection.open_page (1);
+            assert (layout_page.width == selected.width && layout_page.height == selected.height);
+            assert (sample (layout_page.preview, 0, 0, 0) > 0.99);
+        }
+        settings.compression = "deflate";
         // The selected IFD, rather than the first page, supplies metadata.
         settings.retain_page_metadata = true;
         settings.metadata = "preserve";
@@ -193,8 +221,17 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
         // Restore the SDR destination used by the publication/cancellation assertions below.
         yield encoder.encode_multipage (first, destination, 0, 2, settings);
         // Each independent collection retains selection order without becoming an animation.
-        foreach (var format in new string[] { "dds", "ktx", "ktx2", "heif", "avif", "exr" }) {
-            var target = File.new_for_path (destination.get_path () + "." + format);
+        foreach (var variant in new string[] { "dds", "dds-bc1", "dds-bc2", "dds-bc3",
+            "ktx", "ktx-bc1", "ktx-bc2", "ktx-bc3", "ktx2", "ktx2-zlib", "ktx2-zstd", "ktx2-bc1", "ktx2-bc2", "ktx2-bc3",
+            "heif", "avif", "exr" }) {
+            var compressed_ktx = variant.has_prefix ("ktx2-");
+            var compressed_dds = variant.has_prefix ("dds-bc");
+            var block_ktx = variant.has_prefix ("ktx-bc");
+            var compressed = compressed_ktx || compressed_dds || block_ktx;
+            var format = compressed_ktx ? "ktx2" : compressed_dds ? "dds" :
+                block_ktx ? "ktx" : variant;
+            var target = File.new_for_path (destination.get_path () +
+                (compressed ? "." + variant : "") + "." + format);
             var collection_options = new ExportOptions ();
             collection_options.format = format;
             collection_options.metadata = "remove-all";
@@ -208,6 +245,9 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
             collection_options.width = collection_options.height = 64;
             collection_options.maintain_aspect = false;
             collection_options.quality = 100;
+            if (compressed) {
+                collection_options.compression = variant.substring (format.length + 1);
+            }
             if (format == "avif") {
                 collection_options.mastering_display = "display-p3";
                 collection_options.mastering_min_nits = 0.005;
@@ -1044,6 +1084,28 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
                 FileUtils.unlink (target.get_path ());
             }
         }
+        // Exercise explicit linear HDR TIFF storage through the public worker API.
+        foreach (var layout in new string[] { "planar", "tiled" }) {
+            var target = directory.get_child (layout + ".tiff");
+            try {
+                settings.format = "tiff";
+                settings.hdr_representation = "linear";
+                settings.profile = "linear-srgb";
+                settings.bit_depth = 32;
+                settings.compression = layout;
+                settings.lossless = true;
+                yield encoder.encode (source, target, settings);
+                var restored = yield registry.open (new ImageSource (target));
+                assert (restored.hdr && restored.has_alpha && restored.bit_depth == 32);
+                for (int channel = 0; channel < 4; channel++) {
+                    assert (Math.fabs (sample (restored.preview, 16, 8, channel) -
+                        sample (original_hdr.preview, 16, 8, channel)) < 0.005);
+                }
+            } finally {
+                FileUtils.unlink (target.get_path ());
+            }
+        }
+        settings.compression = "deflate";
         settings.format = "png";
         settings.lossless = false;
         settings.profile = "source";

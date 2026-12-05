@@ -439,6 +439,34 @@ static void hdr_tiff_roundtrip(void)
     g_free(dir);
 }
 
+/** Reopens linear neutral TIFF output without clipping negative or extended-range samples. */
+static void hdr_gray_tiff_roundtrip(void)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree char *directory = g_dir_make_tmp("imagekit-gray-hdr-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *path = g_build_filename(directory, "gray.tiff", NULL);
+    const float pixels[] = {-0.125f, -0.125f, -0.125f, 0.375f,
+                            4.25f, 4.25f, 4.25f, 0.75f};
+    g_autoptr(VipsImage) input = vips_image_new_from_memory_copy(
+        pixels, sizeof(pixels), 2, 1, 4, VIPS_FORMAT_FLOAT);
+    g_assert_true(image_codec_precision_write(input, path, "tiff", 32, "grayscale-alpha", &error));
+    g_assert_no_error(error);
+    g_autoptr(VipsImage) loaded = vips_image_new_from_file(path, NULL);
+    g_assert_nonnull(loaded);
+    g_autoptr(VipsImage) linear = image_codec_to_linear(loaded, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(linear);
+    g_assert_cmpint(linear->Bands, ==, 4);
+    size_t length = 0;
+    g_autofree float *actual = vips_image_write_to_memory(linear, &length);
+    g_assert_cmpmem(actual, length, pixels, sizeof(pixels));
+    g_clear_object(&linear);
+    g_clear_object(&loaded);
+    g_assert_cmpint(g_unlink(path), ==, 0);
+    g_assert_cmpint(g_rmdir(directory), ==, 0);
+}
+
 static void hdr_jxl_roundtrip(void)
 {
     GError *error = NULL;
@@ -1112,6 +1140,7 @@ int main(int argc, char **argv)
     g_test_add_func("/imaging/icc-alpha-roundtrip", profile_alpha_reference);
     g_test_add_func("/imaging/exr-roundtrip", exr_roundtrip);
     g_test_add_func("/imaging/hdr-tiff-roundtrip", hdr_tiff_roundtrip);
+    g_test_add_func("/imaging/hdr-gray-tiff-roundtrip", hdr_gray_tiff_roundtrip);
     g_test_add_func("/imaging/hdr-jxl-roundtrip", hdr_jxl_roundtrip);
     g_test_add_data_func("/imaging/jxl-rgba-lossless-float", GINT_TO_POINTER(TRUE),
                          jxl_decoded_reference);

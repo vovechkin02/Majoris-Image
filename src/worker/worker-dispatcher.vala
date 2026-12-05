@@ -63,8 +63,21 @@ namespace ImageKit {
                     settings.retain_hdr_mastering);
                 return;
             }
+            var collection_id = capability.kind == EncoderKind.KTX2 &&
+                settings.compression in new string[] { "zlib", "zstd" } ?
+                "ktx2-" + settings.compression : capability.id;
+            if ((capability.kind == EncoderKind.DDS || capability.kind == EncoderKind.KTX ||
+                capability.kind == EncoderKind.KTX2) &&
+                settings.compression in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
+                    "bc4-snorm", "bc5-snorm" }) {
+                collection_id = capability.id + "-" + settings.compression;
+            }
+            if (capability.is_texture_layout (settings) ||
+                capability.supercompressed_block (settings) != "") {
+                collection_id = capability.id + "-" + settings.compression;
+            }
             ImageNative.write_collection (source, output + "." + capability.id,
-                capability.id, settings.bit_depth, transfer, settings.quality, settings.lossless);
+                collection_id, settings.bit_depth, transfer, settings.quality, settings.lossless);
         }
 
         /** Reports checked container ranges without decoding any audio or video tracks. */

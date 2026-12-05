@@ -61,8 +61,8 @@ Inspect individual files for actual capabilities.
 | JPEG | Native libvips | Still | JPEG; required gain-map JPEG; lossless 90° turns under strict constraints |
 | PNG / APNG | Native PNG and composited APNG; Glycin for unsupported SDR profiles | Still and animation | PNG/APNG; 8/16-bit SDR and 16-bit Rec.2020 PQ/HLG HDR |
 | GIF / WebP | libvips, optional Glycin | GIF and WebP animation | GIF/WebP still and timed output |
-| TIFF | libvips; HDR ICC CICP | Multipage; regions | Still/multipage SDR, linear HDR and 16-bit PQ/HLG |
-| JPEG 2000 (JP2) | Native libvips | Still | 8/16-bit still encoding |
+| TIFF | libvips; HDR ICC CICP | Multipage; regions | Still/multipage SDR, linear HDR and 16-bit PQ/HLG; explicit SDR gray, planar and tiled stills |
+| JPEG 2000 (JP2 / J2K) | Native libvips | Still | 8/16-bit baseline; explicit reversible 8/10/12/16-bit RGB/gray layouts and boxed alpha |
 | JPEG XL (JXL) | libvips / libjxl | Timed integer animation | Still SDR, linear HDR and 16-bit PQ/HLG; bounded gain maps with a compatible libjxl; SDR/PQ/HLG animation |
 | HEIF / HEIC / AVIF | libvips, libheif and sequence codecs | Collections and timed tracks | Still SDR/HDR/gain maps; AVIF/HEIF animation SDR and direct PQ/HLG |
 | OpenEXR | Native OpenEXR | Multipart; regions | OpenEXR floating-point HDR |
@@ -71,12 +71,12 @@ Inspect individual files for actual capabilities.
 | Radiance HDR / RGBE | Native libvips | Still | Linear HDR output, shared-exponent precision |
 | PNM/PBM/PGM/PPM | Native libvips family | Still | PBM 1-bit; PGM/PPM 8/16-bit; PNM writes PPM |
 | PFM | Native libvips family | Still | Linear 32-bit float HDR |
-| BMP / ICO / QOI / TGA / DDS | Required ImageMagick 7 raster adapter | Still; ICO image selection | 8-bit SDR; explicit metadata removal |
+| BMP / ICO / QOI / TGA / DDS | Required ImageMagick 7 raster adapter | Still; ICO image selection | 8-bit SDR; DDS optional BC1–BC5; explicit metadata removal |
 | PAM / Farbfeld | MagickWand PAM; mapped native Farbfeld | Farbfeld regions | PAM 8/16-bit; Farbfeld scanline RGBA16 |
 | PCX / XBM / XPM / WBMP | Required MagickWand raster adapter | Still | PCX 8-bit RGB; XBM/WBMP 1-bit; XPM palette |
-| PSD / PSB | Required MagickWand raster adapter | Flattened composite | 8/16-bit opaque SDR; no editable layers |
-| ICNS | Native PNG-backed icon directory | Selected modern PNG icon | Single standard-size icon output, 8-bit SDR |
-| KTX / KTX2 / ASTC | Native texture containers and required astcenc | Still 2D texture | KTX/KTX2 uncompressed RGBA8 sRGB; ASTC LDR 4x4 |
+| PSD / PSB | Required MagickWand raster adapter | Flattened composite | 8/16-bit RGB/RGBA SDR; no editable-layer authoring |
+| ICNS | Native icon directory | Selected PNG, JP2 or legacy icon | Single standard-size icon output, including 48×48 legacy RGB/mask |
+| KTX / KTX2 / ASTC | Native texture containers and required astcenc | Still 2D texture | KTX/KTX2 RGBA8 and BC1–BC5; KTX2 optional zlib/Zstandard; ASTC LDR 4x4 |
 | Other recognized raster inputs | Installed decoders | Per-file | Outside the required read/write baseline |
 
 - **RAW family examples:** DNG, CR2/CR3/CRW, NEF/NRW, ARW/SR2, RAF, RW2,
@@ -203,7 +203,7 @@ and [image/media interoperability](docs/media-interoperability.md).
 GLib/GIO, Gee, JSON-GLib and the dependencies declared in
 [`debian/control`](debian/control) and [`meson.build`](meson.build).
 Typical codec dependencies include libvips, OpenEXR, libjxl, LibRaw, libheif, astcenc 5.2,
-libturbojpeg, libpng, libtiff, libxml2, OpenSSL libcrypto, zlib, gexiv2, librsvg and ImageMagick 7 MagickWand;
+libturbojpeg, libpng, libtiff, libxml2, OpenSSL libcrypto, zlib, libzstd, OpenJPEG 2.5+, gexiv2, librsvg and ImageMagick 7 MagickWand;
 exact requirements are defined by Meson and the Debian build profile.
 The full build requires libuhdr >= 2.0.2 with HEIF/AVIF container support
 (`UHDR_ENABLE_HEIF=ON` upstream), in addition to the native HEVC/AV1 plugins.
@@ -655,3 +655,122 @@ frame limit are covered by the regression pass described in
 [the current verification report](docs/verification/verification-post-codex-priority1.md).
 The historical Codex logs in `build-qualification/logs` describe the input
 revision, not a successful build of this updated source.
+
+### Post-Codex still-format qualification
+
+See [the Priority 2 verification report](docs/verification/verification-post-codex-priority2-still-formats.md) for the new format contracts and outstanding checks. The packages, source snapshot and logs in `build-closure/` and any earlier qualification directories describe the supplied Codex baseline, not binaries rebuilt from this revision.
+
+### Additional legacy still-format profiles
+
+The still export API accepts `compression="dib"` for 32-bit bitmap-backed ICO,
+`compression="mono"` for exact binary-color and binary-alpha 16/32/48-pixel ICNS,
+and `compression="rgb565"` for opaque, quantized BMP. ICNS decoding also recognizes
+legacy one-bit icons and uses their masks when no matching eight-bit mask exists.
+KTX2 collections accept `compression="zlib"` and stream one compressed level
+without retaining all decoded layers. These profiles retain the existing defaults
+and require a matching worker. See [format scope](docs/format-scope.md) and the
+[verification report](docs/verification/verification-post-codex-priority2-legacy-variants.md)
+for exact restrictions and qualification status.
+
+### Compressed texture and JPEG 2000 icon profiles
+
+DDS supports explicit BC1, BC2 and BC3 still and equal-sized array output.
+KTX2 supports streamed Zstandard as well as zlib still and array output.
+ICNS supports modern JPEG 2000-backed entries and explicit lossless RGBA8
+`compression="jp2"` still output. Existing defaults remain unchanged. See the
+[verification report](docs/verification/verification-post-codex-priority2-compressed-textures-jp2-icons.md)
+for restrictions and qualification status.
+
+### Exact indexed bitmaps and KTX 1 block compression
+
+BMP and ICO stills accept `indexed1`, `indexed4`, and `indexed8` compression
+selectors. The palette is exact, not automatically quantized; BMP requires
+opaque samples and ICO accepts binary alpha. Transparent ICO RGB is normalized
+to black for legacy mask compatibility. KTX 1 stills and arrays accept `bc1`,
+`bc2`, and `bc3` with explicit sRGB signaling. BC1 requires opaque samples;
+BC2 and BC3 are lossy. Existing defaults are unchanged. See the
+[verification report](docs/verification/verification-post-codex-priority2-indexed-ktx.md).
+
+### RLE bitmaps and KTX2 block compression
+
+BMP stills accept exact opaque `rle4` and `rle8` palette output. KTX2 stills
+and equal-size arrays accept `bc1`, `bc2`, and `bc3` with explicit sRGB
+Vulkan formats, matching data-format descriptors, and checked level alignment.
+The original uncompressed, zlib, and Zstandard modes remain unchanged.
+See the [verification report](docs/verification/verification-post-codex-priority2-rle-ktx2.md)
+for supported profiles and qualification limits.
+
+### BC4/BC5 data textures and TIFF compression
+
+DDS (DX10), KTX 1 and KTX2 accept `bc4` (R UNORM) and `bc5` (RG UNORM)
+for single-level stills and equal-sized arrays. These lossy formats require
+opaque samples and zero-valued omitted channels. The display adapter expands
+missing channels to zero and alpha to one. These modes are not a substitute
+for a color-managed RGB photographic export or an arbitrary raw GPU data API.
+TIFF accepts lossless `packbits` and `zstd` in addition to `none`, `deflate`
+and `lzw`, including direct PQ/HLG and linear floating-point output. The
+worker advertises the additional TIFF modes only when their codecs are configured.
+
+### Signed texture blocks and explicit texture layouts
+
+DDS DX10, KTX 1 and KTX2 support `bc4-snorm` and `bc5-snorm` stills and
+equal-sized arrays using the normalized data-channel adapter. Collection
+export accepts `cubemap` (six square faces), `mip-chain` (supplied
+levels), or `cube-mip-chain` (six faces per level). Each accepts uncompressed
+RGBA8 or an explicit BC1–BC5 suffix, including signed BC4/BC5. The extended
+layouts require the `texture-layouts-v2` worker capability. The native reader accepts bounded canonical
+RGBA8 and BC1–BC5 cube and mip surfaces in level/layer/face order. See
+[collection contracts](docs/image-collections.md) and the
+[verification report](docs/verification/verification-post-codex-priority2-compressed-layouts-indexed-icns.md)
+for restrictions and current qualification status.
+
+Legacy ICNS still export also accepts `indexed4` and `indexed8` for exact
+Macintosh fixed-palette colors at 16, 32 and 48 pixel square sizes, or
+16×12 mini icons. Mini icons require binary alpha; square icons preserve
+8-bit alpha. Out-of-palette colors fail explicitly.
+
+### Generated mipmaps and additional raster sample layouts
+
+For DDS, KTX and KTX2 still export, select `compression="generate-mipmaps"`
+to retain the RGBA8 base image and generate a full uncompressed mip chain
+using alpha-weighted linear-light area filtering. BMP adds opaque quantized
+`rgb555` and straight-alpha `bgra` (top-down V4 bitfields). PAM adds exact
+`grayscale` and `grayscale-alpha` tuples at 8 or 16 bits per sample. Existing
+defaults remain unchanged. See the [verification report](docs/verification/verification-post-codex-priority2-mipmaps-raster-layouts.md)
+for the new worker capability flags, test results and remaining scope.
+
+### JPEG 2000 precision, TIFF sample layouts and compressed generated mipmaps
+
+The explicit reversible JPEG 2000 path supports 10/12-bit RGB in JP2 and
+raw J2K, and 8/10/12/16-bit `grayscale` in both containers. Boxed JP2 also
+accepts `rgba` and `grayscale-alpha`. Select `lossless=true`, `metadata="remove-all"`
+and the sRGB output contract. Lower-depth samples are quantized once to the
+selected integer precision before reversible coding; raw J2K cannot carry
+an interoperable alpha designation. TIFF SDR stills accept `grayscale`,
+`grayscale-alpha`, `planar` or `tiled` as explicit lossless Deflate layout
+selectors, at 8 or 16 bits. Use `generate-mipmaps-bc1` through
+`generate-mipmaps-bc5` (including `bc4-snorm` and `bc5-snorm`) for compressed
+DDS/KTX/KTX2 mip chains. Color levels use alpha-weighted linear-light filtering;
+BC4/BC5 data channels use normalized numeric area filtering. These additions
+require the matching worker capability flags and are not all integration-qualified.
+See the [verification report](docs/verification/verification-post-codex-priority2-precision-layouts.md).
+
+### Extended texture collections and linear TIFF layouts
+
+The still-format parity continuation adds single-level cube arrays in DDS, KTX,
+and KTX2, KTX2 BC block compression combined with zlib or Zstandard, and explicit
+32-bit linear HDR TIFF planar and tiled still layouts. Existing export defaults
+are unchanged. See [the collection contract](docs/image-collections.md),
+[API details](docs/api-2.md), and the
+[verification report](docs/verification/verification-post-codex-priority2-cube-arrays-linear-tiff.md)
+for representation limits and current qualification status.
+
+### Irreversible JPEG 2000 and explicit TIFF collections
+
+The explicit TIFF sample layouts now include neutral linear HDR gray and
+gray-alpha and SDR/linear HDR multipage assembly. Explicit opaque JPEG 2000
+RGB/gray precision profiles include irreversible quality-target encoding.
+See [API format options](docs/api-2.md) and
+[the collection contract](docs/image-collections.md) for capability negotiation
+and the supported representation limits. See the
+[verification report](docs/verification/verification-post-codex-priority2-lossy-jp2-tiff-collections.md).

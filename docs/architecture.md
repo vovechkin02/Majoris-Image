@@ -482,7 +482,9 @@ shared `EncoderFormat` descriptors define the required additional still modes;
 `ImageInspector` selects explicit native signatures, including bounded text
 and WBMP header probes for weak magic formats. The existing `raster-native`
 worker Adapter delegates only allowlisted coders to MagickWand. Modern ICNS
-PNG entries use checked directory offsets and standard icon dimensions.
+PNG and JPEG 2000 entries use checked directory offsets and standard icon
+dimensions. The focused `icon-jpeg2000.c` adapter uses bounded OpenJPEG memory
+streams and validates component geometry, precision and alpha interpretation.
 `texture-codecs.c` validates KTX/KTX2 level framing and color descriptions,
 normalizes orientation, and delegates raw ASTC blocks to the required
 astcenc library through `astc-codec.cpp`. The texture format modules have no
@@ -716,3 +718,57 @@ either raster. The native gain-map module owns signed per-channel mathematics
 and the existing JPEG XL adapter owns serialization and reopen validation. No
 new process-wide state or parallel codec abstraction is introduced. The new
 public method is additive; existing export and protocol identities are retained.
+
+### Still-format variant adapters
+
+The existing codec adapter selection remains the variation boundary. Focused
+private helpers own Adobe composite preparation, DDS output framing checks,
+legacy icon decoding and bounded JP2 codestream extraction. They are direct
+helpers within the existing adapters, not new GoF pattern instances. KTX2
+compression remains in the texture adapter. The additive encoder ID and
+compression tokens require matched Core and worker installation; existing
+defaults, protocol identities and public symbol names remain unchanged. The
+worker retains ownership of temporary output and validation before publication.
+DDS compressed arrays assemble verified per-layer BC payloads and share the
+texture adapter’s native block decoder. KTX2 Zstandard compression owns a
+bounded stream context; decoding validates the complete level while retaining
+only the selected layer.
+
+The exact-palette bitmap adapter delegates BMP row packet encoding to a
+focused RLE helper; the existing adapter owns palette validation, headers,
+output cleanup, and the worker transaction. KTX2 block output reuses the BC
+payload encoder and selected-layer decoder used by DDS and KTX 1. Only the
+container framing and format descriptor vary. These direct helpers do not
+introduce new GoF pattern instances or public API types.
+
+#### Shared BC data blocks and TIFF compression selection
+
+The texture adapter owns the unsigned BC4/BC5 endpoint palette and block
+encoding/decoding. Container-specific framing remains in the existing DDS,
+KTX 1 and KTX2 adapters; the collection writer stages one bounded layer at
+a time. This is shared implementation, not an additional public abstraction.
+The TIFF compression adapter maps named options and existing HDR wire
+selectors to configured libtiff codecs. Still and sequence writers use this
+shared validation; catalog flags prevent unsupported worker requests.
+
+### Extended texture layouts and indexed ICNS
+
+The collection assembler resolves layout geometry separately from its
+compression payload and delegates offsets to the texture adapter. Its
+level-first input order is independent of DDS face-first storage and KTX2
+level offsets. It reuses the existing bounded BC encoders and verifies the
+completed surfaces before publication. The legacy icon adapter owns fixed
+Macintosh palettes and masks, leaving codec selection and worker capability
+negotiation at the existing boundaries. No new public type or worker
+protocol version is needed for the additive mode tokens.
+
+### Additional bounded texture and TIFF layouts
+
+The existing texture collection adapter owns geometry and staging validation.
+It delegates layer/face/mip header construction to the shared native texture
+codec and reuses the existing BC encoders; KTX2 supercompression decorates the
+encoded level bytes with a bounded zlib/Zstandard stream. This is a direct
+codec composition, not an additional public pattern hierarchy. Float TIFF
+layouts reuse the existing explicit layout adapter and linear RGB ICC profile
+construction. Installed capability flags are additive and gate new requests
+without changing old worker protocol numbers or default export behavior.

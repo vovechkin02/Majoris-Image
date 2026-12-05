@@ -1,5 +1,6 @@
 #include "sequence-writer.h"
 #include "tiff-metadata.h"
+#include "tiff-compression.h"
 #include "sequence-codecs.h"
 #include "collection-writer.h"
 #include "hdr-metadata.h"
@@ -547,18 +548,78 @@ static bool tiff_hdr_profile(const unsigned char *profile, uint32_t size, int tr
     return found;
 }
 
-/** Copies one normalized TIFF directory through bounded scanlines into the output. */
+/** Identifies explicit sample layouts separately from ordinary compression names. */
+static bool tiff_explicit_layout(const char *layout)
+{
+    return layout && (!strcmp(layout, "grayscale") || !strcmp(layout, "grayscale-alpha") ||
+        !strcmp(layout, "planar") || !strcmp(layout, "tiled"));
+}
+
+/** Validates the staged or published TIFF directory's declared sample arrangement. */
+static bool tiff_matches_layout(TIFF *file, const char *layout)
+{
+    uint16_t samples = 0, planar = 0, photo = 0;
+    if (!TIFFGetFieldDefaulted(file, TIFFTAG_SAMPLESPERPIXEL, &samples) ||
+        !TIFFGetFieldDefaulted(file, TIFFTAG_PLANARCONFIG, &planar) ||
+        !TIFFGetField(file, TIFFTAG_PHOTOMETRIC, &photo)) {
+        return false;
+    }
+    bool gray = layout && (!strcmp(layout, "grayscale") || !strcmp(layout, "grayscale-alpha"));
+    bool separate = layout && !strcmp(layout, "planar");
+    bool tiled = layout && !strcmp(layout, "tiled");
+    if (gray) {
+        if (photo != PHOTOMETRIC_MINISBLACK ||
+            samples != (!strcmp(layout, "grayscale-alpha") ? 2 : 1)) {
+            return false;
+        }
+    } else if (photo != PHOTOMETRIC_RGB || (samples != 3 && samples != 4)) {
+        return false;
+    }
+    if (planar != (separate ? PLANARCONFIG_SEPARATE : PLANARCONFIG_CONTIG) ||
+        !!TIFFIsTiled(file) != tiled) {
+        return false;
+    }
+    if (layout) {
+        uint16_t extra_count = 0, *extras = NULL;
+        bool alpha = samples == 4 || (gray && samples == 2);
+        bool have_extras = TIFFGetField(file, TIFFTAG_EXTRASAMPLES, &extra_count, &extras);
+        if (alpha ? (!have_extras || extra_count != 1 || !extras ||
+                     extras[0] != EXTRASAMPLE_UNASSALPHA) : (have_extras && extra_count != 0)) {
+            return false;
+        }
+    }
+    if (tiled) {
+        uint32_t width = 0, height = 0;
+        if (!TIFFGetField(file, TIFFTAG_TILEWIDTH, &width) ||
+            !TIFFGetField(file, TIFFTAG_TILELENGTH, &height) || width != 64 || height != 64) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Copies one normalized TIFF directory through bounded scanlines or tiles. */
 static bool tiff_page(TIFF *output, FILE *source, size_t length,
                       int depth, int transfer, uint16_t compression, uint32_t index, uint32_t count,
                       uint64_t *total, uint32_t *page_width, uint32_t *page_height,
-                      bool retain_metadata, uint32_t *metadata_crc, uint32_t *profile_crc)
+                      bool retain_metadata, uint32_t *metadata_crc, uint32_t *profile_crc,
+                      const char *layout, const char *target)
 {
-    char temporary[] = "/job/sequence-page-XXXXXX";
+    // The output is private worker-owned storage. Keep the unlinked page on the
+    // same filesystem without requiring a globally named scratch directory.
+    char temporary[PATH_MAX];
+    int name_size = snprintf(temporary, sizeof(temporary), "%s.page-XXXXXX", target);
+    if (name_size < 0 || (size_t)name_size >= sizeof(temporary)) {
+        return false;
+    }
     int fd = mkstemp(temporary);
     if (fd < 0) {
         return false;
     }
-    unlink(temporary);
+    if (unlink(temporary) != 0) {
+        close(fd);
+        return false;
+    }
     unsigned char chunk[256 * 1024];
     while (length) {
         size_t count_bytes = length < sizeof(chunk) ? length : sizeof(chunk);
@@ -602,11 +663,11 @@ static bool tiff_page(TIFF *output, FILE *source, size_t length,
               TIFFGetFieldDefaulted(input, TIFFTAG_PLANARCONFIG, &planar) &&
               TIFFGetField(input, TIFFTAG_PHOTOMETRIC, &photo) &&
               TIFFGetFieldDefaulted(input, TIFFTAG_ORIENTATION, &orientation) &&
-              !TIFFIsTiled(input) && TIFFLastDirectory(input) &&
-              (samples == 3 || samples == 4) && bits == depth &&
+              TIFFLastDirectory(input) && tiff_matches_layout(input, layout) && bits == depth &&
+              (!layout || depth != 32 || (uint64_t)width * height <= 16ULL * 1024 * 1024) &&
               sample_format == (depth == 32 ? SAMPLEFORMAT_IEEEFP : SAMPLEFORMAT_UINT) &&
-              planar == PLANARCONFIG_CONTIG && photo == PHOTOMETRIC_RGB &&
-              orientation == ORIENTATION_TOPLEFT && check_geometry(width, height, total, MAX_INCREMENTAL_PIXELS);
+              orientation == ORIENTATION_TOPLEFT &&
+              check_geometry(width, height, total, MAX_INCREMENTAL_PIXELS);
     if (!ok) {
         goto done;
     }
@@ -616,7 +677,8 @@ static bool tiff_page(TIFF *output, FILE *source, size_t length,
     if (ok) {
         *profile_crc = (uint32_t)crc32(0, profile, profile_size);
     }
-    if (samples == 4) {
+    bool alpha = samples == 4 || (photo == PHOTOMETRIC_MINISBLACK && samples == 2);
+    if (alpha) {
         ok = ok && TIFFGetField(input, TIFFTAG_EXTRASAMPLES, &extra_count, &extras) &&
              extra_count == 1 && (extras[0] == EXTRASAMPLE_UNASSALPHA ||
                                  extras[0] == EXTRASAMPLE_ASSOCALPHA);
@@ -630,25 +692,44 @@ static bool tiff_page(TIFF *output, FILE *source, size_t length,
          TIFFSetField(output, TIFFTAG_PHOTOMETRIC, photo) &&
          TIFFSetField(output, TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT) &&
          TIFFSetField(output, TIFFTAG_COMPRESSION, compression) &&
-         TIFFSetField(output, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(output, 0)) &&
          TIFFSetField(output, TIFFTAG_SUBFILETYPE, FILETYPE_PAGE) &&
          TIFFSetField(output, TIFFTAG_PAGENUMBER, (uint16_t)index, (uint16_t)count) &&
          TIFFSetField(output, TIFFTAG_ICCPROFILE, profile_size, profile);
-    if (samples == 4) {
+    if (alpha) {
         ok = ok && TIFFSetField(output, TIFFTAG_EXTRASAMPLES, extra_count, extras);
     }
     ok = ok && image_tiff_copy_descriptive(input, output, retain_metadata) &&
          image_tiff_metadata_crc(output, metadata_crc);
-    size_t row_size = (size_t)width * samples * (depth / 8);
-    if (!ok || TIFFScanlineSize64(input) != row_size) {
-        ok = false;
+    if (!ok) {
         goto done;
     }
-    row = malloc(row_size);
-    ok = row != NULL;
-    for (uint32_t y = 0; y < height && ok; y++) {
-        ok = TIFFReadScanline(input, row, y, 0) == 1 &&
-             TIFFWriteScanline(output, row, y, 0) == 1;
+    if (TIFFIsTiled(input)) {
+        const uint32_t tile_edge = 64;
+        size_t tile_size = (size_t)tile_edge * tile_edge * samples * (depth / 8);
+        ok = TIFFSetField(output, TIFFTAG_TILEWIDTH, tile_edge) &&
+            TIFFSetField(output, TIFFTAG_TILELENGTH, tile_edge) &&
+            TIFFTileSize64(input) == tile_size && TIFFTileSize64(output) == tile_size;
+        row = ok ? malloc(tile_size) : NULL;
+        ok = row != NULL;
+        for (uint32_t y = 0; y < height && ok; y += tile_edge) {
+            for (uint32_t x = 0; x < width && ok; x += tile_edge) {
+                ok = TIFFReadTile(input, row, x, y, 0, 0) == (tmsize_t)tile_size &&
+                    TIFFWriteTile(output, row, x, y, 0, 0) >= 0;
+            }
+        }
+    } else {
+        unsigned planes = planar == PLANARCONFIG_SEPARATE ? samples : 1;
+        size_t row_size = (size_t)width * (samples / planes) * (depth / 8);
+        ok = TIFFSetField(output, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(output, 0)) &&
+            TIFFScanlineSize64(input) == row_size && TIFFScanlineSize64(output) == row_size;
+        row = ok ? malloc(row_size) : NULL;
+        ok = row != NULL;
+        for (unsigned plane = 0; plane < planes && ok; plane++) {
+            for (uint32_t y = 0; y < height && ok; y++) {
+                ok = TIFFReadScanline(input, row, y, (uint16_t)plane) == 1 &&
+                    TIFFWriteScanline(output, row, y, (uint16_t)plane) == 1;
+            }
+        }
     }
     ok = ok && TIFFWriteDirectory(output) == 1;
     if (ok) {
@@ -664,7 +745,8 @@ done:
 /** Verifies the number, order and sample types of completed TIFF directories. */
 static bool verify_tiff(const char *path, uint32_t count, int depth, int transfer,
                         const uint32_t *widths, const uint32_t *heights,
-                        const uint32_t *metadata_crc, const uint32_t *profile_crc)
+                        const uint32_t *metadata_crc, const uint32_t *profile_crc,
+                        uint16_t compression, const char *layout)
 {
     TIFF *file = TIFFOpen(path, "r");
     if (!file) {
@@ -673,7 +755,7 @@ static bool verify_tiff(const char *path, uint32_t count, int depth, int transfe
     bool ok = true;
     uint32_t index = 0;
     do {
-        uint16_t number = 0, total = 0, bits = 0, sample = 0;
+        uint16_t number = 0, total = 0, bits = 0, sample = 0, method = 0;
         uint32_t width = 0, height = 0, profile_size = 0;
         void *profile = NULL;
         ok = index < count && TIFFGetField(file, TIFFTAG_IMAGEWIDTH, &width) &&
@@ -685,6 +767,8 @@ static bool verify_tiff(const char *path, uint32_t count, int depth, int transfe
              (transfer == 13 || tiff_hdr_profile(profile, profile_size, transfer)) &&
              TIFFGetField(file, TIFFTAG_PAGENUMBER, &number, &total) &&
              number == index && total == count &&
+             TIFFGetFieldDefaulted(file, TIFFTAG_COMPRESSION, &method) &&
+             method == compression && tiff_matches_layout(file, layout) &&
              TIFFGetFieldDefaulted(file, TIFFTAG_BITSPERSAMPLE, &bits) && bits == depth &&
              TIFFGetFieldDefaulted(file, TIFFTAG_SAMPLEFORMAT, &sample) &&
              sample == (depth == 32 ? SAMPLEFORMAT_IEEEFP : SAMPLEFORMAT_UINT);
@@ -836,7 +920,11 @@ static bool write_sequence(const char *source, const char *target, const char *f
     bool apng = !strcmp(format, "png"), tiff = !strcmp(format, "tiff");
     bool jxl = !strcmp(format, "jxl"), heif = !strcmp(format, "heif");
     bool avif = !strcmp(format, "avif");
-    if (!image_sequence_writer_available(format) || (retain_metadata && !tiff) ||
+    const char *tiff_layout = tiff && tiff_explicit_layout(compression) ? compression : NULL;
+    uint16_t tiff_method = tiff ?
+        image_tiff_compression_from_name(tiff_layout ? "deflate" : compression) : 0;
+    if ((tiff_layout && (transfer != 13 || retain_metadata)) || (tiff && !tiff_method) || !image_sequence_writer_available(format) ||
+        (retain_metadata && !tiff) ||
         (metadata && (transfer == 13 || (!apng && !avif))) ||
         (avif && metadata && metadata->has_mdcv) ||
         (retain_mastering && (!apng || transfer == 13)) ||
@@ -918,11 +1006,9 @@ static bool write_sequence(const char *source, const char *target, const char *f
             break;
         }
         if (tiff) {
-            uint16_t method = !strcmp(compression, "none") ? COMPRESSION_NONE :
-                !strcmp(compression, "lzw") ? COMPRESSION_LZW : COMPRESSION_ADOBE_DEFLATE;
-            ok = tiff_page(pages, input, length, depth, transfer, method, index, count,
+            ok = tiff_page(pages, input, length, depth, transfer, tiff_method, index, count,
                            &total_pixels, &widths[index], &heights[index], retain_metadata,
-                           &metadata_crc[index], &profile_crc[index]);
+                           &metadata_crc[index], &profile_crc[index], tiff_layout, target);
         } else if (apng) {
             ok = (!retain_mastering || retain_record_mastering(input, length, transfer,
                                                                  &retained)) &&
@@ -1040,7 +1126,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
                              metadata);
         } else if (tiff) {
             ok = verify_tiff(target, count, depth, transfer, widths, heights, metadata_crc,
-                             profile_crc);
+                             profile_crc, tiff_method, tiff_layout);
         } else if (!jxl && !heif) {
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
             ok = verify_avif(target, width, height, depth, transfer, count, loops, delays, metadata);

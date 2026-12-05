@@ -36,6 +36,9 @@ void image_collection_close(CollectionInput *input);
 /** Decodes the existing normalized sequence PNG contract. */
 bool image_collection_decode_png(const unsigned char *data, size_t size, unsigned depth,
                                  int transfer, CollectionRaster *raster, uint64_t *total);
+/** Resolves a supported texture layout to its payload codec and geometry. */
+bool image_collection_texture_layout(const char *format, char payload[24], bool *cube,
+                                      bool *mip);
 /** Checks availability of the exact collection codec. */
 bool image_collection_available(const char *format);
 /** Writes and verifies an untimed collection using the private staging transaction. */

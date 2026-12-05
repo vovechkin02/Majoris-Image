@@ -169,6 +169,10 @@ namespace ImageKit {
             stream.close ();
             bool uncertain;
             probe.mime = ContentType.get_mime_type (ContentType.guess (null, bytes.get_data (), out uncertain));
+            unowned uint8[] prefix = bytes.get_data ();
+            if (prefix.length >= 4 && read_be32 (prefix, 0) == 0xff4fff51) {
+                probe.mime = "image/x-jp2-codestream";
+            }
             if (probe.mime == "application/pdf" || probe.mime == "application/postscript" ||
                 probe.mime.has_prefix ("video/") || probe.mime.has_prefix ("application/vnd.openxmlformats")) {
                 throw new ImageError.UNSUPPORTED ("This source is not a supported image");
@@ -481,6 +485,13 @@ namespace ImageKit {
             if (image.type_of ("majoris-image-bit-depth") != Type.INVALID &&
                 image.get_int ("majoris-image-bit-depth", out source_depth) == 0) {
                 probe.depth = source_depth;
+            }
+            if (probe.mime == "image/jp2" || probe.mime == "image/x-jp2-codestream" ||
+                probe.mime == "image/jpx") {
+                var precision = ImageNative.jp2_sample_depth (path);
+                if (precision > 0 && precision <= 32) {
+                    probe.depth = (int) precision;
+                }
             }
             int pages = 1;
             if (!probe.animated && image.type_of ("n-pages") != Type.INVALID &&

@@ -184,7 +184,48 @@ static bool write_icons(CollectionInput *input, const char *target, bool icns)
     return fclose(file) == 0 && ok;
 }
 
-/** Streams equal-size uncompressed texture layers and checks each layer on read-back. */
+/** Resolves a canonical layout token to its geometry and exact payload codec. */
+bool image_collection_texture_layout(const char *format, char payload[24], bool *cube, bool *mip)
+{
+    const char *family = !strncmp(format, "dds-", 4) ? "dds" :
+        !strncmp(format, "ktx-", 4) ? "ktx" :
+        !strncmp(format, "ktx2-", 5) ? "ktx2" : NULL;
+    if (!family) {
+        return false;
+    }
+    const char *mode = format + strlen(family) + 1;
+    const char *suffix;
+    if (!strncmp(mode, "cube-mip-chain", 14)) {
+        *cube = true;
+        *mip = true;
+        suffix = mode + 14;
+    } else if (!strncmp(mode, "cube-array", 10)) {
+        *cube = true;
+        *mip = false;
+        suffix = mode + 10;
+    } else if (!strncmp(mode, "cubemap", 7)) {
+        *cube = true;
+        *mip = false;
+        suffix = mode + 7;
+    } else if (!strncmp(mode, "mip-chain", 9)) {
+        *cube = false;
+        *mip = true;
+        suffix = mode + 9;
+    } else {
+        return false;
+    }
+    const char *profiles[] = {"", "-bc1", "-bc2", "-bc3", "-bc4", "-bc5",
+        "-bc4-snorm", "-bc5-snorm"};
+    for (size_t index = 0; index < sizeof(profiles) / sizeof(profiles[0]); index++) {
+        if (!strcmp(suffix, profiles[index])) {
+            snprintf(payload, 24, "%s%s", family, suffix);
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Streams equal-size texture layers and verifies the completed level on read-back. */
 static bool write_textures(CollectionInput *input, const char *target, const char *format)
 {
     FILE *file = fopen(target, "wb");
@@ -194,6 +235,31 @@ static bool write_textures(CollectionInput *input, const char *target, const cha
     uint32_t width = 0, height = 0;
     uint64_t total = 0;
     bool ok = true;
+    bool cube = false, mip = false;
+    char payload[24];
+    bool layout = image_collection_texture_layout(format, payload, &cube, &mip);
+    bool zstd = false;
+    bool supercompressed = image_texture_supercompressed_bc(format, payload, &zstd);
+    const char *codec = layout || supercompressed ? payload : format;
+    const char *family = !strncmp(format, "dds", 3) ? "dds" :
+        !strncmp(format, "ktx2", 4) ? "ktx2" : "ktx";
+    uint32_t faces = cube ? 6 : 1;
+    bool cube_array = cube && strstr(format, "-cube-array") != NULL;
+    uint32_t layers = cube_array ? input->count / faces : 1;
+    uint32_t surfaces = layers * faces;
+    uint32_t levels = mip ? input->count / faces : 1;
+    long offsets[128];
+    bool blocks = !strncmp(codec, "dds-bc", 6) || !strncmp(codec, "ktx-bc", 6) ||
+        !strncmp(codec, "ktx2-bc", 7);
+    if (layout && (input->count != surfaces * levels || (mip && levels < 2) ||
+                   (cube_array && layers < 2))) {
+        fclose(file);
+        return false;
+    }
+    zstd = zstd || !strcmp(format, "ktx2-zstd");
+    bool compressed = supercompressed || zstd || !strcmp(format, "ktx2-zlib");
+    ImageTextureZlibWriter writer = {0};
+    ImageTextureZstdWriter zstd_writer = {0};
     for (uint32_t i = 0; i < input->count && ok; i++) {
         uint32_t length;
         unsigned char *data = image_collection_next(input, &length);
@@ -202,19 +268,55 @@ static bool write_textures(CollectionInput *input, const char *target, const cha
         if (ok && !i) {
             width = raster.width;
             height = raster.height;
-            ok = image_texture_write_array_header(file, format, width, height, input->count);
+            ok = layout ? image_texture_write_layered_header(file, codec, width, height,
+                layers, faces, levels, offsets) : zstd ? image_texture_zstd_begin_format(
+                &zstd_writer, file, width, height, input->count, supercompressed ? codec : NULL) :
+                compressed ? image_texture_zlib_begin_format(&writer, file, width, height,
+                input->count, supercompressed ? codec : NULL) : image_texture_write_array_header(file, format, width, height,
+                input->count);
         }
-        ok = ok && width == raster.width && height == raster.height &&
-            fwrite(raster.pixels, 4, (size_t)width * height, file) == (size_t)width * height;
+        if (!ok) {
+            free(data);
+            free(raster.pixels);
+            break;
+        }
+        // A valid mip header limits the count before these shifts.
+        uint32_t expected_width = mip ? width >> (i / surfaces) : width;
+        uint32_t expected_height = mip ? height >> (i / surfaces) : height;
+        expected_width = expected_width ? expected_width : 1;
+        expected_height = expected_height ? expected_height : 1;
+        size_t packed_size = (size_t)width * height * 4;
+        bool geometry = expected_width == raster.width && expected_height == raster.height;
+        uint8_t *packed = geometry && supercompressed ? image_texture_pack_bc_layer(
+            width, height, raster.pixels, codec, &packed_size) : NULL;
+        const uint8_t *samples = supercompressed ? packed : raster.pixels;
+        ok = geometry && samples && (!layout || !fseek(file, offsets[i], SEEK_SET)) &&
+            (zstd ? image_texture_zstd_append(&zstd_writer, file, samples, packed_size) :
+                compressed ? image_texture_zlib_append(&writer, file, samples, packed_size) :
+                blocks ? image_texture_write_bc_layer(file, expected_width, expected_height,
+                    raster.pixels, codec) :
+                fwrite(raster.pixels, 4, (size_t)expected_width * expected_height, file) ==
+                    (size_t)expected_width * expected_height);
+        free(packed);
         free(data);
         free(raster.pixels);
     }
     ok = ok && image_collection_complete(input);
+    if (zstd && zstd_writer.context) {
+        ok = image_texture_zstd_finish(&zstd_writer, file, ok);
+    } else if (compressed && writer.active) {
+        ok = image_texture_zlib_finish(&writer, file, ok);
+    }
     ok = fclose(file) == 0 && ok;
-    for (uint32_t i = 0; ok && i < input->count; i++) {
+    // A compressed level is fully inflated and checksum-verified even when only
+    // one layer is selected. Avoid repeating that work for every layer.
+    for (uint32_t i = compressed ? input->count - 1 : 0; ok && i < input->count; i++) {
         uint32_t w, h, count;
-        unsigned char *samples = image_texture_read_page(target, format, i, &w, &h, &count);
-        ok = samples && w == width && h == height && count == input->count;
+        unsigned char *samples = image_texture_read_page(target, family, i, &w, &h, &count);
+        uint32_t expected_width = mip ? width >> (i / surfaces) : width;
+        uint32_t expected_height = mip ? height >> (i / surfaces) : height;
+        ok = samples && w == (expected_width ? expected_width : 1) &&
+            h == (expected_height ? expected_height : 1) && count == input->count;
         free(samples);
     }
     return ok;
@@ -226,8 +328,27 @@ bool image_collection_available(const char *format)
     if (!strcmp(format, "avif") || !strcmp(format, "heif")) {
         return image_heif_collection_available(!strcmp(format, "avif"));
     }
+    char payload[24];
+    bool cube, mip;
+    bool zstd;
+    if (image_collection_texture_layout(format, payload, &cube, &mip) ||
+        image_texture_supercompressed_bc(format, payload, &zstd)) {
+        return true;
+    }
     return !strcmp(format, "ico") || !strcmp(format, "icns") || !strcmp(format, "dds") ||
-        !strcmp(format, "ktx") || !strcmp(format, "ktx2") || !strcmp(format, "exr");
+        !strcmp(format, "ktx") || !strcmp(format, "ktx2") ||
+        !strcmp(format, "dds-bc1") || !strcmp(format, "dds-bc2") || !strcmp(format, "dds-bc3") ||
+        !strcmp(format, "ktx2-zlib") || !strcmp(format, "ktx2-zstd") ||
+        !strcmp(format, "ktx-bc1") || !strcmp(format, "ktx-bc2") || !strcmp(format, "ktx-bc3") ||
+        !strcmp(format, "ktx2-bc1") || !strcmp(format, "ktx2-bc2") ||
+        !strcmp(format, "ktx2-bc3") ||
+        !strcmp(format, "dds-bc4") || !strcmp(format, "dds-bc5") ||
+        !strcmp(format, "ktx-bc4") || !strcmp(format, "ktx-bc5") ||
+        !strcmp(format, "ktx2-bc4") || !strcmp(format, "ktx2-bc5") ||
+        !strcmp(format, "dds-bc4-snorm") || !strcmp(format, "dds-bc5-snorm") ||
+        !strcmp(format, "ktx-bc4-snorm") || !strcmp(format, "ktx-bc5-snorm") ||
+        !strcmp(format, "ktx2-bc4-snorm") || !strcmp(format, "ktx2-bc5-snorm") ||
+        !strcmp(format, "exr");
 }
 
 /** Dispatches validated collection modes, deleting incomplete worker outputs. */
@@ -236,7 +357,14 @@ bool image_collection_write(const char *source, const char *target, const char *
 {
     bool heif = !strcmp(format, "heif") || !strcmp(format, "avif");
     bool exr = !strcmp(format, "exr");
+    char payload[24];
+    bool cube, mip;
+    bool zstd;
+    const char *codec = image_collection_texture_layout(format, payload, &cube, &mip) ||
+        image_texture_supercompressed_bc(format, payload, &zstd) ? payload : format;
     if (!image_collection_available(format) || quality < 1 || quality > 100 ||
+        (lossless && (!strncmp(codec, "dds-bc", 6) || !strncmp(codec, "ktx-bc", 6) ||
+                      !strncmp(codec, "ktx2-bc", 7))) ||
         (heif ? (lossless || (depth != 8 && depth != 10 && depth != 12) ||
             (transfer != 13 && transfer != 16 && transfer != 18) ||
             (transfer != 13 && depth == 8)) : exr ?

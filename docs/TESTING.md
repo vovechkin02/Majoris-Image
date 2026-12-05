@@ -936,3 +936,100 @@ unsupported authoring by default; enable `-Davif_sequence_static_hdr=true` only
 on a dependency build that passes that specific round trip. Preserve the
 original 293-symbol Core ABI expectation and run installed consumer checks
 before reporting release qualification.
+
+### Post-Codex still-format variants
+
+The `test-still-variants` native target exercises transparent PSD/PSB merged
+previews, legacy ICNS entries and masks, BC1/BC3 DDS framing, KTX2 zlib
+round trips and bounded malformed-data rejection, and JP2 codestream extraction.
+The cross-format and catalog integration targets cover the added public
+format/options. Run all targets with the full dependency profile; see the
+Priority 2 verification report for the distinction between standalone
+checks and unexecuted integration qualification.
+
+### Compressed texture and JPEG 2000 icon regression cases
+
+The native still-variant suite also exercises BC1/BC2/BC3 still and DX10 array
+framing, distinct odd-sized layers and alpha, lossless JPEG 2000-backed ICNS
+RGBA8 output, Zstandard still and streamed array round trips, invalid layer
+indices, truncated inputs and exact stream completion. Public catalog,
+cross-format and Core integration cases exercise the added options. The
+standalone native suite passed; full Vala/worker qualification was not run
+in the current environment.
+
+The still-variant native test covers 1-, 4-, and 8-bit exact BMP and ICO
+palettes, binary icon masks, palette overflow, and KTX 1 BC1/BC2/BC3 still and
+array round trips with independent header and malformed-length checks. The
+public encoder catalog, still export and collection integration tests also
+exercise the new worker modes.
+
+The `test-bmp-rle` target independently checks encoded and absolute packet
+forms, alternating nibbles, word padding, long runs, and invalid indices.
+The `test-ktx2-block-layout` target independently supplies known BC blocks,
+checks the descriptor and level alignment, and verifies selected pixels and
+malformed framing. The full `test-still-variants` target additionally exercises
+actual backend RLE4/RLE8 and KTX2 BC still/array round trips. Public still,
+collection and encoder catalog tests cover the new negotiated options.
+
+The `BC4 and BC5 still and array round trips` unit target checks all six
+container/profile combinations, partial blocks, independent endpoint vectors,
+invalid channels, layer bounds and truncation. The `TIFF compression selection
+and lossless samples` target verifies exact decoded 8/16/32-bit sample rows and
+compression tags for each configured lossless mode. The existing catalog,
+cross-format and Core integration targets exercise the new public selections.
+
+The `Texture mip chains, cubemaps and signed data blocks` unit target
+checks signed endpoints, interpolation, descriptor framing, RGBA8 cube and
+mip geometry, page order, truncation and invalid indices. The `Texture
+layout collection assembly` target exercises the production staged PNG
+collection transaction, verifies each decoded surface and rejects invalid
+geometry without leaving output. The existing unsigned BC and KTX2 block
+framing targets remain registered.
+
+The extended `Texture layout collection assembly` test exercises 72 real
+PNG-staged combinations of DDS/KTX/KTX2, cube/mip/combined layouts, and
+RGBA8/BC1–BC5 (including signed BC4/BC5). It checks every selected surface
+and invalid geometry, truncated records, and lossless rejection. The
+`test-icns-indexed` target checks the fixed Macintosh palettes and all eight
+indexed icon size/depth combinations with alpha, invalid colors, and
+truncated directory data. See the latest verification report for executed
+and unexecuted checks.
+
+The generated mipmap and raster sample-layout tests exercise DDS/KTX/KTX2
+odd-sized and one-pixel dimensions, alpha-weighted linear-light filtering,
+exact base samples, RGB555 and V4 BGRA BMP, and grayscale/gray-alpha PAM
+headers and samples at 8/16-bit precision. The public catalog and cross-format
+export tests cover the new selectors and capability flags.
+
+### Explicit sample precision and generated compressed mipmaps
+
+`test-precision-layouts` uses OpenJPEG and libtiff to reopen output and compare
+component depth, exact integer samples, alpha, plane organization, tile edges
+and invalid inputs. The expanded `test-generated-mipmaps` checks all seven BC
+selectors across DDS, KTX and KTX2, including data-channel filtering,
+one-pixel chains and failed-output cleanup. Public encoder-catalog and
+cross-format cases exercise capability negotiation, source precision, TIFF
+planar/tiled output and generated BC3 chains in a complete build.
+
+The existing native texture collection suite now exercises 96 layout/profile
+combinations, including 24 single-level cube arrays. It additionally tests 28
+KTX2 BC/supercompression still/array combinations, checking decoded block bytes
+with independent zlib/Zstandard calls, layer selection and malformed input.
+The existing precision-layout suite adds four float TIFF combinations with
+exact decoded samples, partial tiles, negative values, highlights and invalid
+sample rejection. Public integration tests cover the capability catalog,
+BC-supercompressed KTX2 still export and linear HDR TIFF planar/tiled export.
+These public integration cases require the complete native worker build.
+
+
+### Irreversible precision and explicit TIFF collection layouts
+
+`test-precision-layouts` exercises reversible and irreversible JP2/J2K
+precision, checks the actual wavelet transform and sample precision, and
+compares decoded error against a smooth opaque fixture. It also verifies
+synthetic opaque alpha for float gray TIFF and rejects non-neutral and
+nonfinite input. `test-tiff-layout-collection` exercises production IAS1
+assembly for four explicit TIFF layouts at three precisions, verifying both
+pages' samples, layout tags and ICC byte retention, including odd tile edges.
+The full native `test-imaging` gray TIFF regression separately exercises
+real generated ICC interpretation through the Vips adapter.

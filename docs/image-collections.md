@@ -14,8 +14,8 @@ Cycle 4, Priority 2 extends the TIFF mode with transfer-coded HDR pages.
 | HEIF | 8/10/12-bit SDR; 10/12-bit PQ/HLG | Independent item sizes | 128 |
 | AVIF | 8/10/12-bit SDR; 10/12-bit PQ/HLG | Independent item sizes | 128 |
 | OpenEXR | 16-bit half or 32-bit float linear HDR | Equal display windows | 128 |
-| DDS | DX10 RGBA8 sRGB 2D array, straight alpha | Equal layer sizes | 128 |
-| KTX/KTX2 | RGBA8 sRGB 2D array, straight alpha | Equal layer sizes | 128 |
+| DDS | DX10 RGBA8, BC1–BC3 sRGB or BC4/BC5 UNORM array | Equal layer sizes | 128 |
+| KTX/KTX2 | RGBA8, BC1–BC3 sRGB or BC4/BC5 UNORM array | Equal layer sizes | 128 |
 
 Set `metadata="remove-all"`. The same settings and rendering recipe apply to
 every selected image, including resize, alpha policy, range conversion and
@@ -40,9 +40,30 @@ RGB(A) scanline parts (`Page 1`, `Page 2`, etc.), not preserved as arbitrary
 layer/channel/deep data. OpenEXR requires a common display window by format
 specification; this adapter requires equal data windows as well rather than
 silently padding or changing dimensions. Use explicit equal resizing if needed.
-DDS/KTX/KTX2 arrays have one mip level, one face and no compression. Cubemaps,
-mipmap generation, compressed GPU texture variants and texture authoring are
-not implemented in this pass.
+DDS/KTX/KTX2 arrays have one mip level and one face. KTX2 accepts
+`compression="zlib"` or `"zstd"` for a streamed, losslessly supercompressed
+RGBA8 level. DDS supports `bc1`, `bc2` and `bc3` lossy compressed DX10 arrays;
+BC1 requires opaque staged samples, BC2 quantizes alpha to four bits, and BC3
+uses interpolated alpha. Explicit preservation of alpha is incompatible with
+BC1; lossless requests are rejected for all three block modes. KTX and KTX2 arrays accept the same three block selectors with explicit sRGB
+GL or Vulkan formats. KTX2 BC output carries matching block descriptors and
+required level alignment, without additional supercompression.
+Signed BC4/BC5 arrays use `bc4-snorm` or `bc5-snorm`. The new
+`cubemap`, `mip-chain`, and `cube-mip-chain` selectors write explicit RGBA8
+layouts, optionally with a `-bc1`, `-bc2`, `-bc3`, `-bc4`, `-bc5`,
+`-bc4-snorm`, or `-bc5-snorm` suffix. Cube order is +X, -X, +Y, -Y, +Z, -Z;
+all faces at each level must be equal and square. A mip chain has 2–15
+supplied levels, largest first, with each edge halved to a minimum of 1.
+Combined chains use level-first, face-second page order, with 12–90 pages.
+The extended selectors require `texture-layouts-v2`. For one source image,
+use the still export selector `generate-mipmaps` (requires `generated-mipmaps`)
+to generate uncompressed RGBA8 levels down to 1×1. The collection API rejects
+this still-only selector. Appending a supported BC1–BC5 suffix selects
+compressed generated mip levels (`generated-bc-mipmaps`), using normalized
+numeric filtering for data channels. Cube arrays and combined
+block/supercompression are not provided.
+The native reader supports canonical RGBA8 and BC1–BC5 cube and mip layouts
+within a total of 128 surfaces and 128 MiB decoded samples.
 
 Example (equal-sized pages into a texture array):
 
@@ -104,3 +125,37 @@ been run locally. See the verification report for completed checks.
 Format references: [KTX 1](https://registry.khronos.org/KTX/specs/1.0/ktxspec.v1.html),
 [KTX 2](https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html),
 [OpenEXR file layout](https://openexr.com/en/latest/OpenEXRFileLayout.html).
+
+DDS, KTX and KTX2 collections also accept `bc4` and `bc5` with the
+`bc-data-textures` capability. They are lossy unsigned single- and dual-channel
+representations, requiring opaque pixels and zero-valued omitted channels.
+TIFF pages accept `packbits` and `zstd` when advertised by the worker; the
+assembler verifies compression, sample type, page order and metadata.
+
+### Single-level cube arrays and block-supercompressed KTX2 arrays
+
+`cube-array` accepts complete groups of six square faces (2–21 cubes) in DDS,
+KTX and KTX2. Its optional BC1–BC5 (including signed BC4/BC5) suffixes reuse the
+existing block encoders. Faces are selected in cube-major, canonical face order.
+DDS uses the DX10 cube count; KTX and KTX2 describe cube faces and array layers
+separately. Existing mip-chain and combined cube/mip selectors remain unchanged.
+Mipmapped cube-array authoring is not included in this selector.
+
+KTX2 regular 2D arrays and stills also accept BC block compression combined with
+zlib or Zstandard. The outer stream preserves the encoded BC level bytes; it
+never implies lossless source-image pixels. The decoder retains the selected
+block layer, checks the decoded length, and decompresses its blocks. Combined
+supercompression with cube/mip authoring is not included.
+
+
+### Explicit TIFF sample layouts
+
+Use `compression = "grayscale"`, `"grayscale-alpha"`, `"planar"` or
+`"tiled"` with the corresponding `tiff-collection-layouts` worker capability.
+These selectors use Deflate and support 8/16-bit SDR and 32-bit linear HDR.
+Neutral-gray requirements, straight alpha, metadata removal and ICC generation
+match the still writer. Staged pages may have different dimensions, within
+the existing IAS1 limits. The assembler requires the exact requested layout
+from each staged record and copies scanlines, planes or fixed 64 x 64 tiles
+using bounded scratch storage. Transfer-coded explicit layouts and page-local
+descriptive metadata retention are not supported by these new selectors.

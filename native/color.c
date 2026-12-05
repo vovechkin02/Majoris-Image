@@ -61,6 +61,34 @@ static cmsHTRANSFORM float_profile_transform(VipsImage *image)
     return transform;
 }
 
+/** Recognizes the D50 linear-gray ICC contract used by the TIFF layout writer. */
+static gboolean is_linear_gray_profile(VipsImage *image)
+{
+    const void *data = NULL;
+    size_t size = 0;
+    if (vips_image_get_blob(image, VIPS_META_ICC_NAME, &data, &size) ||
+        size == 0 || size > 16U * 1024 * 1024) {
+        return FALSE;
+    }
+    cmsHPROFILE profile = cmsOpenProfileFromMem(data, (cmsUInt32Number)size);
+    if (!profile) {
+        return FALSE;
+    }
+    const cmsToneCurve *curve = cmsReadTag(profile, cmsSigGrayTRCTag);
+    const cmsCIEXYZ *white = cmsReadTag(profile, cmsSigMediaWhitePointTag);
+    const cmsCIEXYZ *d50 = cmsD50_XYZ();
+    gboolean valid = cmsGetColorSpace(profile) == cmsSigGrayData &&
+        cmsGetDeviceClass(profile) == cmsSigDisplayClass && cmsGetPCS(profile) == cmsSigXYZData && curve && cmsIsToneCurveLinear(curve) && white &&
+        fabs(white->X - d50->X) < 0.0001 && fabs(white->Y - d50->Y) < 0.0001 &&
+        fabs(white->Z - d50->Z) < 0.0001 &&
+        !cmsIsTag(profile, cmsSigAToB0Tag) && !cmsIsTag(profile, cmsSigAToB1Tag) &&
+        !cmsIsTag(profile, cmsSigAToB2Tag) && !cmsIsTag(profile, cmsSigDToB0Tag) &&
+        !cmsIsTag(profile, cmsSigDToB1Tag) && !cmsIsTag(profile, cmsSigDToB2Tag) &&
+        !cmsIsTag(profile, cmsSigDToB3Tag);
+    cmsCloseProfile(profile);
+    return valid;
+}
+
 /** Generates a color-transformed libvips image region in bounded rows. */
 static int linear_generate(VipsRegion *out, void *sequence, void *a, void *b, gboolean *stop)
 {
@@ -206,6 +234,27 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
             custom_matrix = TRUE;
         }
         rgb = g_object_ref(image);
+    } else if (vips_image_get_typeof(image, VIPS_META_ICC_NAME) &&
+               (image->BandFmt == VIPS_FORMAT_FLOAT || image->BandFmt == VIPS_FORMAT_DOUBLE) &&
+               (image->Bands == 1 || image->Bands == 2) && is_linear_gray_profile(image)) {
+        g_autoptr(VipsImage) gray = NULL;
+        g_autoptr(VipsImage) alpha = NULL;
+        g_autoptr(VipsImage) neutral = NULL;
+        if (vips_extract_band(image, &gray, 0, NULL)) {
+            goto fail;
+        }
+        VipsImage *channels[] = {gray, gray, gray};
+        if (vips_bandjoin(channels, &neutral, 3, NULL)) {
+            goto fail;
+        }
+        if (image->Bands == 2) {
+            if (vips_extract_band(image, &alpha, 1, NULL) ||
+                vips_bandjoin2(neutral, alpha, &rgb, NULL)) {
+                goto fail;
+            }
+        } else {
+            rgb = g_steal_pointer(&neutral);
+        }
     } else if (vips_image_get_typeof(image, VIPS_META_ICC_NAME) &&
                (image->BandFmt == VIPS_FORMAT_FLOAT || image->BandFmt == VIPS_FORMAT_DOUBLE) &&
                (image->Bands == 3 || image->Bands == 4)) {

@@ -89,6 +89,90 @@ heif_hdr_metadata_test = executable(
 )
 test('HEIF HDR metadata conversion and attachment', heif_hdr_metadata_test, suite: 'unit')
 
+bmp_rle_test = executable(
+  'test-bmp-rle',
+  'test-bmp-rle.c',
+  dependencies: native_api,
+)
+test('BMP RLE packet round trips', bmp_rle_test, suite: 'unit')
+
+ktx2_block_layout_test = executable(
+  'test-ktx2-block-layout',
+  'test-ktx2-block-layout.c',
+  dependencies: native_api,
+)
+test('KTX2 block format and layer boundaries', ktx2_block_layout_test, suite: 'unit')
+
+bc_data_texture_test = executable(
+  'test-bc-data-textures',
+  'test-bc-data-textures.c',
+  dependencies: native_api,
+)
+test('BC4 and BC5 still and array round trips', bc_data_texture_test, suite: 'unit')
+
+texture_layout_test = executable(
+  'test-texture-layouts',
+  'test-texture-layouts.c',
+  dependencies: native_api,
+)
+test('Texture mip chains, cubemaps and signed data blocks', texture_layout_test, suite: 'unit')
+
+generated_mipmap_test = executable(
+  'test-generated-mipmaps',
+  'test-generated-mipmaps.c',
+  dependencies: native_api,
+)
+test('Generated texture mip chains', generated_mipmap_test, suite: 'unit')
+
+raster_sample_layout_test = executable(
+  'test-raster-sample-layouts',
+  'test-raster-sample-layouts.c',
+  dependencies: native_api,
+)
+test('BMP and PAM sample layouts', raster_sample_layout_test, suite: 'unit')
+
+texture_collection_test = executable(
+  'test-texture-collection',
+  'test-texture-collection.c',
+  dependencies: native_api,
+)
+test('Texture layout collection assembly', texture_collection_test, suite: 'unit')
+
+icns_indexed_test = executable(
+  'test-icns-indexed',
+  'test-icns-indexed.c',
+  dependencies: native_api,
+)
+test('Classic indexed ICNS palette and mask round trips', icns_indexed_test, suite: 'unit')
+
+precision_layout_test = executable(
+  'test-precision-layouts',
+  'test-precision-layouts.c',
+  dependencies: native_api,
+)
+test('JPEG 2000 precision and TIFF sample layouts', precision_layout_test, suite: 'unit')
+
+tiff_compression_test = executable(
+  'test-tiff-compression',
+  'test-tiff-compression.c',
+  dependencies: native_api,
+)
+test('TIFF compression selection and lossless samples', tiff_compression_test, suite: 'unit')
+
+tiff_layout_collection_test = executable(
+  'test-tiff-layout-collection',
+  'test-tiff-layout-collection.c',
+  dependencies: native_api,
+)
+test('TIFF explicit collection layouts', tiff_layout_collection_test, suite: 'unit')
+
+still_variants_test = executable(
+  'test-still-variants',
+  'test-still-variants.c',
+  dependencies: native_api,
+)
+test('Still-image variant round trips and malformed framing', still_variants_test, suite: 'unit')
+
 exr_tests = executable('test-exr', 'test-exr.cpp', dependencies: native_api)
 color_tests = executable(
   'test-imaging',

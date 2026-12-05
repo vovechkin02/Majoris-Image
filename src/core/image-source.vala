@@ -11,6 +11,13 @@ namespace ImageKit {
             Object (file: file);
         }
 
+        /** Takes ownership of a private temporary file created by the export pipeline. */
+        internal static ImageSource own_temporary (File file) {
+            var source = new ImageSource (file);
+            source.remove_after_use = true;
+            return source;
+        }
+
         /** Stage an input stream without closing the caller's stream. */
         public static async ImageSource from_stream (InputStream stream,
             Cancellable? cancel = null) throws Error {

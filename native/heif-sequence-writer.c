@@ -1,0 +1,278 @@
+#include "sequence-codecs.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+
+#include <libheif/heif.h>
+#include <libheif/heif_security.h>
+#include <libheif/heif_sequences.h>
+
+#define HEIF_SEQUENCE_MAX_PIXELS 16777216u
+#define HEIF_SEQUENCE_MAX_BYTES 268435456u
+#define HEIF_SEQUENCE_MAX_EDGE 16383u
+
+/** Owns a HEVC image-sequence track, encoder, and immutable color contract. */
+struct HeifSequenceWriter {
+    heif_context *context;
+    heif_encoder *encoder;
+    heif_track *track;
+    heif_color_profile_nclx *profile;
+    heif_sequence_encoding_options *options;
+    unsigned width, height, depth, transfer, loops;
+    bool has_transparency;
+};
+
+/** Checks the actual HEVC codecs, rather than advertising a missing plugin. */
+bool image_heif_sequence_available(void)
+{
+    return heif_have_encoder_for_format(heif_compression_HEVC) &&
+           heif_have_decoder_for_format(heif_compression_HEVC);
+}
+
+/** Creates a pict track, never a vide track, with exact millisecond durations. */
+HeifSequenceWriter *image_heif_sequence_create(unsigned width, unsigned height, unsigned depth,
+                                               unsigned transfer, unsigned loops, int quality)
+{
+    if (!image_heif_sequence_available() || !width || !height ||
+        width > HEIF_SEQUENCE_MAX_EDGE || height > HEIF_SEQUENCE_MAX_EDGE ||
+        (uint64_t)width * height > HEIF_SEQUENCE_MAX_PIXELS ||
+        (depth != 8 && depth != 10 && depth != 12) ||
+        (transfer != 13 && transfer != 16 && transfer != 18) ||
+        (transfer != 13 && depth == 8) || loops > 65535 || quality < 1 || quality > 100) {
+        return NULL;
+    }
+    HeifSequenceWriter *writer = calloc(1, sizeof(*writer));
+    if (!writer) {
+        return NULL;
+    }
+    writer->width = width;
+    writer->height = height;
+    writer->depth = depth;
+    writer->transfer = transfer;
+    writer->loops = loops;
+    writer->context = heif_context_alloc();
+    writer->profile = heif_nclx_color_profile_alloc();
+    writer->options = heif_sequence_encoding_options_alloc();
+    heif_track_options *track_options = heif_track_options_alloc();
+    bool ok = writer->context && writer->profile && writer->options && track_options &&
+        heif_context_get_encoder_for_format(writer->context, heif_compression_HEVC,
+            &writer->encoder).code == heif_error_Ok &&
+        heif_encoder_set_lossy_quality(writer->encoder, quality).code == heif_error_Ok &&
+        heif_nclx_color_profile_set_color_primaries(writer->profile,
+            transfer == 13 ? 1 : 9).code == heif_error_Ok &&
+        heif_nclx_color_profile_set_transfer_characteristics(writer->profile,
+            transfer).code == heif_error_Ok &&
+        heif_nclx_color_profile_set_matrix_coefficients(writer->profile,
+            transfer == 13 ? 1 : 9).code == heif_error_Ok;
+    if (ok) {
+        writer->profile->full_range_flag = 1;
+        writer->options->output_nclx_profile = writer->profile;
+        writer->options->save_alpha_channel = 1;
+        writer->options->gop_structure = heif_sequence_gop_structure_intra_only;
+        heif_context_set_sequence_timescale(writer->context, 1000);
+        heif_context_set_number_of_sequence_repetitions(writer->context, loops);
+        heif_track_options_set_timescale(track_options, 1000);
+        ok = heif_context_add_visual_sequence_track(writer->context, width, height,
+            heif_track_type_image_sequence, track_options, writer->options,
+            &writer->track).code == heif_error_Ok;
+    }
+    if (track_options) {
+        heif_track_options_release(track_options);
+    }
+    if (!ok) {
+        image_heif_sequence_free(writer);
+        return NULL;
+    }
+    return writer;
+}
+
+/** Quantizes normalized RGBA samples to the selected HEVC bit depth without changing transfer. */
+bool image_heif_sequence_add(HeifSequenceWriter *writer, const unsigned char *pixels,
+                             uint32_t delay_ms)
+{
+    heif_image *image = NULL;
+    unsigned component = writer->depth == 8 ? 1 : 2;
+    enum heif_chroma chroma = component == 1 ? heif_chroma_interleaved_RGBA :
+        heif_chroma_interleaved_RRGGBBAA_BE;
+    bool ok = delay_ms && heif_image_create(writer->width, writer->height,
+        heif_colorspace_RGB, chroma, &image).code == heif_error_Ok &&
+        heif_image_add_plane(image, heif_channel_interleaved, writer->width, writer->height,
+                            writer->depth).code == heif_error_Ok &&
+        heif_image_set_nclx_color_profile(image, writer->profile).code == heif_error_Ok;
+    if (ok) {
+        int stride = 0;
+        uint8_t *plane = heif_image_get_plane(image, heif_channel_interleaved, &stride);
+        size_t row_size = (size_t)writer->width * 4 * component;
+        unsigned maximum = (1u << writer->depth) - 1;
+        ok = plane && stride >= 0 && (size_t)stride >= row_size;
+        for (unsigned y = 0; ok && y < writer->height; y++) {
+            const unsigned char *src = pixels + y * row_size;
+            uint8_t *dst = plane + (size_t)y * stride;
+            for (unsigned c = 0; c < writer->width * 4; c++) {
+                unsigned value = component == 1 ? src[c] :
+                    ((unsigned)src[2 * c] << 8) | src[2 * c + 1];
+                if (c % 4 == 3 && value != (component == 1 ? 255u : 65535u)) {
+                    writer->has_transparency = true;
+                }
+                if (component == 1) {
+                    dst[c] = value;
+                } else {
+                    value = (value * maximum + 32767) / 65535;
+                    dst[2 * c] = value >> 8;
+                    dst[2 * c + 1] = value;
+                }
+            }
+        }
+        if (ok) {
+            heif_image_set_duration(image, delay_ms);
+            ok = heif_track_encode_sequence_image(writer->track, image, writer->encoder,
+                                                  writer->options).code == heif_error_Ok;
+        }
+    }
+    if (image) {
+        heif_image_release(image);
+    }
+    return ok;
+}
+
+/** Reopens a bounded HEIF result and selects only its image-sequence track. */
+static heif_track *find_image_track(heif_context *context)
+{
+    int count = heif_context_number_of_sequence_tracks(context);
+    uint32_t ids[64];
+    if (count < 1 || count > 64) {
+        return NULL;
+    }
+    heif_context_get_track_ids(context, ids);
+    heif_track *chosen = NULL;
+    for (int i = 0; i < count; i++) {
+        heif_track *track = heif_context_get_track(context, ids[i]);
+        if (!track) {
+            heif_track_release(chosen);
+            return NULL;
+        }
+        heif_track_type type = heif_track_get_track_handler_type(track);
+        if (type == heif_track_type_video || (chosen && type == heif_track_type_image_sequence)) {
+            heif_track_release(track);
+            heif_track_release(chosen);
+            return NULL;
+        }
+        if (type == heif_track_type_image_sequence) {
+            chosen = track;
+        } else {
+            heif_track_release(track);
+        }
+    }
+    return chosen;
+}
+
+/** Verifies actual decoded samples' precision, geometry, transfer and exact timeline. */
+static bool verify_output(const HeifSequenceWriter *writer, const char *path, unsigned count,
+                          const uint32_t *delays)
+{
+    struct stat status;
+    if (stat(path, &status) || status.st_size <= 0 ||
+        (uint64_t)status.st_size > HEIF_SEQUENCE_MAX_BYTES) {
+        return false;
+    }
+    heif_context *context = heif_context_alloc();
+    heif_track *track = NULL;
+    heif_decoding_options *options = heif_decoding_options_alloc();
+    bool ok = false;
+    if (!context || !options) {
+        goto done;
+    }
+    heif_security_limits limits = *heif_context_get_security_limits(context);
+    limits.max_image_size_pixels = HEIF_SEQUENCE_MAX_PIXELS;
+    limits.max_sequence_frames = count;
+    if (heif_context_set_security_limits(context, &limits).code != heif_error_Ok ||
+        heif_context_read_from_file(context, path, NULL).code != heif_error_Ok) {
+        goto done;
+    }
+    track = find_image_track(context);
+    if (!track) {
+        goto done;
+    }
+    uint32_t repetitions = heif_track_get_number_of_repetitions(track);
+    uint32_t timescale = heif_track_get_timescale(track);
+    if (!timescale || repetitions != (writer->loops ? writer->loops :
+        heif_sequence_track_number_of_repetitions_infinite) ||
+        (writer->has_transparency && !heif_track_has_alpha_channel(track))) {
+        goto done;
+    }
+    options->ignore_sequence_editlist = 1;
+    for (unsigned i = 0; i <= count; i++) {
+        heif_image *image = NULL;
+        heif_error result = heif_track_decode_next_image(track, &image, heif_colorspace_RGB,
+                                                        heif_chroma_444, options);
+        if (i == count) {
+            ok = result.code == heif_error_End_of_sequence && !image;
+        } else if (result.code == heif_error_Ok && image) {
+            heif_color_profile_nclx *profile = NULL;
+            ok = heif_image_get_width(image, heif_channel_R) == (int)writer->width &&
+                heif_image_get_height(image, heif_channel_R) == (int)writer->height &&
+                heif_image_get_bits_per_pixel_range(image, heif_channel_R) == (int)writer->depth &&
+                (uint64_t)heif_image_get_duration(image) * 1000 == (uint64_t)delays[i] * timescale &&
+                heif_image_get_nclx_color_profile(image, &profile).code == heif_error_Ok &&
+                profile && profile->color_primaries == (writer->transfer == 13 ? 1 : 9) &&
+                profile->transfer_characteristics == writer->transfer &&
+                (!writer->has_transparency || heif_image_has_channel(image, heif_channel_Alpha));
+            if (profile) {
+                heif_nclx_color_profile_free(profile);
+            }
+        } else {
+            ok = false;
+        }
+        if (image) {
+            heif_image_release(image);
+        }
+        if (!ok) {
+            break;
+        }
+    }
+done:
+    if (options) {
+        heif_decoding_options_free(options);
+    }
+    if (track) {
+        heif_track_release(track);
+    }
+    if (context) {
+        heif_context_free(context);
+    }
+    return ok;
+}
+
+/** Closes the image sequence and verifies its completed container before publication. */
+bool image_heif_sequence_finish(HeifSequenceWriter *writer, const char *path, unsigned count,
+                                const uint32_t *delays)
+{
+    return heif_track_encode_end_of_sequence(writer->track, writer->encoder).code == heif_error_Ok &&
+           heif_context_write_to_file(writer->context, path).code == heif_error_Ok &&
+           verify_output(writer, path, count, delays);
+}
+
+/** Releases the track and context before destroying the encoder and profile. */
+void image_heif_sequence_free(HeifSequenceWriter *writer)
+{
+    if (!writer) {
+        return;
+    }
+    if (writer->track) {
+        heif_track_release(writer->track);
+    }
+    if (writer->context) {
+        heif_context_free(writer->context);
+    }
+    if (writer->encoder) {
+        heif_encoder_release(writer->encoder);
+    }
+    if (writer->options) {
+        heif_sequence_encoding_options_release(writer->options);
+    }
+    if (writer->profile) {
+        heif_nclx_color_profile_free(writer->profile);
+    }
+    free(writer);
+}

@@ -1,0 +1,696 @@
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <jxl/decode.h>
+#include <jxl/encode.h>
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+#include <jxl/compressed_icc.h>
+#include <jxl/gain_map.h>
+#include <lcms2.h>
+#endif
+
+#include "bridge.h"
+#include "gain-map.h"
+#include "hdr-icc-matrix.h"
+#include "hdr-transfer.h"
+#include "icc-decode-budget.h"
+#include "jxl-gain-box.h"
+
+#define MAX_GAIN_MAP_PIXELS 16777216u
+#define MAX_GAIN_MAP_BYTES 268435456u
+#define MAX_GAIN_MAP_EDGE 32768u
+#define MAX_AUTHOR_RASTER_BYTES (160u * 1024u * 1024u)
+#define MAX_ALT_ICC_BYTES (16u * 1024u * 1024u)
+#define ALT_ICC_ALLOCATION_BYTES (64u * 1024u * 1024u)
+
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+/** Owns decoded original integer samples and their structured color description. */
+typedef struct {
+    JxlBasicInfo info;
+    JxlColorEncoding color;
+    unsigned channels;
+    uint16_t *pixels;
+} GainMapRaster;
+
+/** Releases raster storage allocated by a bounded JPEG XL decode. */
+static void clear_raster(GainMapRaster *raster)
+{
+    g_clear_pointer(&raster->pixels, g_free);
+}
+
+#endif
+
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+/** Checks the original-sample raster contract before allocating output storage. */
+static gboolean valid_raster(const JxlBasicInfo *info, gboolean gain_map)
+{
+    return !info->have_animation && info->uses_original_profile &&
+        info->orientation == JXL_ORIENT_IDENTITY && !info->alpha_premultiplied &&
+        info->xsize > 0 && info->ysize > 0 && info->xsize <= MAX_GAIN_MAP_EDGE &&
+        info->ysize <= MAX_GAIN_MAP_EDGE &&
+        (uint64_t)info->xsize * info->ysize <= MAX_GAIN_MAP_PIXELS &&
+        info->bits_per_sample >= 8 && info->bits_per_sample <= 16 &&
+        !info->exponent_bits_per_sample && !info->alpha_exponent_bits &&
+        info->alpha_bits <= 16 &&
+        (info->num_color_channels == 3 || (gain_map && info->num_color_channels == 1)) &&
+        info->num_extra_channels == (info->alpha_bits ? 1u : 0u) &&
+        (!gain_map || !info->num_extra_channels);
+}
+
+/** Decodes one original integer raster; gain-map samples never undergo color conversion. */
+static gboolean decode_raster(const uint8_t *data, size_t length, gboolean gain_map,
+                              GainMapRaster *raster)
+{
+    if (!data || !length || length > MAX_GAIN_MAP_BYTES ||
+        (gain_map && (length < 2 || data[0] != 0xff || data[1] != 0x0a))) {
+        return FALSE;
+    }
+    JxlDecoder *decoder = JxlDecoderCreate(NULL);
+    gboolean success = FALSE;
+    gboolean ready = FALSE;
+    gboolean decoded = FALSE;
+    JxlPixelFormat format = {0, JXL_TYPE_UINT16, JXL_NATIVE_ENDIAN, 0};
+    if (!decoder || JxlDecoderSetKeepOrientation(decoder, JXL_TRUE) != JXL_DEC_SUCCESS ||
+        JxlDecoderSubscribeEvents(decoder, JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING |
+                                  JXL_DEC_FULL_IMAGE) != JXL_DEC_SUCCESS ||
+        JxlDecoderSetInput(decoder, data, length) != JXL_DEC_SUCCESS) {
+        goto done;
+    }
+    JxlDecoderCloseInput(decoder);
+    for (;;) {
+        JxlDecoderStatus status = JxlDecoderProcessInput(decoder);
+        if (status == JXL_DEC_BASIC_INFO) {
+            if (JxlDecoderGetBasicInfo(decoder, &raster->info) != JXL_DEC_SUCCESS ||
+                !valid_raster(&raster->info, gain_map)) {
+                break;
+            }
+            raster->channels = raster->info.num_color_channels +
+                (raster->info.alpha_bits ? 1 : 0);
+            format.num_channels = raster->channels;
+        } else if (status == JXL_DEC_COLOR_ENCODING) {
+            if (!gain_map && JxlDecoderGetColorAsEncodedProfile(decoder,
+                JXL_COLOR_PROFILE_TARGET_DATA, &raster->color) != JXL_DEC_SUCCESS) {
+                break;
+            }
+            ready = TRUE;
+        } else if (status == JXL_DEC_NEED_IMAGE_OUT_BUFFER && ready && !raster->pixels) {
+            size_t bytes;
+            size_t expected = (size_t)raster->info.xsize * raster->info.ysize *
+                raster->channels * sizeof(uint16_t);
+            if (JxlDecoderImageOutBufferSize(decoder, &format, &bytes) != JXL_DEC_SUCCESS ||
+                bytes != expected) {
+                break;
+            }
+            raster->pixels = g_try_malloc(bytes);
+            if (!raster->pixels || JxlDecoderSetImageOutBuffer(decoder, &format, raster->pixels,
+                                                             bytes) != JXL_DEC_SUCCESS) {
+                break;
+            }
+        } else if (status == JXL_DEC_FULL_IMAGE && raster->pixels && !decoded) {
+            decoded = TRUE;
+        } else {
+            success = status == JXL_DEC_SUCCESS && decoded;
+            break;
+        }
+    }
+done:
+    if (decoder) {
+        JxlDecoderDestroy(decoder);
+    }
+    if (!success) {
+        clear_raster(raster);
+    }
+    return success;
+}
+
+/** Maps supported structured D65 color encodings to CICP RGB primaries. */
+static int color_primaries(const JxlColorEncoding *color)
+{
+    if (color->color_space != JXL_COLOR_SPACE_RGB || color->white_point != JXL_WHITE_POINT_D65) {
+        return 0;
+    }
+    if (color->primaries == JXL_PRIMARIES_SRGB) {
+        return 1;
+    }
+    if (color->primaries == JXL_PRIMARIES_P3) {
+        return 12;
+    }
+    return color->primaries == JXL_PRIMARIES_2100 ? 9 : 0;
+}
+
+/** Holds the validated alternate linear RGB math space, including custom colorants. */
+typedef struct {
+    int primaries;
+    ImageHdrIccMatrix matrix;
+    double inverse[3][3];
+} AlternateColor;
+
+/** Recognizes a conventional RGB matrix-shaper profile with no CICP declaration.
+ * Gain-map math uses linear colorants, not the encoded transfer curves.
+ */
+static gboolean resolve_matrix_profile(const uint8_t *profile, size_t size,
+                                        AlternateColor *color)
+{
+    cmsHPROFILE handle = cmsOpenProfileFromMem(profile, (cmsUInt32Number)size);
+    if (!handle) {
+        return FALSE;
+    }
+    gboolean valid = cmsGetColorSpace(handle) == cmsSigRgbData &&
+        !cmsIsTag(handle, (cmsTagSignature)0x63696370) && cmsIsMatrixShaper(handle);
+    cmsCloseProfile(handle);
+    return valid && image_codec_icc_linear_matrix(profile, size, false, &color->matrix) &&
+        image_codec_hdr_invert_matrix(color->matrix.rgb, color->inverse);
+}
+
+/** Resolves a bounded compressed ICC with explicit HDR CICP or structured color encoding. */
+static gboolean resolve_alternate_color(const JxlGainMapBundle *bundle, AlternateColor *color)
+{
+    color->primaries = bundle->has_color_encoding ? color_primaries(&bundle->color_encoding) : 0;
+    if (!bundle->alt_icc_size) {
+        return !bundle->has_color_encoding || color->primaries != 0;
+    }
+    if (!bundle->alt_icc || bundle->alt_icc_size > MAX_ALT_ICC_BYTES) {
+        return FALSE;
+    }
+    ImageIccDecodeBudget budget = {0, ALT_ICC_ALLOCATION_BYTES};
+    JxlMemoryManager manager = {
+        .opaque = &budget,
+        .alloc = image_codec_icc_budget_allocate,
+        .free = image_codec_icc_budget_free,
+    };
+    uint8_t *profile = NULL;
+    size_t size = 0;
+    int primaries = 0;
+    int transfer = 0;
+    gboolean valid = JxlICCProfileDecode(&manager, bundle->alt_icc, bundle->alt_icc_size,
+                                         &profile, &size) && profile &&
+        size >= 132 && size <= MAX_ALT_ICC_BYTES;
+    if (valid) {
+        int signaling = image_codec_hdr_icc_signaling(profile, size, &primaries, &transfer);
+        if (signaling == 0 && !bundle->has_color_encoding) {
+            valid = resolve_matrix_profile(profile, size, color);
+            primaries = 2;
+        } else {
+            valid = signaling == 1;
+        }
+    }
+    if (valid && bundle->has_color_encoding) {
+        // Do not select between contradictory declarations of the alternate rendition.
+        valid = color->primaries == primaries &&
+            ((transfer == 16 && bundle->color_encoding.transfer_function ==
+                                 JXL_TRANSFER_FUNCTION_PQ) ||
+             (transfer == 18 && bundle->color_encoding.transfer_function ==
+                                 JXL_TRANSFER_FUNCTION_HLG));
+    }
+    if (valid && primaries == 2 && transfer != 0) {
+        valid = image_codec_hdr_icc_matrix(profile, size, transfer, &color->matrix) &&
+            image_codec_hdr_invert_matrix(color->matrix.rgb, color->inverse);
+    }
+    image_codec_icc_budget_free(&budget, profile);
+    if (valid) {
+        color->primaries = primaries;
+    }
+    return valid;
+}
+
+/** Converts base linear samples into the selected gain-map math space. */
+static gboolean convert_math_space(double rgb[3], int base_primaries, int math_primaries,
+                                   const AlternateColor *alternate)
+{
+    if (math_primaries != 2) {
+        return image_codec_hdr_convert_primaries(rgb, base_primaries, math_primaries, rgb);
+    }
+    return image_codec_hdr_convert_primaries(rgb, base_primaries, 1, rgb) &&
+        image_codec_hdr_apply_matrix(alternate->inverse, rgb, rgb);
+}
+
+/** Converts original base codes into linear RGB in 203-nit reference-white units. */
+static gboolean linear_base_pixel(const GainMapRaster *base, size_t offset, int primaries,
+                                  double linear[3])
+{
+    for (unsigned channel = 0; channel < 3; channel++) {
+        double code = base->pixels[offset + channel] / 65535.0;
+        switch (base->color.transfer_function) {
+        case JXL_TRANSFER_FUNCTION_LINEAR:
+            linear[channel] = code;
+            break;
+        case JXL_TRANSFER_FUNCTION_SRGB:
+            linear[channel] = code <= .04045 ? code / 12.92 : pow((code + .055) / 1.055, 2.4);
+            break;
+        case JXL_TRANSFER_FUNCTION_PQ:
+            linear[channel] = image_codec_pq_to_linear(code) / 203.0;
+            break;
+        case JXL_TRANSFER_FUNCTION_HLG:
+            linear[channel] = image_codec_hlg_to_linear(code);
+            break;
+        default:
+            return FALSE;
+        }
+    }
+    if (base->color.transfer_function == JXL_TRANSFER_FUNCTION_HLG) {
+        double scale;
+        double peak_nits = base->info.intensity_target == 0 ? 1000 :
+            base->info.intensity_target;
+        if (!image_codec_hlg_display_scale_for_peak(linear, primaries, peak_nits, &scale)) {
+            return FALSE;
+        }
+        for (unsigned channel = 0; channel < 3; channel++) {
+            linear[channel] *= scale;
+        }
+    }
+    return TRUE;
+}
+
+/** Bilinearly samples a gain-map channel at a center-aligned base pixel. */
+static double sample_gain(const GainMapRaster *map, unsigned channel, uint32_t x, uint32_t y,
+                          uint32_t width, uint32_t height)
+{
+    double sx = CLAMP((x + .5) * map->info.xsize / width - .5, 0, map->info.xsize - 1.0);
+    double sy = CLAMP((y + .5) * map->info.ysize / height - .5, 0, map->info.ysize - 1.0);
+    uint32_t left = (uint32_t)sx;
+    uint32_t top = (uint32_t)sy;
+    uint32_t right = MIN(left + 1, map->info.xsize - 1);
+    uint32_t bottom = MIN(top + 1, map->info.ysize - 1);
+    size_t stride = (size_t)map->info.xsize * map->channels;
+    double a = map->pixels[top * stride + (size_t)left * map->channels + channel];
+    double b = map->pixels[top * stride + (size_t)right * map->channels + channel];
+    double c = map->pixels[bottom * stride + (size_t)left * map->channels + channel];
+    double d = map->pixels[bottom * stride + (size_t)right * map->channels + channel];
+    double horizontal = sx - left;
+    double vertical = sy - top;
+    return ((a + (b - a) * horizontal) * (1 - vertical) +
+            (c + (d - c) * horizontal) * vertical) / 65535.0;
+}
+
+/** Selects the higher-headroom rendition, applying gain in the declared linear RGB space. */
+static VipsImage *reconstruct(const GainMapRaster *base, const GainMapRaster *map,
+                              const ImageGainMapMetadata *metadata, int base_primaries,
+                              int math_primaries, const AlternateColor *alternate, GError **error)
+{
+    if (map->channels != metadata->channels) {
+        return NULL;
+    }
+    double headroom = fmax(metadata->base_headroom, metadata->alternate_headroom);
+    gboolean use_base = metadata->base_headroom > metadata->alternate_headroom;
+    int primaries = use_base ? base_primaries : math_primaries;
+    size_t count = (size_t)base->info.xsize * base->info.ysize * base->channels;
+    float *pixels = g_try_malloc_n(count, sizeof(float));
+    if (!pixels) {
+        return NULL;
+    }
+    for (uint32_t y = 0; y < base->info.ysize; y++) {
+        for (uint32_t x = 0; x < base->info.xsize; x++) {
+            size_t offset = ((size_t)y * base->info.xsize + x) * base->channels;
+            double linear[3];
+            double gain[3];
+            double output[3];
+            if (!linear_base_pixel(base, offset, base_primaries, linear) ||
+                !convert_math_space(linear, base_primaries, primaries, alternate)) {
+                g_free(pixels);
+                return NULL;
+            }
+            for (unsigned channel = 0; channel < 3; channel++) {
+                // Suppress matrix rounding noise only; out-of-gamut negative values fail.
+                if (linear[channel] < 0 && linear[channel] >= -0.000001) {
+                    linear[channel] = 0;
+                }
+                gain[channel] = sample_gain(map, map->channels == 1 ? 0 : channel,
+                    x, y, base->info.xsize, base->info.ysize);
+            }
+            if (!image_codec_gain_map_apply(metadata, linear, gain, headroom, output)) {
+                g_free(pixels);
+                return NULL;
+            }
+            if (primaries == 2 &&
+                !image_codec_hdr_apply_matrix(alternate->matrix.rgb, output, output)) {
+                g_free(pixels);
+                return NULL;
+            }
+            for (unsigned channel = 0; channel < 3; channel++) {
+                pixels[offset + channel] = (float)output[channel];
+            }
+            if (base->channels == 4) {
+                pixels[offset + 3] = base->pixels[offset + 3] / 65535.0f;
+            }
+        }
+    }
+    g_autoptr(VipsImage) image = vips_image_new_from_memory(pixels, count * sizeof(float),
+        base->info.xsize, base->info.ysize, base->channels, VIPS_FORMAT_FLOAT);
+    if (!image) {
+        g_free(pixels);
+        return NULL;
+    }
+    g_object_set_data_full(G_OBJECT(image), "jxl-gain-map-pixels", pixels, g_free);
+    image->Type = VIPS_INTERPRETATION_scRGB;
+    vips_image_set_int(image, "majoris-image-primaries", primaries == 2 ? 1 : primaries);
+    vips_image_set_int(image, "majoris-image-transfer", 8);
+    VipsImage *working = image_codec_to_linear(image, error);
+    if (working) {
+        vips_image_set_int(working, "majoris-image-gain-map", 1);
+        vips_image_set_int(working, "majoris-image-hdr", 1);
+        vips_image_set_int(working, "majoris-image-bit-depth", base->info.bits_per_sample);
+        vips_image_set_double(working, "majoris-image-gainmap-capacity-min",
+                              exp2(fmin(metadata->base_headroom, metadata->alternate_headroom)));
+        vips_image_set_double(working, "majoris-image-gainmap-capacity-max", exp2(headroom));
+        vips_image_set_double(working, "majoris-image-gainmap-gamma", metadata->gamma[0]);
+        vips_image_set_string(working, "vips-loader", "jxl-gain-map-native");
+    }
+    return working;
+}
+
+#endif
+
+/** Reports whether the linked JPEG XL library exposes gain-map bundle operations. */
+gboolean image_codec_jxl_gain_map_available(void)
+{
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+    return TRUE;
+#else
+    return FALSE;
+#endif
+}
+
+/** Reads a JPEG XL gain map or explicitly fails an unsupported gain-map container. */
+VipsImage *image_codec_jxl_gain_map_read(const char *path, GError **error)
+{
+    g_autoptr(GMappedFile) mapping = g_mapped_file_new(path, FALSE, error);
+    if (!mapping) {
+        return NULL;
+    }
+    const uint8_t *data = (const uint8_t *)g_mapped_file_get_contents(mapping);
+    size_t length = g_mapped_file_get_length(mapping);
+    const uint8_t *payload = NULL;
+    size_t payload_size = 0;
+    uint8_t *owned = NULL;
+    int found = image_codec_jxl_gain_box(data, length, &payload, &payload_size, &owned);
+    if (!found) {
+        return NULL;
+    }
+#ifndef IMAGE_CODEC_JXL_GAIN_MAP
+    free(owned);
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                        "JPEG XL gain-map bundle API is unavailable");
+    return NULL;
+#else
+    JxlGainMapBundle bundle = {0};
+    ImageGainMapMetadata metadata;
+    GainMapRaster base = {0};
+    GainMapRaster map = {0};
+    size_t consumed = 0;
+    VipsImage *result = NULL;
+    if (found < 0 || length > MAX_GAIN_MAP_BYTES ||
+        !JxlGainMapReadBundle(&bundle, payload, payload_size, &consumed) ||
+        consumed != payload_size || bundle.jhgm_version != 0 ||
+        !image_codec_gain_map_parse(bundle.gain_map_metadata, bundle.gain_map_metadata_size,
+                                    &metadata) ||
+        !decode_raster(data, length, FALSE, &base) ||
+        !decode_raster(bundle.gain_map, bundle.gain_map_size, TRUE, &map)) {
+        goto done;
+    }
+    int primaries = color_primaries(&base.color);
+    AlternateColor alternate = {0};
+    if (!primaries || !resolve_alternate_color(&bundle, &alternate) ||
+        (!metadata.use_base_color_space && !alternate.primaries) ||
+        (metadata.base_headroom > 0 &&
+         base.color.transfer_function != JXL_TRANSFER_FUNCTION_PQ &&
+         base.color.transfer_function != JXL_TRANSFER_FUNCTION_HLG)) {
+        goto done;
+    }
+    int math_primaries = metadata.use_base_color_space ? primaries : alternate.primaries;
+    result = reconstruct(&base, &map, &metadata, primaries, math_primaries, &alternate, error);
+done:
+    free(owned);
+    clear_raster(&base);
+    clear_raster(&map);
+    if (!result && (!error || !*error)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Unsupported or invalid JPEG XL gain-map representation");
+    }
+    return result;
+#endif
+}
+
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+/** Builds a lossless integer JPEG XL frame from a bounded original sample array. */
+static JxlEncoder *create_encoder(const uint16_t *pixels, uint32_t width, uint32_t height,
+                                  unsigned channels, gboolean gain_map,
+                                  JxlTransferFunction base_transfer)
+{
+    JxlEncoder *encoder = JxlEncoderCreate(NULL);
+    if (!encoder) {
+        return NULL;
+    }
+    JxlBasicInfo info;
+    JxlEncoderInitBasicInfo(&info);
+    info.xsize = width;
+    info.ysize = height;
+    info.bits_per_sample = 16;
+    info.num_color_channels = gain_map ? channels : 3;
+    info.num_extra_channels = channels == 4 ? 1 : 0;
+    info.alpha_bits = channels == 4 ? 16 : 0;
+    info.uses_original_profile = JXL_TRUE;
+    JxlColorEncoding color;
+    if (gain_map) {
+        JxlColorEncodingSetToLinearSRGB(&color, channels == 1 ? JXL_TRUE : JXL_FALSE);
+    } else {
+        JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
+        color.transfer_function = base_transfer;
+        if (base_transfer == JXL_TRANSFER_FUNCTION_PQ) {
+            info.intensity_target = 10000;
+        } else if (base_transfer == JXL_TRANSFER_FUNCTION_HLG) {
+            color.primaries = JXL_PRIMARIES_2100;
+            info.intensity_target = 1000;
+        }
+    }
+    JxlEncoderFrameSettings *settings = NULL;
+    JxlPixelFormat format = {channels, JXL_TYPE_UINT16, JXL_NATIVE_ENDIAN, 0};
+    if (JxlEncoderSetBasicInfo(encoder, &info) != JXL_ENC_SUCCESS ||
+        JxlEncoderSetColorEncoding(encoder, &color) != JXL_ENC_SUCCESS ||
+        (!gain_map && JxlEncoderUseBoxes(encoder) != JXL_ENC_SUCCESS) ||
+        !(settings = JxlEncoderFrameSettingsCreate(encoder, NULL)) ||
+        JxlEncoderSetFrameLossless(settings, JXL_TRUE) != JXL_ENC_SUCCESS ||
+        JxlEncoderAddImageFrame(settings, &format, pixels,
+            (size_t)width * height * channels * sizeof(uint16_t)) != JXL_ENC_SUCCESS) {
+        JxlEncoderDestroy(encoder);
+        return NULL;
+    }
+    return encoder;
+}
+
+/** Collects a bounded encoded codestream or container for the final publication transaction. */
+static GByteArray *finish_encoder(JxlEncoder *encoder)
+{
+    GByteArray *bytes = g_byte_array_new();
+    JxlEncoderCloseInput(encoder);
+    JxlEncoderStatus status;
+    do {
+        uint8_t buffer[65536];
+        uint8_t *next = buffer;
+        size_t available = sizeof(buffer);
+        status = JxlEncoderProcessOutput(encoder, &next, &available);
+        size_t written = sizeof(buffer) - available;
+        if ((status != JXL_ENC_SUCCESS && status != JXL_ENC_NEED_MORE_OUTPUT) ||
+            written > MAX_GAIN_MAP_BYTES - bytes->len) {
+            g_byte_array_unref(bytes);
+            return NULL;
+        }
+        g_byte_array_append(bytes, buffer, (guint)written);
+    } while (status == JXL_ENC_NEED_MORE_OUTPUT);
+    return bytes;
+}
+
+/** Prepares SDR, PQ or HLG base samples and scalar or RGB gain samples. */
+static gboolean prepare_rasters(VipsImage *linear, uint16_t *base, uint16_t *map,
+                                JxlTransferFunction base_transfer, unsigned map_channels,
+                                double *headroom)
+{
+    VipsRegion *region = vips_region_new(linear);
+    if (!region) {
+        return FALSE;
+    }
+    double maximum = 0;
+    for (int y = 0; y < linear->Ysize; y++) {
+        VipsRect rect = {0, y, linear->Xsize, 1};
+        if (vips_region_prepare(region, &rect)) {
+            g_object_unref(region);
+            return FALSE;
+        }
+        const float *pixel = (const float *)VIPS_REGION_ADDR(region, 0, y);
+        for (int x = 0; x < linear->Xsize; x++, pixel += linear->Bands) {
+            double peak;
+            const double rgb[] = {pixel[0], pixel[1], pixel[2]};
+            size_t index = (size_t)y * linear->Xsize + x;
+            uint16_t *base_pixel = base + index * linear->Bands;
+            uint16_t *map_pixel = map + index * map_channels;
+            gboolean valid = base_transfer == JXL_TRANSFER_FUNCTION_HLG ?
+                image_codec_gain_map_author_hlg_pixel(rgb, map_channels, base_pixel,
+                                                      map_pixel, &peak) :
+                image_codec_gain_map_author_pixel(rgb, base_transfer == JXL_TRANSFER_FUNCTION_PQ,
+                                                  map_channels, base_pixel, map_pixel, &peak);
+            if (!valid ||
+                (linear->Bands == 4 && (!isfinite(pixel[3]) || pixel[3] < 0 || pixel[3] > 1))) {
+                g_object_unref(region);
+                return FALSE;
+            }
+            maximum = fmax(maximum, peak);
+            if (linear->Bands == 4) {
+                base[index * 4 + 3] = (uint16_t)lround(pixel[3] * 65535);
+            }
+        }
+    }
+    g_object_unref(region);
+    *headroom = fmax(1.0 / 65536, log2(fmax(1, maximum)));
+    return TRUE;
+}
+
+/** Authors a selected base transfer with an ISO gain-map bundle, then reopens it. */
+static gboolean write_profile(VipsImage *image, const char *path,
+                              JxlTransferFunction base_transfer, gboolean rgb_map,
+                              GError **error)
+{
+    gboolean hdr_base = base_transfer != JXL_TRANSFER_FUNCTION_SRGB;
+    g_autoptr(VipsImage) linear = image_codec_to_linear(image, error);
+    if (!linear) {
+        return FALSE;
+    }
+    if (linear->BandFmt != VIPS_FORMAT_FLOAT || (linear->Bands != 3 && linear->Bands != 4) ||
+        linear->Xsize < 1 || linear->Ysize < 1 || linear->Xsize > MAX_GAIN_MAP_EDGE ||
+        linear->Ysize > MAX_GAIN_MAP_EDGE ||
+        (uint64_t)linear->Xsize * linear->Ysize > MAX_GAIN_MAP_PIXELS) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                            "JPEG XL gain-map output exceeds the supported raster budget");
+        return FALSE;
+    }
+    size_t count = (size_t)linear->Xsize * linear->Ysize;
+    unsigned map_channels = rgb_map ? 3 : 1;
+    if (count > MAX_AUTHOR_RASTER_BYTES /
+        ((linear->Bands + map_channels) * sizeof(uint16_t))) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                            "JPEG XL gain-map raster allocation exceeds the authoring budget");
+        return FALSE;
+    }
+    g_autofree uint16_t *base = g_try_malloc_n(count * linear->Bands, sizeof(uint16_t));
+    g_autofree uint16_t *map = g_try_malloc_n(count * map_channels, sizeof(uint16_t));
+    g_autoptr(GByteArray) encoded_map = NULL;
+    g_autoptr(GByteArray) container = NULL;
+    g_autofree uint8_t *bundle_bytes = NULL;
+    g_autoptr(VipsImage) reopened = NULL;
+    JxlEncoder *map_encoder = NULL;
+    JxlEncoder *base_encoder = NULL;
+    gboolean success = FALSE;
+    double headroom;
+    uint8_t metadata[77];
+    size_t metadata_size = 17 + 20 * map_channels;
+    if (!base || !map || !prepare_rasters(linear, base, map, base_transfer, map_channels, &headroom) ||
+        !image_codec_gain_map_pack_rendition(headroom, 6, hdr_base, map_channels,
+                                            metadata, metadata_size)) {
+        goto done;
+    }
+    map_encoder = create_encoder(map, linear->Xsize, linear->Ysize, map_channels, TRUE,
+                                 JXL_TRANSFER_FUNCTION_LINEAR);
+    if (!map_encoder || !(encoded_map = finish_encoder(map_encoder)) || encoded_map->len < 2 ||
+        encoded_map->data[0] != 0xff || encoded_map->data[1] != 0x0a) {
+        goto done;
+    }
+    JxlEncoderDestroy(map_encoder);
+    map_encoder = NULL;
+    g_clear_pointer(&map, g_free);
+    JxlGainMapBundle bundle = {0};
+    bundle.gain_map_metadata = metadata;
+    bundle.gain_map_metadata_size = metadata_size;
+    bundle.has_color_encoding = JXL_TRUE;
+    JxlColorEncodingSetToSRGB(&bundle.color_encoding, JXL_FALSE);
+    if (!hdr_base) {
+        bundle.color_encoding.transfer_function = JXL_TRANSFER_FUNCTION_PQ;
+    } else if (base_transfer == JXL_TRANSFER_FUNCTION_HLG) {
+        bundle.color_encoding.primaries = JXL_PRIMARIES_2100;
+        // The SDR alternate retains the base's Rec.2020 linear math space.
+    }
+    bundle.gain_map = encoded_map->data;
+    bundle.gain_map_size = encoded_map->len;
+    size_t bundle_size;
+    size_t written;
+    if (!JxlGainMapGetBundleSize(&bundle, &bundle_size) || bundle_size > MAX_GAIN_MAP_BYTES ||
+        !(bundle_bytes = g_try_malloc(bundle_size)) ||
+        !JxlGainMapWriteBundle(&bundle, bundle_bytes, bundle_size, &written) ||
+        written != bundle_size) {
+        goto done;
+    }
+    base_encoder = create_encoder(base, linear->Xsize, linear->Ysize, linear->Bands,
+                                  FALSE, base_transfer);
+    if (!base_encoder || JxlEncoderAddBox(base_encoder, "jhgm", bundle_bytes, bundle_size,
+                                         JXL_FALSE) != JXL_ENC_SUCCESS) {
+        goto done;
+    }
+    g_clear_pointer(&base, g_free);
+    if (!(container = finish_encoder(base_encoder)) ||
+        !g_file_set_contents(path, (const char *)container->data, container->len, error)) {
+        goto done;
+    }
+    JxlEncoderDestroy(base_encoder);
+    base_encoder = NULL;
+    g_clear_pointer(&container, g_byte_array_unref);
+    g_clear_pointer(&encoded_map, g_byte_array_unref);
+    g_clear_pointer(&bundle_bytes, g_free);
+    reopened = image_codec_jxl_gain_map_read(path, error);
+    success = reopened && reopened->Xsize == linear->Xsize && reopened->Ysize == linear->Ysize &&
+        reopened->Bands == linear->Bands;
+done:
+    if (map_encoder) {
+        JxlEncoderDestroy(map_encoder);
+    }
+    if (base_encoder) {
+        JxlEncoderDestroy(base_encoder);
+    }
+    if (!success && (!error || !*error)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                            "JPEG XL gain-map encoding or validation failed");
+    }
+    return success;
+}
+
+/** Preserves the existing SDR/PQ authoring API. */
+gboolean image_codec_jxl_gain_map_write_profile(VipsImage *image, const char *path,
+                                               gboolean hdr_base, gboolean rgb_map,
+                                               GError **error)
+{
+    return write_profile(image, path, hdr_base ? JXL_TRANSFER_FUNCTION_PQ :
+                         JXL_TRANSFER_FUNCTION_SRGB, rgb_map, error);
+}
+
+/** Authors a Rec.2020 HLG base with an SDR backward gain map. */
+gboolean image_codec_jxl_gain_map_write_hlg(VipsImage *image, const char *path,
+                                           gboolean rgb_map, GError **error)
+{
+    return write_profile(image, path, JXL_TRANSFER_FUNCTION_HLG, rgb_map, error);
+}
+
+#else
+/** Rejects gain-map export when the linked codec lacks the bundle interface. */
+gboolean image_codec_jxl_gain_map_write_profile(VipsImage *image, const char *path,
+                                               gboolean hdr_base, gboolean rgb_map,
+                                               GError **error)
+{
+    (void)image;
+    (void)path;
+    (void)hdr_base;
+    (void)rgb_map;
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                        "JPEG XL gain-map bundle API is unavailable");
+    return FALSE;
+}
+/** Rejects HLG gain-map export when the bundle interface is unavailable. */
+gboolean image_codec_jxl_gain_map_write_hlg(VipsImage *image, const char *path,
+                                           gboolean rgb_map, GError **error)
+{
+    return image_codec_jxl_gain_map_write_profile(image, path, TRUE, rgb_map, error);
+}
+#endif
+
+/** Preserves the original SDR-base authoring contract for existing callers. */
+gboolean image_codec_jxl_gain_map_write(VipsImage *image, const char *path, GError **error)
+{
+    return image_codec_jxl_gain_map_write_profile(image, path, FALSE, FALSE, error);
+}

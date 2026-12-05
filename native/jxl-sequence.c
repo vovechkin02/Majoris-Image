@@ -1,0 +1,333 @@
+#include "sequence-codecs.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <jxl/decode.h>
+#include <jxl/encode.h>
+
+#define JXL_SEQUENCE_MAX_PIXELS 33554432u
+#define JXL_SEQUENCE_MAX_WORK 536870912u
+#define JXL_SEQUENCE_MAX_BYTES 268435456u
+#define JXL_SEQUENCE_MAX_FRAMES 1024u
+#define JXL_SEQUENCE_MAX_EDGE 16383u
+
+/** Owns the JPEG XL codec state and immutable canvas/transfer contract. */
+struct JxlSequenceWriter {
+    JxlEncoder *encoder;
+    JxlEncoderFrameSettings *settings;
+    unsigned width, height, depth, transfer, loops;
+};
+
+/** Returns the checked byte length of one canonical RGBA canvas. */
+static size_t canvas_size(unsigned width, unsigned height, unsigned depth)
+{
+    if (!width || !height || width > JXL_SEQUENCE_MAX_EDGE || height > JXL_SEQUENCE_MAX_EDGE ||
+        (uint64_t)width * height > JXL_SEQUENCE_MAX_PIXELS || (depth != 8 && depth != 16)) {
+        return 0;
+    }
+    return (size_t)width * height * 4 * (depth / 8);
+}
+
+/** Computes rounded microseconds from JPEG XL ticks without integer overflow. */
+static bool tick_time(uint64_t ticks, const JxlAnimationHeader *animation, uint64_t *time_us)
+{
+    if (!animation->tps_numerator || !animation->tps_denominator) {
+        return false;
+    }
+    long double value = (long double)ticks * animation->tps_denominator * 1000000 /
+                        animation->tps_numerator;
+    if (value > 86400000000000.0L) {
+        return false;
+    }
+    *time_us = (uint64_t)(value + .5L);
+    return true;
+}
+
+/** Validates the declared integer SDR/PQ/HLG color contract of a coalesced animation. */
+static bool decode_profile(JxlDecoder *decoder, const JxlBasicInfo *info, unsigned *transfer)
+{
+    JxlColorEncoding color = {0};
+    if (JxlDecoderGetColorAsEncodedProfile(decoder, JXL_COLOR_PROFILE_TARGET_DATA,
+        &color) != JXL_DEC_SUCCESS || color.color_space != JXL_COLOR_SPACE_RGB ||
+        color.white_point != JXL_WHITE_POINT_D65) {
+        return false;
+    }
+    if (color.primaries == JXL_PRIMARIES_SRGB &&
+        color.transfer_function == JXL_TRANSFER_FUNCTION_SRGB) {
+        *transfer = 13;
+        return true;
+    }
+    if (color.primaries == JXL_PRIMARIES_2100 && info->bits_per_sample == 16 &&
+        (color.transfer_function == JXL_TRANSFER_FUNCTION_PQ ||
+         color.transfer_function == JXL_TRANSFER_FUNCTION_HLG)) {
+        *transfer = color.transfer_function == JXL_TRANSFER_FUNCTION_PQ ? 16 : 18;
+        return true;
+    }
+    return false;
+}
+
+/** Decodes the coalesced displayed frames and optionally verifies every expected delay. */
+static int decode_animation(const char *path, unsigned index, ImageSequenceFrame *frame,
+                             unsigned expected_count, const uint32_t *delays)
+{
+    memset(frame, 0, sizeof(*frame));
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        return -1;
+    }
+    struct stat status;
+    void *input = MAP_FAILED;
+    size_t length = 0, size = 0;
+    unsigned char *pixels = NULL;
+    JxlDecoder *decoder = NULL;
+    JxlBasicInfo info = {0};
+    JxlFrameHeader header = {0};
+    JxlPixelFormat format = {4, JXL_TYPE_UINT8, JXL_BIG_ENDIAN, 0};
+    uint64_t ticks = 0, timestamp = 0, duration = 0;
+    unsigned count = 0;
+    bool have_frame = false, color = false;
+    int result = -1;
+    if (fstat(fileno(file), &status) || status.st_size <= 0) {
+        goto done;
+    }
+    // Inspect still headers without imposing the animation input-size limit on still decoding.
+    length = (uint64_t)status.st_size > JXL_SEQUENCE_MAX_BYTES ?
+        JXL_SEQUENCE_MAX_BYTES : (size_t)status.st_size;
+    input = mmap(NULL, length, PROT_READ, MAP_PRIVATE, fileno(file), 0);
+    decoder = JxlDecoderCreate(NULL);
+    if (input == MAP_FAILED || !decoder ||
+        JxlDecoderSetCoalescing(decoder, JXL_TRUE) != JXL_DEC_SUCCESS ||
+        JxlDecoderSubscribeEvents(decoder, JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING |
+            JXL_DEC_FRAME | JXL_DEC_FULL_IMAGE) != JXL_DEC_SUCCESS ||
+        JxlDecoderSetInput(decoder, input, length) != JXL_DEC_SUCCESS) {
+        goto done;
+    }
+    JxlDecoderCloseInput(decoder);
+    for (;;) {
+        JxlDecoderStatus event = JxlDecoderProcessInput(decoder);
+        if (event == JXL_DEC_BASIC_INFO) {
+            if (JxlDecoderGetBasicInfo(decoder, &info) != JXL_DEC_SUCCESS) {
+                break;
+            }
+            if (!info.have_animation) {
+                result = 0;
+                break;
+            }
+            frame->width = info.xsize;
+            frame->height = info.ysize;
+            frame->depth = info.bits_per_sample;
+            frame->loops = info.animation.num_loops;
+            size = canvas_size(frame->width, frame->height, frame->depth);
+            if ((uint64_t)status.st_size > JXL_SEQUENCE_MAX_BYTES || !size ||
+                frame->loops > 65535 || info.exponent_bits_per_sample ||
+                info.num_color_channels != 3 || info.alpha_premultiplied ||
+                info.num_extra_channels != (info.alpha_bits ? 1u : 0u) ||
+                (info.alpha_bits && (info.alpha_bits != frame->depth ||
+                                     info.alpha_exponent_bits))) {
+                break;
+            }
+            format.data_type = frame->depth == 16 ? JXL_TYPE_UINT16 : JXL_TYPE_UINT8;
+        } else if (event == JXL_DEC_COLOR_ENCODING) {
+            color = decode_profile(decoder, &info, &frame->transfer);
+            if (!color) {
+                break;
+            }
+        } else if (event == JXL_DEC_FRAME) {
+            uint64_t end;
+            if (!color || have_frame || count >= JXL_SEQUENCE_MAX_FRAMES ||
+                (uint64_t)frame->width * frame->height * (count + 1) > JXL_SEQUENCE_MAX_WORK ||
+                JxlDecoderGetFrameHeader(decoder, &header) != JXL_DEC_SUCCESS ||
+                !header.duration || !tick_time(ticks, &info.animation, &timestamp) ||
+                !tick_time(ticks + header.duration, &info.animation, &end) || end <= timestamp) {
+                break;
+            }
+            duration = end - timestamp;
+            if (duration > 2147483647000ULL) {
+                break;
+            }
+            if (expected_count && (count >= expected_count ||
+                duration != (uint64_t)delays[count] * 1000)) {
+                break;
+            }
+            have_frame = true;
+        } else if (event == JXL_DEC_NEED_IMAGE_OUT_BUFFER && have_frame) {
+            size_t required;
+            if (JxlDecoderImageOutBufferSize(decoder, &format, &required) != JXL_DEC_SUCCESS ||
+                required != size) {
+                break;
+            }
+            if (!pixels) {
+                pixels = malloc(size);
+            }
+            if (!pixels || JxlDecoderSetImageOutBuffer(decoder, &format, pixels, size) !=
+                JXL_DEC_SUCCESS) {
+                break;
+            }
+        } else if (event == JXL_DEC_FULL_IMAGE && have_frame && pixels) {
+            if (count == index) {
+                frame->pixels = pixels;
+                pixels = NULL;
+                frame->timestamp_us = timestamp;
+                frame->duration_us = duration;
+            }
+            ticks += header.duration;
+            count++;
+            have_frame = false;
+        } else if (event == JXL_DEC_SUCCESS) {
+            if (!have_frame && count >= 2 && frame->pixels &&
+                (!expected_count || count == expected_count)) {
+                frame->count = count;
+                result = 1;
+            }
+            break;
+        } else {
+            break;
+        }
+    }
+done:
+    if (decoder) {
+        JxlDecoderDestroy(decoder);
+    }
+    if (input != MAP_FAILED) {
+        munmap(input, length);
+    }
+    fclose(file);
+    free(pixels);
+    if (result != 1) {
+        free(frame->pixels);
+        frame->pixels = NULL;
+    }
+    return result;
+}
+
+/** Exposes one fully coalesced frame without treating an unsupported animation as a still. */
+int image_sequence_read_jxl(const char *path, unsigned index, ImageSequenceFrame *frame)
+{
+    return decode_animation(path, index, frame, 0, NULL);
+}
+
+/** Initializes one image-native animation with the normalized staging color contract. */
+JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, unsigned depth,
+                                             unsigned transfer, unsigned loops, int quality,
+                                             bool lossless)
+{
+    if (!canvas_size(width, height, depth) || loops > 65535 || quality < 1 || quality > 100 ||
+        (transfer != 13 && transfer != 16 && transfer != 18) || (transfer != 13 && depth != 16)) {
+        return NULL;
+    }
+    JxlSequenceWriter *writer = calloc(1, sizeof(*writer));
+    if (!writer) {
+        return NULL;
+    }
+    writer->width = width;
+    writer->height = height;
+    writer->depth = depth;
+    writer->transfer = transfer;
+    writer->loops = loops;
+    writer->encoder = JxlEncoderCreate(NULL);
+    if (!writer->encoder) {
+        goto fail;
+    }
+    JxlBasicInfo info;
+    JxlEncoderInitBasicInfo(&info);
+    info.xsize = width;
+    info.ysize = height;
+    info.bits_per_sample = depth;
+    info.num_color_channels = 3;
+    info.num_extra_channels = 1;
+    info.alpha_bits = depth;
+    info.uses_original_profile = JXL_TRUE;
+    info.have_animation = JXL_TRUE;
+    info.animation.tps_numerator = 1000;
+    info.animation.tps_denominator = 1;
+    info.animation.num_loops = loops;
+    info.intensity_target = transfer == 16 ? 10000 : transfer == 18 ? 1000 : 203;
+    JxlColorEncoding color;
+    JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
+    if (transfer != 13) {
+        color.primaries = JXL_PRIMARIES_2100;
+        color.transfer_function = transfer == 16 ? JXL_TRANSFER_FUNCTION_PQ :
+            JXL_TRANSFER_FUNCTION_HLG;
+    }
+    if (JxlEncoderSetBasicInfo(writer->encoder, &info) != JXL_ENC_SUCCESS ||
+        JxlEncoderSetColorEncoding(writer->encoder, &color) != JXL_ENC_SUCCESS) {
+        goto fail;
+    }
+    writer->settings = JxlEncoderFrameSettingsCreate(writer->encoder, NULL);
+    if (!writer->settings || JxlEncoderSetFrameLossless(writer->settings, lossless) !=
+        JXL_ENC_SUCCESS || JxlEncoderSetFrameDistance(writer->settings, lossless ? 0 :
+        JxlEncoderDistanceFromQuality(quality)) != JXL_ENC_SUCCESS ||
+        JxlEncoderSetExtraChannelDistance(writer->settings, 0, 0) != JXL_ENC_SUCCESS) {
+        goto fail;
+    }
+    return writer;
+fail:
+    image_jxl_sequence_free(writer);
+    return NULL;
+}
+
+/** Encodes one full replacement frame, without changing its timing or alpha policy. */
+bool image_jxl_sequence_add(JxlSequenceWriter *writer, const unsigned char *pixels,
+                            uint32_t delay_ms)
+{
+    JxlFrameHeader header;
+    JxlEncoderInitFrameHeader(&header);
+    header.duration = delay_ms;
+    JxlPixelFormat format = {4, writer->depth == 16 ? JXL_TYPE_UINT16 : JXL_TYPE_UINT8,
+                             JXL_BIG_ENDIAN, 0};
+    return delay_ms && JxlEncoderSetFrameHeader(writer->settings, &header) == JXL_ENC_SUCCESS &&
+        JxlEncoderAddImageFrame(writer->settings, &format, pixels,
+            canvas_size(writer->width, writer->height, writer->depth)) == JXL_ENC_SUCCESS;
+}
+
+/** Finishes output in bounded chunks and validates all presentation timing on read-back. */
+bool image_jxl_sequence_finish(JxlSequenceWriter *writer, const char *path, unsigned count,
+                               const uint32_t *delays)
+{
+    JxlEncoderCloseInput(writer->encoder);
+    FILE *file = fopen(path, "wb");
+    if (!file) {
+        return false;
+    }
+    size_t written = 0;
+    JxlEncoderStatus status;
+    bool ok = true;
+    do {
+        unsigned char buffer[65536], *next = buffer;
+        size_t available = sizeof(buffer);
+        status = JxlEncoderProcessOutput(writer->encoder, &next, &available);
+        size_t size = sizeof(buffer) - available;
+        if (size > JXL_SEQUENCE_MAX_BYTES - written ||
+            fwrite(buffer, 1, size, file) != size) {
+            ok = false;
+            break;
+        }
+        written += size;
+    } while (status == JXL_ENC_NEED_MORE_OUTPUT);
+    ok = fclose(file) == 0 && ok && status == JXL_ENC_SUCCESS;
+    if (ok) {
+        ImageSequenceFrame actual;
+        ok = decode_animation(path, 0, &actual, count, delays) == 1 &&
+            actual.width == writer->width && actual.height == writer->height &&
+            actual.depth == writer->depth && actual.transfer == writer->transfer &&
+            actual.count == count && actual.loops == writer->loops;
+        free(actual.pixels);
+    }
+    return ok;
+}
+
+/** Releases owned encoder state after completion or failure. */
+void image_jxl_sequence_free(JxlSequenceWriter *writer)
+{
+    if (writer) {
+        if (writer->encoder) {
+            JxlEncoderDestroy(writer->encoder);
+        }
+        free(writer);
+    }
+}

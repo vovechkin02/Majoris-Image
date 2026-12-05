@@ -50,6 +50,17 @@ G_GNUC_INTERNAL void image_export_source_free(ExportSource *source);
  */
 G_GNUC_INTERNAL int image_export_source_dup(const ExportSource *source, GError **error);
 
+/**
+ * image_export_source_file:
+ * @source: A live native source pin.
+ *
+ * Creates a local GFile referencing the pinned inode via procfs. The caller must
+ * keep the pin alive until all reads from this GFile finish.
+ *
+ * Returns: (transfer full): A file referring to the retained descriptor.
+ */
+G_GNUC_INTERNAL GFile *image_export_source_file(const ExportSource *source);
+
 /* Keep source alive until the callback. It may be NULL when local identity is unavailable. */
 /**
  * image_export_transfer_async:

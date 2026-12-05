@@ -1,14 +1,5 @@
 [CCode (gir_namespace = "ImageKitGtk", gir_version = "2.0")]
 namespace ImageKit {
-    /** Creates a GTK texture from validated pixel bytes with explicit dimensions. */
-    [CCode (cname = "image_texture_new", cheader_filename = "image-texture.h")]
-    private extern static Gdk.Texture create_texture (Bytes bytes, int width, int height, size_t stride);
-
-    /** Wraps an ImageKit pixel buffer as a GTK texture. */
-    internal static Gdk.Texture texture_for_pixels (PixelBuffer buffer) {
-        return create_texture (buffer.bytes, buffer.width, buffer.height, buffer.stride);
-    }
-
     /** Reusable GTK4 image widget for loading, presentation, navigation and gestures. */
     [CCode (cname = "ImageKitView")]
     public sealed class ImageView : Gtk.Widget {
@@ -20,7 +11,21 @@ namespace ImageKit {
                 return current_document;
             }
         }
+        /** The presented frame or page, or null while no source document is displayed.
+         * Unlike document, this changes as animation frames are presented. Retain the returned
+         * document to capture the selection independently of subsequent playback.
+         */
+        public ImageDocument? selected_document {
+            get {
+                if (disposed || (state != ViewState.READY && state != ViewState.PREVIEW_READY)) {
+                    return null;
+                }
+                return frame_source != null ? frame_source : current_document;
+            }
+        }
         private ImageDocument? current_document;
+        /** Requests a fresh custom crop snapshot after asynchronous tile publication. */
+        internal signal void crop_pixels_changed ();
         /** Width of the currently displayed image in pixels. */
         public int image_width { get; private set; }
         /** Height of the currently displayed image in pixels. */
@@ -53,6 +58,10 @@ namespace ImageKit {
         public bool animated { get; private set; }
         /** Whether frame playback is currently active. */
         public bool playing { get; private set; }
+        /** Preview playback rate multiplier; source frame timing is unchanged. */
+        public double playback_rate { get; private set; default = 1; }
+        /** Preview repeat policy: source, once, or repeat. */
+        public string playback_loop { get; private set; default = "source"; }
         /** Zero-based animation frame currently presented by the widget. */
         public int current_frame { get; private set; }
         /** Duration of the current frame in milliseconds. */
@@ -83,13 +92,32 @@ namespace ImageKit {
         /** Emitted when interactive rotation, flip, zoom or pan changes the presentation. */
         public signal void transformed ();
 
+        /** Internal notification from the read-only compositor feedback adapter. */
+        internal signal void output_feedback_changed ();
+
+        /** Starts read-only feedback for the current mapped surface. */
+        [CCode (cname = "image_output_feedback_start", cheader_filename = "output-feedback.h")]
+        private extern static void start_output_feedback (Gtk.Widget widget);
+
+        /** Releases the feedback subscription before unmapping. */
+        [CCode (cname = "image_output_feedback_stop", cheader_filename = "output-feedback.h")]
+        private extern static void stop_output_feedback (Gtk.Widget widget);
+
+        /** Requests a fresh preference after output topology changes. */
+        [CCode (cname = "image_output_feedback_refresh", cheader_filename = "output-feedback.h")]
+        private extern static void refresh_output_feedback (Gtk.Widget widget);
+
         private AnimationController animation;
         private Gdk.Texture? texture;
+        private Gdk.Texture? sdr_fallback;
+        private ImageDocument? sdr_fallback_source;
         private PresentationDecision presented;
         private ImageDocument? frame_source;
         private uint presentation_generation;
         private Cancellable presentation_work = new Cancellable ();
         private bool presentation_pending;
+        private bool media_preview;
+        private PresentationDecision pending_decision;
         private ListModel? monitors;
         private ulong monitors_changed;
         private ulong surface_scale_changed;
@@ -139,6 +167,7 @@ namespace ImageKit {
             notify["accessible-description"].connect (update_accessible_description);
             notify["state"].connect (() => {
                 update_accessible_description ();
+                notify_property ("selected-document");
                 update_state (Gtk.AccessibleState.BUSY, state == ViewState.LOADING, -1);
             });
             notify["fit-mode"].connect (() => {
@@ -147,8 +176,12 @@ namespace ImageKit {
                 }
             });
             notify["nearest-neighbor"].connect (() => queue_draw ());
-            tiles.changed.connect (() => queue_draw ());
+            tiles.changed.connect (() => {
+                queue_draw ();
+                crop_pixels_changed ();
+            });
             notify["presentation-policy"].connect (update_presentation);
+            output_feedback_changed.connect (update_presentation);
             notify["scale-factor"].connect (update_output_scale);
             map.connect (() => {
                 watch_output ();
@@ -290,8 +323,11 @@ namespace ImageKit {
         /** Invalidates cached drawing state and schedules a new widget snapshot. */
         private uint invalidate () {
             generation++;
+            media_preview = false;
             cancel_presentation ();
             frame_source = null;
+            sdr_fallback = null;
+            sdr_fallback_source = null;
             pending.cancel ();
             pending = new Cancellable ();
             animation.reset ();
@@ -317,6 +353,7 @@ namespace ImageKit {
             }
             current_document = null;
             notify_property ("document");
+            notify_property ("selected-document");
             texture = null;
             image_width = image_height = current_page = page_count = 0;
             metadata = null;
@@ -367,6 +404,30 @@ namespace ImageKit {
             }
         }
 
+        /** Displays validated SDR media pixels at the original oriented source geometry. */
+        internal uint set_media_preview (PixelBuffer pixels, int width, int height,
+                                         bool source_hdr) {
+            var request = clear_request ();
+            if (!is_current (request)) {
+                return request;
+            }
+            freeze_notify ();
+            texture = texture_for_pixels (pixels);
+            media_preview = true;
+            image_width = width;
+            image_height = height;
+            page_count = 1;
+            hdr_source = source_hdr;
+            var decision = Presentation.inspect (this, PresentationPolicy.SDR, source_hdr);
+            publish_presentation (decision);
+            state = ViewState.READY;
+            thaw_notify ();
+            if (is_current (request)) {
+                update_transform ();
+            }
+            return request;
+        }
+
         /** Updates the document associated with the viewer while resetting stale state. */
         public void set_document (ImageDocument value) {
             if (disposed) {
@@ -400,6 +461,7 @@ namespace ImageKit {
         private async void present_document (ImageDocument value, uint request, Cancellable stop) throws Error {
             var animation_error = "";
             if (can_play (value) && value.mime_type == "image/apng" &&
+                value.decoder != "apng-native" &&
                 DecoderRoute.from_label (value.decoder) != DecoderRoute.FALLBACK) {
                 try {
                     value = yield value.open_frame (value.frame, stop);
@@ -415,14 +477,25 @@ namespace ImageKit {
             }
             while (is_current (request)) {
                 var decision = Presentation.inspect (this, presentation_policy, value.hdr);
-                var pixels = yield Presentation.render_pixels (value, decision, stop);
+                var requested = decision;
+                Gdk.Texture prepared;
+                try {
+                    prepared = yield Presentation.render_texture (value, decision, stop);
+                } catch (Error error) {
+                    if (!decision.hdr_texture || stop.is_cancelled ()) {
+                        throw error;
+                    }
+                    decision = Presentation.failed_hdr (presentation_policy);
+                    prepared = yield Presentation.render_texture (value, decision, stop);
+                }
                 stop.set_error_if_cancelled ();
                 var latest = Presentation.inspect (this, presentation_policy, value.hdr);
-                if (decision.tone_map != latest.tone_map) {
+                if (!requested.same_pixels (latest)) {
                     continue;
                 }
                 if (is_current (request)) {
-                    show_document (value, pixels, latest, animation_error);
+                    show_document (value, prepared, decision.same_pixels (latest) ? latest : decision,
+                        animation_error);
                 }
                 return;
             }
@@ -430,6 +503,7 @@ namespace ImageKit {
 
         /** Attaches or detaches output monitor/surface signals for HDR changes. */
         private void watch_output (bool attach = true) {
+            stop_output_feedback (this);
             if (watched_surface != null) {
                 watched_surface.disconnect (entered_monitor);
                 watched_surface.disconnect (left_monitor);
@@ -441,13 +515,20 @@ namespace ImageKit {
             }
             watched_surface = attach ? get_native ()?.get_surface () : null;
             if (watched_surface != null) {
-                entered_monitor = watched_surface.enter_monitor.connect ((monitor) => update_presentation ());
-                left_monitor = watched_surface.leave_monitor.connect ((monitor) => update_presentation ());
+                entered_monitor = watched_surface.enter_monitor.connect ((monitor) => output_topology_changed ());
+                left_monitor = watched_surface.leave_monitor.connect ((monitor) => output_topology_changed ());
                 surface_scale_changed =
                     watched_surface.notify["scale"].connect (update_output_scale);
                 monitors = watched_surface.get_display ().get_monitors ();
-                monitors_changed = monitors.items_changed.connect (() => update_presentation ());
+                monitors_changed = monitors.items_changed.connect (() => output_topology_changed ());
+                start_output_feedback (this);
             }
+        }
+
+        /** Invalidates the previous preferred encoding before a monitor transition. */
+        private void output_topology_changed () {
+            refresh_output_feedback (this);
+            update_presentation ();
         }
 
         /** Recalculates display scaling after output changes. */
@@ -466,10 +547,22 @@ namespace ImageKit {
             presentation_pending = false;
         }
 
+        /** Retains a bounded SDR still preview to avoid a blank frame on downgrade. */
+        private void remember_sdr_fallback (PresentationDecision decision) {
+            if (!animated && document != null && document.hdr && decision.tone_map &&
+                texture != null && (int64) texture.get_width () * texture.get_height () * 16 <=
+                    32 * 1024 * 1024) {
+                sdr_fallback = texture;
+                sdr_fallback_source = document;
+            }
+        }
+
         /** Publishes a completed presentation texture only if its generation is current. */
         private void publish_presentation (PresentationDecision decision) {
             presented = decision;
-            tiles.reset (get_mapped () && !animated ? document : null, decision.tone_map);
+            remember_sdr_fallback (decision);
+            tiles.reset (get_mapped () && !animated && texture != null ? document : null,
+                decision.tone_map, decision.hdr_texture);
             presentation_status = decision.status;
             notify_property ("presentation-diagnostic");
             queue_draw ();
@@ -482,6 +575,11 @@ namespace ImageKit {
                 return;
             }
             if (source == null) {
+                if (media_preview && texture != null) {
+                    publish_presentation (Presentation.inspect (this, PresentationPolicy.SDR,
+                        hdr_source));
+                    return;
+                }
                 if (texture != null) {
                     bool external_hdr;
                     publish_presentation (Presentation.external (texture, out external_hdr));
@@ -489,14 +587,28 @@ namespace ImageKit {
                 return;
             }
             var decision = Presentation.inspect (this, presentation_policy, source.hdr);
+            if (presentation_pending && pending_decision.same_pixels (decision)) {
+                // A duplicate monitor/feedback notification does not restart conversion.
+                pending_decision = decision;
+                return;
+            }
             cancel_presentation ();
-            if (presented.tone_map == decision.tone_map) {
+            if (texture != null && presented.same_pixels (decision)) {
+                publish_presentation (decision);
+                animation.resume_after_presentation ();
+                return;
+            }
+            if (decision.tone_map && !animated && sdr_fallback != null &&
+                sdr_fallback_source == source) {
+                texture = sdr_fallback;
                 publish_presentation (decision);
                 animation.resume_after_presentation ();
                 return;
             }
             tiles.reset (null);
             presentation_pending = true;
+            pending_decision = decision;
+            queue_draw ();
             animation.hold_for_presentation ();
             refresh_presentation.begin (source, decision, presentation_generation, presentation_work);
         }
@@ -505,20 +617,46 @@ namespace ImageKit {
         private async void refresh_presentation (ImageDocument source, PresentationDecision decision,
                                                   uint request, Cancellable stop) {
             try {
-                var pixels = yield Presentation.render_pixels (source, decision, stop);
+                Gdk.Texture prepared;
+                try {
+                    prepared = yield Presentation.render_texture (source, decision, stop);
+                } catch (Error error) {
+                    if (!decision.hdr_texture || stop.is_cancelled ()) {
+                        throw error;
+                    }
+                    decision = Presentation.failed_hdr (presentation_policy);
+                    prepared = yield Presentation.render_texture (source, decision, stop);
+                }
                 if (disposed || stop.is_cancelled () || request != presentation_generation) {
                     return;
                 }
-                texture = texture_for_pixels (pixels);
-                publish_presentation (decision);
+                var latest = Presentation.inspect (this, presentation_policy, source.hdr);
+                if (!pending_decision.same_pixels (latest)) {
+                    update_presentation ();
+                    return;
+                }
+                pending_decision = latest;
+                texture = prepared;
+                publish_presentation (decision.same_pixels (pending_decision) ?
+                    pending_decision : Presentation.failed_hdr (presentation_policy));
             } catch (Error error) {
                 if (!stop.is_cancelled () && request == presentation_generation) {
                     warning = error.message;
-                    publish_presentation (presented);
+                    if (presented.hdr_texture) {
+                        // Never retain a stale PQ texture on an output that no longer prefers it.
+                        texture = null;
+                        presented = {};
+                        presentation_status = PresentationStatus.NONE;
+                        notify_property ("presentation-diagnostic");
+                        queue_draw ();
+                    } else {
+                        publish_presentation (presented);
+                    }
                 }
             } finally {
                 if (!disposed && request == presentation_generation) {
                     presentation_pending = false;
+                    queue_draw ();
                     animation.resume_after_presentation ();
                 }
             }
@@ -531,15 +669,16 @@ namespace ImageKit {
         }
 
         /** Displays an already opened image document in this widget. */
-        private void show_document (ImageDocument value, PixelBuffer pixels, PresentationDecision decision,
+        private void show_document (ImageDocument value, Gdk.Texture prepared, PresentationDecision decision,
                                     string animation_error) {
             uint request = generation;
             freeze_notify ();
             cancel_presentation ();
             current_document = value;
             notify_property ("document");
+            notify_property ("selected-document");
             frame_source = null;
-            texture = texture_for_pixels (pixels);
+            texture = prepared;
             image_width = value.width;
             image_height = value.height;
             page_count = value.page_count;
@@ -681,6 +820,23 @@ namespace ImageKit {
             }
         }
 
+        /** Changes preview speed and repeat policy without modifying source timing. */
+        public void configure_playback (double rate, string loop_mode) throws Error {
+            if (!rate.is_finite () || rate < 0.25 || rate > 4 ||
+                !(loop_mode in new string[] { "source", "once", "repeat" })) {
+                throw new IOError.INVALID_ARGUMENT ("Invalid playback preferences");
+            }
+            if (playback_rate == rate && playback_loop == loop_mode) {
+                return;
+            }
+            var repeat_changed = playback_loop != loop_mode;
+            freeze_notify ();
+            playback_rate = rate;
+            playback_loop = loop_mode;
+            thaw_notify ();
+            animation.refresh_timing (repeat_changed);
+        }
+
         /** Begins timed frame advancement when the image can play. */
         public void play () {
             animation.play ();
@@ -736,9 +892,10 @@ namespace ImageKit {
             frame_duration_ms = (int) (loaded.duration_us / 1000).clamp (0, int.MAX);
             frame_source = loaded.source;
             texture = loaded.texture;
+            notify_property ("selected-document");
             if (frame_source != null && (presentation_pending ||
                 this.presented.status != loaded.decision.status ||
-                    this.presented.tone_map != loaded.decision.tone_map)) {
+                    !this.presented.same_pixels (loaded.decision))) {
                 cancel_presentation ();
                 publish_presentation (loaded.decision);
             }
@@ -757,6 +914,39 @@ namespace ImageKit {
             var quarter_turn = turns % 2 != 0;
             width = quarter_turn ? image_height : image_width;
             height = quarter_turn ? image_width : image_height;
+        }
+
+        /** Shares the snapshot orientation as crop-then-rotate-then-flip recipe values. */
+        internal void crop_orientation (out int rotation, out bool flip_x, out bool flip_y) {
+            rotation = turns;
+            flip_x = turns % 2 == 0 ? flipped_x : flipped_y;
+            flip_y = turns % 2 == 0 ? flipped_y : flipped_x;
+        }
+
+        /** Returns oriented image bounds in GTK logical coordinates, including viewport pan. */
+        internal void crop_viewport (out double x, out double y, out double scale,
+                                     out int width, out int height) {
+            rotated_image_size (out width, out height);
+            scale = zoom;
+            x = get_width () / 2.0 + pan_x - width * scale / 2;
+            y = get_height () / 2.0 + pan_y - height * scale / 2;
+        }
+
+        /** Indicates whether a texture may be drawn during an asynchronous color transition. */
+        private bool can_draw_texture () {
+            if (texture == null) {
+                return false;
+            }
+            if (presented.hdr_texture) {
+                var latest = Presentation.inspect (this, presentation_policy, true);
+                return !presentation_pending && latest.hdr_texture;
+            }
+            return true;
+        }
+
+        /** Draws the shared tile renderer under the crop surface's outer rotation. */
+        internal void snapshot_crop_image (Gtk.Snapshot snapshot, double angle) {
+            snapshot_image (snapshot, angle);
         }
 
         /** Computes display zoom after the selected fitting policy is applied. */
@@ -962,7 +1152,12 @@ namespace ImageKit {
 
         /** Draws the visible texture and tiles using the current GTK snapshot. */
         protected override void snapshot (Gtk.Snapshot snapshot) {
-            if (texture == null) {
+            snapshot_image (snapshot, 0);
+        }
+
+        /** Draws preview and tiles in source coordinates, planning for the outer rotation. */
+        private void snapshot_image (Gtk.Snapshot snapshot, double angle) {
+            if (!can_draw_texture ()) {
                 return;
             }
             double scale = zoom;
@@ -985,7 +1180,7 @@ namespace ImageKit {
             }
 
             var viewport = TileBounds.from_view (get_width (), get_height (), center_x, center_y,
-                offset_x, offset_y, scale, turns, flipped_x, flipped_y);
+                offset_x, offset_y, scale, turns, flipped_x, flipped_y, angle);
             var visible = tiles.visible (viewport, pixel_zoom);
             var ready = false;
             foreach (var tile in visible) {

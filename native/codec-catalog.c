@@ -1,6 +1,7 @@
 #include <json-glib/json-glib.h>
 #include <libheif/heif.h>
 #include <libraw/libraw.h>
+#include <string.h>
 
 #include "bridge.h"
 #include "capability-flags.h"
@@ -90,7 +91,7 @@ static const struct NativeLoader {
     {
         .operation = "ppmload",
         .mimes = "image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/"
-                 "x-portable-pixmap",
+                 "x-portable-pixmap;image/x-portable-floatmap",
         .capabilities =
             IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_THUMBNAIL,
         .desktop_baseline = NULL,
@@ -194,6 +195,53 @@ char *image_codec_catalog_json(void)
     ctx.encoder = TRUE;
     vips_type_map_all(VIPS_TYPE_FOREIGN_SAVE, collect_codec_operation, &ctx);
 
+    static const struct {
+        const char *format;
+        const char *mime;
+    } raster_formats[] = {
+        {"bmp", "image/bmp"}, {"ico", "image/vnd.microsoft.icon"},
+        {"qoi", "image/qoi"}, {"tga", "image/x-tga"}, {"dds", "image/vnd-ms.dds"},
+        {"pam", "image/x-portable-arbitrarymap"},
+        {"pcx", "image/x-pcx"},
+        {"xbm", "image/x-xbitmap"},
+        {"xpm", "image/x-xpixmap"},
+        {"icns", "image/x-icns"},
+        {"wbmp", "image/vnd.wap.wbmp"},
+        {"farbfeld", "image/x-farbfeld"},
+        {"psd", "image/vnd.adobe.photoshop"},
+        {"psb", "image/x-photoshop-large"},
+        {"ktx", "image/ktx"},
+        {"ktx2", "image/ktx2"},
+        {"astc", "image/astc"},
+    };
+    for (guint i = 0; i < G_N_ELEMENTS(raster_formats); i++) {
+        if (image_codec_raster_available(raster_formats[i].format)) {
+            unsigned flags = IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_THUMBNAIL;
+            if (!strcmp(raster_formats[i].format, "ico") || !strcmp(raster_formats[i].format, "icns")) {
+                flags |= IMAGE_CAPABILITY_MULTI_IMAGE;
+            }
+            if (!strcmp(raster_formats[i].format, "pam") ||
+                !strcmp(raster_formats[i].format, "farbfeld") ||
+                !strcmp(raster_formats[i].format, "psd") ||
+                !strcmp(raster_formats[i].format, "psb")) {
+                flags |= IMAGE_CAPABILITY_HIGH_DEPTH;
+            }
+            if (!strcmp(raster_formats[i].format, "farbfeld")) {
+                flags |= IMAGE_CAPABILITY_REGION;
+            }
+            add_decoder_backend(builder, "raster-native", raster_formats[i].mime, flags);
+        }
+    }
+
+    // Native APNG handles bounded independent and composited frames.
+    add_decoder_backend(builder, "apng-native", "image/apng",
+                        IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_ANIMATION |
+                            IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_HDR |
+                            IMAGE_CAPABILITY_THUMBNAIL | IMAGE_CAPABILITY_METADATA);
+    add_decoder_backend(builder, "jxl-sequence-native", "image/jxl",
+                        IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_ANIMATION |
+                            IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_HDR |
+                            IMAGE_CAPABILITY_THUMBNAIL | IMAGE_CAPABILITY_METADATA);
     add_decoder_backend(builder, "openexr-native", "image/x-exr",
                         IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_MULTI_IMAGE |
                             IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_HDR |

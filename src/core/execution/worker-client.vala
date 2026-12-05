@@ -45,7 +45,8 @@ namespace ImageKit {
         internal async string run (File? source, string operation, RenderOptions? transform,
                                    Cancellable cancel, int size = 0, DecodeOptions? options = null,
                                    ExportOptions? encoding = null, bool preload = false,
-                                   void* protected_source = null) throws Error {
+                                   void* protected_source = null,
+                                   string export_selection = "none", File? metadata_source = null) throws Error {
             if (size < 0 || size > 4096) {
                 throw new IOError.INVALID_ARGUMENT ("Image output edge must be at most 4096 pixels");
             }
@@ -62,7 +63,7 @@ namespace ImageKit {
             }
             try {
                 return yield execute (source, operation, transform, cancel, size, options,
-                    encoding, protected_source);
+                    encoding, protected_source, export_selection, metadata_source);
             } finally {
                 scheduler.release ();
             }
@@ -71,7 +72,8 @@ namespace ImageKit {
         /** Executes the configured worker process and classifies its result. */
         private async string execute (File? source, string operation, RenderOptions? transform,
                                       Cancellable cancel, int size, DecodeOptions? options,
-                                      ExportOptions? encoding, void* protected_source)
+                                      ExportOptions? encoding, void* protected_source,
+                                      string export_selection, File? metadata_source)
             throws Error {
             int64 started = OperationProfile.begin ();
             var job = DirUtils.make_tmp ("majoris-image-XXXXXX");
@@ -116,6 +118,7 @@ namespace ImageKit {
                     request.thumbnail_mtime = mtime;
                 }
                 request.export_options = encoding ?? new ExportOptions ();
+                request.export_selection = export_selection;
                 FileUtils.set_contents (request_path, request.serialize ());
 
                 string[] argv = { "bwrap", "--unshare-all", "--die-with-parent", "--new-session",
@@ -137,6 +140,15 @@ namespace ImageKit {
                     argv += "--ro-bind";
                     argv += input;
                     argv += "/source";
+                }
+                if (metadata_source != null) {
+                    var metadata_path = metadata_source.get_path ();
+                    if (operation != "export-staged" || metadata_path == null) {
+                        throw new IOError.INVALID_ARGUMENT ("Invalid fallback metadata source");
+                    }
+                    argv += "--ro-bind";
+                    argv += metadata_path;
+                    argv += "/metadata-source";
                 }
                 foreach (var arg in new string[] {
                     "/usr/bin/prlimit", "--as=2147483648", "--cpu=90",
@@ -220,7 +232,7 @@ namespace ImageKit {
                     if (diagnostic.has_prefix ("bwrap:") || diagnostic.has_prefix ("prlimit:")) {
                         throw new ImageError.SANDBOX ("%s", diagnostic.strip ());
                     }
-                    throw WorkerFailure.deserialize (diagnostic);
+                    throw WorkerFailure.deserialize (diagnostic, operation == "export");
                 }
                 if (started != 0 &&
                     diagnostic.has_prefix ("ImageKit-profile worker-initialization ")) {
@@ -329,6 +341,13 @@ namespace ImageKit {
             return bytes;
         }
 
+        /** Appends a validated, bounded worker frame directly to private IAS1 storage. */
+        [CCode (cname = "worker_output_append_frame_async",
+                finish_name = "worker_output_append_frame_finish",
+                cheader_filename = "worker-output-reader.h")]
+        internal static extern async ssize_t append_sequence_frame (string path,
+            OutputStream stream, int64 limit, uint32 duration_ms, Cancellable stop) throws Error;
+
         /** Reads and validates a worker text manifest or response. */
         internal static async string read_text (string path, Cancellable stop) throws Error {
             var bytes = yield read_output (path, 1024 * 1024, stop);
@@ -341,9 +360,9 @@ namespace ImageKit {
             return (string) text;
         }
 
-        /** Decodes validated binary worker pixel output into the buffer contract. */
-        internal async PixelBuffer render_pixels (PixelBuffer pixels, RenderOptions? transform, int edge,
-                                                  DecodeOptions options, Cancellable stop) throws Error {
+        /** Stages immutable linear RGBA samples using the existing bounded MIF1 transport. */
+        internal static async ImageSource stage_pixels (PixelBuffer pixels, Cancellable stop)
+            throws Error {
             uint8[] header = { 'M', 'I', 'F', '1', 0, 0, 0, 0, 0, 0, 0, 0 };
             for (int n = 0; n < 4; n++) {
                 header[4 + n] = (uint8) ((uint) pixels.width >> (24 - n * 8));
@@ -352,7 +371,14 @@ namespace ImageKit {
             var stream = new MemoryInputStream ();
             stream.add_bytes (new Bytes (header));
             stream.add_bytes (pixels.bytes);
-            var staged = yield ImageSource.from_stream (stream, stop);
+            return yield ImageSource.from_stream (stream, stop);
+        }
+
+        /** Renders transported pixels in the isolated worker, without a source codec. */
+        internal async PixelBuffer render_pixels (PixelBuffer pixels, RenderOptions? transform,
+                                                  int edge, DecodeOptions options, Cancellable stop)
+            throws Error {
+            var staged = yield stage_pixels (pixels, stop);
             var output = yield run (staged.file,
                 "render-buffer", transform, stop, edge, options);
             try {

@@ -71,7 +71,8 @@ int main(int argc, char **argv)
         if (result) {
             goto done;
         }
-    } else if (!g_file_set_contents(argv[4], "", 0, NULL)) {
+    } else {
+        g_printerr("Required JPEG 2000 saver is unavailable\n");
         goto done;
     }
     const float linear[] = {.18f, .32f, .12f, .5f, .4f, .2f};

@@ -1,4 +1,21 @@
 gtk = dependency('gtk4', version: '>=4.16')
+gtk_wayland = dependency('gtk4-wayland', version: '>=4.16')
+wayland = dependency('wayland-client', version: '>=1.23')
+wayland_protocols = dependency('wayland-protocols', version: '>=1.41')
+wayland_scanner = find_program('wayland-scanner')
+color_protocol = wayland_protocols.get_variable(pkgconfig: 'pkgdatadir') / 'staging/color-management/color-management-v1.xml'
+color_header = custom_target(
+  'ImageKit Wayland color management header',
+  input: color_protocol,
+  output: 'image-color-management-client.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+color_code = custom_target(
+  'ImageKit Wayland color management code',
+  input: color_protocol,
+  output: 'image-color-management-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
 gtk_deps = [core_api, gtk, gee, math]
 gtk_flags = ['--shared-library=libmajoris-image-gtk4.so.2', '--hide-internal']
 gtk_decoder_policy_source = configure_file(
@@ -7,17 +24,50 @@ gtk_decoder_policy_source = configure_file(
   copy: true,
 )
 
+gnome = import('gnome')
+gtk_resources = gnome.compile_resources(
+  'image-gtk-resources',
+  'image-gtk.gresource.xml',
+  source_dir: '.',
+  c_name: 'imagekit_gtk_resources',
+)
+
+# Keep native Wayland dependencies out of valac's package list.
+gtk_native_library = static_library(
+  'imagekit-gtk-native',
+  'hdr-presentation.c',
+  '../../native/hdr-transfer.c',
+  'output-feedback.c',
+  color_header,
+  color_code,
+  'image-texture.c',
+  dependencies: [gtk, gtk_wayland, wayland, gio, math],
+  include_directories: include_directories('.', '../../native'),
+  pic: true,
+)
+
 gtk_library = shared_library(
   'majoris-image-gtk4',
   'image-view-types.vala',
   'presentation-types.vala',
   'image-view.vala',
+  'crop-region.vala',
+  'image-crop-view.vala',
+  'crop-edit.vala',
+  'media-edit.vala',
+  'image-frame-selector.vala',
+  'frame-filmstrip.vala',
+  'frame-timeline.vala',
+  'sequence-selection.vala',
+  'indexed-selection.vala',
+  gtk_resources,
   gtk_decoder_policy_source,
   'animation-controller.vala',
   'tile-cache.vala',
   'presentation.vala',
-  'image-texture.c',
+  'presentation-texture.vala',
   dependencies: gtk_deps,
+  link_whole: gtk_native_library,
   vala_args: gtk_flags,
   include_directories: include_directories('.'),
   version: meson.project_version(),

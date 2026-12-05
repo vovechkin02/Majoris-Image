@@ -1,4 +1,5 @@
 #include "image-texture.h"
+#include "hdr-presentation.h"
 
 /** Builds a color-aware GDK texture from straight-alpha RGBA float pixels. */
 GdkTexture *image_texture_new_float_rgba(GBytes *bytes, int width, int height, gsize stride,
@@ -60,7 +61,7 @@ const char *image_texture_external_description(GdkTexture *texture, gboolean *sd
            "unverified.";
 }
 
-/** Reports whether the GTK widget output supports HDR presentation. */
+/** Preserves the legacy renderer realization check without asserting HDR support. */
 int image_hdr_output(GtkWidget *widget)
 {
     GtkNative *native = gtk_widget_get_native(widget);
@@ -76,4 +77,65 @@ int image_hdr_output(GtkWidget *widget)
     // GTK publicly exposes a realized renderer and color-managed float
     // textures. Those capabilities alone do not prove HDR output or scanout.
     return 1;
+}
+
+/** Checks cancellation without accessing GTK objects from the conversion thread. */
+static bool conversion_canceled(void *data)
+{
+    return data && g_cancellable_is_cancelled(data);
+}
+
+/** Converts one immutable pixel buffer on the GTask thread pool. */
+static void prepare_hdr(GTask *task, gpointer object, gpointer data, GCancellable *stop)
+{
+    (void)object;
+    GBytes *input = data;
+    gsize size = 0;
+    const void *source = g_bytes_get_data(input, &size);
+    if (g_task_return_error_if_cancelled(task)) {
+        return;
+    }
+    if (!size || size > 16777216u * 16u || size % 16) {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                                "Invalid HDR presentation pixel layout");
+        return;
+    }
+    void *output = g_try_malloc(size);
+    if (!output) {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                                "Cannot allocate HDR presentation samples");
+        return;
+    }
+    if (!image_hdr_convert_rgba(source, output, size, conversion_canceled, stop)) {
+        g_free(output);
+        if (!g_task_return_error_if_cancelled(task)) {
+            g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                                    "Invalid HDR presentation samples");
+        }
+        return;
+    }
+    g_task_return_pointer(task, g_bytes_new_take(output, size), (GDestroyNotify)g_bytes_unref);
+}
+
+/** Starts cancellable PQ conversion without blocking the GTK main context. */
+void image_hdr_prepare_async(GBytes *input, GCancellable *stop, GAsyncReadyCallback callback,
+                             gpointer data)
+{
+    GTask *task = g_task_new(NULL, stop, callback, data);
+    g_task_set_task_data(task, g_bytes_ref(input), (GDestroyNotify)g_bytes_unref);
+    g_task_run_in_thread(task, prepare_hdr);
+    g_object_unref(task);
+}
+
+/** Retrieves the completed immutable PQ sample buffer or its conversion error. */
+GBytes *image_hdr_prepare_finish(GAsyncResult *result, GError **error)
+{
+    return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+/** Constructs a PQ-tagged texture only from already converted Rec.2100 samples. */
+GdkTexture *image_texture_new_pq(GBytes *bytes, int width, int height, gsize stride)
+{
+    return image_texture_new_float_rgba(bytes, width, height, stride,
+                                        gdk_color_state_get_rec2100_pq());
 }

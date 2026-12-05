@@ -42,9 +42,16 @@ const char *image_texture_external_description(GdkTexture *texture, gboolean *sd
  * image_hdr_output:
  * @widget: GTK widget whose realized output surface is inspected.
  *
- * Reports whether the GTK widget output supports HDR presentation.
+ * Legacy renderer realization check; does not establish HDR output.
  *
- * Returns: Zero if suitable output support is unavailable, or the detected capability value.
+ * Returns: One for a mapped surface with a realized renderer, otherwise zero.
  */
 int image_hdr_output(GtkWidget *widget);
+/** Starts asynchronous conversion of packed linear RGBA to PQ RGBA. */
+void image_hdr_prepare_async(GBytes *input, GCancellable *stop, GAsyncReadyCallback callback,
+                             gpointer data);
+/** Finishes asynchronous conversion; the returned bytes are owned by the caller. */
+GBytes *image_hdr_prepare_finish(GAsyncResult *result, GError **error);
+/** Builds a Rec.2100 PQ texture from already transfer-coded samples. */
+GdkTexture *image_texture_new_pq(GBytes *bytes, int width, int height, gsize stride);
 G_END_DECLS

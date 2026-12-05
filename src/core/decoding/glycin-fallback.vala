@@ -101,6 +101,12 @@ namespace ImageKit {
                                                    bool gray_icc, bool linear_rgb, Cancellable stop,
                                                    out int w, out int h, out int depth) throws Error;
 
+        /** Writes full-resolution working samples to a private file on a worker thread. */
+        [CCode (cname = "image_glycin_stage_async", finish_name = "image_glycin_pixels_finish")]
+        private extern static async Bytes stage_frame (Gly.Frame frame, OutputStream storage,
+            bool gray_icc, bool linear_rgb, Cancellable stop,
+            out int w, out int h, out int depth) throws Error;
+
         /** Tests whether a Glycin loader can read a given MIME type. */
         private static bool has_loader (string mime, string[] loaders) {
             foreach (var loader in loaders) {
@@ -113,7 +119,7 @@ namespace ImageKit {
 
         /** Extracts color provenance and profile diagnostics from Glycin metadata. */
         private static async Json.Object color_metadata (ImageSource source, Cancellable stop,
-            bool preload) throws Error {
+            bool preload, bool strict = false) throws Error {
             string? path = null;
             try {
                 path = yield new WorkerClient ().run (source.file, "colour-probe", null, stop, 0,
@@ -126,11 +132,17 @@ namespace ImageKit {
                 }
             } catch (Error error) {
                 stop.set_error_if_cancelled ();
+                if (strict) {
+                    throw error;
+                }
                 debug ("Fallback source color could not be verified: %s", error.message);
             } finally {
                 if (path != null) {
                     WorkerClient.cleanup (path);
                 }
+            }
+            if (strict) {
+                throw new ImageError.COLOR_PROFILE ("Fallback color probe returned no object");
             }
             return new Json.Object ();
         }
@@ -176,13 +188,15 @@ namespace ImageKit {
                                                        ImageProbe? animation = null,
                                                        RenderOptions? crop = null,
                                                        bool preload = false,
-                                                       GlycinFrameCursor? cursor = null) throws Error {
+                                                       GlycinFrameCursor? cursor = null,
+                                                       OutputStream? export_storage = null) throws Error {
 #if HAVE_GLYCIN
             var supported = FEATURES | ImageCapabilities.HIGH_DEPTH | ImageCapabilities.COLOR_MANAGED;
             if (animation != null) {
                 supported |= ImageCapabilities.ANIMATION;
             }
-            if ((request.page != 0 && animation == null) ||
+            if ((crop != null && crop.version == 4) ||
+                (request.page != 0 && animation == null) ||
                 (request.required_capabilities & ~supported) != 0) {
                 throw original;
             }
@@ -219,7 +233,7 @@ namespace ImageKit {
             var completed = false;
             try {
                 profile_started = OperationProfile.begin ();
-                var color = yield color_metadata (source, job, preload);
+                var color = yield color_metadata (source, job, preload, export_storage != null);
                 OperationProfile.record ("glycin-color-probe", profile_started);
                 var tagged = color.get_boolean_member_with_default ("icc", false);
                 if (color.get_boolean_member_with_default ("icc-invalid", false)) {
@@ -303,12 +317,39 @@ namespace ImageKit {
                     }
                 }
                 OperationProfile.record ("glycin-frame-advance", profile_started);
+                if (export_storage == null && request.preview_size == 0 &&
+                    (frame.get_width () > 16384 ||
+                    frame.get_height () > 16384 ||
+                    (uint64) frame.get_width () * frame.get_height () > 16777216)) {
+                    throw new ImageError.MEMORY (
+                        "Full-resolution Glycin export exceeds the pixel budget");
+                }
                 int width, height, depth;
                 profile_started = OperationProfile.begin ();
-                var bytes = yield convert (frame, request.preview_size, view.crop_x, view.crop_y,
-                    view.crop_width, view.crop_height, view.nearest_neighbor,
-                    color.get_boolean_member_with_default ("gray-icc", false), qoi_transfer == 1, job,
-                    out width, out height, out depth);
+                Bytes bytes;
+                var gray_icc = color.get_boolean_member_with_default ("gray-icc", false);
+                if (export_storage != null) {
+                    // Glycin 1 cannot attest ICC-converted output. Never label it as verified
+                    // sRGB or reattach the original ICC after conversion.
+                    if (tagged) {
+                        throw new ImageError.COLOR_PROFILE (
+                            "Fallback export cannot verify the ICC-converted color state");
+                    }
+                    yield stage_frame (frame, export_storage, gray_icc, qoi_transfer == 1,
+                        job, out width, out height, out depth);
+                    if (width != (int) frame.get_width () || height != (int) frame.get_height ()) {
+                        throw new ImageError.INVALID_RESPONSE ("Incomplete fallback frame staging");
+                    }
+                    // Internal export callers use the document's geometry and provenance only.
+                    // Keep a real, bounded sample instead of materializing another full frame.
+                    int sample_depth;
+                    bytes = yield convert (frame, 1, 0, 0, 1, 1, true, gray_icc,
+                        qoi_transfer == 1, job, out width, out height, out sample_depth);
+                } else {
+                    bytes = yield convert (frame, request.preview_size, view.crop_x, view.crop_y,
+                        view.crop_width, view.crop_height, view.nearest_neighbor, gray_icc,
+                        qoi_transfer == 1, job, out width, out height, out depth);
+                }
                 OperationProfile.record ("glycin-pixel-conversion", profile_started);
                 // Both independent probes constrain precision. A missing or lower
                 // color-probe value must not conceal a deeper animated source.
@@ -340,6 +381,7 @@ namespace ImageKit {
                     probe.animated = probe.timed_sequence = true;
                     probe.pages = animation.pages;
                     probe.loop_count = animation.loop_count;
+                    probe.frame_duration_us = (int64) frame.get_delay ();
                     probe.frame_duration_ms = (int) (frame.get_delay () / 1000).clamp (0, int.MAX);
                 }
                 if ((probe.capabilities & request.required_capabilities) != request.required_capabilities) {

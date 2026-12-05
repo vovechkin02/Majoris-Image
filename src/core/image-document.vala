@@ -147,6 +147,31 @@ namespace ImageKit {
             return yield open_index (index, cancel, true);
         }
 
+        /**
+         * Opens an indexed frame or page with a bounded preview, retaining source identity,
+         * original geometry and timing. This is not a full-resolution pixel export.
+         */
+        public async ImageDocument open_preview_index (int index, int edge,
+                                                       Cancellable? cancel = null) throws Error {
+            if (edge < 1 || edge > 256 || index < 0 ||
+                index >= (animated ? frame_count : page_count) ||
+                (timed_sequence && !animated)) {
+                throw new IOError.INVALID_ARGUMENT ("Invalid indexed preview request");
+            }
+            var stop = cancel ?? new Cancellable ();
+            stop.set_error_if_cancelled ();
+            var result = yield open_index (index, stop, animated, edge);
+            stop.set_error_if_cancelled ();
+            if (result.preview.width > edge || result.preview.height > edge ||
+                result.animated != animated || (animated ? result.frame : result.page) != index ||
+                (animated ? result.frame_count : result.page_count) !=
+                (animated ? frame_count : page_count)) {
+                throw new ImageError.INVALID_RESPONSE (
+                    "Indexed preview does not match the request");
+            }
+            return result;
+        }
+
         /** Assigns a publication order before any asynchronous APNG source operations. */
         private uint64 begin_glycin_request () {
             glycin_cursor_mutex.lock ();
@@ -175,7 +200,7 @@ namespace ImageKit {
 
         /** Opens a particular page/frame index according to decoder capabilities. */
         private async ImageDocument open_index (int index, Cancellable? cancel,
-            bool animation_frame = false) throws Error {
+            bool animation_frame = false, int preview_edge = 0) throws Error {
             var stop = cancel ?? new Cancellable ();
             // Capture invocation order before the first yield. Completion order is
             // nondeterministic when two APNG frames are requested concurrently.
@@ -183,16 +208,26 @@ namespace ImageKit {
                 ? begin_glycin_request () : 0;
             yield verify_source (stop);
             var route = DecoderRoute.from_label (decoder);
-            if (route == DecoderRoute.FALLBACK && !animated && index == 0) {
+            if (route == DecoderRoute.FALLBACK && !animated && index == 0 && preview_edge == 0) {
                 return this;
             }
             var requested = options.copy ();
             requested.page = index;
+            if (preview_edge != 0) {
+                requested.preview_size = preview_edge;
+            }
             if (route == DecoderRoute.SEQUENCE) {
                 requested.sequence_frames = frame_count;
             }
-            if (animated && mime_type == "image/apng" &&
-                (index != frame || (animation_frame && route != DecoderRoute.FALLBACK))) {
+            if (route == DecoderRoute.FALLBACK && !animated && index == 0) {
+                var opened = yield GlycinFallback.open (source, requested, stop,
+                    new ImageError.UNSUPPORTED ("Cannot reopen fallback preview"));
+                yield verify_source (stop);
+                return opened;
+            }
+            if (animated && mime_type == "image/apng" && decoder != "apng-native" &&
+                (preview_edge != 0 || index != frame ||
+                (animation_frame && route != DecoderRoute.FALLBACK))) {
                 try {
                     var opened = yield GlycinFallback.open (source, requested, stop,
                         new ImageError.CODEC_MISSING ("APNG frame decoding requires Glycin"),
@@ -205,13 +240,13 @@ namespace ImageKit {
                     }
                     return opened;
                 } catch (ImageError.CODEC_MISSING error) {
-                    if (index == frame) {
+                    if (index == frame && preview_edge == 0) {
                         return this;
                     }
                     throw error;
                 }
             }
-            if (animated && index == frame) {
+            if (animated && index == frame && preview_edge == 0) {
                 return this;
             }
             // This request already verified the document stamp before choosing the page path.
@@ -249,7 +284,28 @@ namespace ImageKit {
             transform.crop_y = (double) y / this.height;
             transform.crop_width = (double) width / this.width;
             transform.crop_height = (double) height / this.height;
-            var requested = options.copy ();
+            return yield render_selected_edit (transform, edge, tone_map, false, cancel);
+        }
+
+        /** Renders a complete edit from original selected pixels, bounded to the requested edge. */
+        public async PixelBuffer render_edit (RenderOptions transform, int edge,
+                                               bool tone_map = false,
+                                               Cancellable? cancel = null) throws Error {
+            if (edge < 1 || edge > 4096 || (timed_sequence && !animated)) {
+                throw new IOError.INVALID_ARGUMENT ("Invalid selected-image edit preview");
+            }
+            if (raw_state == RawState.RAW_PREVIEW_AVAILABLE) {
+                throw new ImageError.UNSUPPORTED ("Develop the RAW image before editing it");
+            }
+            return yield render_selected_edit (transform, edge, tone_map, true, cancel);
+        }
+
+        /** Keeps region previews and full edit previews on their appropriate source route. */
+        private async PixelBuffer render_selected_edit (RenderOptions transform, int edge,
+            bool tone_map, bool require_identity, Cancellable? cancel) throws Error {
+            transform.validate ();
+            var recipe = transform.copy ();
+            var requested = require_identity ? export_decode_options () : options.copy ();
             requested.source_hdr = hdr ? 1 : 0;
             var route = DecoderRoute.from_label (decoder);
             if (route == DecoderRoute.SEQUENCE) {
@@ -257,22 +313,56 @@ namespace ImageKit {
             }
             requested.sdr_presentation = tone_map;
             var stop = cancel ?? new Cancellable ();
-            yield verify_source (stop);
-            if (route == DecoderRoute.FALLBACK) {
+            if (require_identity) {
+                yield verify_export_source (stop);
+            } else {
+                yield verify_source (stop);
+            }
+            if (route == DecoderRoute.FALLBACK || (animated && mime_type == "image/apng" &&
+                decoder != "apng-native")) {
                 requested.preview_size = edge;
                 var fallback = yield GlycinFallback.open (source, requested, stop,
                     new ImageError.UNSUPPORTED ("Glycin could not re-decode this region"), 120,
-                    animated ? probe : null, transform);
+                    animated ? probe : null, recipe);
+                yield verify_source (stop);
+                if (fallback.preview.width > edge || fallback.preview.height > edge) {
+                    throw new ImageError.INVALID_RESPONSE ("Edit preview exceeded its requested edge");
+                }
                 return fallback.preview;
             }
-            var output = yield worker.run (source.file, "tile", transform, stop, edge, requested);
+            var output = yield worker.run (source.file, "tile", recipe, stop, edge, requested);
             try {
                 var pixels = yield WorkerClient.read_pixels (output, stop);
                 yield verify_source (stop);
+                if (pixels.width > edge || pixels.height > edge) {
+                    throw new ImageError.INVALID_RESPONSE ("Edit preview exceeded its requested edge");
+                }
                 return pixels;
             } finally {
                 WorkerClient.cleanup (output);
             }
+        }
+
+        /** Copies the selected decode settings without retaining preview-only policies. */
+        internal DecodeOptions export_decode_options () {
+            var request = options.copy ();
+            request.page = animated ? frame : page;
+            request.preview_size = 0;
+            request.raw_preview_only = false;
+            request.sdr_presentation = false;
+            request.source_hdr = -1;
+            request.sequence_frames = DecoderRoute.from_label (decoder) == DecoderRoute.SEQUENCE
+                ? frame_count : 0;
+            return request;
+        }
+
+        /** Requires a verifiable source identity for exporting a previously selected image. */
+        internal async void verify_export_source (Cancellable stop) throws Error {
+            stop.set_error_if_cancelled ();
+            if (identity == "") {
+                throw new ImageError.UNSUPPORTED ("Cannot verify the selected image source");
+            }
+            yield verify_source (stop);
         }
 
         /** Rechecks the source stamp and rejects a source replaced after opening. */

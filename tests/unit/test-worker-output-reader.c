@@ -60,6 +60,7 @@ typedef struct {
     gsize consumed;
     gsize limit;
     GBytes *bytes;
+    gssize appended;
     GError *error;
 } Fixture;
 
@@ -455,8 +456,58 @@ static void verify_pre_cancellation(Fixture *fixture, gconstpointer data)
     g_assert_cmpuint(fixture->open_attempts, ==, 0);
 }
 
+/** Consumes the asynchronous append result on the original caller context. */
+static void frame_ready(GObject *source, GAsyncResult *result, gpointer data)
+{
+    (void)source;
+    Fixture *fixture = data;
+    g_assert_true(fixture->caller == g_thread_self());
+    fixture->callbacks++;
+    fixture->appended = worker_output_append_frame_finish(result, &fixture->error);
+    g_main_loop_quit(fixture->loop);
+}
+
+/** Checks the actual IAS1 record and rejects mutation or cancellation during transfer. */
+static void verify_frame_append(Fixture *fixture, gconstpointer data)
+{
+    fixture->fault = GPOINTER_TO_INT(data);
+    write_payload(fixture, PAYLOAD_BYTES);
+    g_autoptr(GOutputStream) stream = g_memory_output_stream_new_resizable();
+    fixture->limit = PAYLOAD_BYTES;
+    active = fixture;
+    worker_output_append_frame_async(fixture->path, stream, fixture->limit, 75,
+                                     fixture->cancel, frame_ready, fixture);
+    g_main_loop_run(fixture->loop);
+    active = NULL;
+    g_assert_cmpuint(fixture->callbacks, ==, 1);
+    g_assert_cmpint(fixture->pinned, ==, -1);
+    g_assert_cmpint(fixture->readable, ==, -1);
+    if (fixture->fault == CANCEL_MIDDLE_READ) {
+        g_assert_error(fixture->error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+        g_assert_cmpint(fixture->appended, ==, -1);
+    } else if (fixture->fault == TRUNCATE) {
+        assert_invalid(fixture);
+        g_assert_cmpint(fixture->appended, ==, -1);
+    } else {
+        g_assert_no_error(fixture->error);
+        g_assert_cmpint(fixture->appended, ==, PAYLOAD_BYTES);
+        g_assert_cmpuint(g_memory_output_stream_get_data_size(G_MEMORY_OUTPUT_STREAM(stream)),
+                         ==, PAYLOAD_BYTES + 8);
+        const guint8 *record = g_memory_output_stream_get_data(G_MEMORY_OUTPUT_STREAM(stream));
+        guint32 expected[] = {GUINT32_TO_BE(75), GUINT32_TO_BE(PAYLOAD_BYTES)};
+        g_assert_cmpmem(record, 8, expected, sizeof expected);
+        g_assert_cmpmem(record + 8, PAYLOAD_BYTES, fixture->data, PAYLOAD_BYTES);
+    }
+}
+
 static void register_cases(void)
 {
+    g_test_add("/worker-output/sequence-append", Fixture, GINT_TO_POINTER(NONE),
+               setup, verify_frame_append, teardown);
+    g_test_add("/worker-output/sequence-append-truncated", Fixture, GINT_TO_POINTER(TRUNCATE),
+               setup, verify_frame_append, teardown);
+    g_test_add("/worker-output/sequence-append-canceled", Fixture,
+               GINT_TO_POINTER(CANCEL_MIDDLE_READ), setup, verify_frame_append, teardown);
     const struct {
         const char *name;
         guint size;

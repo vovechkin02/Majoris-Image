@@ -22,6 +22,33 @@ def rgba(pixels: list[int]) -> bytes:
     return zlib.compress(b"\0" + bytes(pixels))
 
 
+def frame_exif() -> bytes:
+    """Build a small TIFF EXIF block with an artist and synthetic GPS coordinates."""
+    artist = b"ImageKit fixture\0"
+    ifd0 = 8
+    gps_ifd = ifd0 + 2 + 3 * 12 + 4
+    artist_offset = gps_ifd + 2 + 4 * 12 + 4
+    lat_offset = artist_offset + len(artist)
+    lon_offset = lat_offset + 24
+    return (
+        b"II" + struct.pack("<HI", 42, ifd0)
+        + struct.pack("<H", 3)
+        + struct.pack("<HHI4s", 274, 3, 1, b"\1\0\0\0")
+        + struct.pack("<HHII", 315, 2, len(artist), artist_offset)
+        + struct.pack("<HHII", 34853, 4, 1, gps_ifd)
+        + struct.pack("<I", 0)
+        + struct.pack("<H", 4)
+        + struct.pack("<HHI4s", 1, 2, 2, b"N\0\0\0")
+        + struct.pack("<HHII", 2, 5, 3, lat_offset)
+        + struct.pack("<HHI4s", 3, 2, 2, b"E\0\0\0")
+        + struct.pack("<HHII", 4, 5, 3, lon_offset)
+        + struct.pack("<I", 0)
+        + artist
+        + struct.pack("<IIIIII", 1, 1, 2, 1, 3, 1)
+        + struct.pack("<IIIIII", 4, 1, 5, 1, 6, 1)
+    )
+
+
 def write_partial_fixtures(qoi: Path, apng: Path) -> None:
     # Two independently encoded pixels with different transparency.
     """Generates malformed or incomplete formats for decode validation tests."""
@@ -40,6 +67,7 @@ def write_partial_fixtures(qoi: Path, apng: Path) -> None:
     apng.write_bytes(
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 1, 8, 6, 0, 0, 0))
+        + chunk(b"eXIf", frame_exif())
         + chunk(b"acTL", struct.pack(">II", 3, 1))
         + chunk(b"fcTL", first)
         + chunk(b"IDAT", rgba([255, 0, 0, 255] * 2))
@@ -50,6 +78,39 @@ def write_partial_fixtures(qoi: Path, apng: Path) -> None:
         + chunk(b"IEND")
     )
 
+
+
+def write_hdr_delta_animation(path: Path, transfer: int) -> None:
+    """Creates a 16-bit APNG with an excluded poster and all disposal operations."""
+    def pixels(width: int, height: int, value: int, alpha: int) -> bytes:
+        """Encodes sixteen-bit RGBA rows using the PNG Sub filter."""
+        row = struct.pack(">HHHH", value, value, value, alpha) * width
+        filtered = bytes((sample - (row[index - 8] if index >= 8 else 0)) % 256
+                         for index, sample in enumerate(row))
+        return zlib.compress((b"\1" + filtered) * height)
+
+    result = bytearray(b"\x89PNG\r\n\x1a\n")
+    result += chunk(b"IHDR", struct.pack(">IIBBBBB", 3, 2, 16, 6, 0, 0, 0))
+    result += chunk(b"cICP", bytes((9, transfer, 0, 1)))
+    result += chunk(b"acTL", struct.pack(">II", 4, 3))
+    result += chunk(b"IDAT", pixels(3, 2, 65535, 65535))
+    sequence = 0
+    for width, height, x, value, alpha, delay, dispose, blend in (
+        (2, 2, 0, 30000, 65535, 40, 0, 0),
+        (1, 1, 1, 50000, 32768, 70, 2, 1),
+        (1, 2, 0, 40000, 65535, 120, 1, 0),
+        (1, 2, 2, 45000, 65535, 200, 0, 0),
+    ):
+        result += chunk(b"fcTL", struct.pack(">IIIIIHHBB", sequence, width, height, x, 0,
+                                              delay, 1000, dispose, blend))
+        sequence += 1
+        data = pixels(width, height, value, alpha)
+        # Split the compressed stream across several fdAT chunks.
+        for part in (data[:4], data[4:]):
+            result += chunk(b"fdAT", struct.pack(">I", sequence) + part)
+            sequence += 1
+    result += chunk(b"IEND")
+    path.write_bytes(result)
 
 def write_orientation_fixtures(oriented: list[Path]) -> None:
     # An asymmetric 3x2 TIFF with independently identifiable corners.
@@ -267,11 +328,33 @@ def write_profiled_animation(profiled: Path, apng: Path, wide_apng: Path) -> Non
         raise ValueError("Display P3 fixture has no embedded profile")
 
 
+def write_navigation_animation(path: Path) -> None:
+    """Creates a tiny 520-frame APNG exceeding the former interactive timing limit."""
+    result = bytearray(b"\x89PNG\r\n\x1a\n")
+    result += chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 6, 0, 0, 0))
+    result += chunk(b"sRGB", b"\0")
+    result += chunk(b"acTL", struct.pack(">II", 520, 1))
+    sequence = 0
+    for index in range(520):
+        result += chunk(b"fcTL", struct.pack(">IIIIIHHBB", sequence, 2, 2, 0, 0,
+                                              40, 1000, 0, 0))
+        sequence += 1
+        pixel = bytes((index % 256, (index // 256) * 80, 120, 255))
+        compressed = zlib.compress((b"\0" + pixel * 2) * 2)
+        if index == 0:
+            result += chunk(b"IDAT", compressed)
+        else:
+            result += chunk(b"fdAT", struct.pack(">I", sequence) + compressed)
+            sequence += 1
+    result += chunk(b"IEND")
+    path.write_bytes(result)
+
+
 def main() -> int:
     """Creates the deterministic image-format fixture catalog used by tests."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profiled", type=Path)
-    parser.add_argument("outputs", nargs=31, type=Path)
+    parser.add_argument("outputs", nargs=34, type=Path)
     args = parser.parse_args()
     profiled, qoi, apng, *formats = args.profiled, *args.outputs
     oriented = formats[:8]
@@ -297,6 +380,9 @@ def main() -> int:
         rgba16,
         gray16,
         gray_alpha16,
+        delta_pq,
+        delta_hlg,
+        navigation_animation,
     ) = formats[8:]
 
     write_partial_fixtures(qoi, apng)
@@ -313,6 +399,9 @@ def main() -> int:
         (rgb16, rgba16, gray16, gray_alpha16), (2, 6, 0, 4), strict=True
     ):
         write_srgb16_png(path, color_type, 257, 129)
+    write_hdr_delta_animation(delta_pq, 16)
+    write_hdr_delta_animation(delta_hlg, 18)
+    write_navigation_animation(navigation_animation)
     return 0
 
 

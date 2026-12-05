@@ -1,9 +1,16 @@
 #include <unistd.h>
+#include <stdlib.h>
 
 #include <lcms2.h>
 #include <libheif/heif.h>
+#ifdef IMAGE_CODEC_UHDR_AVAILABLE
+#include <ultrahdr_api.h>
+#endif
 
 #include "bridge.h"
+#include "sequence-writer.h"
+#include "collection-writer.h"
+#include "sequence-codecs.h"
 
 /** Tags the output image with linear-light sRGB profile metadata. */
 void image_codec_tag_linear(VipsImage *image)
@@ -112,19 +119,30 @@ VipsImage *image_codec_convert_profile(VipsImage *linear, const char *profile_na
                                 &source_size)) {
             goto fail;
         }
-        profile = cmsOpenProfileFromMem(source_profile, source_size);
+        if (!source_size || source_size > 4 * 1024 * 1024) {
+            goto fail;
+        }
+        profile = cmsOpenProfileFromMem(source_profile, (cmsUInt32Number)source_size);
     } else {
         profile = make_profile(profile_name);
     }
-    if (!profile) {
-        vips_error("ImageKit", "%s", "Cannot open the requested color profile");
+    if (!profile || cmsGetColorSpace(profile) != cmsSigRgbData ||
+        !cmsIsIntentSupported(profile, INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_OUTPUT)) {
+        vips_error("ImageKit", "%s", "Cannot use the requested RGB output profile");
         goto fail;
     }
     cmsUInt32Number size = 0;
-    cmsSaveProfileToMem(profile, NULL, &size);
-    owned = g_malloc(size);
-    if (!cmsSaveProfileToMem(profile, owned, &size)) {
-        goto fail;
+    if (source_profile) {
+        size = (cmsUInt32Number)source_size;
+        owned = g_memdup2(source_profile, size);
+    } else {
+        if (!cmsSaveProfileToMem(profile, NULL, &size) || !size || size > 4 * 1024 * 1024) {
+            goto fail;
+        }
+        owned = g_malloc(size);
+        if (!cmsSaveProfileToMem(profile, owned, &size)) {
+            goto fail;
+        }
     }
     char *path = NULL;
     int fd = g_file_open_tmp("majoris-image-profile-XXXXXX", &path, error);
@@ -135,6 +153,9 @@ VipsImage *image_codec_convert_profile(VipsImage *linear, const char *profile_na
     gboolean written = g_file_set_contents(path, owned, size, error);
     if (written) {
         output = export_profile(linear, path, depth);
+        if (output) {
+            vips_image_set_blob_copy(output, VIPS_META_ICC_NAME, owned, size);
+        }
     }
     unlink(path);
     g_free(path);
@@ -163,9 +184,6 @@ fail:
 /** Reports whether the codec can encode the requested output extension. */
 gboolean image_codec_encoder_available(const char *extension)
 {
-    if (!strcmp(extension, "exr") || !strcmp(extension, "uhdr")) {
-        return TRUE;
-    }
     if (!strcmp(extension, "avif") && !heif_have_encoder_for_format(heif_compression_AV1)) {
         return FALSE;
     }
@@ -173,10 +191,325 @@ gboolean image_codec_encoder_available(const char *extension)
         !heif_have_encoder_for_format(heif_compression_HEVC)) {
         return FALSE;
     }
+    const char *required_saver = NULL;
+    const char *required_loader = NULL;
+    if (!strcmp(extension, "jpeg") || !strcmp(extension, "jpg")) {
+        required_saver = "jpegsave";
+        required_loader = "jpegload";
+    } else if (!strcmp(extension, "png")) {
+        required_saver = "pngsave";
+        required_loader = "pngload";
+    } else if (!strcmp(extension, "tiff") || !strcmp(extension, "tif")) {
+        required_saver = "tiffsave";
+        required_loader = "tiffload";
+    } else if (!strcmp(extension, "webp")) {
+        required_saver = "webpsave";
+        required_loader = "webpload";
+    } else if (!strcmp(extension, "gif")) {
+        required_saver = "gifsave";
+        required_loader = "gifload";
+    } else if (!strcmp(extension, "jp2")) {
+        required_saver = "jp2ksave";
+        required_loader = "jp2kload";
+    } else if (!strcmp(extension, "jxl")) {
+        required_saver = "jxlsave";
+        required_loader = "jxlload";
+    } else if (!strcmp(extension, "avif") || !strcmp(extension, "heif") ||
+               !strcmp(extension, "heic")) {
+        required_saver = "heifsave";
+        required_loader = "heifload";
+        enum heif_compression_format compression = !strcmp(extension, "avif") ?
+            heif_compression_AV1 : heif_compression_HEVC;
+        if (!heif_have_decoder_for_format(compression)) {
+            return FALSE;
+        }
+    }
+    if (!required_loader || !vips_type_find("VipsOperation", required_loader)) {
+        return FALSE;
+    }
+    GType required_type = required_saver ? vips_type_find("VipsOperation", required_saver) : 0;
+    if (required_saver && !required_type) {
+        return FALSE;
+    }
     char *filename = g_strconcat("output.", extension, NULL);
     const char *operation = vips_foreign_find_save(filename);
     g_free(filename);
-    gboolean result = operation != NULL;
+    gboolean result = operation != NULL && (!required_type ||
+        !strcmp(operation, g_type_name(required_type)) || !strcmp(operation, required_saver));
     vips_error_clear();
     return result;
+}
+
+/** Checks that the actual timed saver and its verification decoder are installed. */
+gboolean image_codec_animation_encoder_available(const char *extension)
+{
+    if (image_sequence_writer_available(extension)) {
+        return image_codec_encoder_available(!strcmp(extension, "tiff") ? "tiff" : "png");
+    }
+    const char *saver = NULL;
+    const char *loader = NULL;
+    if (!strcmp(extension, "gif")) {
+        saver = "gifsave";
+        loader = "gifload";
+    } else if (!strcmp(extension, "webp")) {
+        saver = "webpsave";
+        loader = "webpload";
+    } else {
+        return FALSE;
+    }
+    GType type = vips_type_find("VipsOperation", saver);
+    if (!type || !vips_type_find("VipsOperation", loader) ||
+        !vips_type_find("VipsOperation", "pngload") ||
+        !image_codec_encoder_available("png")) {
+        return FALSE;
+    }
+    g_autofree char *filename = g_strconcat("output.", extension, NULL);
+    const char *operation = vips_foreign_find_save(filename);
+    gboolean available = operation && (!strcmp(operation, g_type_name(type)) ||
+                                       !strcmp(operation, saver));
+    vips_error_clear();
+    return available;
+}
+
+/** Encodes the normalized sequence inside the worker, with container read-back validation. */
+gboolean image_codec_write_sequence(const char *source, const char *target, const char *format,
+                                    int depth, int transfer, int quality, gboolean lossless,
+                                    const char *compression, GError **error)
+{
+    if (!image_sequence_write(source, target, format, depth, transfer, quality, lossless,
+                              compression)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Sequence encoding or container verification failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/** Assembles TIFF pages with optional verified page-local metadata. */
+gboolean image_codec_write_sequence_metadata(const char *source, const char *target,
+    const char *format, int depth, int transfer, int quality, gboolean lossless,
+    const char *compression, gboolean retain_metadata, GError **error)
+{
+    if (!image_sequence_write_metadata(source, target, format, depth, transfer, quality,
+                                      lossless, compression, retain_metadata)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Sequence metadata or container verification failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/** Writes explicit static HDR metadata in the final APNG header. */
+gboolean image_codec_write_apng_hdr(const char *source, const char *target, int transfer,
+    const char *compression, const char *display, double minimum, double maximum,
+    int cll, int fall, GError **error)
+{
+    if (!image_sequence_write_apng_hdr(source, target, transfer, compression, display,
+                                      minimum, maximum, cll, fall)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "HDR APNG metadata or container verification failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/** Retains common mastering metadata from verified staged HDR PNG records. */
+gboolean image_codec_write_apng_retaining_mastering(const char *source, const char *target,
+    int transfer, const char *compression, int cll, int fall, GError **error)
+{
+    if (!image_sequence_write_apng_retaining_mastering(source, target, transfer, compression,
+                                                        cll, fall)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "APNG source mastering retention or verification failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/** Checks the independent collection encoder and required normalized staging backend. */
+gboolean image_codec_collection_available(const char *format)
+{
+    return image_collection_available(format) &&
+        (!strcmp(format, "exr") || image_codec_encoder_available("png"));
+}
+
+/** Assembles an untimed collection inside the worker without publishing its destination. */
+gboolean image_codec_write_collection(const char *source, const char *target, const char *format,
+                                      int depth, int transfer, int quality, gboolean lossless,
+                                      GError **error)
+{
+    if (!image_collection_write(source, target, format, depth, transfer, quality, lossless)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Collection encoding or container verification failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/** Assembles a direct HDR collection with verified static metadata for every item. */
+gboolean image_codec_write_collection_hdr(const char *source, const char *target,
+    const char *format, int depth, int transfer, int quality, const char *display,
+    double minimum, double maximum, int cll, int fall, gboolean retain_mastering,
+    GError **error)
+{
+    ImageHdrPngMetadata expected = {0};
+    if (!image_codec_hdr_metadata_pack(display, minimum, maximum, cll, fall,
+        expected.mdcv, expected.clli)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Invalid collection HDR metadata");
+        return FALSE;
+    }
+    expected.has_mdcv = strcmp(display, "none") != 0;
+    expected.has_clli = cll != 0;
+    if (!image_collection_write_hdr(source, target, format, depth, transfer, quality,
+        &expected, retain_mastering)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "HDR collection metadata encoding or verification failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/** Wraps owned big-endian sequence samples in a native Vips image with verified timing. */
+static VipsImage *sequence_raster(ImageSequenceFrame *frame, const char *loader)
+{
+    size_t size = (size_t)frame->width * frame->height * 4 * (frame->depth / 8);
+    if (frame->depth == 16) {
+        for (size_t offset = 0; offset < size; offset += 2) {
+            guint16 value = ((guint16)frame->pixels[offset] << 8) | frame->pixels[offset + 1];
+            memcpy(frame->pixels + offset, &value, sizeof(value));
+        }
+    }
+    VipsImage *image = vips_image_new_from_memory(frame->pixels, size, frame->width, frame->height,
+        4, frame->depth == 16 ? VIPS_FORMAT_USHORT : VIPS_FORMAT_UCHAR);
+    if (!image) {
+        free(frame->pixels);
+        return NULL;
+    }
+    g_object_set_data_full(G_OBJECT(image), "sequence-pixels", frame->pixels, free);
+    image->Type = frame->depth == 16 ? VIPS_INTERPRETATION_RGB16 : VIPS_INTERPRETATION_sRGB;
+    vips_image_set_string(image, "vips-loader", loader);
+    vips_image_set_int(image, "majoris-image-bit-depth", frame->depth);
+    vips_image_set_int(image, "majoris-image-hdr", frame->transfer != 13);
+    vips_image_set_int(image, "majoris-image-transfer", frame->transfer);
+    vips_image_set_int(image, "majoris-image-primaries", frame->transfer == 13 ? 1 : 9);
+    vips_image_set_int(image, "n-pages", frame->count);
+    vips_image_set_int(image, "loop", frame->loops);
+    vips_image_set_double(image, "majoris-image-frame-pts", frame->timestamp_us / 1000000.0);
+    vips_image_set_double(image, "majoris-image-frame-seconds", frame->duration_us / 1000000.0);
+    return image;
+}
+
+/** Reads the bounded PNG control area for safe native/fallback route selection. */
+int image_codec_probe_apng(const char *source, int *count, int *loops, int *transfer,
+                           gint64 *duration_us)
+{
+    ImageSequenceFrame frame;
+    int status = image_sequence_probe_apng(source, &frame);
+    *count = status == 1 ? (int)frame.count : 1;
+    *loops = status == 1 ? (int)frame.loops : 0;
+    *transfer = frame.transfer;
+    *duration_us = (gint64)frame.duration_us;
+    return status;
+}
+
+/** Converts an independent or composited APNG frame without reducing precision. */
+VipsImage *image_codec_read_apng(const char *source, int page)
+{
+    ImageSequenceFrame frame;
+    if (page < 0 || (!image_sequence_read_apng(source, (unsigned)page, &frame) &&
+        !image_sequence_read_apng_composited(source, (unsigned)page, &frame))) {
+        return NULL;
+    }
+    VipsImage *image = sequence_raster(&frame, "apng-native");
+    if (image && frame.transfer != 13 && !image_codec_annotate_png_hdr(image, source, NULL)) {
+        g_object_unref(image);
+        return NULL;
+    }
+    return image;
+}
+
+/** Adapts the native visitor to a synchronous consumer of owned Vips rasters. */
+typedef struct {
+    ImageApngVisitor visitor;
+    gpointer context;
+} ApngVisitContext;
+
+/** Gives the Vips graph a private frame copy, never a pointer to a mutable canvas. */
+static bool visit_apng_frame(const ImageSequenceFrame *frame, unsigned index, void *context)
+{
+    ApngVisitContext *visit = context;
+    ImageSequenceFrame copy = *frame;
+    size_t size = (size_t)frame->width * frame->height * 4 * (frame->depth / 8);
+    copy.pixels = malloc(size);
+    if (!copy.pixels) {
+        return false;
+    }
+    memcpy(copy.pixels, frame->pixels, size);
+    VipsImage *image = sequence_raster(&copy, "apng-native");
+    if (!image) {
+        return false;
+    }
+    gboolean ok = visit->visitor(image, index, frame->count, frame->loops,
+                                 frame->transfer != 13, (gint64)frame->duration_us,
+                                 visit->context);
+    g_object_unref(image);
+    return ok;
+}
+
+/** Processes a forward APNG range with no repeated source open or prefix reconstruction. */
+gboolean image_codec_visit_apng(const char *source, int first, int count,
+                                 ImageApngVisitor visitor, gpointer context)
+{
+    ApngVisitContext visit = {visitor, context};
+    return first >= 0 && count > 0 && visitor && image_sequence_visit_apng(source,
+        (unsigned)first, (unsigned)count, visit_apng_frame, &visit);
+}
+
+/** Returns a coalesced JPEG XL frame, distinguishing stills from invalid animations. */
+VipsImage *image_codec_read_jxl_sequence(const char *source, int page, int *status)
+{
+    ImageSequenceFrame frame;
+    *status = page < 0 ? -1 : image_sequence_read_jxl(source, (unsigned)page, &frame);
+    if (*status != 1) {
+        return NULL;
+    }
+    VipsImage *image = sequence_raster(&frame, "jxl-sequence-native");
+    if (!image) {
+        *status = -1;
+    }
+    return image;
+}
+
+/** Reports whether the compiled gain-map encoder supports a container identifier. */
+gboolean image_codec_gain_map_encoder_available(int format)
+{
+    (void)format;
+#ifdef IMAGE_CODEC_UHDR_AVAILABLE
+    uhdr_codec_t container = UHDR_CODEC_JPG;
+    if (format != 0) {
+#ifdef IMAGE_CODEC_UHDR_CONTAINERS
+        if (format != 1 && format != 2) {
+            return FALSE;
+        }
+        enum heif_compression_format codec = format == 1 ?
+            heif_compression_HEVC : heif_compression_AV1;
+        if (!heif_have_encoder_for_format(codec) || !heif_have_decoder_for_format(codec)) {
+            return FALSE;
+        }
+        container = format == 1 ? UHDR_CODEC_HEIF : UHDR_CODEC_AVIF;
+#else
+        return FALSE;
+#endif
+    }
+    uhdr_codec_private_t *encoder = uhdr_create_encoder();
+    if (!encoder) {
+        return FALSE;
+    }
+    uhdr_error_info_t result = uhdr_enc_set_output_format(encoder, container);
+    uhdr_release_encoder(encoder);
+    return result.error_code == UHDR_CODEC_OK;
+#else
+    return FALSE;
+#endif
 }

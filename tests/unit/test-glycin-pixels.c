@@ -3,6 +3,7 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+#include <gio/gio.h>
 #include <glycin.h>
 
 void image_glycin_pixels_profile_async(GlyFrame *frame, int edge, double left, double top,
@@ -11,6 +12,10 @@ void image_glycin_pixels_profile_async(GlyFrame *frame, int edge, double left, d
                                        GAsyncReadyCallback callback, gpointer data);
 GBytes *image_glycin_pixels_finish(GAsyncResult *result, int *width, int *height, int *depth,
                                    GError **error);
+
+void image_glycin_stage_async(GlyFrame *frame, GOutputStream *storage, gboolean gray_icc,
+                             gboolean linear_rgb, GCancellable *stop,
+                             GAsyncReadyCallback callback, gpointer data);
 
 typedef struct {
     GlyMemoryFormat format;
@@ -110,11 +115,15 @@ gboolean __wrap_g_cancellable_set_error_if_cancelled(GCancellable *stop, GError 
 }
 
 static gint fail_output_allocation;
+static gint enforce_row_allocation;
 gpointer __real_g_try_malloc_n(gsize blocks, gsize size);
 
 gpointer __wrap_g_try_malloc_n(gsize blocks, gsize size)
 {
     if (g_atomic_int_compare_and_exchange(&fail_output_allocation, 1, 0)) {
+        return NULL;
+    }
+    if (g_atomic_int_get(&enforce_row_allocation) && size && blocks > 262144 / size) {
         return NULL;
     }
     return __real_g_try_malloc_n(blocks, size);
@@ -407,6 +416,108 @@ static void expect_error(GObject *frame, GMainLoop *loop, int edge, GCancellable
     g_clear_error(&result.error);
 }
 
+/** Counts staged bytes without retaining a large converted frame in the test. */
+typedef struct {
+    GOutputStream parent_instance;
+    guint64 bytes;
+} CountingStream;
+
+typedef struct {
+    GOutputStreamClass parent_class;
+} CountingStreamClass;
+
+G_DEFINE_TYPE(CountingStream, counting_stream, G_TYPE_OUTPUT_STREAM)
+
+/** Accepts a row and records its size; the payload is intentionally not retained. */
+static gssize count_write(GOutputStream *stream, const void *buffer G_GNUC_UNUSED,
+                          gsize count, GCancellable *stop, GError **error)
+{
+    if (g_cancellable_set_error_if_cancelled(stop, error)) {
+        return -1;
+    }
+    ((CountingStream *)stream)->bytes += count;
+    return count;
+}
+
+/** Installs the counting output operation for the synthetic large-frame case. */
+static void counting_stream_class_init(CountingStreamClass *klass)
+{
+    G_OUTPUT_STREAM_CLASS(klass)->write_fn = count_write;
+}
+
+/** Initializes an empty byte count. */
+static void counting_stream_init(CountingStream *stream)
+{
+    stream->bytes = 0;
+}
+
+/** Checks that staging exceeds the old 16 Mi-pixel limit with one-row allocation. */
+static void test_staged_large_frame(void)
+{
+    g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+    g_autoptr(GObject) frame = g_object_new(G_TYPE_OBJECT, NULL);
+    g_autoptr(GOutputStream) output = g_object_new(counting_stream_get_type(), NULL);
+    const guint width = 4097, height = 4096;
+    gsize length = (gsize)width * height;
+    FrameData data = {g_bytes_new_take(g_malloc0(length), length), width, height, width,
+                      &layouts[12]};
+    g_object_set_data(frame, "frame-data", &data);
+    Result result = {.loop = loop};
+    g_atomic_int_set(&enforce_row_allocation, 1);
+    image_glycin_stage_async((GlyFrame *)frame, output, FALSE, FALSE, NULL, complete, &result);
+    wait_for_conversion(&result);
+    g_atomic_int_set(&enforce_row_allocation, 0);
+    g_assert_no_error(result.error);
+    g_assert_cmpint(result.width, ==, width);
+    g_assert_cmpint(result.height, ==, height);
+    g_assert_cmpuint(g_bytes_get_size(result.bytes), ==, 0);
+    g_assert_cmpuint(((CountingStream *)output)->bytes, ==, 12 + (guint64)width * height * 16);
+    g_bytes_unref(result.bytes);
+    g_bytes_unref(data.bytes);
+}
+
+/** Verifies unscaled wide output and rejects dimensions outside the transport contract. */
+static void test_full_resolution(void)
+{
+    g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+    g_autoptr(GObject) frame = g_object_new(G_TYPE_OBJECT, NULL);
+    FrameData data;
+    make_frame(&data, &layouts[9], 5001, 2);
+    g_object_set_data(frame, "frame-data", &data);
+    Result result = {.loop = loop};
+    start(frame, &result, 0, FALSE, FALSE, FALSE, FALSE, NULL);
+    wait_for_conversion(&result);
+    check_pixels(&result, &data, FALSE, FALSE);
+    g_autoptr(GOutputStream) output = g_memory_output_stream_new_resizable();
+    Result staged = {.loop = loop};
+    image_glycin_stage_async((GlyFrame *)frame, output, FALSE, FALSE, NULL, complete, &staged);
+    wait_for_conversion(&staged);
+    g_assert_no_error(staged.error);
+    GMemoryOutputStream *memory = G_MEMORY_OUTPUT_STREAM(output);
+    const guint8 *payload = g_memory_output_stream_get_data(memory);
+    const guint8 header[] = {'M', 'I', 'F', '2', 0, 0, 0x13, 0x89, 0, 0, 0, 2};
+    g_assert_cmpmem(payload, 12, header, 12);
+    gsize bytes = g_bytes_get_size(result.bytes);
+    g_assert_cmpuint(g_memory_output_stream_get_data_size(memory), ==, bytes + 12);
+    g_assert_cmpmem(payload + 12, bytes, g_bytes_get_data(result.bytes, NULL), bytes);
+    g_bytes_unref(staged.bytes);
+    g_autoptr(GCancellable) canceled = g_cancellable_new();
+    g_cancellable_cancel(canceled);
+    Result rejected = {.loop = loop};
+    image_glycin_stage_async((GlyFrame *)frame, output, FALSE, FALSE, canceled,
+                             complete, &rejected);
+    wait_for_conversion(&rejected);
+    g_assert_error(rejected.error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+    g_assert_null(rejected.bytes);
+    g_clear_error(&rejected.error);
+    g_assert_cmpuint(g_memory_output_stream_get_data_size(memory), ==, bytes + 12);
+    g_bytes_unref(result.bytes);
+    g_bytes_unref(data.bytes);
+    make_frame(&data, &layouts[0], 16385, 1);
+    expect_error(frame, loop, 0, NULL, G_IO_ERROR_NO_SPACE);
+    g_bytes_unref(data.bytes);
+}
+
 static void test_errors(void)
 {
     g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
@@ -602,6 +713,8 @@ int main(int argc, char **argv)
     g_test_add_func("/glycin/concurrent-cropped-resampling", test_concurrent_crop);
     g_test_add_func("/glycin/layouts-and-transfer", test_layouts);
     g_test_add_func("/glycin/resampling-and-alpha", test_resampling);
+    g_test_add_func("/glycin/full-resolution-export", test_full_resolution);
+    g_test_add_func("/glycin/staged-large-frame", test_staged_large_frame);
     g_test_add_func("/glycin/errors-and-cancellation", test_errors);
     return g_test_run();
 }

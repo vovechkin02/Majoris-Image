@@ -14,6 +14,8 @@ CORE_TESTS = {
     "Bounded worker output validation",
     "Job scheduling and priorities",
     "Headless Core API",
+    "Installed encoder catalog and option validation",
+    "Full-resolution cross-format export",
     "Encoded export transfer validation and publication",
     "Decoder selection and composited APNG frames",
     "Desktop thumbnail registration and output",
@@ -90,6 +92,7 @@ def verify_profile(
             for item in group.get("parameters", [])
         }
         for feature in (
+            "JXL_SEQUENCE",
             "AVIF_SEQUENCE",
             "HEIF_SEQUENCE",
             "UHDR_AVAILABLE",

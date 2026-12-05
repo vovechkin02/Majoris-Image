@@ -376,9 +376,9 @@ gate as proof of GPU-memory reclamation.
 
 ## Installed tests and release qualification
 
-Build stock Debian packages with `dpkg-buildpackage -us -uc -b`. Build the
-vendor profile with `-Ppkg.majoris-image.gainmap` and the supported libuhdr
-development and runtime packages. Install the five packages into a disposable
+Build full Majoris packages with `dpkg-buildpackage -us -uc -b` using the
+required container-capable libuhdr development and runtime backport packages.
+The explicitly reduced `pkg.majoris-image.nogainmap` build is diagnostic only. Install the five packages into a disposable
 Debian 13 environment with build tools, Python GI, Xvfb, and Bubblewrap. Verify
 installation, removal, and reinstallation. Run the following from the
 package-test environment with the generated fixture available.
@@ -526,3 +526,384 @@ supported bounds. The result is `failed` for timeouts or exceeded output
 limits and `not_measured` for a successful run lacking usable GPU counters.
 `measured` documents process-level GPU telemetry only; it does not mean that
 a matched baseline GPU-memory regression comparison has passed.
+
+### Encoder capability discovery
+
+The `Installed encoder catalog and option validation` integration test checks
+format aliases, SDR/HDR precision, compression constraints, optional gain-map
+availability, pre-cancellation and early rejection of a missing codec. Run it
+with the enabled and disabled Ultra HDR build profiles as appropriate:
+
+```sh
+meson test -C build 'Installed encoder catalog and option validation' --print-errorlogs
+```
+
+The test uses the actual sandboxed worker and adds no performance benchmark.
+
+
+### Cross-format export qualification
+
+The `Full-resolution cross-format export` integration test checks JPEG to
+PNG to TIFF, optional still GIF/JP2 output, and a 5001-by-2 QOI fixture.
+On a Glycin-only QOI route it exercises full-resolution fallback transport,
+alpha, crop/rotation, source preservation, and canceled publication. A build
+without a QOI decoder must reject the export without altering the existing
+destination. The existing Glycin native unit suite also checks a full-width
+16-bit frame and rejection beyond the transport dimension limit. The worker
+protocol suite checks additive source-stage error compatibility. No new
+benchmark workloads are registered.
+
+```sh
+meson test -C build 'Full-resolution cross-format export' --print-errorlogs
+meson test -C build --suite unit --suite security --print-errorlogs
+```
+
+Run with Glycin enabled and disabled on Debian 13, including the installed
+Glycin QOI loader for the enabled profile. A native QOI saver/loader may make
+the integration path native instead of fallback; the native Glycin unit
+case still tests unscaled conversion directly. Optional GIF/JP2 paths are
+exercised only when advertised by the installed encoder catalog.
+
+
+### Explicit export policy qualification
+
+The existing catalog test now checks profile/precision/alpha capability
+fields and rejects invalid requests. The headless Core test exercises HDR
+JPEG XL export with preserved range, HDR-to-SDR 16-bit PNG, strict rejection
+of range and transparency mismatches, linear-light compositing against an
+sRGB background, and SDR-to-float OpenEXR without added highlights. The
+cross-format test includes explicit alpha compositing through the wide QOI
+route. The protocol test covers legacy defaults, the version-2 envelope,
+round-trip properties, downgrade rejection, and export-error mapping.
+
+```sh
+meson test -C build 'Installed encoder catalog and option validation' \
+  'Headless Core API' 'Full-resolution cross-format export' \
+  'Worker protocol round trips and validation' --print-errorlogs
+```
+
+Run in both Glycin configurations and run the normal unit, integration and
+security suites before release. No new test registration or benchmark is
+required. Optional gain-map capabilities are checked against the actual
+build profile; gain-map encoding and physical HDR display are not established
+by static validation alone.
+
+
+### Selected-frame and page export qualification
+
+The existing headless integration case exports page one of a two-page TIFF
+from a small preview, verifies the full-resolution single-page output and
+checks cancellation and stale-source rejection without destination changes.
+The existing decoder-selection integration case exports native GIF/WebP
+frames, an optional AVIF sequence frame, and composited APNG frames when
+Glycin is available. The output must contain one image, with the selected
+pixels and alpha. The worker protocol test checks version 3, missing or
+invalid selection fields, and downgrade rejection. Run the existing tests:
+
+```sh
+meson test -C build 'Headless Core API' \
+  'Decoder selection and composited APNG frames' \
+  'Worker protocol round trips and validation' --print-errorlogs
+```
+
+Run on both Glycin-enabled and disabled builds, with the existing unit,
+integration, and security suites for release. No new test registrations or
+benchmark workloads are required.
+
+### Crop surface regression coverage
+
+Priority 5 extends the existing `GTK input and accessibility at scale 1` and
+`scale 2` registrations with GtkBuilder construction, crop-handle dragging,
+keyboard movement and resizing, and orientation-dependent input. The existing
+`GTK view lifecycle and navigation` test also checks ratio constraints,
+zoom/pan invariance, recipe preservation, invalid rectangles, actual selected
+pixel export, cancellation and disposal. No additional benchmark registration
+is required. Native execution requires GTK4/Xvfb/XTest and the configured worker.
+
+
+### Timed animation and batch export
+
+The existing `Decoder selection and composited APNG frames` integration test
+now also exercises trimmed GIF-to-WebP and WebP-to-GIF conversion, composited
+APNG-to-WebP when Glycin is available, and batch still extraction. It checks
+output frame count, dimensions, delays, loop count, selected pixels, duplicate
+destinations and canceled/invalid-range publication. The encoder catalog and
+worker-protocol tests cover additive animation availability and version 4
+request validation. Run the normal integration and security suites; no new
+benchmark matrix is required for this feature.
+
+
+### Required still-codec qualification
+
+The existing installed encoder catalog and full-resolution cross-format export
+cases require every baseline still codec. The cross-format test now checks the
+new BMP/ICO/QOI/TGA/DDS and Netpbm paths plus existing JPEG, GIF, JP2, WebP,
+AVIF, HEIF/HEIC and JXL on a small canvas, without skipping missing codecs.
+The existing Core API case checks Radiance and PFM HDR round trips and extended
+samples. The fixture generator no longer writes an empty JP2 placeholder.
+Run the configured Debian 13 build and the existing tests with all mandatory
+packages installed. Gain-map and timed-sequence extensions keep their existing
+qualification profiles; they are not claimed complete by this change.
+
+
+### HDR still output qualification
+
+The existing native imaging test checks inverse transfer reference values,
+invalid peak rejection, PQ/HLG PNG, HEIF and AVIF round trips (16-bit PNG,
+10-bit PQ and 12-bit HLG HEIF/AVIF), color signaling and alpha. Its existing
+JPEG, HEIF and AVIF gain-map cases are mandatory in the full build. The
+catalog test requires all direct HDR modes; the headless integration test
+exercises HDR PNG export and rejects an incompatible luminance policy without
+changing the destination. The worker protocol test checks version 5,
+selection, luminance values, missing fields and downgrade rejection. No new
+benchmark matrix is registered. Run existing native, integration and security
+suites and the installed consumer checks on the full Debian/Majoris profile.
+
+
+### Cycle 2: full-resolution fallback and metadata
+
+The existing Glycin unit executable compares MIF2 rows with the original
+float conversion and runs a synthetic 4097-by-4096 frame through a counting
+stream with a 256 KiB conversion-allocation ceiling. The native image
+processing test maps a sparse MIF2 file above the preview limit and checks
+its final pixel, rejects it on the MIF1 route, and rejects truncation.
+The existing APNG integration fixture contains a synthetic artist and GPS
+metadata block; the decoder-selection test checks selected-frame export with
+preserve, remove-gps, and remove-identifying, rejects metadata-incompatible
+GIF output, and checks that the source and previous destination survive.
+These are extensions of existing executables and registrations, not new
+benchmark workloads. Run with Glycin enabled and the real APNG loader:
+
+```sh
+meson test -C build --print-errorlogs \
+  'Glycin frame layouts and resampling' \
+  'Native image processing references' \
+  'Decoder selection and composited APNG frames'
+```
+
+Also run the regular correctness and security tests in the diagnostic
+Glycin-disabled configuration. Native compiler, actual metadata round trips,
+large-image output and performance remain release qualification requirements.
+
+
+### Cycle 2 crop surface qualification
+
+The existing `Render recipe copying and compatibility` executable now checks
+version-3 recipe copying, safe inscribed trim dimensions and invalid small
+crops. `Worker protocol round trips and validation` covers version 6 combined
+with selected HDR export, downgrade rejection and missing trim fields. The
+existing scale-1/scale-2 GTK input tests include rotated handle dragging and
+same-sized source replacement. The GTK lifecycle test checks changed live
+snapshot nodes, exact trimmed export dimensions, constant-channel corner
+samples, captured recipe independence and noninitial frame identity. Installed
+GI coverage checks the additive crop and recipe properties. No new Meson test
+or benchmark registration is needed. Physical touch and live HDR display
+qualification require an appropriate GTK session and hardware.
+
+### Frame selector completion qualification
+
+The existing `GTK view lifecycle and navigation` integration case now checks
+bounded indexed preview decoding and filmstrip thumbnails, canceled time scans,
+variable-delay WebP timestamps (40/170/250 ms), half-open boundary selection,
+preview repeat/speed preferences, range captures, captured animation export
+following source replacement, and preserved page ranges. The installed GI test
+checks the additive properties and playback API. No new test registrations or
+benchmark workloads are added. The existing lifecycle timeout is 90 seconds
+for the additional representative asynchronous decode and export operations.
+
+
+### Extended sequence regression coverage
+
+The existing decoder-selection test exercises 16-bit SDR and PQ APNG,
+PQ AVIF when the sequence codec is installed, constant delay, loop override,
+selected frame samples and native APNG reopening. The headless Core test
+combines two TIFF pages and reopens page one; catalog and protocol tests
+check required mode availability, timing conversion and version-7 downgrade.
+No Meson test registration or benchmark is added. Full native qualification
+must run on the Debian build with the required gain-map package and codecs.
+
+
+### Incremental sequence processing (Cycle 2, Priority 8)
+
+The existing bounded-worker-output unit executable now checks actual IAS1
+record bytes and interrupted or truncated appends. The existing native imaging
+suite checks an APNG beyond the old 128-frame limit and truncated input. The
+catalog and decoder-selection integration suites verify format-specific limits,
+progress ordering and cancellation after one frame has staged. No new Meson
+registrations or benchmark matrix is added. Use the normal unit, integration,
+security and installed-API qualification suites on Debian with all dependencies.
+Standalone codec validation is recorded separately from integrated execution.
+
+
+### Image/media handoff
+
+The existing native image processing suite includes a representative motion
+container and invalid pixel-transport case. The headless Core integration suite
+exercises JPEG discovery, exact private video bytes, clip lifetime, cancellation,
+source replacement, explicit pair matching, HDR media-frame rendering and export,
+and rejection of invalid alpha and metadata policy. Synthetic ISO BMFF fixtures
+exercise structure only, not video playback. Real video and device-pair
+qualification belong to the media library and consuming application. No new
+Meson test target or benchmark is registered.
+
+
+### Animation codec expansion (Cycle 3, Priority 4)
+
+The existing decoder-selection integration executable now exercises JPEG XL
+SDR and HDR animation output, HEIF SDR and HDR image-sequence output when the
+sequence profile is enabled, and native PQ/HLG delta APNG even without Glycin.
+The generated APNG fixtures include an excluded default poster, 16-bit Sub
+filter rows, split fdAT data, offsets, SOURCE/OVER, PREVIOUS and BACKGROUND.
+The encoder catalog test checks both new animation modes. The release profile
+requires JPEG XL, AVIF and HEIF sequence flags; the normal HEIF build also
+checks sequence encoding APIs at configuration time. No new registered test
+executables or benchmarks are introduced. The standalone APNG/sequence writer
+checks do not replace the integration, security and installed ABI suites.
+
+
+### Independent collections (Cycle 3, Priority 5)
+
+The existing imaging test executable adds a focused ICO/ICNS test for distinct
+sizes, alpha, selected entries and malformed staging. The existing Core API
+integration case exercises DDS/KTX/KTX2 arrays, SDR HEIF, direct-PQ AVIF and
+multipart OpenEXR via the public multipage export transaction. Catalog and
+worker protocol tests check mandatory collection facts and downgrade rejection.
+No new test executable, Meson registration, or benchmark is introduced. The
+standalone native checks described in the verification report do not replace
+the full native integration suite.
+
+
+### Large-image and native range processing (Cycle 3, Priority 6)
+
+Existing catalog, cross-format, decoder-selection, Core API, protocol and
+native imaging tests cover the APNG range capability and version 10 request,
+selected PQ/HLG delta frame export, mapped Farbfeld region reads, file-backed
+media rendering/export, short/overlong/canceled row streams, transport magic
+separation, and range callback ordering and timing. No new test registration
+or benchmark is introduced. The verification report distinguishes the
+standalone production C tests from the target native integration tests.
+
+
+### Source metadata preservation (Cycle 3, Priority 7)
+
+Existing Core, native imaging, encoder catalog and worker protocol executables
+exercise selected TIFF page metadata, page-local assembly and removal, exact
+source ICC bytes, source PNG mastering retention without stale content-light
+values, and protocol version 11 downgrade/missing-field rejection. The existing
+multipage TIFF fixture has distinct creator/description fields while its pixel
+strips, geometry and sample depth are unchanged. Independent standalone native
+checks use libtiff/libpng/zlib and independent TIFF/PNG readers; they do not
+substitute for the full Vala/GTK/LittleCMS integration and ABI qualification.
+
+### Native HDR presentation (Cycle 3, Priority 8)
+
+Existing presentation policy, floating-point texture, tile coverage and view
+lifecycle tests cover the added submitted status, asynchronous PQ conversion,
+cancellation and matching preview/tile color states. The existing Wayland
+lifecycle registration enables `GDK_DEBUG=color-mgmt`. On a compatible HDR
+session, additionally set `IMAGEKIT_REQUIRE_HDR_SUBMISSION=1` to require
+`HDR_SUBMITTED` before restoring SDR. The ordinary platform test also accepts
+SDR fallback on unsupported sessions. Physical monitor qualification requires
+independent compositor and luminance measurements, as described in
+`docs/hdr-presentation.md`. No new Meson test registration or benchmark is added.
+
+
+### Editing and navigation (Cycle 3, Priority 9)
+
+The existing GTK viewer lifecycle test covers the captured straightening
+preview, original-coordinate media edits from a reduced preview (both memory
+and file-backed), retained HDR samples/timing after source replacement, ordered
+nonconsecutive still export, resumable timing and reusable thumbnail slots.
+The generated 520-frame APNG exercises an index beyond the former 512-frame
+limit without requiring a complete timing scan. Tile coverage adds an
+arbitrary-angle inverse viewport case. Installed GI checks cover the new
+classes and initial selector state. No new registered test executable or
+benchmark is added. Run the full native integration and installed ABI/GI
+suites on Debian 13 before release qualification.
+
+
+### Motion metadata and Live Photo pairing (Cycle 3, Priority 10)
+
+The existing native imaging reference test now checks reordered Extended XMP
+fragments, digest mismatch rejection and bounded Apple MakerNote extraction.
+The existing Core API integration test checks absent identifiers, independent
+still-side identifier matching and pair rejection. Installed GI checks cover the
+new static methods. The standalone native qualification also used independently
+encoded JPEG, AVIF and MP4 fixtures with synthetic metadata arrangements; see the
+Priority 10 verification report. No new test registration is required.
+
+### Fourth-cycle HDR metadata continuation
+
+`HEIF HDR metadata conversion and attachment` exercises the production
+metadata adapter, including component order, integer units and invalid values.
+`Native image processing references` also covers authored static metadata
+and mastering retention in actual HEIF/AVIF-to-PNG exports; this requires
+the mandatory HEVC and AV1 encoders. See the continuation verification report
+for the checks actually executed.
+
+
+### Fourth-cycle HDR representation continuation
+
+`HDR display and ISO gain-map references` checks explicit HLG parameters,
+analytical reconstruction at multiple headroom levels, gamma, malformed
+metadata, and numeric limits. `JPEG XL gain-map raster round trip` checks
+native encoding, decoding, HDR sample accuracy, alpha and malformed box
+rejection; the positive round trip is skipped if the link probe fails. For
+production qualification, a skipped positive round trip is an outstanding
+requirement, not a pass. Recipe and worker protocol tests cover version 4/12
+serialization, missing fields, downgrade and selection rejection. The catalog
+test checks the worker's reported JPEG XL gain-map availability.
+
+Cycle 4 HDR interoperability adds `JPEG XL gain-box framing and expansion
+budget`, `HDR ICC matrix colorants and malformed profiles`, and `PQ and HLG
+APNG static metadata round trip` to the native unit suite. The encoder catalog
+integration test checks the new APNG capability fact. The standalone reference
+tests do not substitute for the full worker/codec integration and ABI/GIR gates.
+
+The HDR rendition continuation expands the reference suite to signed forward
+and backward headroom weighting, unequal offsets, alternate math-space flags,
+and all supported structured RGB-primary conversion pairs. The APNG static
+metadata suite also exercises source-mastering retention, stale cLLI removal,
+explicit replacement, missing/conflicting metadata rejection, and bounded
+staging-record reads. The worker integration test exercises APNG source
+retention; it requires the complete native build. Full gain-map builds require
+libjxl bundle API link success, and the catalog test checks the actual build
+flag rather than assuming availability.
+
+The alternate ICC continuation adds `ICC decoder allocation budget` and expands
+the matrix reference suite with inverse conversion, in-place transforms and
+nonfinite/singular rejection. The JPEG XL codec suite builds compressed
+alternate ICC bundles from generated RGB matrix profiles and checks HDR samples,
+alpha and malformed-profile rejection. This codec test is not qualified until
+it runs with a compatible libjxl development/runtime pair.
+
+
+### Fourth-cycle HDR collection metadata
+
+The native HEIF HDR metadata unit test covers explicit and retained item
+metadata matching for PQ/HLG, absent or stale content-light data, invalid
+mastering and invalid item indexes. The worker protocol security test checks
+version 13, downgrade rejection and mandatory retention flags. Core
+integration tests exercise explicit AVIF item metadata, selected item
+retention during collection re-export, and HDR APNG-to-HEIF/AVIF mastering
+retention without stale source content-light values. These integration tests
+require the full codec and worker build and functioning HEVC/AV1 plugins.
+
+
+### Fourth-cycle JPEG XL authoring profiles
+
+`HDR display and ISO gain-map references` checks all six combinations
+of SDR/PQ/HLG base and scalar/RGB map against independent transfer and endpoint
+reconstruction formulas, including black, near-black, saturated highlights,
+10,000-nit samples, invalid inputs, exact metadata lengths and the original
+37-byte metadata contract. HLG tests check the Rec.2020 transform, black,
+colored highlights, the 1000-nit white endpoint, scene-gamut overflow, and
+peak-dependent display reconstruction. `JPEG XL gain-map raster round trip`
+additionally checks actual encoded base and alternate transfer signaling,
+HLG intensity target, bundle direction,
+map component counts, reconstruction accuracy and straight alpha in each
+profile. The catalog and worker protocol suites cover the new capability,
+versions 14 and 15, downgrade rejection, sequence rejection, format restrictions and
+composition with HLG render recipe version 4. Native codec and worker tests
+require the complete development/runtime toolchain and are not replaced by
+the standalone reference tests.

@@ -15,6 +15,7 @@
 /** Captures one bounded output-read request including its owned path. */
 typedef struct {
     gint64 limit;
+    guint32 duration_ms;
     char path[];
 } OutputRead;
 
@@ -188,6 +189,7 @@ void worker_output_read_async(const char *path, gint64 limit, GCancellable *canc
     gsize path_size = strlen(path) + 1;
     OutputRead *request = g_malloc(sizeof *request + path_size);
     request->limit = limit;
+    request->duration_ms = 0;
     memcpy(request->path, path, path_size);
     g_task_set_task_data(task, request, g_free);
     g_task_run_in_thread(task, read_output_thread);
@@ -197,4 +199,75 @@ void worker_output_read_async(const char *path, gint64 limit, GCancellable *canc
 GBytes *worker_output_read_finish(GAsyncResult *result, GError **error)
 {
     return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+/** Streams one IAS1 record from a pinned worker output without a frame-sized allocation. */
+static void append_frame_thread(GTask *task, gpointer source, gpointer task_data,
+                                GCancellable *cancel)
+{
+    GOutputStream *stream = G_OUTPUT_STREAM(source);
+    const OutputRead *request = task_data;
+    g_autoptr(GError) error = NULL;
+    if (g_task_return_error_if_cancelled(task)) {
+        return;
+    }
+    if (request->limit <= 0 || request->limit > G_MAXUINT32) {
+        g_task_return_new_error(task, IMAGE_KIT_IMAGE_ERROR, IMAGE_KIT_IMAGE_ERROR_MEMORY,
+                                "Sequence staging byte budget exhausted");
+        return;
+    }
+    struct stat initial;
+    int fd = open_output(request, &initial, cancel, &error);
+    if (fd < 0) {
+        g_task_return_error(task, g_steal_pointer(&error));
+        return;
+    }
+    guint32 header[] = {GUINT32_TO_BE(request->duration_ms),
+                        GUINT32_TO_BE((guint32)initial.st_size)};
+    guint8 buffer[OUTPUT_CHUNK_BYTES];
+    gboolean ok = g_output_stream_write_all(stream, header, sizeof header, NULL, cancel, &error);
+    gint64 remaining = initial.st_size;
+    while (ok && remaining > 0) {
+        ssize_t received = read_chunk(fd, buffer, (gsize)MIN(remaining, (gint64)sizeof buffer),
+                                      cancel, &error);
+        if (received <= 0) {
+            if (received == 0) {
+                invalid_output(&error, "Truncated sequence frame");
+            }
+            ok = FALSE;
+            break;
+        }
+        ok = g_output_stream_write_all(stream, buffer, (gsize)received, NULL, cancel, &error);
+        remaining -= received;
+    }
+    ok = ok && !g_cancellable_set_error_if_cancelled(cancel, &error) &&
+         verify_output(fd, &initial, &error) &&
+         !g_cancellable_set_error_if_cancelled(cancel, &error);
+    close(fd);
+    if (ok) {
+        g_task_return_int(task, (gssize)initial.st_size);
+    } else {
+        g_task_return_error(task, g_steal_pointer(&error));
+    }
+}
+
+/** Appends a length-prefixed record to an exclusively owned staging stream off the main context. */
+void worker_output_append_frame_async(const char *path, GOutputStream *stream, gint64 limit,
+                                      guint32 duration_ms, GCancellable *cancel,
+                                      GAsyncReadyCallback callback, gpointer user_data)
+{
+    g_autoptr(GTask) task = g_task_new(stream, cancel, callback, user_data);
+    gsize path_size = strlen(path) + 1;
+    OutputRead *request = g_malloc(sizeof *request + path_size);
+    request->limit = limit;
+    request->duration_ms = duration_ms;
+    memcpy(request->path, path, path_size);
+    g_task_set_task_data(task, request, g_free);
+    g_task_run_in_thread(task, append_frame_thread);
+}
+
+/** Returns the appended payload length; a failed append invalidates the private stream. */
+gssize worker_output_append_frame_finish(GAsyncResult *result, GError **error)
+{
+    return g_task_propagate_int(G_TASK(result), error);
 }

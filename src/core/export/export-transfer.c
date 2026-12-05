@@ -649,6 +649,13 @@ int image_export_source_dup(const ExportSource *source, GError **error)
     return fd;
 }
 
+/** Returns a local staging input that follows the retained descriptor, not the source path. */
+GFile *image_export_source_file(const ExportSource *source)
+{
+    g_autofree char *path = g_strdup_printf("/proc/self/fd/%d", source->fd);
+    return g_file_new_for_path(path);
+}
+
 /** Releases the resources retained while preparing a source pin. */
 static void release_preparation(gpointer data)
 {

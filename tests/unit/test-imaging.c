@@ -1,3 +1,4 @@
+#include <fcntl.h>
 #include <math.h>
 #include <string.h>
 #include <unistd.h>
@@ -8,6 +9,10 @@
 #include <libheif/heif.h>
 
 #include "bridge.h"
+#include "hdr-transfer.h"
+#include "hdr-metadata.h"
+#include "motion-photo.h"
+#include "sequence-writer.h"
 
 static VipsImage *constant_image(float value, gboolean alpha)
 {
@@ -132,6 +137,47 @@ static void float_buffer_boundaries(void)
     g_assert_cmpmem(pixels, length, expected, sizeof expected);
     g_assert_cmpint(g_unlink(path), ==, 0);
     g_assert_cmpint(g_rmdir(dir), ==, 0);
+}
+
+/** Validates the export-only transport independently of the Glycin loader. */
+static void staged_pixel_transport(void)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree char *path = NULL;
+    int fd = g_file_open_tmp("imagekit-staged-XXXXXX", &path, &error);
+    g_assert_no_error(error);
+    g_assert_cmpint(fd, >=, 0);
+    // A sparse 16 Mi-pixel-plus-one-row input avoids allocating a second image.
+    const guint32 width = 4097, height = 4096;
+    const guint32 dimensions[] = {GUINT32_TO_BE(width), GUINT32_TO_BE(height)};
+    const float pixel[] = {.25f, .5f, .75f, 1};
+    g_assert_cmpint(write(fd, "MIF2", 4), ==, 4);
+    g_assert_cmpint(write(fd, dimensions, sizeof dimensions), ==, sizeof dimensions);
+    off_t length = 12 + (guint64)width * height * 16;
+    g_assert_cmpint(ftruncate(fd, length), ==, 0);
+    g_assert_cmpint(pwrite(fd, pixel, sizeof pixel, length - sizeof pixel), ==, sizeof pixel);
+    g_assert_cmpint(close(fd), ==, 0);
+    g_autoptr(VipsImage) image = image_codec_read_staged_pixels(path, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(image);
+    g_assert_cmpint(image->Xsize, ==, width);
+    g_assert_cmpint(image->Ysize, ==, height);
+    double *actual = NULL;
+    int bands = 0;
+    g_assert_cmpint(vips_getpoint(image, &actual, &bands, width - 1, height - 1, NULL), ==, 0);
+    g_assert_cmpint(bands, ==, 4);
+    for (int channel = 0; channel < bands; channel++) {
+        g_assert_cmpfloat(actual[channel], ==, pixel[channel]);
+    }
+    g_free(actual);
+    g_clear_object(&image);
+    g_assert_null(image_codec_read_pixels(path, &error));
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    g_clear_error(&error);
+    g_assert_cmpint(truncate(path, 12), ==, 0);
+    g_assert_null(image_codec_read_staged_pixels(path, &error));
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    g_assert_cmpint(g_unlink(path), ==, 0);
 }
 
 static void float_buffer_sequential(gconstpointer data)
@@ -277,6 +323,16 @@ static void profile_reference(void)
         VipsImage *restored = image_codec_to_linear(encoded, &error);
         g_assert_no_error(error);
         g_assert_cmpfloat_with_epsilon(sample(restored, 0), .18, .002);
+        // The exact source ICC bytes survive re-encoding, not a reserialized approximation.
+        g_autoptr(VipsImage) retained = image_codec_convert_profile(restored, "source", 16, &error);
+        g_assert_no_error(error);
+        const void *original_profile = NULL, *retained_profile = NULL;
+        size_t original_size = 0, retained_size = 0;
+        g_assert_cmpint(vips_image_get_blob(encoded, VIPS_META_ICC_NAME,
+            &original_profile, &original_size), ==, 0);
+        g_assert_cmpint(vips_image_get_blob(retained, VIPS_META_ICC_NAME,
+            &retained_profile, &retained_size), ==, 0);
+        g_assert_cmpmem(original_profile, original_size, retained_profile, retained_size);
         g_object_unref(restored);
         g_object_unref(encoded);
     }
@@ -611,6 +667,246 @@ static void heif_transfer_reference(gconstpointer parameter)
     g_free(dir);
 }
 
+/** Verifies inverse transfer reference values and rejects invalid peak requests. */
+static void hdr_transfer_reference(void)
+{
+    const float values[] = {100.0f / 203, 100.0f / 203, 100.0f / 203};
+    double codes[3];
+    g_assert_true(image_codec_hdr_codes(values, 16, 203, 10000, codes));
+    g_assert_cmpfloat_with_epsilon(codes[0], .5080784215, 1e-6);
+    g_assert_true(image_codec_hdr_codes(values, 18, 203, 1000, codes));
+    double scene = image_codec_hlg_to_linear(codes[0]);
+    g_assert_cmpfloat_with_epsilon(1000 * pow(scene, 1.2), 100, .001);
+    g_assert_false(image_codec_hdr_codes(values, 18, 203, 2000, codes));
+    const float over_peak[] = {6, 6, 6};
+    g_assert_false(image_codec_hdr_codes(over_peak, 16, 203, 1000, codes));
+    g_assert_true(image_codec_hdr_codes_policy(over_peak, 16, 203, 1000, "compress", codes));
+    g_assert_cmpfloat_with_epsilon(image_codec_pq_to_linear(codes[0]), 1000, .001);
+    g_assert_true(image_codec_hdr_codes_policy(over_peak, 18, 203, 600, "clip", codes));
+    g_assert_cmpfloat_with_epsilon(1000 * pow(image_codec_hlg_to_linear(codes[0]), 1.2),
+                                   600, .001);
+    const double green_scene[] = {0, .5, 0};
+    g_assert_cmpfloat_with_epsilon(image_codec_hlg_display_scale(green_scene, 1),
+        pow(.7152 * .5, .2) * 1000 / 203, 1e-9);
+    g_assert_cmpfloat_with_epsilon(image_codec_hlg_display_scale(green_scene, 12),
+        pow(.69173852 * .5, .2) * 1000 / 203, 1e-9);
+    g_assert_cmpfloat_with_epsilon(image_codec_hlg_display_scale(green_scene, 9),
+        pow(.6780 * .5, .2) * 1000 / 203, 1e-9);
+    const float invalid[] = {NAN, 1, 1};
+    g_assert_false(image_codec_hdr_codes_policy(invalid, 16, 203, 1000, "clip", codes));
+    guint8 mdcv[24], clli[8];
+    g_assert_true(image_codec_hdr_metadata_pack("rec2020", .0005, 1000, 800, 200, mdcv, clli));
+    const guint8 expected_mdcv[] = {0x8a, 0x48, 0x39, 0x08, 0x21, 0x34, 0x9b, 0xaa,
+        0x19, 0x96, 0x08, 0xfc, 0x3d, 0x13, 0x40, 0x42, 0, 0x98, 0x96, 0x80, 0, 0, 0, 5};
+    g_assert_cmpmem(mdcv, sizeof(mdcv), expected_mdcv, sizeof(expected_mdcv));
+    g_assert_false(image_codec_hdr_metadata_pack("none", 1, 0, 800, 200, mdcv, clli));
+}
+
+/** Checks the new writer and reader through actual encoded pixels and color signaling. */
+static void direct_hdr_roundtrip(void)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree char *directory = g_dir_make_tmp("imagekit-direct-hdr-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autoptr(VipsImage) input = constant_image(2, TRUE);
+    vips_image_set_int(input, "majoris-image-working-linear", 1);
+    const char *formats[] = {"png", "heif", "avif", "jxl", "tiff"};
+    for (unsigned index = 0; index < G_N_ELEMENTS(formats); index++) {
+        const char *format = formats[index];
+        g_assert_true(image_codec_direct_hdr_available(format));
+        for (int transfer = 16; transfer <= 18; transfer += 2) {
+            int depth = index == 1 || index == 2 ? (transfer == 16 ? 10 : 12) : 16;
+            g_autofree char *name = g_strdup_printf("direct-%d.%s", transfer, format);
+            g_autofree char *path = g_build_filename(directory, name, NULL);
+            gboolean static_metadata = index <= 2;
+            g_assert_true(image_codec_direct_hdr_write_policy(input, path, format, depth,
+                transfer, 203, 1000, 100, 6, index == 3, "reject",
+                static_metadata ? "rec2020" : "none", static_metadata ? .0005 : 0,
+                static_metadata ? 1000 : 0, static_metadata ? 800 : 0,
+                static_metadata ? 200 : 0, &error));
+            g_assert_no_error(error);
+            g_autoptr(VipsImage) encoded = index == 0 || index == 4 ?
+                vips_image_new_from_file(path, NULL) : index == 3 ?
+                image_codec_jxl_direct_read(path, &error) :
+                image_codec_direct_heif_read(path, &error);
+            g_assert_no_error(error);
+            g_assert_nonnull(encoded);
+            if (index == 0) {
+                g_assert_true(image_codec_annotate_png_hdr(encoded, path, &error));
+                g_assert_no_error(error);
+            } else if (index == 4) {
+                g_assert_true(image_codec_annotate_tiff_hdr(encoded, &error));
+                g_assert_no_error(error);
+            }
+            if (static_metadata) {
+                double max_cll = 0;
+                double max_mastering = 0;
+                g_assert_cmpint(vips_image_get_double(encoded, "hdr-max-cll-nits", &max_cll),
+                                ==, 0);
+                g_assert_cmpfloat(max_cll, ==, 800);
+                g_assert_cmpint(vips_image_get_double(encoded, "hdr-mastering-max-nits",
+                                                       &max_mastering), ==, 0);
+                g_assert_cmpfloat(max_mastering, ==, 1000);
+                g_autofree char *retained = g_build_filename(directory, "retained.png", NULL);
+                g_assert_true(image_codec_direct_hdr_write_retaining_mastering(input, retained,
+                    "png", 16, transfer, 203, 1000, 100, 6, FALSE, "reject", path,
+                    0, 0, &error));
+                g_assert_no_error(error);
+                ImageHdrPngMetadata expected, actual;
+                guint8 unused[8];
+                g_assert_true(image_codec_hdr_metadata_pack("rec2020", .0005, 1000, 0, 0,
+                    expected.mdcv, unused));
+                g_assert_true(image_codec_hdr_png_metadata(retained, &actual));
+                g_assert_true(actual.has_mdcv);
+                g_assert_false(actual.has_clli);
+                g_assert_cmpmem(actual.mdcv, 24, expected.mdcv, 24);
+                g_unlink(retained);
+            }
+            int primaries, actual_transfer;
+            g_assert_cmpint(vips_image_get_int(encoded, "majoris-image-primaries",
+                                               &primaries), ==, 0);
+            g_assert_cmpint(primaries, ==, 9);
+            g_assert_cmpint(vips_image_get_int(encoded, "majoris-image-transfer",
+                                               &actual_transfer), ==, 0);
+            g_assert_cmpint(actual_transfer, ==, transfer);
+            g_autoptr(VipsImage) linear = image_codec_to_linear(encoded, &error);
+            g_assert_no_error(error);
+            g_assert_nonnull(linear);
+            g_assert_cmpint(linear->Bands, ==, 4);
+            g_assert_cmpfloat_with_epsilon(sample(linear, 0), 2, depth == 16 ? .001 : .08);
+            g_assert_cmpfloat_with_epsilon(sample(linear, 3), .375, depth == 16 ? .001 : .02);
+            g_unlink(path);
+        }
+    }
+    g_rmdir(directory);
+}
+
+/** Checks the native range callback receives exact timing in ascending order. */
+static bool verify_range_frame(const ImageSequenceFrame *frame, unsigned index, void *context)
+{
+    unsigned *next = context;
+    g_assert_cmpuint(index, ==, *next);
+    g_assert_cmpuint(frame->count, ==, 257);
+    g_assert_cmpuint(frame->loops, ==, 2);
+    g_assert_cmpuint(frame->duration_us, ==, 75000);
+    g_assert_cmpuint(frame->timestamp_us, ==, (guint64)index * 75000);
+    g_assert_nonnull(frame->pixels);
+    (*next)++;
+    return true;
+}
+
+/** Verifies the extended APNG range and reads the last frame without precision loss. */
+static void long_sequence_roundtrip(void)
+{
+    const guint32 count = 257;
+    g_autoptr(GError) error = NULL;
+    g_autofree char *directory = g_dir_make_tmp("imagekit-long-sequence-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *stage = g_build_filename(directory, "frames.ias", NULL);
+    g_autofree char *target = g_build_filename(directory, "animation.png", NULL);
+    g_autoptr(VipsImage) linear = constant_image(.5f, TRUE);
+    g_autoptr(VipsImage) srgb = NULL;
+    g_assert_cmpint(vips_colourspace(linear, &srgb, VIPS_INTERPRETATION_sRGB, NULL), ==, 0);
+    void *encoded = NULL;
+    size_t encoded_size = 0;
+    g_assert_cmpint(vips_pngsave_buffer(srgb, &encoded, &encoded_size, NULL), ==, 0);
+    g_autofree void *png = encoded;
+    g_assert_cmpuint(encoded_size, <=, G_MAXUINT32);
+    g_autoptr(GByteArray) sequence = g_byte_array_new();
+    guint32 header[] = {GUINT32_TO_BE(0x49415331), GUINT32_TO_BE(count), GUINT32_TO_BE(2)};
+    g_byte_array_append(sequence, (const guint8 *)header, sizeof header);
+    for (guint32 index = 0; index < count; index++) {
+        guint32 frame[] = {GUINT32_TO_BE(75), GUINT32_TO_BE((guint32)encoded_size)};
+        g_byte_array_append(sequence, (const guint8 *)frame, sizeof frame);
+        g_byte_array_append(sequence, png, encoded_size);
+    }
+    g_assert_true(g_file_set_contents(stage, (const char *)sequence->data, sequence->len, &error));
+    g_assert_no_error(error);
+    g_assert_true(image_codec_write_sequence(stage, target, "png", 8, 13, 90, FALSE,
+                                             "deflate", &error));
+    g_assert_no_error(error);
+    g_autoptr(VipsImage) last = image_codec_read_apng(target, count - 1);
+    g_assert_nonnull(last);
+    int pages;
+    double duration, start;
+    g_assert_cmpint(vips_image_get_int(last, "n-pages", &pages), ==, 0);
+    g_assert_cmpint(pages, ==, count);
+    g_assert_cmpint(vips_image_get_double(last, "majoris-image-frame-seconds", &duration), ==, 0);
+    g_assert_cmpfloat_with_epsilon(duration, .075, 1e-8);
+    g_assert_cmpint(vips_image_get_double(last, "majoris-image-frame-pts", &start), ==, 0);
+    g_assert_cmpfloat_with_epsilon(start, (count - 1) * .075, 1e-8);
+    g_assert_cmpfloat_with_epsilon(sample(last, 0), sample(srgb, 0), 1);
+    unsigned next = count - 3;
+    g_assert_true(image_sequence_visit_apng(target, next, 3, verify_range_frame, &next));
+    g_assert_cmpuint(next, ==, count);
+    g_unlink(target);
+    g_assert_true(g_file_set_contents(stage, (const char *)sequence->data,
+                                      sequence->len - 1, &error));
+    g_assert_no_error(error);
+    g_assert_false(image_codec_write_sequence(stage, target, "png", 8, 13, 90, FALSE,
+                                              "deflate", &error));
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    g_assert_false(g_file_test(target, G_FILE_TEST_EXISTS));
+    g_unlink(stage);
+    g_rmdir(directory);
+}
+
+/** Verifies multi-icon geometry, transparency, and malformed untimed staging. */
+static void icon_collection_roundtrip(void)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree char *directory = g_dir_make_tmp("imagekit-icon-collection-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *stage = g_build_filename(directory, "icons.ias", NULL);
+    g_autoptr(VipsImage) linear = constant_image(.5, TRUE);
+    g_autoptr(VipsImage) srgb = NULL;
+    g_assert_cmpint(vips_colourspace(linear, &srgb, VIPS_INTERPRETATION_sRGB, NULL), ==, 0);
+    g_autoptr(GByteArray) sequence = g_byte_array_new();
+    guint32 header[] = {GUINT32_TO_BE(0x49415331), GUINT32_TO_BE(2), 0};
+    g_byte_array_append(sequence, (const guint8 *)header, sizeof(header));
+    for (int size = 16; size <= 32; size *= 2) {
+        g_autoptr(VipsImage) icon = NULL;
+        g_assert_cmpint(vips_crop(srgb, &icon, 0, 0, size, size, NULL), ==, 0);
+        void *encoded = NULL;
+        size_t length = 0;
+        g_assert_cmpint(vips_pngsave_buffer(icon, &encoded, &length, NULL), ==, 0);
+        g_autofree void *png = encoded;
+        guint32 record[] = {0, GUINT32_TO_BE((guint32)length)};
+        g_byte_array_append(sequence, (const guint8 *)record, sizeof(record));
+        g_byte_array_append(sequence, png, length);
+    }
+    g_assert_true(g_file_set_contents(stage, (const char *)sequence->data, sequence->len, &error));
+    g_assert_no_error(error);
+    const char *formats[] = {"ico", "icns"};
+    for (unsigned i = 0; i < G_N_ELEMENTS(formats); i++) {
+        g_autofree char *target = g_build_filename(directory, formats[i], NULL);
+        g_assert_true(image_codec_write_collection(stage, target, formats[i], 8, 13, 90,
+                                                    FALSE, &error));
+        g_assert_no_error(error);
+        for (int page = 0; page < 2; page++) {
+            g_autoptr(VipsImage) icon = image_codec_raster_read(target, formats[i], page, &error);
+            g_assert_no_error(error);
+            g_assert_nonnull(icon);
+            int count = 0;
+            g_assert_cmpint(vips_image_get_int(icon, "n-pages", &count), ==, 0);
+            g_assert_cmpint(count, ==, 2);
+            g_assert_cmpint(icon->Xsize, ==, 16 << page);
+            g_assert_cmpint(icon->Ysize, ==, 16 << page);
+            g_assert_true(vips_image_hasalpha(icon));
+        }
+        g_unlink(target);
+    }
+    g_assert_true(g_file_set_contents(stage, (const char *)sequence->data, sequence->len - 1,
+                                      &error));
+    g_assert_no_error(error);
+    g_autofree char *invalid = g_build_filename(directory, "invalid.ico", NULL);
+    g_assert_false(image_codec_write_collection(stage, invalid, "ico", 8, 13, 90, FALSE, &error));
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    g_assert_false(g_file_test(invalid, G_FILE_TEST_EXISTS));
+    g_unlink(stage);
+    g_rmdir(directory);
+}
+
 static void gainmap_roundtrip(gconstpointer data)
 {
     int format = GPOINTER_TO_INT(data);
@@ -641,6 +937,155 @@ static void gainmap_roundtrip(gconstpointer data)
     g_free(dir);
 }
 
+/** Appends an explicit bounded JPEG APP1 metadata segment. */
+static void append_motion_app1(GByteArray *bytes, const guint8 *payload, size_t size)
+{
+    g_assert_cmpuint(size, <=, 65533);
+    const guint8 header[] = {0xff, 0xe1, (guint8)((size + 2) >> 8), (guint8)(size + 2)};
+    g_byte_array_append(bytes, header, sizeof(header));
+    g_byte_array_append(bytes, payload, size);
+}
+
+/** Appends one Extended XMP fragment with an explicit offset and declared total. */
+static void append_motion_extension(GByteArray *bytes, const char *guid, const guint8 *xml,
+                                    guint32 total, guint32 offset, guint32 size)
+{
+    const char signature[] = "http://ns.adobe.com/xmp/extension/";
+    g_autoptr(GByteArray) packet = g_byte_array_new();
+    guint32 fields[] = {GUINT32_TO_BE(total), GUINT32_TO_BE(offset)};
+    g_byte_array_append(packet, (const guint8 *)signature, sizeof(signature));
+    g_byte_array_append(packet, (const guint8 *)guid, 32);
+    g_byte_array_append(packet, (const guint8 *)fields, sizeof(fields));
+    g_byte_array_append(packet, xml + offset, size);
+    append_motion_app1(bytes, packet->data, packet->len);
+}
+
+/** Checks metadata-driven range discovery without needing any video decoder. */
+static void motion_container_reference(void)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree char *directory = g_dir_make_tmp("majoris-image-motion-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *path = g_build_filename(directory, "motion.jpg", NULL);
+    const unsigned char video[] = {
+        0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0,
+        0, 0, 0, 9, 'm', 'o', 'o', 'v', 0,
+        0, 0, 0, 9, 'm', 'd', 'a', 't', 0
+    };
+    // Minimal marker fixture tests the inspector, not JPEG or video decoding.
+    const char xmp[] = "http://ns.adobe.com/xap/1.0/\0"
+        "<r:RDF xmlns:r='http://www.w3.org/1999/02/22-rdf-syntax-ns#' "
+        "xmlns:g='http://ns.google.com/photos/1.0/camera/' "
+        "xmlns:c='http://ns.google.com/photos/1.0/container/' "
+        "xmlns:i='http://ns.google.com/photos/1.0/container/item/'>"
+        "<r:Description g:MotionPhoto='1' g:MotionPhotoPresentationTimestampUs='42000'>"
+        "<c:Directory><r:Seq><r:li><c:Item i:Mime='image/jpeg' i:Semantic='Primary'/>"
+        "</r:li><r:li><c:Item i:Mime='video/mp4' i:Semantic='MotionPhoto' i:Length='34'/>"
+        "</r:li></r:Seq></c:Directory></r:Description></r:RDF>";
+    size_t segment_size = sizeof(xmp) + 1;
+    const unsigned char header[] = {0xff, 0xd8, 0xff, 0xe1,
+        (unsigned char)(segment_size >> 8), (unsigned char)segment_size};
+    const unsigned char scan[] = {0xff, 0xda, 0, 2, 0xff, 0xd9};
+    g_autoptr(GByteArray) bytes = g_byte_array_new();
+    g_byte_array_append(bytes, header, sizeof(header));
+    g_byte_array_append(bytes, (const guint8 *)xmp, sizeof(xmp) - 1);
+    g_byte_array_append(bytes, scan, sizeof(scan));
+    size_t expected_offset = bytes->len;
+    g_byte_array_append(bytes, video, sizeof(video));
+    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
+    g_assert_no_error(error);
+    int64_t offset, length, timestamp;
+    int kind;
+    g_assert_cmpint(image_motion_probe(path, &offset, &length, &timestamp, &kind), ==, 1);
+    g_assert_cmpint(offset, ==, expected_offset);
+    g_assert_cmpint(length, ==, sizeof(video));
+    g_assert_cmpint(timestamp, ==, 42000);
+    g_assert_cmpint(kind, ==, 1);
+    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len - 1, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(image_motion_probe(path, &offset, &length, &timestamp, &kind), ==, -1);
+    g_assert_true(g_file_set_contents(path, (const char *)video, sizeof(video), &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(image_motion_companion_size(path), ==, sizeof(video));
+    g_assert_cmpint(image_motion_probe(path, &offset, &length, &timestamp, &kind), ==, 0);
+    // The extension can precede the standard XMP packet and arrive out of order.
+    const char standard[] = "http://ns.adobe.com/xap/1.0/";
+    const guint8 *xml = (const guint8 *)xmp + sizeof(standard);
+    guint32 xml_length = sizeof(xmp) - 1 - sizeof(standard);
+    g_autofree char *digest = g_compute_checksum_for_data(G_CHECKSUM_MD5, xml, xml_length);
+    g_autofree char *guid = g_ascii_strup(digest, -1);
+    g_autofree char *link = g_strdup_printf("<r:RDF "
+        "xmlns:r='http://www.w3.org/1999/02/22-rdf-syntax-ns#' "
+        "xmlns:n='http://ns.adobe.com/xmp/note/'><r:Description n:HasExtendedXMP='%s'/>"
+        "</r:RDF>", guid);
+    g_autoptr(GByteArray) linked = g_byte_array_new();
+    g_byte_array_append(linked, (const guint8 *)standard, sizeof(standard));
+    g_byte_array_append(linked, (const guint8 *)link, strlen(link));
+    const guint8 soi[] = {0xff, 0xd8};
+    g_byte_array_set_size(bytes, 0);
+    g_byte_array_append(bytes, soi, sizeof(soi));
+    append_motion_extension(bytes, guid, xml, xml_length, 20, xml_length - 20);
+    append_motion_app1(bytes, linked->data, linked->len);
+    append_motion_extension(bytes, guid, xml, xml_length, 0, 20);
+    g_byte_array_append(bytes, scan, sizeof(scan));
+    expected_offset = bytes->len;
+    g_byte_array_append(bytes, video, sizeof(video));
+    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(image_motion_probe(path, &offset, &length, &timestamp, &kind), ==, 1);
+    g_assert_cmpint(offset, ==, expected_offset);
+    g_assert_cmpint(timestamp, ==, 42000);
+    // Break the reconstructed digest, without changing the marker's framing.
+    bytes->data[2 + 4 + sizeof("http://ns.adobe.com/xmp/extension/") + 40] ^= 1;
+    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(image_motion_probe(path, &offset, &length, &timestamp, &kind), ==, -1);
+    const guint8 exif[] = {
+        0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00,
+        0x00, 0x08, 0x00, 0x01, 0x87, 0x69, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x92, 0x7c,
+        0x00, 0x07, 0x00, 0x00, 0x00, 0x45, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00,
+        0x00, 0x00, 0x41, 0x70, 0x70, 0x6c, 0x65, 0x20, 0x69, 0x4f, 0x53, 0x00,
+        0x00, 0x01, 0x4d, 0x4d, 0x00, 0x01, 0x00, 0x11, 0x00, 0x02, 0x00, 0x00,
+        0x00, 0x25, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x30, 0x31,
+        0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x2d, 0x38, 0x39, 0x41, 0x42, 0x2d,
+        0x43, 0x44, 0x45, 0x46, 0x2d, 0x30, 0x31, 0x32, 0x33, 0x2d, 0x34, 0x35,
+        0x36, 0x37, 0x38, 0x39, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x00,
+    };
+    g_byte_array_set_size(bytes, 0);
+    g_byte_array_append(bytes, soi, sizeof(soi));
+    append_motion_app1(bytes, exif, sizeof(exif));
+    g_byte_array_append(bytes, scan, sizeof(scan));
+    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
+    g_assert_no_error(error);
+    int status;
+    g_autofree char *identifier = image_motion_identifier(path, &status);
+    g_assert_cmpint(status, ==, 1);
+    g_assert_cmpstr(identifier, ==, "01234567-89AB-CDEF-0123-456789ABCDEF");
+    g_byte_array_set_size(bytes, 0);
+    const unsigned char pixel_header[] = {'M', 'I', 'F', '1', 0, 0, 0, 1, 0, 0, 0, 1};
+    float pixel[] = {2.0f, -0.1f, 0.5f, 1.0f};
+    g_byte_array_append(bytes, pixel_header, sizeof(pixel_header));
+    g_byte_array_append(bytes, (const guint8 *)pixel, sizeof(pixel));
+    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(image_media_validate_pixels(path), ==, 1);
+    bytes->data[3] = '2';
+    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(image_media_validate_staged_pixels(path), ==, 1);
+    g_assert_cmpint(image_media_validate_pixels(path), ==, 0);
+    bytes->data[3] = '1';
+
+    pixel[3] = NAN;
+    memcpy(bytes->data + sizeof(pixel_header), pixel, sizeof(pixel));
+    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(image_media_validate_pixels(path), ==, 0);
+    g_unlink(path);
+    g_rmdir(directory);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -648,9 +1093,15 @@ int main(int argc, char **argv)
     vips_cache_set_max(0);
     vips_concurrency_set(2);
     g_test_add_func("/imaging/linear-alpha", linear_reference);
+    g_test_add_func("/imaging/motion-container-reference", motion_container_reference);
     g_test_add_func("/imaging/pq-reference-white", pq_reference);
+    g_test_add_func("/imaging/hdr-transfer-encoding", hdr_transfer_reference);
+    g_test_add_func("/imaging/direct-hdr-roundtrip", direct_hdr_roundtrip);
+    g_test_add_func("/imaging/long-sequence-roundtrip", long_sequence_roundtrip);
+    g_test_add_func("/imaging/icon-collection-roundtrip", icon_collection_roundtrip);
     g_test_add_func("/imaging/rec2020-primary-reference", rec2020_primary_reference);
     g_test_add_func("/imaging/float-buffer-boundaries", float_buffer_boundaries);
+    g_test_add_func("/imaging/staged-pixel-transport", staged_pixel_transport);
     g_test_add_data_func("/imaging/float-buffer-sequential-narrow", GINT_TO_POINTER(1),
                          float_buffer_sequential);
     g_test_add_data_func("/imaging/float-buffer-sequential-wide", GINT_TO_POINTER(8193),

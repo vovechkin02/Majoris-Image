@@ -1,14 +1,9 @@
 using ImageKit;
 
-// Link the test copy of the cache to the same texture constructor as the widget.
-namespace ImageKit {
-    [CCode (cname = "image_texture_new", cheader_filename = "image-texture.h")]
-    private extern static Gdk.Texture test_texture (Bytes bytes, int width, int height, size_t stride);
-
-    internal static Gdk.Texture texture_for_pixels (PixelBuffer pixels) {
-        return test_texture (pixels.bytes, pixels.width, pixels.height, pixels.stride);
-    }
-}
+/** Describes the GDK texture using the same native color-state inspector as ImageView. */
+[CCode (cname = "image_texture_external_description", cheader_filename = "image-texture.h")]
+private extern static unowned string describe_texture (Gdk.Texture texture, out bool sdr,
+    out bool hdr);
 
 private void assert_plan (TileBounds bounds, int width, int height, double zoom,
                           bool vector, int expected = 0) {
@@ -86,6 +81,17 @@ private void verify_tile_geometry () {
     assert (rotated.left == 80 && rotated.right == 240);
     assert (rotated.top == 20 && rotated.bottom == 220);
     assert_plan (rotated, 400, 320, 1, false);
+    // Inverse rotation must cover the entire screen, not just the old orthogonal bounds.
+    var angled = TileBounds.from_view (100, 80, 50, 40, -200, -160, 1, 0,
+        false, false, 30);
+    var half_width = 50 * Math.cos (Math.PI / 6) + 40 * Math.sin (Math.PI / 6);
+    var half_height = 50 * Math.sin (Math.PI / 6) + 40 * Math.cos (Math.PI / 6);
+    assert (Math.fabs (angled.left - (200 - half_width)) < 0.000001);
+    assert (Math.fabs (angled.right - (200 + half_width)) < 0.000001);
+    assert (Math.fabs (angled.top - (160 - half_height)) < 0.000001);
+    assert (Math.fabs (angled.bottom - (160 + half_height)) < 0.000001);
+    assert_plan (angled, 400, 320, 1, false);
+
 }
 
 private async void delay () {
@@ -280,6 +286,32 @@ private async void verify_tile_cache_coverage_and_cancellation (string path, str
     for (int i = 0; i < base_pixels.length; i++) {
         assert (base_pixels[i] == tile_pixels[i]);
     }
+    // Resetting only the color representation must invalidate all SDR tiles.
+    cache.reset (hdr, false, true);
+    var pq_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
+    assert (pq_tiles.size == 1 && pq_tiles[0] != hdr_tiles[0]);
+    for (int attempt = 0; attempt < 500 && pq_tiles[0].texture == null; attempt++) {
+        yield delay ();
+    }
+    assert (pq_tiles[0].texture != null);
+    var pq_preview = yield hdr.render_preview (false);
+    var pq_texture = yield presentation_texture_for_pixels (pq_preview, true, new Cancellable ());
+    bool sdr, extended_range;
+    assert (describe_texture (pq_texture, out sdr, out extended_range).contains ("PQ"));
+    assert (extended_range && !sdr);
+    assert (describe_texture (pq_tiles[0].texture, out sdr, out extended_range).contains ("PQ"));
+    assert (extended_range && !sdr);
+    var base_download = new Gdk.TextureDownloader (pq_texture);
+    var tile_download = new Gdk.TextureDownloader (pq_tiles[0].texture);
+    base_download.set_format (Gdk.MemoryFormat.R32G32B32A32_FLOAT);
+    tile_download.set_format (Gdk.MemoryFormat.R32G32B32A32_FLOAT);
+    size_t base_stride, tile_stride;
+    var base_pq = base_download.download_bytes (out base_stride);
+    var tile_pq = tile_download.download_bytes (out tile_stride);
+    assert (base_stride == tile_stride && base_pq.compare (tile_pq) == 0);
+    cache.reset (hdr, true, false);
+    var sdr_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
+    assert (sdr_tiles[0] != pq_tiles[0]);
     cache.reset (null);
 
     cache.reset (document);

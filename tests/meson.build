@@ -104,6 +104,9 @@ if get_option('tests')
       'glycin-rgba16.png',
       'glycin-gray16.png',
       'glycin-gray-alpha16.png',
+      'delta-pq.apng',
+      'delta-hlg.apng',
+      'navigation.apng',
     ],
     command: [python, '@INPUT@', profiled_png_fixture, '@OUTPUT@'],
   )

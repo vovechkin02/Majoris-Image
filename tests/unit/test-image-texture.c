@@ -1,5 +1,8 @@
 #include "image-texture.h"
 
+#include <math.h>
+#include <string.h>
+
 static void assert_float_rgba_and_color_state(GdkTexture *texture, GdkColorState *state,
                                               const float expected[4])
 {
@@ -25,8 +28,70 @@ static void test_linear_srgb_float_texture(void)
     assert_float_rgba_and_color_state(texture, gdk_color_state_get_srgb_linear(), hdr);
 }
 
+/** Holds the result of one async conversion for the existing texture test. */
+typedef struct {
+    GMainLoop *loop;
+    GBytes *bytes;
+    GError *error;
+} ConversionResult;
+
+/** Collects the asynchronous conversion result on the test main context. */
+static void converted(GObject *source, GAsyncResult *result, gpointer data)
+{
+    (void)source;
+    ConversionResult *conversion = data;
+    conversion->bytes = image_hdr_prepare_finish(result, &conversion->error);
+    g_main_loop_quit(conversion->loop);
+}
+
+/** Validates the absolute PQ reference-white mapping and cancellation contract. */
+static void verify_pq_conversion(void)
+{
+    const float input[] = {1, 1, 1, 0.375f, 1000.0f / 203, 1000.0f / 203,
+                           1000.0f / 203, 0.625f};
+    g_autoptr(GBytes) bytes = g_bytes_new_static(input, sizeof input);
+    g_autoptr(GCancellable) stop = g_cancellable_new();
+    g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+    ConversionResult result = {loop, NULL, NULL};
+    image_hdr_prepare_async(bytes, stop, converted, &result);
+    g_main_loop_run(loop);
+    g_assert_no_error(result.error);
+    g_assert_nonnull(result.bytes);
+    g_assert_cmpuint(g_bytes_get_size(result.bytes), ==, sizeof input);
+    float pixels[8];
+    memcpy(pixels, g_bytes_get_data(result.bytes, NULL), sizeof pixels);
+    // ST 2084 reference values for 203 and 1000 cd/m², respectively.
+    for (int channel = 0; channel < 3; channel++) {
+        g_assert_cmpfloat_with_epsilon(pixels[channel], .580689f, .00001);
+        g_assert_cmpfloat_with_epsilon(pixels[4 + channel], .751827f, .00001);
+    }
+    g_assert_cmpfloat(pixels[3], ==, input[3]);
+    g_assert_cmpfloat(pixels[7], ==, input[7]);
+    g_autoptr(GdkTexture) texture = image_texture_new_pq(result.bytes, 1, 2, 16);
+    g_assert_nonnull(texture);
+    g_assert_true(gdk_color_state_equal(gdk_texture_get_color_state(texture),
+                                       gdk_color_state_get_rec2100_pq()));
+    GdkTextureDownloader *downloader = gdk_texture_downloader_new(texture);
+    gdk_texture_downloader_set_format(downloader, GDK_MEMORY_R32G32B32A32_FLOAT);
+    gdk_texture_downloader_set_color_state(downloader, gdk_color_state_get_rec2100_pq());
+    float readback[8] = {0};
+    gdk_texture_downloader_download_into(downloader, (guchar *)readback, 16);
+    gdk_texture_downloader_free(downloader);
+    for (int index = 0; index < 8; index++) {
+        g_assert_cmpfloat_with_epsilon(readback[index], pixels[index], 1e-6);
+    }
+    g_clear_pointer(&result.bytes, g_bytes_unref);
+    g_cancellable_cancel(stop);
+    image_hdr_prepare_async(bytes, stop, converted, &result);
+    g_main_loop_run(loop);
+    g_assert_null(result.bytes);
+    g_assert_error(result.error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+    g_clear_error(&result.error);
+}
+
 static void test_pq_float_texture(void)
 {
+    verify_pq_conversion();
     /* PQ samples are prepared independently, not retagged linear values. */
     const float pq_samples[] = {0.508078f, 0.392871f, 0.299699f, 0.5f};
     g_autoptr(GBytes) pq_bytes = g_bytes_new_static(pq_samples, sizeof pq_samples);

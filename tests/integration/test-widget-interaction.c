@@ -410,6 +410,127 @@ static void verify_input_routing_and_zoom(Display *display)
     gtk_window_destroy(window);
 }
 
+/** Moves the physical pointer to a logical position inside the crop surface. */
+static void move_crop_pointer(Input *input, GtkWidget *crop, double x, double y)
+{
+    graphene_point_t local = GRAPHENE_POINT_INIT((float)x, (float)y);
+    graphene_point_t point;
+    GtkWidget *window = GTK_WIDGET(input->window);
+    g_assert_true(gtk_widget_compute_point(crop, window, &local, &point));
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(window));
+    Window unused;
+    int root_x;
+    int root_y;
+    g_assert_true(XTranslateCoordinates(input->display, gdk_x11_surface_get_xid(surface),
+                                       DefaultRootWindow(input->display), 0, 0,
+                                       &root_x, &root_y, &unused));
+    int scale = gdk_surface_get_scale_factor(surface);
+    XTestFakeMotionEvent(input->display, -1, root_x + (int)(point.x * scale),
+                         root_y + (int)(point.y * scale), CurrentTime);
+    flush_events(input);
+}
+
+/** Verifies actual crop-handle and keyboard input at the runner's logical scale. */
+static void verify_crop_input(Display *display)
+{
+    g_autoptr(GtkBuilder) builder = gtk_builder_new_from_string(
+        "<interface><object class='ImageKitCropView' id='crop'/></interface>", -1);
+    ImageKitCropView *crop = (ImageKitCropView *)gtk_builder_get_object(builder, "crop");
+    g_assert_nonnull(crop);
+    ImageKitView *view = image_kit_image_crop_view_get_image_view(crop);
+    GtkWidget *widget = GTK_WIDGET(crop);
+    g_autoptr(GdkTexture) texture = create_gradient_texture(gdk_color_state_get_srgb());
+    image_kit_image_view_set_texture(view, texture);
+    gtk_test_accessible_assert_role(GTK_ACCESSIBLE(crop), GTK_ACCESSIBLE_ROLE_GROUP);
+    GtkWindow *window = GTK_WINDOW(gtk_window_new());
+    gtk_window_set_title(window, "GTK crop input test");
+    gtk_window_set_default_size(window, 640, 480);
+    gtk_window_set_child(window, widget);
+    gtk_window_present(window);
+    Input input = {display, window};
+    gint64 deadline = g_get_monotonic_time() + LAYOUT_TIMEOUT_MS * G_TIME_SPAN_MILLISECOND;
+    while ((!gtk_widget_get_mapped(widget) || gtk_widget_get_width(GTK_WIDGET(view)) < 160 ||
+            gtk_widget_get_height(GTK_WIDGET(view)) < 160) &&
+           g_get_monotonic_time() < deadline) {
+        flush_events(&input);
+    }
+    g_assert_true(gtk_widget_get_mapped(widget));
+    g_assert_cmpint(gtk_widget_get_width(GTK_WIDGET(view)), >=, 160);
+    g_assert_cmpint(gtk_widget_get_height(GTK_WIDGET(view)), >=, 160);
+    g_autoptr(GError) error = NULL;
+    image_kit_image_crop_view_set_crop(crop, 20, 30, 80, 60, &error);
+    g_assert_no_error(error);
+    double zoom = image_kit_image_view_get_zoom(view);
+    double origin_x = (gtk_widget_get_width(GTK_WIDGET(view)) - 160 * zoom) / 2;
+    double origin_y = (gtk_widget_get_height(GTK_WIDGET(view)) - 160 * zoom) / 2;
+    move_crop_pointer(&input, widget, origin_x + 100 * zoom, origin_y + 60 * zoom);
+    XTestFakeButtonEvent(display, 1, True, CurrentTime);
+    flush_events(&input);
+    move_crop_pointer(&input, widget, origin_x + 92 * zoom, origin_y + 60 * zoom);
+    XTestFakeButtonEvent(display, 1, False, CurrentTime);
+    flush_events(&input);
+    int x, y, width, height;
+    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
+    g_assert_cmpint(x, ==, 20);
+    g_assert_cmpint(y, ==, 30);
+    g_assert_cmpint(ABS(width - 72), <=, 1);
+    g_assert_cmpint(height, ==, 60);
+    int previous_width = width;
+    g_assert_true(gtk_widget_grab_focus(widget));
+    XSetInputFocus(display, gdk_x11_surface_get_xid(gtk_native_get_surface(GTK_NATIVE(window))),
+                   RevertToParent, CurrentTime);
+    flush_events(&input);
+    press_key(&input, XK_Right, FALSE);
+    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
+    g_assert_cmpint(x, ==, 21);
+    g_assert_cmpint(width, ==, previous_width);
+    inject_key_event(&input, XK_Shift_L, TRUE);
+    press_key(&input, XK_Right, FALSE);
+    inject_key_event(&input, XK_Shift_L, FALSE);
+    flush_events(&input);
+    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
+    g_assert_cmpint(width, ==, previous_width + 1);
+    // A quarter turn plus a display-horizontal flip transposes the two axes.
+    image_kit_image_view_rotate_clockwise(view);
+    image_kit_image_view_flip_horizontal(view);
+    press_key(&input, XK_Right, FALSE);
+    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
+    g_assert_cmpint(x, ==, 21);
+    g_assert_cmpint(y, ==, 31);
+
+    // Drag a handle in screen coordinates after a 30-degree live rotation.
+    image_kit_image_view_reset_view(view);
+    image_kit_image_crop_view_set_crop(crop, 20, 30, 80, 60, &error);
+    g_assert_no_error(error);
+    image_kit_image_crop_view_set_straightening(crop, 30, &error);
+    g_assert_no_error(error);
+    image_kit_image_crop_view_set_auto_trim(crop, TRUE, &error);
+    g_assert_no_error(error);
+    zoom = image_kit_image_view_get_zoom(view);
+    double center_x = gtk_widget_get_width(GTK_WIDGET(view)) / 2.0;
+    double center_y = gtk_widget_get_height(GTK_WIDGET(view)) / 2.0;
+    const double cosine = 0.8660254037844386;
+    const double sine = 0.5;
+    move_crop_pointer(&input, widget, center_x + (20 * cosine + 20 * sine) * zoom,
+                      center_y + (20 * sine - 20 * cosine) * zoom);
+    XTestFakeButtonEvent(display, 1, True, CurrentTime);
+    flush_events(&input);
+    move_crop_pointer(&input, widget, center_x + (12 * cosine + 20 * sine) * zoom,
+                      center_y + (12 * sine - 20 * cosine) * zoom);
+    XTestFakeButtonEvent(display, 1, False, CurrentTime);
+    flush_events(&input);
+    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
+    g_assert_cmpint(x, ==, 20);
+    g_assert_cmpint(y, ==, 30);
+    g_assert_cmpint(ABS(width - 72), <=, 1);
+    g_assert_cmpint(height, ==, 60);
+    image_kit_image_view_set_texture(view, texture);
+    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
+    g_assert_cmpint(width, ==, 160);
+    g_assert_cmpfloat(image_kit_image_crop_view_get_straighten_angle(crop), ==, 0);
+    gtk_window_destroy(window);
+}
+
 int main(void)
 {
     if (!gtk_init_check() || !GDK_IS_X11_DISPLAY(gdk_display_get_default())) {
@@ -427,5 +548,7 @@ int main(void)
     image_kit_image_view_register_type();
     verify_external_texture_state_and_accessibility();
     verify_input_routing_and_zoom(display);
+    image_kit_image_crop_view_register_type();
+    verify_crop_input(display);
     return 0;
 }

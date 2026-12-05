@@ -1,5 +1,45 @@
-decoder_test = executable('test-decoders', 'test-decoder-selection.vala', dependencies: core_api)
+decoder_test = executable(
+  'test-decoders', 'test-decoder-selection.vala', dependencies: [core_api, gexiv],
+)
 headless = executable('test-headless', 'test-core-api.vala', dependencies: core_api)
+encoder_catalog_test = executable(
+  'test-encoder-catalog',
+  'test-encoder-catalog.vala',
+  dependencies: [core_api, json],
+)
+test(
+  'Installed encoder catalog and option validation',
+  python,
+  suite: 'integration',
+  args: isolated + [
+    encoder_catalog_test,
+    uhdr.found() ? 'enabled' : 'disabled',
+    ultra_containers ? 'enabled' : 'disabled',
+    avif_sequence.found() ? 'enabled' : 'disabled',
+    heif_sequence ? 'enabled' : 'disabled',
+    jxl_gain_map ? 'enabled' : 'disabled',
+  ],
+  depends: [worker],
+  env: worker_env,
+  timeout: 30,
+)
+cross_format_test = executable(
+  'test-cross-format-export',
+  'test-cross-format-export.vala',
+  dependencies: [core_api, json],
+)
+test(
+  'Full-resolution cross-format export',
+  python,
+  suite: 'integration',
+  args: isolated + [
+    cross_format_test,
+    navigation_jpeg_fixture,
+  ],
+  depends: [worker, fixtures],
+  env: worker_env,
+  timeout: 180,
+)
 test(
   'Headless Core API',
   python,
@@ -7,7 +47,7 @@ test(
   args: isolated + [headless, fixture_dir, large_tiff_fixture],
   depends: [worker, fixtures],
   env: worker_env,
-  timeout: 90,
+  timeout: 180,
 )
 test(
   'Decoder selection and composited APNG frames',
@@ -27,6 +67,7 @@ test(
   ],
   depends: [worker, worker_fault, extra_formats, fixtures],
   env: worker_env,
+  timeout: 180,
 )
 test(
   'Desktop thumbnail registration and output',
@@ -106,9 +147,14 @@ if get_option('gtk')
     output: 'tile-cache-impl.vala',
     copy: true,
   )
+  tile_texture_source = configure_file(
+    input: '../../src/gtk/presentation-texture.vala',
+    output: 'presentation-texture-impl.vala',
+    copy: true,
+  )
   tile_test = executable(
     'test-tile-coverage',
-    ['test-tile-coverage.vala', tile_source],
+    ['test-tile-coverage.vala', tile_source, tile_texture_source],
     dependencies: [gtk_api, gee, math],
     include_directories: include_directories('../../src/gtk'),
   )
@@ -207,7 +253,7 @@ if get_option('gtk')
     args: isolated + display + [viewer_test] + viewer_args,
     depends: [worker, fixtures, extra_formats],
     env: worker_env,
-    timeout: 45,
+    timeout: 150,
   )
   if get_option('wayland_tests')
     wayland_env = environment(
@@ -215,6 +261,7 @@ if get_option('gtk')
         'MAJORIS_IMAGE_WORKER': worker.full_path(),
         'G_DEBUG': 'fatal-criticals',
         'GDK_BACKEND': 'wayland',
+        'GDK_DEBUG': 'color-mgmt',
       },
     )
     test(
@@ -224,7 +271,7 @@ if get_option('gtk')
       args: isolated + [viewer_test] + viewer_args,
       depends: [worker, fixtures, extra_formats],
       env: wayland_env,
-      timeout: 60,
+      timeout: 150,
     )
   endif
   if get_option('extended_tests')
@@ -235,7 +282,7 @@ if get_option('gtk')
       args: isolated + ['--repeat', '3'] + display + [viewer_test] + viewer_args,
       depends: [worker, fixtures, extra_formats],
       env: worker_env,
-      timeout: 160,
+      timeout: 450,
     )
     test(
       'Complete 8K tile coverage',

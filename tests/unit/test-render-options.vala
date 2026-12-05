@@ -2,7 +2,10 @@ using ImageKit;
 
 private RenderOptions adjusted_recipe () {
     var recipe = new RenderOptions ();
-    recipe.version = 1;
+    recipe.version = 4;
+    recipe.hlg_display_peak_nits = 600;
+    recipe.hlg_system_gamma = 1.1;
+    recipe.straighten_crop = true;
     recipe.turns = -3;
     recipe.nearest_neighbor = true;
     recipe.flip_x = true;
@@ -54,8 +57,11 @@ private void check_properties () {
         assert (!isolated.is_default ());
         assert (isolated.serialize () != defaults.serialize ());
     }
-    foreach (int version in new int[] {1, 2}) {
+    foreach (int version in new int[] {1, 2, 3, 4}) {
         original.version = version;
+        original.straighten_crop = version >= 3;
+        original.hlg_display_peak_nits = version == 4 ? 600 : 1000;
+        original.hlg_system_gamma = version == 4 ? 1.1 : 1.2;
         var expected = original.serialize ();
         copy = original.copy ().copy ().copy ();
         assert (copy != original);
@@ -130,6 +136,41 @@ private void check_normalized_preview () {
     }
 }
 
+/** Tests conservative ratio-preserving trim geometry and recipe compatibility. */
+private void check_straightened_size () {
+    try {
+        int width, height;
+        RenderOptions.straightened_size (1600, 1200, 0, out width, out height);
+        assert (width == 1600 && height == 1200);
+        foreach (var angle in new double[] { -45, -30, 15, 45 }) {
+            RenderOptions.straightened_size (1600, 1200, angle, out width, out height);
+            var radians = Math.fabs (angle) * Math.PI / 180;
+            assert (width > 0 && height > 0);
+            assert (Math.fabs (width - height * 4.0 / 3.0) < 2);
+            assert (width * Math.cos (radians) + height * Math.sin (radians) <= 1596);
+            assert (width * Math.sin (radians) + height * Math.cos (radians) <= 1196);
+        }
+        var recipe = new RenderOptions () { version = 3, angle = 15, straighten_crop = true };
+        var decoded = RenderOptions.deserialize (recipe.serialize ());
+        assert (decoded.copy ().straighten_crop && decoded.version == 3);
+        decoded.version = 2;
+        try {
+            decoded.validate ();
+            assert_not_reached ();
+        } catch (ImageError.INVALID_RECIPE error) {
+            // Version two cannot carry an automatic rotation trim.
+        }
+        try {
+            RenderOptions.straightened_size (2, 2, 15, out width, out height);
+            assert_not_reached ();
+        } catch (ImageError.INVALID_RECIPE error) {
+            // A too-small crop must not claim to have a safe interior.
+        }
+    } catch (Error error) {
+        assert_not_reached ();
+    }
+}
+
 private void check_invalid_copy () {
     if (Test.subprocess ()) {
         var invalid = new RenderOptions ();
@@ -142,11 +183,39 @@ private void check_invalid_copy () {
     Test.trap_assert_stderr ("*code should not be reached*");
 }
 
+/** Checks explicit HLG recipe settings and rejects absent or downgraded parameters. */
+private void check_hlg_reference_display () {
+    try {
+        var recipe = new RenderOptions () { version = 4, hlg_display_peak_nits = 600,
+            hlg_system_gamma = 1.1 };
+        var parsed = RenderOptions.deserialize (recipe.serialize ());
+        assert (parsed.version == 4 && parsed.hlg_display_peak_nits == 600);
+        assert (parsed.hlg_system_gamma == 1.1);
+        foreach (var text in new string[] {
+            "{\"version\":4}",
+            "{\"version\":4,\"hlg-display-peak-nits\":600}",
+            "{\"version\":3,\"hlg-display-peak-nits\":600}",
+            "{\"version\":4,\"hlg-display-peak-nits\":0,\"hlg-system-gamma\":1.2}"
+        }) {
+            try {
+                RenderOptions.deserialize (text);
+                assert_not_reached ();
+            } catch (ImageError.INVALID_RECIPE error) {
+                // Missing, downgraded and out-of-range settings must not be applied.
+            }
+        }
+    } catch (Error error) {
+        assert_not_reached ();
+    }
+}
+
 int main (string[] args) {
     Test.init (ref args);
     Test.add_func ("/render-options/property-inventory", check_properties);
     Test.add_func ("/render-options/legacy-defaults", check_legacy_defaults);
     Test.add_func ("/render-options/normalized-preview", check_normalized_preview);
     Test.add_func ("/render-options/invalid-copy", check_invalid_copy);
+    Test.add_func ("/render-options/straightened-size", check_straightened_size);
+    Test.add_func ("/render-options/hlg-reference-display", check_hlg_reference_display);
     return Test.run ();
 }

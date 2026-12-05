@@ -43,6 +43,9 @@ namespace Vips {
         public void set_string (string name, string value);
         [CCode (cname = "vips_image_set_int")]
         public void set_int (string name, int value);
+        /** Sets a copied integer metadata array on an image. */
+        [CCode (cname = "vips_image_set_array_int")]
+        public void set_array_int (string name, int[] values);
         [CCode (cname = "vips_image_get_double")]
         public int get_double (string name, out double value);
         [CCode (cname = "vips_image_get_int")]
@@ -54,6 +57,10 @@ namespace Vips {
         [CCode (cname = "vips_image_copy_memory")]
         public Image copy_memory ();
     }
+    /** Joins a bounded array of images into a rectangular grid. */
+    [CCode (cname = "vips_arrayjoin")]
+    public int arrayjoin ([CCode (array_length_pos = 2.1)] Image[] inputs,
+                          out Image output, ...);
     [CCode (cname = "vips_autorot")]
     public int autorot (Image input, out Image output, ...);
     [CCode (cname = "vips_thumbnail_image")]
@@ -82,6 +89,9 @@ namespace Vips {
     public int black (out Image output, int width, int height, ...);
     [CCode (cname = "vips_avg")]
     public int average (Image input, out double value, ...);
+    /** Computes the minimum sample value for explicit opacity validation. */
+    [CCode (cname = "vips_min")]
+    public int minimum (Image input, out double value, ...);
     [CCode (cname = "vips_max")]
     public int maximum (Image input, out double value, ...);
     [CCode (cname = "vips_math")]

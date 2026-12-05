@@ -197,9 +197,8 @@ static heif_track *presentation_track(heif_context *context)
             continue;
         }
         heif_track_type handler = heif_track_get_track_handler_type(track);
-        int rank = handler == heif_track_type_image_sequence ? 2
-                   : handler == heif_track_type_video        ? 1
-                                                             : 0;
+        // Video tracks belong to Media even when the container is branded HEIF.
+        int rank = handler == heif_track_type_image_sequence ? 1 : 0;
         uint32_t entry = heif_track_get_sample_entry_type_of_first_cluster(track);
         if ((entry == heif_fourcc('h', 'v', 'c', '1') ||
              entry == heif_fourcc('h', 'e', 'v', '1')) &&
@@ -252,7 +251,7 @@ static VipsImage *load_heif(const char *path, int frame, int known_count, GError
     decode_track = presentation_track(context);
     if (!decode_track) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                            "HEIF container has no visual track");
+                            "HEIF container has no image-sequence track");
         goto done;
     }
     uint32_t timescale = heif_track_get_timescale(decode_track);

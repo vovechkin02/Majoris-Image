@@ -8,6 +8,105 @@ namespace ImageKit {
                    (uint32) bytes[offset + 2] << 8 | bytes[offset + 3];
         }
 
+        /** Recognizes the supported raster signatures without trusting a user-provided suffix. */
+        private static string? raster_format (uint8[] bytes, string mime) {
+            if (bytes.length >= 4) {
+                var magic = read_be32 (bytes, 0);
+                if (magic == 0x69636e73) {
+                    return "icns";
+                }
+                if (magic == 0x38425053 && bytes.length >= 6 && bytes[4] == 0) {
+                    return bytes[5] == 1 ? "psd" : bytes[5] == 2 ? "psb" : null;
+                }
+                if (magic == 0x66617262 && bytes.length >= 8 &&
+                    read_be32 (bytes, 4) == 0x66656c64) {
+                    return "farbfeld";
+                }
+                if (magic == 0xab4b5458 && bytes.length >= 12) {
+                    if (read_be32 (bytes, 4) == 0x203131bb &&
+                        read_be32 (bytes, 8) == 0x0d0a1a0a) {
+                        return "ktx";
+                    }
+                    if (read_be32 (bytes, 4) == 0x203230bb &&
+                        read_be32 (bytes, 8) == 0x0d0a1a0a) {
+                        return "ktx2";
+                    }
+                }
+                if (magic == 0x13aba15c) {
+                    return "astc";
+                }
+                if (bytes[0] == 'P' && bytes[1] == '7' &&
+                    (bytes[2] == '\n' || bytes[2] == '\r')) {
+                    return "pam";
+                }
+                if (magic == 0x716f6966) {
+                    return "qoi";
+                }
+                if (magic == 0x44445320) {
+                    return "dds";
+                }
+                if (magic == 0x00000100) {
+                    return "ico";
+                }
+                if (bytes[0] == 'B' && bytes[1] == 'M') {
+                    return "bmp";
+                }
+            }
+            if (bytes.length >= 9 && read_be32 (bytes, 0) == 0x2f2a2058 &&
+                read_be32 (bytes, 4) == 0x504d202a && bytes[8] == '/') {
+                return "xpm";
+            }
+            switch (mime) {
+                case "image/x-tga":
+                case "image/x-targa":
+                    return "tga";
+                case "image/x-pcx":
+                case "image/vnd.zbrush.pcx":
+                    return "pcx";
+                case "image/x-xbitmap":
+                    return "xbm";
+                case "image/x-xpixmap":
+                    return "xpm";
+                case "image/vnd.wap.wbmp":
+                    return "wbmp";
+                default:
+                    break;
+            }
+            if (bytes.length >= 128 && bytes[0] == 10 && bytes[2] == 1 &&
+                (bytes[3] in new uint8[] { 1, 2, 4, 8 }) &&
+                (bytes[1] in new uint8[] { 0, 2, 3, 4, 5 })) {
+                return "pcx";
+            }
+            return null;
+        }
+
+        /** Recognizes a plausible TGA header when no stronger file signature was found. */
+        private static bool is_tga (uint8[] bytes) {
+            if (bytes.length < 18 || bytes[1] > 1 ||
+                !(bytes[2] in new uint8[] { 1, 2, 3, 9, 10, 11 }) ||
+                !(bytes[16] in new uint8[] { 8, 15, 16, 24, 32 })) {
+                return false;
+            }
+            var width = (uint) bytes[12] | ((uint) bytes[13] << 8);
+            var height = (uint) bytes[14] | ((uint) bytes[15] << 8);
+            return width > 0 && height > 0 && (uint64) width * height <= 33554432 &&
+                (bytes[17] & 0xc0) == 0 &&
+                ((bytes[2] == 1 || bytes[2] == 9) == (bytes[1] == 1));
+        }
+
+        /** Maps native raster failures to the decoder's existing error categories. */
+        private static Vips.Image read_raster (string path, string format, int page) throws Error {
+            try {
+                return ImageNative.raster_read (path, format, page);
+            } catch (IOError.NOT_SUPPORTED error) {
+                throw new ImageError.CODEC_MISSING ("%s", error.message);
+            } catch (IOError.NO_SPACE error) {
+                throw new ImageError.MEMORY ("%s", error.message);
+            } catch (IOError.INVALID_DATA error) {
+                throw new ImageError.CORRUPT ("%s", error.message);
+            }
+        }
+
         /** Detects whether the input container exposes timed sequence semantics. */
         private static bool is_timed_sequence (uint8[] bytes) {
             if (bytes.length < 16 || read_be32 (bytes, 4) != 0x66747970) {
@@ -28,37 +127,24 @@ namespace ImageKit {
             return false;
         }
 
-        /** Parses APNG frame-control timing from bounded source bytes. */
-        private static void read_apng_control (uint8[] bytes, ImageProbe probe) {
-            for (int offset = 8; offset <= bytes.length - 12;) {
-                uint32 length = read_be32 (bytes, offset);
-                if (length > bytes.length - offset - 12) {
-                    break;
-                }
-                uint32 type = read_be32 (bytes, offset + 4);
-                if (type == 0x49444154) {
-                    break;
-                }
-                // IDAT starts the pixel payload.
-                if (type == 0x6163544c && length == 8) {
-                    // acTL
-                    uint32 frames = read_be32 (bytes, offset + 8);
-                    if (frames < 2 || frames > 100001) {
-                        return;
-                    }
-                    probe.pages = (int) frames;
-                    probe.loop_count = (int) uint32.min (read_be32 (bytes, offset + 12), int.MAX);
-                    probe.animated = probe.timed_sequence = true;
-                    probe.mime = "image/apng";
-                }
-                if (type == 0x6663544c && length == 26 && probe.animated) {
-                    // fcTL
-                    uint duration = ((uint) bytes[offset + 28] << 8) | bytes[offset + 29];
-                    uint denominator = ((uint) bytes[offset + 30] << 8) | bytes[offset + 31];
-                    probe.frame_duration_ms = (int) (duration * 1000 / (denominator == 0 ? 100 : denominator));
-                    return;
-                }
-                offset += (int) length + 12;
+        /** Reads bounded PNG animation controls before choosing a decoder. */
+        private static void read_apng_control (string path, ImageProbe probe) throws Error {
+            int count, loops, transfer;
+            int64 duration;
+            var status = ImageNative.probe_apng (path, out count, out loops, out transfer,
+                out duration);
+            if (status < 0) {
+                throw new ImageError.CORRUPT ("Invalid PNG animation control framing");
+            }
+            if (status == 1) {
+                probe.pages = count;
+                probe.loop_count = loops;
+                probe.animated = count > 1;
+                probe.timed_sequence = true;
+                probe.mime = "image/apng";
+                probe.hdr = transfer == 16 || transfer == 18;
+                probe.frame_duration_us = duration;
+                probe.frame_duration_ms = (int) (duration / 1000);
             }
         }
 
@@ -182,15 +268,145 @@ namespace ImageKit {
             }
             if (signature.length >= 8 && read_be32 (signature, 0) == 0x89504e47 &&
                 read_be32 (signature, 4) == 0x0d0a1a0a) {
-                read_apng_control (signature, probe);
-                if (probe.animated && page > 0) {
-                    throw new ImageError.CODEC_MISSING ("Additional APNG frames require Glycin");
+                read_apng_control (path, probe);
+                if (probe.timed_sequence) {
+                    var frame = ImageNative.read_apng (path, page);
+                    if (frame != null) {
+                        prepared = frame;
+                        probe.width = frame.width ();
+                        probe.height = frame.height ();
+                        int depth, pages, loops, hdr;
+                        double start, duration;
+                        frame.get_int ("majoris-image-bit-depth", out depth);
+                        frame.get_int ("n-pages", out pages);
+                        frame.get_int ("loop", out loops);
+                        frame.get_int ("majoris-image-hdr", out hdr);
+                        frame.get_double ("majoris-image-frame-pts", out start);
+                        frame.get_double ("majoris-image-frame-seconds", out duration);
+                        probe.loader = "apng-native";
+                        probe.depth = probe.source_bit_depth = depth;
+                        probe.pages = pages;
+                        probe.loop_count = loops;
+                        probe.hdr = hdr != 0;
+                        probe.has_alpha = true;
+                        probe.frame_timestamp_us = (int64) Math.round (start * 1000000);
+                        probe.frame_duration_us = (int64) Math.round (duration * 1000000);
+                        probe.frame_duration_ms = (int) Math.round (duration * 1000);
+                        return probe;
+                    }
+                    if (probe.hdr) {
+                        throw new ImageError.CORRUPT (
+                            "Unsupported or invalid HDR APNG composition");
+                    }
+                    if (page > 0 || probe.pages == 1) {
+                        throw new ImageError.CODEC_MISSING (
+                            "This APNG layout requires Glycin frame decoding");
+                    }
                 }
             }
             var exr = signature.length >= 4 && signature[0] == 0x76 && signature[1] == 0x2f &&
                 signature[2] == 0x31 && signature[3] == 0x01;
-            Vips.Image? image = exr ? ImageNative.exr_image (path, page) : page > 0
-                ? Vips.Image.from_file (path, "page", page, "n", 1, null) : Vips.Image.from_file (path, null);
+            string? raster = raster_format (signature, probe.mime);
+            if (raster == null && signature.length >= 4 && signature[0] == 0 &&
+                signature[1] == 0 && ImageNative.wbmp_signature (path)) {
+                raster = "wbmp";
+            }
+            if (raster == null && (probe.mime == "text/plain" ||
+                probe.mime == "text/x-csrc") && ImageNative.xbm_signature (path)) {
+                raster = "xbm";
+            }
+            var jxl = signature.length >= 2 && signature[0] == 0xff && signature[1] == 0x0a ||
+                signature.length >= 12 && read_be32 (signature, 0) == 12 &&
+                read_be32 (signature, 4) == 0x4a584c20 &&
+                read_be32 (signature, 8) == 0x0d0a870a;
+            if (jxl) {
+                Vips.Image? gain;
+                try {
+                    gain = ImageNative.jxl_gain_map_read (path);
+                } catch (Error error) {
+                    throw new ImageError.CORRUPT ("%s", error.message);
+                }
+                if (gain != null) {
+                    if (page != 0) {
+                        throw new IOError.INVALID_ARGUMENT ("JPEG XL gain map has one image");
+                    }
+                    prepared = gain;
+                    probe.mime = "image/jxl";
+                    probe.loader = "jxl-gain-map-native";
+                    probe.width = gain.width ();
+                    probe.height = gain.height ();
+                    probe.hdr = probe.gain_map = probe.color_managed = true;
+                    int depth;
+                    gain.get_int ("majoris-image-bit-depth", out depth);
+                    probe.depth = probe.source_bit_depth = depth;
+                    probe.has_alpha = gain.has_alpha ();
+                    return probe;
+                }
+                int status;
+                var frame = ImageNative.read_jxl_sequence (path, page, out status);
+                if (status < 0) {
+                    throw new ImageError.CORRUPT (
+                        "Unsupported or invalid JPEG XL animation");
+                }
+                if (frame != null) {
+                    prepared = frame;
+                    probe.mime = "image/jxl";
+                    probe.loader = "jxl-sequence-native";
+                    probe.animated = probe.timed_sequence = true;
+                    probe.width = frame.width ();
+                    probe.height = frame.height ();
+                    int depth, pages, loops, hdr;
+                    double start, duration;
+                    frame.get_int ("majoris-image-bit-depth", out depth);
+                    frame.get_int ("n-pages", out pages);
+                    frame.get_int ("loop", out loops);
+                    frame.get_int ("majoris-image-hdr", out hdr);
+                    frame.get_double ("majoris-image-frame-pts", out start);
+                    frame.get_double ("majoris-image-frame-seconds", out duration);
+                    probe.depth = probe.source_bit_depth = depth;
+                    probe.pages = pages;
+                    probe.loop_count = loops;
+                    probe.hdr = hdr != 0;
+                    probe.has_alpha = frame.has_alpha ();
+                    probe.frame_timestamp_us = (int64) Math.round (start * 1000000);
+                    probe.frame_duration_us = (int64) Math.round (duration * 1000000);
+                    probe.frame_duration_ms = int.max (1, (int) Math.round (duration * 1000));
+                    return probe;
+                }
+                if (page != 0) {
+                    throw new IOError.INVALID_ARGUMENT ("JPEG XL still has one image");
+                }
+            }
+            Vips.Image? direct_jxl = jxl && page == 0 ? ImageNative.direct_jxl_read (path) : null;
+            Vips.Image? collection = null;
+            if (!probe.gain_map && !probe.timed_sequence && probe.mime in new string[] {
+                "image/heif", "image/heic", "image/avif" }) {
+                collection = ImageNative.heif_collection_read (path, page);
+            }
+            Vips.Image? image = collection ?? direct_jxl ?? (raster != null ?
+                read_raster (path, raster, page) : exr ? ImageNative.exr_image (path, page) : page > 0
+                ? Vips.Image.from_file (path, "page", page, "n", 1, null) :
+                Vips.Image.from_file (path, null));
+            if (collection != null) {
+                prepared = collection;
+            }
+            if (direct_jxl != null) {
+                prepared = direct_jxl;
+                probe.mime = "image/jxl";
+            }
+            if (raster == null && (image == null || probe.mime == "application/octet-stream") &&
+                is_tga (signature)) {
+                raster = "tga";
+                image = read_raster (path, raster, page);
+            }
+            if (raster != null) {
+                probe.mime = EncoderFormat.lookup (raster).mime;
+                prepared = image;
+                // Unprofiled legacy files use assumed sRGB; QOI has an explicit transfer flag.
+                probe.color_managed = image.type_of ("icc-profile-data") != Type.INVALID ||
+                    (raster == "qoi" && signature.length >= 14 && signature[13] == 0) ||
+                    raster == "ktx" || raster == "ktx2";
+            }
             if (image == null) {
                 var detail = Vips.error_buffer ();
                 if (detail.contains ("not a known file format")) {
@@ -201,9 +417,49 @@ namespace ImageKit {
                 }
                 throw new ImageError.CORRUPT ("%s", detail);
             }
-            if (probe.mime in new string[] {
+            if (signature.length >= 8 && read_be32 (signature, 0) == 0x89504e47 &&
+                read_be32 (signature, 4) == 0x0d0a1a0a) {
+                ImageNative.annotate_png_hdr (image, path);
+                if (image.type_of ("majoris-image-hdr") != Type.INVALID) {
+                    prepared = image;
+                }
+            }
+            if (image.type_of ("vips-loader") != Type.INVALID) {
+                unowned string native_loader;
+                if (image.get_string ("vips-loader", out native_loader) == 0 &&
+                    native_loader.contains ("tiffload")) {
+                    ImageNative.annotate_tiff_hdr (image);
+                    if (image.type_of ("majoris-image-hdr") != Type.INVALID) {
+                        prepared = image;
+                    }
+                }
+                if (image.get_string ("vips-loader", out native_loader) == 0 &&
+                    native_loader.contains ("radload")) {
+                    image = ImageNative.radiance_unpack (image);
+                    prepared = image;
+                    probe.mime = "image/vnd.radiance";
+                }
+            }
+            if (signature.length >= 2 && signature[0] == 'P' &&
+                (signature[1] == 'F' || signature[1] == 'f')) {
+                probe.mime = "image/x-portable-floatmap";
+                image = ImageNative.floatmap_normalize (image);
+                prepared = image;
+            }
+            if (signature.length >= 2 && signature[0] == 'P') {
+                if (signature[1] == '1' || signature[1] == '4') {
+                    probe.mime = "image/x-portable-bitmap";
+                    image.set_int ("majoris-image-bit-depth", 1);
+                } else if (signature[1] == '2' || signature[1] == '5') {
+                    probe.mime = "image/x-portable-graymap";
+                } else if (signature[1] == '3' || signature[1] == '6') {
+                    probe.mime = "image/x-portable-pixmap";
+                }
+            }
+            if (collection == null && probe.mime in new string[] {
                 "image/heif", "image/heic", "image/avif"
             }) {
+                // The native item probe already attempted the primary direct HDR path.
                 ImageNative.annotate_heif (image, path);
             }
             probe.width = image.width ();
@@ -259,7 +515,8 @@ namespace ImageKit {
                     signature[1] == 0x8b ? "image/svg+xml-compressed" : "image/svg+xml";
             }
             probe.region = !probe.gain_map &&
-                (probe.vector || probe.loader.contains ("tiff") || probe.loader.contains ("openslide") || exr);
+                (probe.vector || probe.loader.contains ("tiff") || probe.loader.contains ("openslide") ||
+                 raster == "farbfeld" || exr);
             unowned string labels = "";
             if (image.type_of ("majoris-image-image-names") != Type.INVALID &&
                 image.get_string ("majoris-image-image-names", out labels) == 0) {
@@ -304,6 +561,13 @@ namespace ImageKit {
                                                      options.raw_quality, options.camera_white_balance);
                     source = "/job/developed.tif";
                 }
+            }
+            if (probe.gain_map && probe.loader == "jxl-gain-map-native") {
+                var gain = ImageNative.jxl_gain_map_read (source);
+                if (gain == null) {
+                    throw new ImageError.CORRUPT ("JPEG XL gain map disappeared");
+                }
+                return gain;
             }
             if (probe.gain_map) {
                 return ImageNative.ultra_decode (source, false);

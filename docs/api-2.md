@@ -18,8 +18,8 @@ recipes and worker manifests use `nearest-neighbour` and `colour-managed`.
 ## Components
 
 The [current architecture and design decisions](architecture.md) describe
-backend routing, component ownership and cleanup. These implementation details
-add no public API or worker protocol extension. The earlier
+backend routing, component ownership and cleanup. The current API includes additive export settings and a versioned worker
+request for explicit export policies. The earlier
 [structural refactoring record](verification/verification-structural-refactor.md)
 is retained as historical verification evidence.
 
@@ -74,6 +74,732 @@ RGBA. Screen precision depends on the presentation environment.
 crop, exposure and color adjustments. `EncoderRegistry.encode()` writes a
 completed export to a separate destination using the chosen container,
 quality, bit depth, color profile and metadata policy.
+
+### Encoder capability discovery
+
+Call `yield new EncoderRegistry ().installed_encoders ()` before building a
+Save As format list. The method returns JSON schema version 1 with an
+`encoders` array. Each entry contains a canonical `id`, preferred `extension`
+(without a dot), `mime-type`, accepted `aliases`, `sdr` and `hdr` mode objects,
+and `lossless-jpeg-transform`, plus an `animation` mode object. For example, `jpeg` accepts `jpg`, and `uhdr`
+uses the `.jpg` extension. HEIF accepts the legacy `heic` identifier; HEIF
+and HEIC share the HEVC export family, and the exact suffix is checked again
+at export time.
+
+Each mode has `implemented`, `available`, `bit-depths`, `quality-selectable`,
+`lossless`, `compression-options`, `gain-map`, `continuous-alpha`,
+`sample-type`, `profiles`, and `automatic-bit-depth`. Filter on `available` for
+ordinary pixel exports. `implemented` distinguishes an unavailable
+codec from an unsupported mode. `lossless` describes compression, not
+preservation of all source samples after a transform or quantization; values
+are `unsupported`, `selectable` and `intrinsic-compression`. An empty
+`bit-depths` array for an available gain-map mode means codec-defined sample
+precision, not a configurable depth. JPEG coefficient transforms have a
+separate flag and source-specific restrictions (see the lossless JPEG section).
+
+The current export families are JPEG, PNG, TIFF, WebP, AVIF, HEIF/HEIC,
+JPEG XL, OpenEXR, Ultra HDR JPEG, GIF, JPEG 2000 (JP2), BMP, ICO, QOI, TGA, DDS, PBM, PGM, PPM/PNM, Radiance HDR, PFM, PAM, PCX, XBM, XPM, ICNS, WBMP, Farbfeld, PSD, PSB, KTX, KTX2 and ASTC. OpenEXR and
+Ultra HDR JPEG use their
+existing HDR-mode contracts. HDR JPEG XL and OpenEXR accept 16- or 32-bit
+floating-point requests; linear HDR TIFF accepts 32-bit only. Direct PQ/HLG
+TIFF and JPEG XL use a separate 16-bit contract. SDR HEIF/AVIF accept
+8, 10 or 12 bits; JPEG and WebP accept 8; SDR PNG, TIFF and JXL accept 8 or 16.
+Gain-map JPEG/HEIF/AVIF require the mandatory full-profile container-capable libuhdr build.
+The catalog reports installed encoder paths, not guarantees of successful
+encoding for a particular source or every codec option. GIF and JP2 require
+explicit installed libvips `gifsave` and `jp2ksave` paths. GIF is an 8-bit
+sRGB palette output with reduced color and alpha fidelity, no selectable
+lossless pixel guarantee, and no original metadata or ICC retention. JP2
+accepts 8/16-bit SDR output and the codec's quality/lossless controls.
+Arbitrary libvips savers are not exposed; timed and multipage modes have separate APIs. `sample-type` distinguishes `unsigned-integer`, `float`,
+`palette`, `codec-defined`, and `none`. `continuous-alpha` is a conservative
+capability for nonbinary alpha, not a promise of exact source sample values.
+`profiles` lists accepted color-profile requests for each mode;
+`automatic-bit-depth` is the maximum selectable depth or zero when the
+codec defines precision.
+
+`ExportOptions.validate()` checks the shared format/precision/compression
+contract without launching a worker. The export worker checks installation
+before decoding source pixels, then resolves source-dependent range requests
+against the decoder classification. There is no extra discovery subprocess for
+normal export. A codec that ignores a legacy quality/compression/lossless
+field continues to accept the legacy default; clients should only present
+controls that the catalog advertises. The catalog is a fresh snapshot and
+may be queried again after codec installation changes. Discovery failures
+and cancellation propagate; malformed or incompatible worker responses
+raise `ImageError.INVALID_RESPONSE`.
+
+### Required still-format baseline
+
+### Additional required still-image modes
+
+Third-cycle Priority 2 adds `pam`, `pcx`, `xbm`, `xpm`, `icns`, `wbmp`,
+`farbfeld` (alias `ff`), `psd`, `psb`, `ktx`, `ktx2`, and `astc` to the
+same closed catalog. Use `dynamic_range="sdr"` for SDR conversion and
+`metadata="remove-all"`; these are fixed-sRGB output modes. PAM supports
+RGB/RGBA 8/16-bit and Farbfeld requires 16-bit RGBA. PCX is RGB8, XBM and
+WBMP are monochrome (depth 1), XPM is palette output. PSD and PSB decode the
+merged composite and write opaque RGB8/RGB16 composites, not editable layers.
+Choose explicit alpha compositing or discarding for opaque modes; meaningful
+alpha with `preserve` is rejected. PSD/PSB `legacy` rejects partial alpha too:
+local coder checks found a merged-color mismatch on partially transparent
+exports. These modes do not advertise lossless palette/monochrome/ASTC output.
+
+ICNS reads PNG-backed entries in directory order and exports one square icon
+with edge 16, 32, 64, 128, 256, 512 or 1024 pixels. The catalog advertises
+`square-icon-sizes`. Legacy ICNS masks and JPEG 2000-backed icons are outside
+this profile. KTX and KTX2 read/write a little-endian uncompressed 2D sRGB
+RGBA8 level with straight alpha, without arrays, cubemaps, mipmaps, or
+supercompression. KTX2 requires the canonical RGBSDA descriptor and contiguous
+level framing. Orientation metadata is checked; vertical flips are normalized.
+Raw ASTC uses the required astcenc 5.2 library for 2D LDR sRGB, emits 4x4
+blocks and rejects HDR/error blocks. Raw ASTC has no transfer or primaries
+signaling, so LDR sRGB is an explicit assumption. Its compression is lossy.
+These are bounded still-image modes, not GPU texture authoring APIs.
+
+`installed_encoders()` retains its version-1 schema with 33 canonical families.
+Each mode now includes `required-baseline`: true for required still modes,
+false for unsupported modes; missing required gain-map/direct modes fail full-profile qualification.
+`available` remains an actual installation fact. A required mode with
+`available=false` is a deployment defect; do not fabricate capability flags.
+Core and the worker must be installed together.
+
+The new explicit raster paths use ImageMagick 7 MagickWand in the existing
+isolated worker, not in Core. BMP, ICO, QOI, TGA and DDS write 8-bit sRGB
+samples; DDS uses uncompressed single-image output, ICO is a single icon
+(maximum 256 by 256), TGA uses its 16-bit dimension fields, and QOI uses its
+standard RGB/RGBA layout. The bounded adapter accepts ordinary raster images
+up to 33,554,432 aggregate decoded pixels and 256 entries; unusual variants
+remain subject to the coder's capabilities. The adapter does not implement
+GPU-specific texture authoring, texture arrays or mipmap export. BMP output
+is opaque; ICO, QOI, TGA and DDS expose alpha. For unprofiled legacy inputs,
+sRGB is assumed and color verification is not claimed. Valid RGB ICC
+profiles are retained for color conversion; incompatible profiles fail.
+
+PBM writes one-bit monochrome (automatic depth or explicit `bit_depth=1`),
+PGM writes 8/16-bit grayscale, and PPM writes 8/16-bit RGB. `pnm` is a
+PPM output alias, not an ambiguous format selector. These are opaque
+formats. Radiance `hdr` (`rgbe` alias) and `pfm` support linear HDR RGB,
+using `bit_depth=0` or 32. PFM stores float32; RGBE uses shared-exponent
+quantization, not exact float32 per-channel storage. The 32-bit request
+selects the float processing path. Negative RGBE values are rejected;
+PFM supports signed finite float values. Radiance/PFM assume linear working
+sRGB when no color profile exists; direct transfer-coded HDR is available separately in PNG, HEIF and AVIF. Floating-point files are classified
+as HDR even when all samples are within SDR reference white.
+
+All ten new encoder families require `metadata="remove-all"` and supported
+profile requests (`source` or `srgb` for SDR; `source` or `linear-srgb` for
+HDR). `source` selects the normalized working representation for these
+formats. This prevents silent claims of metadata or ICC preservation.
+Legacy alpha policy composites opaque-only new formats against the configured
+background (black by default); explicit preserve rejects meaningful alpha.
+The source file remains unchanged. The raster adapter preserves valid ICC
+information but does not carry all original metadata into later exports.
+
+The still profile is distinct from the image-native animation profile and specialized
+source authoring (SVG vectors and original camera RAW sensor data). See
+[format scope](format-scope.md) for the image/media division and remaining
+coverage obligations.
+
+### Full-resolution cross-format export
+
+`EncoderRegistry.encode()` selects the output independently of source format.
+Native export keeps its existing full-resolution worker decode, including full
+RAW development, and applies the render recipe before output resizing. A
+native worker's source-stage `UNSUPPORTED` or `CODEC_MISSING` failure may
+activate Glycin when installed. Output-codec errors, corrupt input, failed
+color validation, cancellation and resource failures do not authorize this
+retry. JPEG coefficient export remains source-specific and never falls back
+to pixel re-encoding.
+
+Glycin receives a private staged input read from the original retained native
+source descriptor, or a bounded remote input. It decodes at original resolution
+(not the displayed preview). Export-only MIF2 storage writes straight-alpha
+linear-sRGB float32 RGBA samples one row at a time on the existing conversion
+thread. The original source pin stays alive until destination publication.
+The encoder maps the staged file read-only and evaluates it through libvips;
+there is no second complete converted-frame heap allocation in Core. Preview
+MIF1 and `PixelBuffer` retain the 16,777,216-pixel limit. Export staging allows
+up to 67,108,863 pixels, 16,384 per dimension and 1 GiB including the header.
+Glycin itself still decodes a full source frame and has a 64 Mi-pixel source
+budget. Worker address-space, final output, and individual codec limits remain
+in force; the larger staging contract does not guarantee every encoder can
+process a file of that size. Temporary files are removed on success, failure,
+and cancellation. Native export behavior is unchanged.
+
+The export path preserves precision validation and the existing linear working
+space. The color probe must complete successfully. Detected ICC-converted
+Glycin frames are rejected because Glycin 1 cannot attest their output profile;
+reusing their original ICC profile would be incorrect. `profile="source"`
+requires readable source color information (or the validated QOI transfer
+marker); otherwise callers must explicitly select an output profile. Untagged
+input with a readable header retains the existing sRGB assumption. Explicit
+profile conversion of an untagged or unknown-color source still relies on that
+assumption, not a proof of source primaries. This pass does not add verified
+ICC preservation for arbitrary Glycin-only formats or new HDR decoding.
+
+The second sandbox receives the same private original snapshot on a separate
+read-only mount. `metadata="remove-all"` does not parse or copy source tags.
+For other policies, GExiv2 must successfully read the original metadata.
+Supported descriptive EXIF, XMP and IPTC fields and GPS tags are copied to
+compatible SDR JPEG, PNG, TIFF or WebP output, then reopened and compared.
+The worker also compares the encoded sample layout, dimensions, and exact ICC
+profile fingerprint before and after metadata editing. Structural tags such
+as source orientation, old dimensions, thumbnails, offsets, and source color
+space are omitted; the encoder owns the output structure and color profile.
+
+`preserve` retains the supported tags; `remove-gps` omits structured EXIF/XMP
+GPS tags; `remove-identifying` retains only explicitly allowlisted exposure
+and other non-identifying capture settings, dropping source descriptive tags.
+The GPS policy does not scrub arbitrary location references from free text.
+Metadata retention is deliberately a bounded, fail-closed subset: at most
+1,024 source tags and 1 MiB of retained text. Unrecognized tags under preserve
+or remove-gps (including maker notes and opaque/private fields), unreadable
+metadata, and unsupported destination modes cause an export failure rather
+than silent omission. The allowlists are in `fallback-metadata.vala`. Generic
+container-specific ancillary chunks and arbitrary private metadata are not
+promised. Arbitrary direct HDR and gain-map descriptive metadata editing is not added. Callers may
+choose `remove-all` explicitly if retention is not required. Native explicit privacy policies now use the same bounded adapter. Fallback still does not establish additional
+HDR or animation capabilities beyond the existing Glycin adapter.
+
+### Exporting selected frames and pages
+
+`EncoderRegistry.encode_document()` exports exactly the page or animation
+frame represented by an `ImageDocument`, using the original source rather
+than its presentation-sized preview. For example:
+
+```vala
+var animation = yield new ImageKit.DecoderRegistry ().open (source);
+var selected = yield animation.open_frame (1);
+var settings = new ImageKit.ExportOptions ();
+settings.format = "png";
+settings.dynamic_range = "preserve";
+settings.bit_depth = 0;
+yield new ImageKit.EncoderRegistry ().encode_document (
+    selected, destination, settings);
+```
+
+For multipage sources use `open_page(index)` instead. Both indices are
+zero-based. GTK consumers may pass a snapshot of `ImageView.selected_document` after
+seeking has completed; subsequent viewer navigation does not change the
+selected export. `ImageView.document` retains the initial animation document
+for decoder reuse, not necessarily the displayed frame. The render recipe and output settings are independently
+snapshotted. A RAW document is developed rather than exporting its embedded
+preview, and presentation tone mapping does not replace the original HDR
+samples. The usual output range, alpha, crop, resize and metadata policies
+apply. Native pages/frames use the built-in worker's selected-image decoder
+(e.g. TIFF, multipart EXR, GIF, WebP, supported AVIF/HEIF sequences). APNG
+frames, including index zero, use the native independent-frame profile when supported,
+otherwise the compositing-aware Glycin loader; a native PNG poster is not
+substituted. Native APNG handles supported delta-frame color profiles at original precision. Other SDR APNG layouts require Glycin and the export-only fallback pixel budget. Its supported original
+metadata can be retained through the separately sandboxed metadata path. Other fallback-only multipage/animated sources
+without verified indexed decoding are not supported. Timed sources exposing
+only a still preview cannot be exported as a selected sequence frame.
+
+The selected document must have a verifiable unchanged source stamp. A
+changed source, unavailable decoder, invalid selection or canceled request
+fails without publishing a new destination. Native source pins and the
+existing publication transaction remain in effect; remote sources retain
+GIO's existing identity and publication limitations. JPEG coefficient export
+remains restricted to a single original JPEG. The output contains one image,
+not an animation or a multipage document. Animation and
+sequence export use separate APIs. For video-backed motion photos, use the
+[media interoperability contract](media-interoperability.md).
+
+
+### Image and media interoperability
+
+`MotionPhoto.discover(ImageSource, Cancellable?)` returns an immutable embedded
+companion descriptor or null when no recognized layout exists. `pair()` accepts
+an explicit still/video association with application-verified matching identifiers.
+`read_still_identifier()` extracts an Apple ContentIdentifier from JPEG or primary
+HEIF/AVIF EXIF. `pair_live_photo()` independently compares the still identifier to
+the identifier Media verified from the exact companion file. Embedded discovery
+checks linked Extended XMP, primary-image XMP/`mpvd` agreement, and supported
+indexed Samsung pointers. No video-side metadata is decoded by ImageKit.
+`stage_video()` returns a `MediaClip` that owns its private, bounded encoded file.
+Retain the clip while the media library uses that file. `verify_sources()` rejects
+stale relationships. Structural discovery is not a guarantee of playable tracks.
+
+`MediaFrame` retains a `PixelBuffer`, producer-declared HDR state and optional
+microsecond timing. The producer supplies canonical, oriented linear-sRGB RGBA
+samples. `DecoderRegistry.render_media_frame()` returns a new processed frame;
+`EncoderRegistry.encode_media_frame()` writes a still using the normal encoder and
+safe publication path. Use explicit metadata removal and the 203-nit reference
+white for HDR exchange. The API does not embed video timing or metadata in the
+exported image. `MediaFrameSource.from_stream()` accepts larger finite canonical
+row streams into private MIF2 storage (up to 1 GiB). `render_media_source()`
+returns a bounded preview; `encode_media_source()` processes the original
+file-backed raster subject to the selected encoder and publication limits.
+See [the full contract](media-interoperability.md) for examples,
+ownership, resource limits, format subsets, security and error handling.
+
+### Animation and sequence export
+
+`EncoderRegistry.encode_animation()` accepts a zero-based consecutive range of
+at least two frames, independent of the viewer's current selection. The
+supported output containers are GIF, WebP, APNG (`format="png"` or `"apng"`),
+AVIF, HEIF and JPEG XL. `encode_multipage()` creates independent image
+collections from pages or frames, without carrying timing; its count must also
+be at least two. Supported outputs are TIFF, ICO, ICNS, HEIF, AVIF, multipart
+OpenEXR and DDS/KTX/KTX2 texture arrays. See [image collections](image-collections.md)
+for the collection-specific profiles. All outputs use the existing source pin,
+source-stamp checks, safe publication and cancellation contract.
+
+| Output | SDR precision | HDR representation |
+| --- | --- | --- |
+| GIF | 8-bit palette | Tone-map to SDR |
+| WebP | 8-bit | Tone-map to SDR |
+| APNG | 8/16-bit | 16-bit Rec.2020 PQ or HLG |
+| AVIF animation | 8/10/12-bit | 10/12-bit Rec.2020 PQ or HLG |
+| HEIF animation | 8/10/12-bit | 10/12-bit Rec.2020 PQ or HLG |
+| JPEG XL animation | 8/16-bit | 16-bit Rec.2020 PQ or HLG |
+| Multipage TIFF | 8/16-bit | 32-bit linear sRGB float or 16-bit Rec.2020 PQ/HLG |
+
+Set `metadata="remove-all"` for every sequence container. The normalized
+profile is `srgb` for SDR, `rec2020` for direct HDR, and `linear-srgb` for
+floating-point TIFF (`source` selects that normalized profile). HDR AVIF,
+HEIF and JPEG XL require explicit `hdr_representation="pq"` or `"hlg"`; TIFF
+uses these explicit values for transfer-coded pages and otherwise retains linear HDR. Gain-map sequences
+are not implemented. High-precision AVIF quantizes 16-bit staged samples to
+10/12 bits; HEIF also uses quality-controlled encoding. JPEG XL supports
+lossless quantized samples. APNG is
+lossless relative to its staged integer samples. For GIF, automatic alpha
+composites, explicit continuous-alpha preservation is rejected, and palette
+transparency follows the legacy policy. TIFF pages may differ in dimensions;
+animated frames must have the same canvas. A mixed SDR/HDR source range must
+choose an explicit uniform output range if preserving would produce mixed
+representations. All transformations are applied before assembly.
+
+```vala
+var settings = new ImageKit.ExportOptions ();
+settings.format = "png";
+settings.dynamic_range = "hdr";
+settings.hdr_representation = "pq";
+settings.bit_depth = 16;
+settings.profile = "rec2020";
+settings.metadata = "remove-all";
+settings.sequence_loop_count = 2;
+settings.sequence_timing = "constant";
+settings.sequence_duration_ms = 75;
+yield encoder.encode_animation (document, destination, 1, 2, settings);
+```
+
+The default `sequence_timing="exact"` retains positive decoder-reported
+whole-millisecond durations. GIF requires 10 ms increments; APNG reduces
+milliseconds to a rational with 16-bit numerator/denominator; WebP, AVIF,
+HEIF and JPEG XL use millisecond ticks. `nearest` rounds half upward to the target quantum
+with at least one tick; `constant` requires a positive `sequence_duration_ms`
+representable by the target. Durations that exceed the target range are
+rejected. `sequence_loop_count=-1` inherits; 0 is infinite and 1–65535 is the
+number of plays. Timing overrides are invalid for still and multipage output.
+
+```vala
+var pages = new ImageKit.ExportOptions ();
+pages.format = "tiff";
+pages.dynamic_range = "hdr";
+pages.bit_depth = 32;
+pages.profile = "linear-srgb";
+pages.metadata = "remove-all";
+yield encoder.encode_multipage (document, destination, 0, 2, pages);
+```
+
+The catalog's `animation` object reports implementation, availability,
+required-baseline, SDR/HDR bit depths, direct-HDR availability and timebase.
+`multipage` reports independent image collection support, with separate SDR/HDR
+availability and variable-page-size facts. Direct TIFF page support requires
+`multipage.direct-hdr-available` and `extended-sequence-hdr`. TIFF retains its
+existing scanline writer;
+other collection modes use worker protocol 9 and zero-delay IAS1 records.
+Extended HEIF/AVIF HDR collection settings require protocol 13 and
+`heif-collection-static-hdr`, with per-item static metadata verification.
+See [image collections](image-collections.md). Reduced developer builds
+may omit AVIF/HEIF, but the default and full Debian build require both.
+JPEG XL sequence support is part of the mandatory libjxl dependency. APNG
+writes complete SOURCE frames. The native reader handles offsets, SOURCE/OVER,
+NONE/BACKGROUND/PREVIOUS disposal, split frame data and interlaced rectangles
+for bounded sRGB and Rec.2020 PQ/HLG inputs. The independent-frame fast path
+remains. Unsupported SDR color profiles and metadata-dependent inputs may use
+Glycin; HDR inputs that cannot be composed natively fail instead of losing HDR.
+HEIF writes image (`pict`) tracks only. Gain-map animation is not supplied.
+See [animation codec scope](animation-codecs.md) for exact limits and
+qualification status. Video-backed motion photos are handled by Media.
+
+The worker reopens completed outputs and validates APNG chunk CRCs, frame
+controls and color signaling; AVIF, JPEG XL and HEIF are decoded for timing, precision and
+color checks; TIFF directories are verified for geometry, order and sample
+type, ICC checksum and matching CICP for transfer-coded pages. Limits depend on the destination writer:
+
+| Limit | APNG / multipage TIFF | GIF / WebP / AVIF / HEIF / JPEG XL |
+| --- | --- | --- |
+| Images per export | 1,024 | 128 |
+| Cumulative source and output pixels (each) | 536,870,912 | 33,554,432 |
+| Private encoded staging stream | 512 MiB | 128 MiB |
+| Per-image pixels | 33,554,432 | 33,554,432 (HEIF reader/writer: 16,777,216) |
+| Output canvas edge | 16,383 | 16,383 |
+| Per staged image | 32 MiB | 32 MiB |
+| Final publication | 256 MiB | 256 MiB |
+
+Cumulative pixel limits are work budgets, not heap allocation targets. APNG
+and TIFF encode and release successive rasters/pages without retaining the
+whole decoded sequence. APNG compression now consumes normalized PNG scanlines
+straight from bounded IAS1 file records; TIFF consumes scanlines and spools the
+encoded page in 256 KiB chunks. GIF/WebP copy each staged PNG to disk in bounded
+chunks instead of allocating an encoded-record-sized buffer. Native APNG timed
+exports use a single forward range worker when the `apng-range` catalog flag
+is present. It preserves compositing and disposal state, visits each selected
+canvas in order, and writes each normalized still directly to the IAS1 stream.
+The worker validates complete APNG chunk framing before returning a source
+manifest. This range operation uses request version 10; older matched workers
+retain the indexed path. Range progress is reported at entry and completion
+of staging, rather than per frame. Other native codecs still open the source
+for each selected frame; Glycin-routed APNG retains its forward cursor. This
+is not a persistent playback session or a streaming-to-destination pipeline.
+The private IAS1 file
+is retained until assembly completes. The existing worker CPU, wall-time,
+address-space and publication limits remain in force; long exports may still
+fail within those bounds. A failure never publishes an incomplete container.
+
+The encoder catalog advertises `incremental-sequence` at the root and
+`incremental-output`, `max-frames`/`max-pages`, `max-total-pixels` and
+`max-staging-bytes` for sequence modes. A worker without the new capability
+retains the legacy catalog limits, and the updated container export API
+requires a matched worker. The IAS1 schema and existing request versions are
+unchanged; the new `export-sequence-frame` operation is explicit.
+
+Connect `EncoderRegistry.sequence_progress` on the calling main context:
+
+```vala
+var encoder = new ImageKit.EncoderRegistry ();
+var stop = new Cancellable ();
+encoder.sequence_progress.connect ((target, completed, total, phase) => {
+    // Update host progress UI; cancel with stop.cancel() if requested.
+    // Only phase == "complete" indicates successful publication.
+});
+yield encoder.encode_animation (document, destination, 0, count, settings,
+    null, stop);
+```
+
+For a container, `staging` reports 0 through the selected count, `encoding`
+means the final isolated writer is active, `publishing` means the verified
+container is being transferred, and `complete` is emitted only after successful
+publication. Assembly is indeterminate; no invented per-frame encoding ETA is
+reported. Cancel from a progress handler using the supplied `Cancellable`.
+Failure/cancellation raises the operation error and does not emit `complete`.
+Progress carries the destination (first destination for a batch); use a
+separate registry for concurrent transactions to the same destination.
+
+For batch still extraction, supply a distinct destination for each selected
+frame or page. This accepts all compatible installed still encoders and their
+normal options, including HDR and precision policies:
+
+```vala
+settings.format = "png";
+settings.bit_depth = 16;
+settings.dynamic_range = "preserve";
+settings.lossless = false;
+File[] targets = { first_destination, second_destination };
+yield encoder.encode_sequence (document, 1, targets, settings);
+```
+
+For multipage documents, `first_index` identifies the first page instead of a
+frame. Up to 1,024 consecutive stills may be exported per call. Native batch
+stills skip preliminary preview rendering. Fallback batch stills retain the
+selected-document fallback route, not the private container-export cursor.
+The batch progress count represents published stills; the first target identifies
+all events. Destinations are
+snapshotted before asynchronous work, and duplicate GFile identities are
+rejected; callers must supply distinct paths and avoid destination aliases.
+Each file is independently published using the existing protected still-export
+transaction. Cancellation or failure leaves earlier successful files intact;
+the batch is not an all-or-nothing multi-file transaction. No timing is embedded
+in the still images. Applications can use the selected documents' timing
+properties to generate a separate manifest if needed.
+
+### HDR export representations
+
+`ExportOptions.hdr_representation` selects `pq`, `hlg`, `linear`, `gain-map`,
+or `legacy` (default). The existing `hdr` and `dynamic_range` contracts
+remain; explicit representations require HDR output. Legacy HEIF/AVIF HDR
+continues to use gain maps and legacy PNG HDR selects PQ. The additive
+`hdr-representations` catalog object describes each implemented mode with
+separate availability, precision, metadata and alpha capabilities. The
+existing `hdr` mode retains its legacy meaning for compatibility. New clients
+should enumerate `hdr-representations`, not infer one mode from another.
+
+| Representation | Containers | Sample depth |
+| --- | --- | --- |
+| PQ or HLG, Rec.2020 | PNG, JPEG XL, TIFF (still) | 16-bit unsigned |
+| PQ or HLG, Rec.2020 | HEIF/HEIC, AVIF | 10 or 12-bit unsigned |
+| Gain map | Ultra HDR JPEG, HEIF/HEIC, AVIF; JPEG XL with bundle API (SDR/PQ/HLG base, scalar/RGB maps) | Codec-defined |
+| Linear | TIFF, JXL, EXR, PFM, RGBE | Existing format-specific float/shared-exponent contract |
+
+JPEG XL gain-map output uses `hdr_representation="gain-map"`, HDR range,
+`bit_depth=0`, `quality=90`, `lossless=false`, `profile="srgb"` (or `source`),
+`metadata="remove-all"`, and default luminance, compression and gamut policies.
+The default fixed profile writes a 16-bit sRGB base and lossless 16-bit
+monochrome map; the HDR reconstruction is quantized, not lossless original
+working pixels. Five additional fixed profiles use the following modes:
+
+| `hdr_representation` | Base rendition | Gain-map components | SDR shoulder |
+| --- | --- | --- | --- |
+| `gain-map` | sRGB | 1 | Shared, hue preserving |
+| `gain-map-hdr-base` | PQ, BT.709 primaries | 1 | Shared, hue preserving |
+| `gain-map-rgb` | sRGB | 3 | Independent per channel |
+| `gain-map-hdr-base-rgb` | PQ, BT.709 primaries | 3 | Independent per channel |
+| `gain-map-hlg-base` | HLG, Rec.2020 primaries | 1 | Shared, hue preserving |
+| `gain-map-hlg-base-rgb` | HLG, Rec.2020 primaries | 3 | Independent per channel |
+
+All maps are full-resolution, lossless 16-bit data samples. A PQ base
+uses ST 2084 with a 203-nit working white and a 10,000-nit channel limit;
+its alternate rendition is SDR sRGB. An HLG base uses the BT.2100
+reference-display OOTF (1000 nits, system gamma 1.2), with Rec.2020 primaries
+and an SDR alternate using those same primaries and the sRGB transfer.
+For HLG-base modes, select `profile = "rec2020"` or `"source"`; the
+other gain-map settings are unchanged. Source linear working RGB is
+converted to Rec.2020 before calculating gain. Channels above the display
+peak, negative Rec.2020 samples beyond rounding tolerance, and colors whose
+inverse HLG OOTF exceeds the scene-sample range are rejected. No implicit
+highlight clipping or tone mapping is performed. RGB profiles use per-channel gain
+rather than a shared gain; the independent SDR shoulder changes color
+saturation relative to the default. These are fixed library-authored
+renditions, not an API for supplying arbitrary independently edited SDR/HDR
+images. Out-of-gamut negative, nonfinite or over-limit working samples are
+rejected. Combined temporary authoring raster allocations are capped at
+160 MiB, preserving the previous worst-case allocation; RGB-map exports
+can reach this limit before the existing 16 Mi-pixel limit. Straight alpha
+is copied into the base only. The worker reopens the encoded result before
+publication. Check `hdr-representations.<mode>.available` in the installed
+encoder catalog; the three SDR/PQ additions require the `jxl-gain-map-profiles`
+capability and worker protocol 14. The two HLG-base modes require
+`jxl-gain-map-hlg` and protocol 15. Older workers reject the newer wire version.
+For example, set `format = "jxl"`, `dynamic_range = "hdr"`,
+`hdr_representation = "gain-map-hlg-base-rgb"`, `bit_depth = 0`,
+`metadata = "remove-all"`, and `profile = "rec2020"` before calling the
+existing still or media-frame export methods.
+Input supports forward SDR-base and backward PQ/HLG-base maps with one or
+three gain components, unequal bounded base/alternate headrooms and rational
+metadata. HLG-base decoding now uses the JPEG XL intensity target and
+peak-derived system gamma within the existing supported gamma and luminance
+bounds (1000 nits when no target is declared); unsupported targets fail.
+The decoder reconstructs the higher-headroom rendition, using the
+selected linear RGB math space (BT.709, Rec.2020, Display P3 or validated
+custom matrix colorants). Compressed alternate ICC profiles support explicit
+full-range RGB PQ/HLG CICP and conventional RGB matrix-shaper profiles without
+CICP. The latter supply linear colorants only; their encoded curves are not
+applied to the gain samples. Conflicting structured and ICC declarations,
+unsupported LUT-only profiles, animation, orientation and out-of-budget layouts
+fail rather than returning an SDR substitute. Compressed and expanded ICC
+profiles are limited to 16 MiB each, with a 64 MiB live decoder-allocation budget.
+A unique plain or Brotli-compressed `jhgm` box is accepted (compressed input
+and expansion each limited to 32 MiB). Check
+`hdr-representations.gain-map.available` for JXL before export. This availability
+requires the libjxl bundle symbols at build time, not merely a version number.
+
+For native still HLG sources, opt in to `RenderOptions.version=4` and set
+`hlg_display_peak_nits` (100–10000) and `hlg_system_gamma` (1–2). Both settings
+must be explicit in serialized version-four recipes and worker version 12.
+Legacy recipes keep their previous 1000-nit, gamma-1.2 interpretation.
+This adjusts source HLG reconstruction, not the output encoding peak cap.
+It requires original supported HLG code values; non-HLG, gain-map, sequence,
+RAW, vector and already-linear inputs cannot use the override. The decoder
+also recognizes supported full-range RGB PQ/HLG ICC CICP signaling in PNG and
+original-profile JPEG XL. For explicitly signaled PQ/HLG with unspecified CICP
+primaries (code 2), validated D50 matrix colorants are converted to linear sRGB.
+HLG additionally requires Bradford D65 adaptation and uses the derived native
+luminance weights. LUT-based HDR ICC and implicit transfer inference are not covered.
+
+For direct HDR choose `profile="rec2020"` (or `source`, which selects
+Rec.2020 in this mode) and `metadata="remove-all"`. The direct native paths
+write authoritative cICP (PNG), ICC CICP (TIFF), native JPEG XL color encoding,
+or NCLX (HEIF/AVIF) color signaling rather
+than copying a conflicting source profile. They retain straight alpha when
+requested. PNG stores quantized samples with lossless compression; the
+HEIF/AVIF direct paths use quality-controlled lossy encoding, not an exact
+lossless pixel promise. PNG supports `none` or `deflate` compression.
+`bit_depth=0` selects 16 bits for PNG/JPEG XL/TIFF or 12 bits for HEIF/AVIF.
+JPEG XL supports `lossless=true` for exact **quantized transfer-coded** samples;
+this is not lossless recovery of the original floating-point working pixels.
+TIFF supports `none`, `deflate` or `lzw`; both TIFF and PNG use lossless storage.
+The TIFF matrix/TRC ICC fallback maps PQ to normalized luminance and HLG to
+scene-linear samples. ICC CICP-aware readers (including ImageKit's TIFF path)
+apply the correct absolute display reconstruction; generic ICC-only readers may
+not reproduce the same HDR display appearance.
+
+One linear working reference-white unit represents 203 nits by default.
+`reference_white_nits` explicitly changes the luminance assigned during
+encoding. PQ uses ST 2084, with `peak_luminance_nits=0` selecting 10,000 nits;
+a nonzero peak sets the channel-luminance cap between the selected white and
+10,000 nits. HLG uses the existing 1,000-nit reference-display model with gamma
+1.2; a nonzero cap may be lower than 1,000 but cannot exceed it. This is an
+encoding constraint, not a change to the reference display or mastering metadata.
+`hdr_gamut_policy` selects `reject` (default; preserves strict behavior), `clip`
+(independent channel limits) or `compress` (desaturate toward a luminance-matched
+neutral for negative channels and proportionally reduce over-peak channels;
+HLG additionally fits the inverse-OOTF scene range). Nonfinite samples always
+fail. Compression here is an explicit gamut/peak operation, not a perceptual
+tone-mapping guarantee. Tiny matrix rounding excursions are bounded. Negative linear
+working RGB may be representable in Rec.2020; only the converted gamut is
+checked. Linear and gain-map modes retain their previous reference-white
+contract and reject nondefault luminance settings. Decoder normalization
+continues to use 203 nits per working unit, so changing the reference white
+changes decoded absolute luminance intentionally.
+
+```vala
+var settings = new ImageKit.ExportOptions ();
+settings.format = "avif";
+settings.dynamic_range = "hdr";
+settings.hdr_representation = "pq";
+settings.bit_depth = 10;
+settings.profile = "rec2020";
+settings.reference_white_nits = 203;
+settings.peak_luminance_nits = 1000;
+settings.alpha_mode = "preserve";
+settings.metadata = "remove-all";
+yield encoder.encode (source, destination, settings);
+```
+
+The worker annotates PNG cICP and TIFF ICC CICP before linearization, reads
+original-profile RGB PQ/HLG JPEG XL stills using libjxl, and decodes primary
+direct HDR HEIF/AVIF via libheif with explicit sample normalization. JPEG XL
+native reading covers nonanimated, integer RGB(A) with Rec.2020/D65 original
+color encoding and straight alpha, not arbitrary ICC/XYB or extra-channel files.
+The new native paths have a 32 Mi-pixel bound; HEIF/AVIF and JPEG XL can
+materialize bounded planes, while PNG/TIFF encoding processes rows. Existing
+preview, source-pinning and publication limits remain. TIFF and JPEG XL
+writers reopen their outputs to verify signaling and geometry. PNG reopens
+its bounded header to verify metadata payloads and CRCs. Gain-map writes must
+reopen as a gain map. Native codec qualification remains required.
+
+#### Static HDR metadata and gamut policies
+
+These additive fields are snapshotted and versioned in worker protocol 8.
+Static metadata authoring targets direct HDR still PNG, HEIF/HEIC and AVIF,
+and direct PQ/HLG APNG. HEIF-family support requires the `heif-static-hdr`
+worker fact; APNG requires `apng-static-hdr`.
+
+- `mastering_display`: `none` (default), `rec2020`, `display-p3`, `srgb`.
+  Presets use D65; specify `mastering_min_nits` and `mastering_max_nits` explicitly.
+- `max_cll_nits` and `max_fall_nits`: both zero to omit, or positive integer
+  nits with MaxFALL no greater than MaxCLL. These are caller-supplied content
+  measurements, not inferred from the peak cap. Mastering and content-light
+  fields may be supplied independently.
+- PNG emits standard mDCV and cLLI chunks before IDAT, with CRC validation.
+  HEIF/AVIF attach the corresponding item properties with integer-nit content
+  light fields and reopen the staged file to verify retention.
+  The reader exposes decoded chromaticities and luminance in `image-details`
+  (`hdr-mastering-red-x`, `hdr-mastering-min-nits`, `hdr-max-cll-nits`, etc.).
+  Original private metadata is still omitted by `metadata="remove-all"`;
+  explicit newly authored HDR metadata is not copied source metadata.
+
+```vala
+settings.format = "png";
+settings.dynamic_range = "hdr";
+settings.hdr_representation = "pq";
+settings.bit_depth = 16;
+settings.profile = "rec2020";
+settings.metadata = "remove-all";
+settings.hdr_gamut_policy = "compress";
+settings.peak_luminance_nits = 1000;
+settings.mastering_display = "display-p3";
+settings.mastering_min_nits = 0.0005;
+settings.mastering_max_nits = 1000;
+settings.max_cll_nits = 800;
+settings.max_fall_nits = 200;
+```
+
+Cycle 4 Priority 2 extends gamut and peak policies to direct-HDR animations
+and TIFF page exports. The host checks `extended-sequence-hdr` before staging;
+extended APNG inputs use individual frame staging. APNG accepts explicit
+sequence-wide mastering and content-light values, writes them before acTL,
+and verifies their CRCs and payloads before publication. Other sequence
+containers reject static HDR metadata. `retain_hdr_mastering=true` additionally
+supports direct HDR APNG export from a native HDR APNG source. The staged
+frames must carry the same valid mastering payload; explicit mastering
+presets are incompatible with retention. Source content-light measurements
+are omitted unless replaced by explicit output measurements. Linear TIFF
+behavior is unchanged. TIFF and JPEG XL still decoding accepts structured
+BT.709, Rec.2020 and Display P3 PQ/HLG RGB; HLG uses the declared primaries for
+its reference-display luminance calculation. Standardized PNG gain maps,
+arbitrary JPEG XL rendition-pair authoring, LUT-based HDR ICC interpretation
+and static metadata in other sequence containers remain outstanding.
+PNG and HEIF/AVIF support explicit mastering retention between their direct
+HDR still representations.
+See [PNG 3 HDR metadata](https://www.w3.org/TR/png/#11cICP) and
+[ICC v4 specifications](https://www.color.org/v4spec/).
+
+### Dynamic range, precision and transparency
+
+New applications can request output policies explicitly while existing callers
+can continue using the previous properties and defaults.
+
+| `dynamic_range` | Contract |
+| --- | --- |
+| `legacy` (default) | Use the existing `hdr` boolean. |
+| `preserve` | Retain the decoder-reported source range; reject a destination that cannot encode it. |
+| `sdr` | Tone-map HDR input before encoding; leave ordinary SDR input in its working range. |
+| `hdr` | Use the available HDR encoding path, keeping extended samples without synthesizing highlights. |
+
+The explicit range property takes precedence over `hdr`. Source classification
+is the existing decoder contract, not a guarantee of actual display luminance;
+for example, OpenEXR is classified as HDR even when its values lie within SDR
+reference white. SDR-to-HDR encoding preserves existing linear samples rather
+than inventing highlight detail. This is not a new inverse-tone-mapping algorithm.
+HDR-to-SDR conversion uses `tone_mode` (`automatic`, `highlights`, or `bright`)
+and the existing luminance-preserving mapper. With explicit HDR-to-SDR output,
+`profile="source"` selects sRGB instead of reusing a potentially HDR source
+ICC profile. Other supported SDR profile names are `srgb`, `display-p3`,
+`adobe-rgb`, and `prophoto` (GIF is limited to sRGB). HDR floating-point output
+uses linear sRGB (`source` or `linear-srgb`); gain-map encoding uses the native
+Rec.2020 HDR input representation (`source` or `rec2020`), with the base image
+handled by the codec. Unsupported explicit profile combinations fail validation.
+
+`bit_depth` still defaults to 16. Set it to zero to choose the highest supported
+selectable depth of the resolved output mode. This is a target-format choice,
+not source-bit-depth detection or added detail. A nonzero value must match the
+mode's advertised selectable depths. Explicit gain-map requests require zero
+because their precision is codec-defined; legacy gain-map requests continue to
+accept the old depth field. Integer SDR, half/float HDR, and palette depths are
+distinct representations, not equivalent measures of dynamic range. Existing
+source-decoder precision checks and encoder range limits still apply.
+
+| `alpha_mode` | Contract |
+| --- | --- |
+| `legacy` (default) | Keep existing codec-specific alpha behavior. |
+| `automatic` | Preserve alpha on continuous-alpha paths; composite otherwise. |
+| `preserve` | Preserve continuous alpha; reject meaningful transparency on opaque or palette-only paths. Entirely opaque transported alpha is accepted. |
+| `composite` | Composite over `background_red`, `background_green`, and `background_blue`, then remove alpha. |
+| `discard` | Remove alpha without blending; underlying RGB may become visible. |
+
+Background values are finite encoded-sRGB components in [0, 1], with black
+as the default. They are converted to linear light before compositing. White
+is one SDR reference-white unit even for HDR output. Alpha is straight and
+normalized; the operation follows resizing and tone mapping so the selected
+background is not tone-mapped again. Explicit preservation on a format without
+continuous alpha checks opacity (within a 0.000001 float tolerance) and rejects
+fractional or binary transparency. The conservative JP2 contract does not
+promise continuous alpha; GIF's legacy palette route is unchanged. Alpha
+preservation is subject to target sample quantization and codec limitations.
+
+```vala
+var settings = new ImageKit.ExportOptions ();
+settings.format = "jpeg";
+settings.dynamic_range = "sdr";
+settings.bit_depth = 0;
+settings.alpha_mode = "composite";
+settings.background_red = 1;
+settings.background_green = 1;
+settings.background_blue = 1;
+yield new ImageKit.EncoderRegistry ().encode (source, destination, settings);
+```
+
+A source-dependent range request can pass static validation but fail after
+probing the source. It never silently changes to the other range. Both native
+and fallback exports share this policy. Incompatible settings and transparency
+errors use `ImageError.EXPORT` and leave the destination unpublished. JPEG
+coefficient transforms remain a separate legacy-range/legacy-alpha operation;
+explicit range or alpha policy is incompatible with that transform.
+
 
 `DecoderRegistry.render()` compares the existing source metadata stamp before
 native decoding and after validated pixels are read. A detectable modification,
@@ -238,6 +964,264 @@ application controls. Use the UI thread for GTK properties and operations.
 `actual_size()` targets one source pixel per surface pixel, including
 fractional device scaling. The widget uses the application's GTK theme.
 
+### Interactive crop surface
+
+`ImageKit.ImageCropView` is a compositional GTK widget in ImageKitGtk 2.0.
+It owns an `ImageView`, exposes it as the read-only `image_view` property,
+and draws the selection over the existing HDR/SDR and tiled presentation.
+Register `ImageCropView.register_type()` before constructing it through
+GtkBuilder (`<object class="ImageKitCropView" id="crop"/>`).
+
+```vala
+var crop = new ImageKit.ImageCropView ();
+yield crop.image_view.load_file (source_file);
+crop.constrain_ratio (4.0 / 3.0);
+crop.set_guide_mode ("thirds");
+crop.set_auto_trim (true);
+crop.set_straightening (12);
+// Capture before opening a host save dialog.
+var edit = crop.capture_edit ();
+var settings = new ImageKit.ExportOptions ();
+settings.format = "png";
+settings.dynamic_range = "preserve";
+yield new ImageKit.EncoderRegistry ().encode_document (
+    edit.document, destination, settings, edit.create_recipe ());
+```
+
+`capture_edit(base_recipe)` pauses playback and captures the actual
+`ImageView.selected_document`, not the initial animation document. A
+`CropEdit` retains that immutable frame/page identity and a private recipe
+copy. `create_recipe()` on the snapshot returns a new independent copy.
+Later navigation, crop changes or modifications to a returned recipe do not
+change the captured edit. The encoder still verifies the source identity
+and decodes original pixels at export time. A texture without a source,
+undeveloped RAW, or a timed preview without an actual indexed selection
+cannot be captured for export. The old `ImageCropView.create_recipe()` API
+remains available for hosts managing document identity themselves.
+
+`CropEdit.render_preview(edge=4096, tone_map=false)` renders the captured
+recipe from the original selected pixels via `ImageDocument.render_edit()`,
+with source identity checks and a bounded output edge. The live straightening
+overlay shares the view's tiled renderer, including its alpha-safe tile masks
+and SDR/PQ presentation state. Visible tile bounds are inverse-mapped through
+the arbitrary angle as well as the quarter-turn and mirror transforms. The
+live overlay is a geometric editing view, not a claim of pixel-exact export
+resampling; the captured recipe preview uses the worker's export transform.
+
+For media frames, use `yield crop.load_media_frame(frame, preview_edge)` or
+`yield crop.load_media_source(frame_source, preview_edge)` and then
+`crop.capture_media_edit()`. The preview is worker-validated SDR (tone-mapped
+for HDR) but selection coordinates always refer to the original oriented frame.
+`MediaEdit` retains the original transport and private recipe, preserving HDR
+and source timing through `render_preview()` and original-pixel `export_still()`.
+The existing media export metadata and 203-nit reference-white policy applies.
+`cancel_media_load()` cancels pending preview preparation; a replaced source
+cannot receive obsolete results. An arbitrary external GDK texture remains
+non-exportable. Media previews are bounded, not live video or native HDR tiles.
+
+The selection uses **integer pixel edges of the EXIF-oriented original image**.
+`get_crop()` returns `false` when no image is ready; `set_crop(x, y, width,
+height)` rejects invalid or incompatible geometry. Embedded RAW previews do
+not enable cropping until full development is ready. An external texture can
+be cropped geometrically but does not supply an exportable source document.
+`constrain_ratio(0)` releases the aspect constraint; callers can pass `1`,
+`4.0 / 3.0`, `3.0 / 2.0`, `16.0 / 9.0`, or any supported positive ratio.
+`constrain_original_ratio()` uses the current oriented image dimensions.
+Ratios are rounded to whole pixels. Constraints are measured before optional
+arbitrary-angle straightening; automatic trim retains that pre-rotation ratio
+within whole-pixel rounding. Rotation through 90 degrees refits a constrained
+selection inside its previous bounds; zoom and pan never change the recipe.
+A newly loaded source or page resets the crop, even at identical dimensions;
+frame navigation with unchanged dimensions retains the crop geometry.
+
+- Primary drag: move the selection, resize an edge or corner, or draw a new
+  selection in the dimmed area.
+- Touch crop mode (default): one-finger drag moves, resizes or draws a crop,
+  with a larger hit region and larger visible handles after touch input.
+  Set `touch_navigation=true` to delegate touch pan and pinch zoom to the
+  existing viewer. The host may expose a mode toggle. Simultaneous crop and
+  pinch is not promised while crop mode owns the touch gesture.
+- Middle-button drag or Ctrl+arrow: pan. Scroll, plus/minus, and zero retain
+  zoom and fit controls (subject to the child view's interaction flags).
+- Arrow keys: move by one image pixel along the crop axes; Shift+arrow
+  resizes the corresponding right or bottom source edge by one pixel.
+- Enter emits `apply_requested`; Escape clears crop, ratio and orientation
+  and emits `cancel_requested`. The host decides whether to close or save.
+- `show_guides` toggles the grid. `set_guide_mode()` selects `thirds`,
+  `quarters`, `golden-ratio` or `center`. Guides are aligned to the output.
+  `crop_changed` reports changed pixel bounds, orientation or straightening
+  policy. Host controls can bind to `has_selection`, `aspect_ratio`,
+  `straighten_angle`, `guide_mode`, `auto_trim` and `touch_navigation`.
+
+`create_recipe(base_recipe)` returns an independent `RenderOptions` snapshot,
+retaining other photographic adjustments but replacing crop, quarter turns,
+mirrors and straightening. The worker applies these operations in that order.
+`set_straightening()` accepts -45 to +45 degrees. At nonzero angles the
+widget rotates the existing presentation texture around the image center;
+source handles follow the angle and pointer positions are inverse-rotated
+before modifying source geometry. The axis-aligned output guide shows the
+rotated bounding rectangle, or the centered trimmed rectangle when
+`auto_trim` is enabled. The dimmed area distinguishes removed pixels.
+Live arbitrary-angle mode uses the existing preview texture (including its
+HDR/SDR presentation decision), not full-resolution tiles. Orthogonal mode
+keeps tiled rendering. Preview raster sampling and viewport clipping are not
+pixel-exact predictions of the exported image. The worker performs the final
+full-resolution rotation.
+
+Automatic trimming is opt-in. `get_output_size()` reports exact pre-resize
+output dimensions for an auto-trim crop or a zero angle; for nonzero angles
+without trimming it returns false. Version-3 `RenderOptions` carries the
+`straighten_crop` flag. The shared `RenderOptions.straightened_size()`
+calculation uses the inverse rotation inequalities for a centered inscribed
+rectangle, preserving the initial oriented crop ratio up to integer
+rounding. It includes a conservative two-pixel source-edge inset to allow
+rotation raster rounding and interpolation. Too-small selections are rejected
+rather than silently producing an invalid crop. The worker converts to linear
+light, premultiplies alpha, rotates, crops the centered interior, and restores
+straight alpha. This does not remove existing transparent source content.
+Legacy version-1/2 recipes retain their existing expanded rotation behavior.
+Fallback/region previews may have smaller raster dimensions than the source;
+therefore a very small processed preview may reject a trim that a larger source
+can accommodate. Full-resolution export uses the source dimensions.
+The widget never writes files or creates a full-resolution pixel copy while
+selecting. The application owns save dialogs, aspect-preset controls, pixel
+entry fields and final export decisions. Use all GTK calls on the main context.
+
+### Frame and page selection surface
+
+`ImageKit.ImageFrameSelector` composes an existing `ImageView` with native GTK
+playback, first/previous/next/last navigation, an index timeline, an exact
+numeric entry, a filmstrip, elapsed-time navigation, repeat preferences, range
+controls, and selected-image/range save actions. The UI uses one-based image
+numbers; API indices are zero-based. Animation-only controls are hidden for
+still and multipage sources. Unavailable sequence previews cannot be saved as
+selected frames.
+
+Register `ImageFrameSelector.register_type()` before using GtkBuilder
+(`<object class="ImageKitFrameSelector" id="selector"/>`). For example:
+
+```vala
+var selector = new ImageKit.ImageFrameSelector ();
+yield selector.image_view.load_file (source_file);
+yield selector.select_index (1); // Second frame or page.
+var selection = selector.selected_document;
+if (selection != null) {
+    var options = new ImageKit.ExportOptions ();
+    options.format = "png";
+    yield new ImageKit.EncoderRegistry ().encode_document (
+        selection, destination, options);
+}
+```
+
+The filmstrip reuses at most seven 128-pixel-edge thumbnail slots and a
+32-entry least-recently-used texture cache. A separate browse scale and
+`browse_index(index)` move the window without decoding a foreground image.
+`thumbnail_index` is the zero-based requested center, clamped for the actual
+window; navigating to an image resumes following the presentation. One decode
+lane drains canceled requests before starting the next window. Source replacement
+and unmapping clear the cache; foreground selection and playback pause loading.
+HDR thumbnails are tone-mapped for SDR preview only. The decoder may still
+need to materialize source frames internally; the bound applies to retained
+preview textures, not the entire codec process. `ImageDocument.open_preview_index()`
+provides the same source-verified indexed preview contract to other consumers:
+request an edge from 1 to 256 pixels. Original geometry and selected index are
+retained, but its preview is deliberately small. Export the document through
+`EncoderRegistry` to recover the original-resolution pixels.
+
+#### Time navigation and playback
+
+The time scale becomes available after indexing any verified prefix. **Build time
+ timeline** and **Index more frames** scan at most 64 additional frames per click.
+`extend_timeline(frames=64)` accepts 1–1,024 additional frames, while
+`prepare_timeline()` completes the entire index on explicit request. Both resume
+from the last verified boundary, pause playback, and preserve completed entries
+on cancellation. Source replacement discards the table. The table permits the
+manifest maximum of 100,001 frames (about 800 KiB of integer boundaries), but
+codec limits may be lower. Scans use one-pixel source-verified previews, not
+retained full-size frames. The table sums positive decoder durations in
+microseconds and rejects discontinuities exceeding 1 ms. `indexed_frame_count`
+and `indexed_duration_us` describe the verified prefix; `timeline_ready` and
+`total_duration_us` describe completion, with total duration -1 until complete.
+`position_us` returns the start of the displayed frame if indexed, otherwise -1.
+Total duration excludes repeats. The timestamp API uses half-open intervals:
+
+```vala
+yield selector.prepare_timeline ();
+yield selector.seek_timestamp (40000); // Frame containing 40 milliseconds.
+selector.image_view.configure_playback (0.5, "repeat");
+```
+
+`seek_timestamp()` extends the index only until the target is covered or the
+sequence ends, and rejects a timestamp outside `[0, total_duration_us)`. The
+partial time slider selects within the verified prefix; its far-right endpoint
+selects the final indexed frame. `configure_playback()` accepts rates from 0.25 to 4 and repeat modes
+`source`, `once`, and `repeat`. Defaults preserve the source repeat behavior and
+normal speed. Changing repeat mode starts a new repeat count from the current
+frame. Preview playback uses the existing minimum 10 ms timer delay and may
+stall when decoding cannot keep up. These preferences do not alter source
+frame durations, loop metadata, or encoded output.
+
+#### Captured ranges and save integration
+
+Use `set_index_selected(index, true/false)` or **Include current** to maintain
+an independent still selection (at most 1,024 distinct images, in inclusion
+order). `capture_indices()` returns an immutable `IndexedSelection` with
+`document`, `count`, and `get_index(position)`. The separate
+`indices_save_requested` signal carries the capture, and `export_stills()`
+forwards it to `EncoderRegistry.encode_indexed_sequence()`. Indices and
+corresponding destinations are validated before publication; completed stills
+remain published if a later one fails. Independent selections do not modify
+range endpoints and do not synthesize new animation timing or collection order.
+
+
+Connect `save_requested(ImageDocument selection)` to a host save workflow.
+`request_save()` pauses playback and emits that signal with the displayed
+selection captured before opening any dialog. It returns false while a
+selection is pending or no eligible source document is displayed. Retain the
+signal argument through the save dialog; later navigation does not change it.
+
+Start and end entries and separate draggable GTK scales select an inclusive range, with markers on the index
+and time scales. `set_range(first, last)` uses zero-based inclusive endpoints;
+`capture_range()` returns a `SequenceSelection` holding the original document,
+`first_index`, `count`, and `animated` independently of subsequent navigation.
+A new source resets the range to the full sequence, while selector-owned page
+navigation preserves the range. `request_range_save()` pauses playback and emits
+`range_save_requested(SequenceSelection)` for a stable selection. The host
+chooses animation export or batch still extraction. For example:
+
+```vala
+selector.set_range (1, 2);
+var range = selector.capture_range ();
+var settings = new ImageKit.ExportOptions ();
+settings.format = "webp";
+settings.dynamic_range = "sdr";
+settings.bit_depth = 8;
+settings.profile = "srgb";
+settings.metadata = "remove-all";
+yield new ImageKit.EncoderRegistry ().encode_animation (
+    range.document, destination, range.first_index, range.count, settings);
+```
+
+For page ranges or still extraction use `encode_sequence(range.document,
+range.first_index, destinations, settings)` with one destination per image.
+Range selection does not bypass encoder restrictions: the current animation
+API requires at least two frames. APNG, multipage TIFF and batch extraction
+allow up to 1,024 images per call; GIF, WebP, AVIF, HEIF and JPEG XL retain 128. The application
+owns destination selection, codec settings and error presentation, and may use
+the registry's `sequence_progress` signal. ImageKit still verifies the original
+source before export, and a stale capture is rejected. No export is started by
+the widget itself. Video-backed motion-photo playback and frame extraction
+belong to the media library.
+
+`select_index()` is asynchronous and validates index bounds. Concurrent
+selector requests return `IOError.PENDING`; `cancel_selection()` cancels
+selector-owned navigation and time scans. Slider/spin changes are coalesced for
+120 ms, and navigation is disabled during an active selection or timing scan.
+Source replacements discard queued requests and time tables. Page navigation
+inherits `ImageView.set_page()` state/error behavior. Use all calls and
+notifications on the GTK main context. The host must not initiate competing
+navigation through the child while a selector request is in progress.
+
 ### Input and accessibility
 
 The wheel policy is local to each view. `ScrollZoomMode.ALWAYS` is the
@@ -305,7 +1289,7 @@ preserve transparent compositing during progressive rendering.
 ### Animation and external textures
 
 Playback requires a confirmed multi-frame document. The viewer decodes
-GIF, WebP, AVIF and HEIF frames with `ImageDocument.open_frame()`. APNG uses
+GIF, WebP, AVIF, HEIF and JPEG XL frames with `ImageDocument.open_frame()`. APNG uses
 Glycin's composited buffers through that same API, from its first frame.
 When Glycin cannot provide a compatible frame, the view retains the still
 preview with an animation diagnostic. The viewer has no separate streaming
@@ -323,40 +1307,42 @@ color state. The view needs an `ImageDocument` for its own tone mapping and
 source-resolution tiles.
 
 The internal explicit-state constructor accepts prepared straight-alpha
-float32 RGBA and a GDK color state that describes those samples. Document
-previews, tiles and animation frames currently provide linear sRGB.
-The constructor validates the layout. It does not perform a color conversion.
-A future verified HDR backend must supply pixels converted to its chosen
-encoding and separately establish compositor output support.
+float32 RGBA and the GDK color state describing those samples. SDR textures
+retain the linear-sRGB path. For PQ presentation, a cancellable background
+conversion transforms working samples to Rec.2020 and ST 2084 before creating
+an explicitly Rec.2100 PQ-tagged texture. No linear sample is merely retagged.
 
 ## HDR and format coverage
 
 The worker converts source ICC or known CICP color descriptions into linear
-sRGB. It uses 203 nits as reference white for PQ and the reference 1,000 nit
+sRGB, using 203 nits as reference white for PQ and the reference 1,000-nit
 HLG OOTF. Reinhard luminance compression and gamut mapping produce SDR
-presentation. For native HDR, a host must establish a verified end-to-end
-presentation path. Debian 13's GTK 4.18 does not expose a public GDK signal
-that proves HDR scanout for a surface. `AUTOMATIC` therefore selects
-tone-mapped SDR for HDR sources. `SDR` explicitly selects that same
-color-managed path. `HDR_PREFERRED` reports `HDR_UNAVAILABLE` and displays
-the same SDR fallback. `NATIVE_HDR` is reserved for a verified path; a
-floating-point texture alone is insufficient evidence. The view retains
-the extended-range document. `ImageDocument.render_preview()` can tone-map
-the retained float pixels in the worker without reopening the source.
-Base preview, current animation frame and tiles share presentation decisions.
-A material mode change cancels obsolete conversions and publishes the new
-preview and tile policy together. Equivalent SDR policies reuse existing
-textures. Monitor and surface changes re-evaluate the active output. Physical
-HDR output remains unverified.
+presentation. With GTK 4.18 or later, `GDK_DEBUG=color-mgmt` set before GTK
+initialization, and a compatible Wayland compositor, the view observes the
+surface's preferred color description. Complete parametric Rec.2020/D65 PQ
+feedback permits `AUTOMATIC` and `HDR_PREFERRED` to submit converted PQ textures.
+`HDR_SUBMITTED` indicates successful submission to GTK, not measured scanout.
+`SDR` forces tone mapping. Without the required feedback, `AUTOMATIC` reports
+`SDR_TONE_MAPPED` and `HDR_PREFERRED` reports `HDR_UNAVAILABLE`, with both using
+SDR pixels. `NATIVE_HDR` remains reserved for an independently verified path.
+
+The view retains the extended-range document. `ImageDocument.render_preview()`
+can tone-map the retained float pixels in the worker without reopening the source.
+Base preview, animation frames and tiles share one conversion and color policy.
+Material mode changes cancel obsolete conversions, invalidate incompatible tiles,
+and publish the replacement preview and tile policy together. Equivalent policies
+reuse existing pixels; a bounded SDR still preview can be reused on downgrade.
+Monitor changes, preferred-description changes and remapping re-evaluate output.
+See [HDR presentation](hdr-presentation.md) for the supported profile and limits.
 
 Use `open_frame()` or `ImageView.seek_frame()` for indexed frames.
 `frame_timestamp_us` and `frame_duration_us` expose the native track timeline.
-A loop count of zero means indefinite playback. A count of one plays once. GIF and WebP use the existing native decoders, and APNG compositing
-requires Glycin. AVIF uses libavif 1.1+ when enabled. HEIF visual tracks require
-the libheif sequence and edit-list APIs detected by Meson, available in the
-tested Debian 13 security build (1.23.6). A compatible decoder plugin is
-required for the track codec. HEIF chooses an image-sequence track before a
-general video track. The public frame count and timestamps describe one
+A loop count of zero means indefinite playback. A count of one plays once. GIF and WebP use the existing native decoders. Native APNG supports bounded
+composited sRGB and Rec.2020 PQ/HLG frames; Glycin handles other supported SDR
+profiles. JPEG XL uses libjxl coalescing for supported integer animation
+profiles. The full build requires libavif 1.1+ and compatible libheif 1.23
+sequence APIs and plugins. HEIF selects only image-sequence tracks, never
+video tracks. The public frame count and timestamps describe one
 presentation cycle, and the GTK scheduler applies whole-cycle repeats.
 Bounded unit-rate edit lists can trim and reassemble media intervals,
 including transparent empty intervals. A finite repeat of the complete
@@ -369,18 +1355,26 @@ supply a still preview with a diagnostic.
 
 | Format | Decode backend | Still | Animation / pages | Precision and HDR | ICC | Region | Thumbnail | Encode |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| JPEG | libvips JPEG | Yes | — | SDR; optional libuhdr gain map | Yes | — | Yes | JPEG, optional gain map |
-| PNG / APNG | libvips PNG, optional Glycin | Yes | APNG with Glycin | 8/16-bit; decoder-specific color tags | Native ICC | — | Yes | PNG |
-| GIF / WebP | libvips and optional Glycin | Yes | GIF and WebP | SDR | WebP where present | — | Yes | Installed GIF/WebP savers |
+| JPEG | libvips JPEG | Yes | — | SDR; libuhdr gain map | Yes | — | Yes | JPEG, required gain map |
+| PNG / APNG | libvips PNG, native composited frames, Glycin | Yes | APNG native/fallback | 8/16-bit SDR; 16-bit direct PQ/HLG HDR | ICC or cICP | — | Yes | PNG/APNG SDR and direct HDR |
+| GIF / WebP | libvips | Required | GIF and WebP | SDR | WebP where present | — | Yes | Required still encoding; timed output |
 | TIFF | libvips TIFF | Yes | Pages | 16-bit and float HDR | Yes | Tiled | Yes | TIFF |
-| JPEG 2000 | libvips JPEG 2000 loader | Conditional | — | High depth | Loader-dependent | — | Conditional | Installed saver |
-| JPEG XL | libvips and libjxl | Conditional | Unverified | Float-aware HDR | Native ICC | — | Conditional | JPEG XL |
-| HEIF / HEIC / AVIF | libvips, libheif plugins, optional libavif and libheif sequences | Conditional | Timed tracks; still collections where decoded | High depth, PQ/HLG and optional vendor gain maps | ICC or supported CICP | — | Conditional | Installed saver; gain maps depend on libuhdr |
+| JPEG 2000 | libvips JPEG 2000 loader | Required | — | High depth | Loader-dependent | — | Yes | Required 8/16-bit JP2 |
+| JPEG XL | libvips and libjxl | Required | Coalesced integer animation | Float-aware still HDR; PQ/HLG animation | Native ICC for stills | — | Yes | JPEG XL still and animation |
+| HEIF / HEIC / AVIF | libvips, required libheif plugins; sequence extensions | Required | Timed tracks; still collections where decoded | High depth, PQ/HLG and gain maps | ICC or NCLX | — | Yes | Required SDR, direct PQ/HLG and gain-map still output; SDR/PQ/HLG image sequences |
 | OpenEXR | Native OpenEXR | Yes | Multipart | Float HDR | Native chromaticities | Yes | Yes | OpenEXR |
 | SVG / SVGZ | librsvg | Yes | — | Rasterized SDR | — | Yes | Yes | — |
 | RAW families | LibRaw | Camera-dependent | — | Embedded preview or 16-bit development | Camera profile and native workflow | — | Camera-dependent | Developed image to installed savers |
-| Radiance HDR | libvips Radiance loader | Conditional | — | Float HDR | — | — | Conditional | Installed saver |
-| BMP, ICO, QOI, TGA, DDS, PNM and other loader families | Installed libvips/Glycin | Conditional | Per-file, unverified | Integer fallback; higher depth negotiated | Fallback color diagnostic | Crop via re-decode | Conditional | Installed savers only |
+| Radiance HDR / RGBE | libvips Radiance loader | Required | — | Shared-exponent HDR | Working RGB assumption | — | Yes | Required HDR RGBE writer |
+| PFM | libvips portable loader | Required | — | Float32 HDR | Working RGB assumption | — | Yes | Required float32 PFM writer |
+| PBM / PGM / PPM / PNM | libvips portable loader | Required | — | 1/8/16-bit SDR | Assumed RGB/gray | — | Yes | Required portable writers |
+| BMP, ICO, QOI, TGA, DDS | Required MagickWand raster adapter | Required | ICO image selection | Integer SDR | Valid RGB ICC or assumed sRGB | Crop via re-decode | Yes | Required 8-bit SDR writers |
+| PAM, Farbfeld | Required MagickWand raster adapter | Required | Still | 8/16-bit SDR; Farbfeld 16-bit RGBA | sRGB output | Crop via re-decode | Yes | Required still writers |
+| PCX, XBM, XPM, WBMP | Required MagickWand raster adapter | Required | Still | Monochrome, palette or RGB8 | Assumed sRGB | Crop via re-decode | Yes | Required still writers |
+| PSD, PSB | Required MagickWand raster adapter | Required | Flattened composite | 8/16-bit SDR | Valid RGB ICC or assumed sRGB | Crop via re-decode | Yes | Required opaque composite writers |
+| ICNS | Native PNG icon directory | Required | PNG entry selection | 8-bit SDR output | Valid RGB ICC or assumed sRGB | Crop via re-decode | Yes | Required single-icon writer |
+| KTX, KTX2, ASTC | Native texture adapter / astcenc | Required | Single 2D level | RGBA8 SDR | sRGB | Crop via re-decode | Yes | Required single-level writers |
+| Other recognized raster families | Installed decoders | Per-file | Per-file | Decoder-specific | Decoder-specific | Per-file | Per-file | Outside baseline |
 
 Conditional entries require the named installed backend and a compatible input.
 `installed_codecs()` reports backend potential and `thumbnail_mime_types()`
@@ -388,15 +1382,16 @@ lists configured thumbnail families. Inspect each file for actual capabilities.
 
 ### Physical HDR validation
 
-On a Wayland compositor and monitor with HDR enabled, open the 10-bit PQ AVIF
+On a Wayland compositor and monitor with HDR enabled, start the application
+with `GDK_DEBUG=color-mgmt` before initializing GTK. Open the 10-bit PQ AVIF
 and OpenEXR fixtures. Compare automatic, SDR and HDR-preferred policies, zoom
 into tiles, move the window to an SDR monitor and back, and remap the window.
-Check the diagnostics and compare measured output against known luminance
-patches. For native HDR qualification, confirm the compositor's active HDR
-surface color description, transfer function, monitor mode and measured
-extended-range values. On GTK 4.18 the expected software result is
-tone-mapped SDR in every mode for these sources, with `HDR_UNAVAILABLE` under
-HDR-preferred. The hardware portion requires an HDR-capable Wayland session.
+The software result is `HDR_SUBMITTED` for compatible PQ feedback, otherwise
+SDR fallback. Set `IMAGEKIT_REQUIRE_HDR_SUBMISSION=1` when executing the existing
+Wayland view lifecycle test on a known compatible HDR session to require the PQ
+path. Independently confirm the compositor's active surface color description,
+transfer, monitor mode and measured luminance patches before claiming physical
+HDR scanout. The hardware portion requires a suitable real Wayland session.
 
 ### Independent consumers
 
@@ -460,13 +1455,43 @@ and byte count, and removes work directories. Sandbox startup errors are
 observable and fail closed.
 
 The executable receives `OPERATION SOURCE OUTPUT REQUEST EDGE`. The JSON
-request contains `version: 1`, `transform`, and `options`. Relevant operations
-include `probe`, `decode`, `tile`, `thumbnail`, `export` and `codecs`. Probe
+request contains `version`, `transform`, and `options`. Version 1 remains
+valid for legacy requests; version 2 is required when new export policies or
+automatic depth are used, so a mismatched older worker cannot silently ignore
+those settings. Version 3 is required for selected-image exports; it includes
+an explicit `export-selection` (frame or page) and zero-based `options.page`.
+Version 4 uses `export-selection: "animation"` for the `export-animation`
+operation and a private normalized IAS1 frame stream. The stream is big-endian:
+32-bit magic `0x49415331`, frame count, loop count, then one positive delay in
+milliseconds, PNG byte length, and exact PNG payload per frame. Both sides
+bound sizes and canvas geometry; the worker requires a default transform and
+normalized output settings. Older workers reject version 4.
+Version 5 carries representation and luminance settings, including selected
+image exports and PNG HDR/preserve requests. Use a matched Core and worker;
+older PNG preserve requests must be migrated to the matched request version.
+Version 6 requires a version-3 crop recipe and an explicit boolean
+`straighten-crop` field; it composes with selected-image and HDR policies.
+The older request versions cannot silently ignore the automatic trim policy.
+The catalog and manifest schemas remain version 1.
+Relevant operations
+include `probe`, `decode`, `tile`, `thumbnail`, `export`, `export-buffer`,
+`export-animation`, `export-staged`, `render-buffer`, `codecs` and `encoders`. Probe
 writes a UTF-8 manifest with `protocol-version: 1`; decode also writes
 `/job/image.json`. Float output has a four-byte `MIF1` magic, big-endian
 32-bit width and height, then exact-length native-endian float32 RGBA. The
 parent bounds output size and accepts regular files only. Worker errors
-are one JSON diagnostic with `kind` and `message` on standard error.
+are one JSON diagnostic with `kind` and `message` on standard error. An
+optional `stage: "export-source"` marker distinguishes eligible export input
+failures. `kind: "export-failure"` preserves the export error category for
+encoding/policy failures, rather than triggering decoder fallback. The `export-buffer`
+operation reads validated MIF1 pixels and invokes the same export engine.
+The additive `export-staged` operation accepts MIF2 only, with the same
+12-byte header and native-endian RGBA layout as MIF1 but a separate 1 GiB
+export-only limit. It requires `/metadata-source`, a read-only private source
+snapshot, and original-pixel request settings. Older workers cannot handle this
+operation; use matched Core and worker builds. Existing request versions 1–5
+remain unchanged for legacy recipes; version 6 adds automatic trim. Version 7 uses `export-selection="sequence"` with the existing `export-animation` operation for normalized APNG/AVIF/TIFF IAS1 streams. TIFF records carry zero delay and loop count. Older workers reject version 7. Version 8 adds the extended HDR still policies,
+including direct JPEG XL/TIFF, gamut mapping, HLG output caps and static metadata.
 Run `meson test` for failure, cancellation, response validation and
 source-protection coverage.
 
@@ -523,3 +1548,24 @@ publication apply to both paths. Hosts must obtain consent before falling back
 to JPEG re-encoding. Quality and bit-depth settings do not quantize coefficients
 in the lossless path. The worker bounds compressed input and output to 256 MiB;
 its address-space and CPU limits also apply to coefficient storage.
+
+
+### Source metadata retention (worker protocol 11)
+
+`ExportOptions.retain_page_metadata` and `retain_hdr_mastering` default to
+false. They opt into source-dependent retention rather than silently copying
+container-wide tags. TIFF-to-TIFF selected still and multipage output may use
+`retain_page_metadata=true` with `metadata="preserve"`, `"remove-gps"`, or
+`"remove-identifying"`; `remove-all` with this flag is invalid. Descriptive
+fields and supported source RGB ICC are page-local. The selected TIFF page
+metadata is exposed in `page-descriptive` with `page-index` for multipage TIFF.
+`retain_hdr_mastering=true` with direct HDR still PNG, HEIF/HEIC or AVIF and
+`metadata="remove-all"` retains validated source mastering coordinates and
+luminance across these containers; the caller must not also set a mastering
+preset. HEIF/AVIF require the `heif-static-hdr` worker fact. Source cLLI is not carried forward; new explicit content-light
+values can be supplied. Direct HDR APNG-to-APNG sequences additionally require
+the `apng-source-mastering` worker fact. Other animation/collection metadata
+policies remain unchanged. The encoder catalog exposes `source-metadata`, `page-metadata-retention`
+and `source-mastering-retention` facts for the compatible worker. See
+[metadata preservation](metadata-preservation.md) for the allowlist, ICC and
+privacy contract and remaining limitations.

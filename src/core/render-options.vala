@@ -22,6 +22,12 @@ namespace ImageKit {
         public bool flip_y { get; set; }
         /** Additional arbitrary rotation angle in degrees; validation limits it to -45..45. */
         public double angle { get; set; }
+        /** Trim rotation corners to the original crop ratio; requires recipe version 3. */
+        public bool straighten_crop { get; set; }
+        /** HLG source reference-display peak in nits; recipe version 4 opts in. */
+        public double hlg_display_peak_nits { get; set; default = 1000; }
+        /** HLG source system gamma; recipe version 4 opts in. */
+        public double hlg_system_gamma { get; set; default = 1.2; }
         /** Exposure compensation in stops, restricted to -10..10. */
         public double exposure { get; set; }
         /** Multiplicative contrast adjustment; 1 is unchanged, permitted range 0..4. */
@@ -78,10 +84,16 @@ namespace ImageKit {
                     throw new ImageError.INVALID_RECIPE (_("Invalid photographic adjustment."));
                 }
             }
-            if (version < 1 || version > 2 || !saturation.is_finite () || saturation < 0 ||
+            if (version < 1 || version > 4 || (straighten_crop && version < 3) ||
+                !hlg_display_peak_nits.is_finite () || hlg_display_peak_nits < 100 ||
+                hlg_display_peak_nits > 10000 || !hlg_system_gamma.is_finite () ||
+                hlg_system_gamma < 1 || hlg_system_gamma > 2 ||
+                (version < 4 && (hlg_display_peak_nits != 1000 || hlg_system_gamma != 1.2)) ||
+                !saturation.is_finite () || saturation < 0 ||
                 saturation > 3 || !sharpness.is_finite () || sharpness < 0 || sharpness > 2 ||
                 !filter_intensity.is_finite () || filter_intensity < 0 || filter_intensity > 1) {
-                throw new ImageError.INVALID_RECIPE (_("Invalid edit recipe version or adjustment."));
+                throw new ImageError.INVALID_RECIPE (
+                    _("Invalid edit recipe version or adjustment."));
             }
             if (!exposure.is_finite () || !angle.is_finite () || !contrast.is_finite () ||
                 !brightness.is_finite () ||
@@ -94,6 +106,37 @@ namespace ImageKit {
                 throw new ImageError.INVALID_RECIPE ("Invalid edit parameters");
             }
         }
+        /**
+         * Computes a centered, ratio-preserving inscribed output rectangle for straightening.
+         * Dimensions are measured after the initial crop and quarter turns. A two-pixel
+         * source-edge inset covers rotation raster rounding and the interpolation footprint.
+         * Throws when the requested image is too small for a safe nonempty rectangle.
+         */
+        public static void straightened_size (int width, int height, double angle,
+                                              out int output_width, out int output_height)
+                                              throws Error {
+            output_width = output_height = 0;
+            if (width < 1 || height < 1 || !angle.is_finite () || Math.fabs (angle) > 45) {
+                throw new ImageError.INVALID_RECIPE ("Invalid straightening geometry");
+            }
+            if (angle == 0) {
+                output_width = width;
+                output_height = height;
+                return;
+            }
+            var radians = Math.fabs (angle) * Math.PI / 180;
+            var cosine = Math.cos (radians);
+            var sine = Math.sin (radians);
+            // Inverse rotation maps all four output corners inside these source edges.
+            var scale = double.min ((width - 4.0) / (width * cosine + height * sine),
+                (height - 4.0) / (width * sine + height * cosine));
+            if (scale <= 0 || width * scale < 1 || height * scale < 1) {
+                throw new ImageError.INVALID_RECIPE ("Crop is too small for safe straightening");
+            }
+            output_width = (int) Math.floor (width * scale);
+            output_height = (int) Math.floor (height * scale);
+        }
+
         // The on-disk recipe and the worker request share this field spelling.
         private const string RECIPE_NEAREST = "nearest-neighbour";
         private const string PROPERTY_NEAREST = "nearest-neighbor";
@@ -108,9 +151,32 @@ namespace ImageKit {
                 writing ? RECIPE_NEAREST : PROPERTY_NEAREST);
         }
 
+        /** Serializes explicitly opted-in HLG settings, including default-valued members. */
+        internal void write_hlg_fields (Json.Object fields) {
+            if (version == 4) {
+                fields.set_double_member ("hlg-display-peak-nits", hlg_display_peak_nits);
+                fields.set_double_member ("hlg-system-gamma", hlg_system_gamma);
+            }
+        }
+
+        /** Rejects omitted or nonnumeric version-four display parameters. */
+        internal void validate_hlg_fields (Json.Object fields) throws Error {
+            if (version != 4) {
+                return;
+            }
+            foreach (var key in new string[] { "hlg-display-peak-nits", "hlg-system-gamma" }) {
+                var value = fields.has_member (key) ? fields.get_member (key) : null;
+                if (value == null || (value.get_value_type () != typeof (double) &&
+                    value.get_value_type () != typeof (int64))) {
+                    throw new ImageError.INVALID_RECIPE ("Missing HLG reference-display parameter");
+                }
+            }
+        }
+
         /** Encodes the current request, probe or recipe using its versioned JSON schema. */
         public string serialize () {
             var node = Json.gobject_serialize (this);
+            write_hlg_fields (node.get_object ());
             translate_recipe (node, true);
             return Json.to_string (node, false);
         }
@@ -132,6 +198,7 @@ namespace ImageKit {
             if (recipe == null) {
                 throw new ImageError.INVALID_RECIPE ("Invalid edit recipe");
             }
+            recipe.validate_hlg_fields (node.get_object ());
             recipe.validate ();
             return recipe;
         }
@@ -145,6 +212,9 @@ namespace ImageKit {
             result.flip_x = flip_x;
             result.flip_y = flip_y;
             result.angle = copy_double (angle, 0.0);
+            result.straighten_crop = straighten_crop;
+            result.hlg_display_peak_nits = copy_double (hlg_display_peak_nits, 1000);
+            result.hlg_system_gamma = copy_double (hlg_system_gamma, 1.2);
             result.exposure = copy_double (exposure, 0.0);
             result.contrast = copy_double (contrast, 1.0);
             result.brightness = copy_double (brightness, 0.0);
@@ -180,7 +250,9 @@ namespace ImageKit {
         internal bool is_default () {
             // The comparison runs on a validated copy after crop and sampling are normalized.
             return version == 2 && turns == 0 && !nearest_neighbor && !flip_x && !flip_y &&
-                angle == 0 && exposure == 0 && contrast == 1 && brightness == 0 &&
+                angle == 0 && !straighten_crop && hlg_display_peak_nits == 1000 &&
+                hlg_system_gamma == 1.2 && exposure == 0 && contrast == 1 &&
+                brightness == 0 &&
                 highlights == 0 && shadows == 0 && whites == 0 && blacks == 0 &&
                 saturation == 1 && vibrance == 0 && temperature == 0 && tint == 0 &&
                 clarity == 0 && sharpness == 0 && vignette == 0 && filter == "original" &&

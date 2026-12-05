@@ -35,6 +35,59 @@ source_precision_test = executable(
 )
 test('Glycin source precision reconciliation', source_precision_test, suite: 'unit')
 
+hdr_representations_test = executable(
+  'test-hdr-representations',
+  ['test-hdr-representations.c', '../../native/hdr-transfer.c', '../../native/gain-map.c'],
+  include_directories: include_directories('../../native'),
+  dependencies: math,
+)
+test('HDR display and ISO gain-map references', hdr_representations_test, suite: 'unit')
+
+hdr_icc_matrix_test = executable(
+  'test-hdr-icc-matrix',
+  ['test-hdr-icc-matrix.c', '../../native/hdr-icc-matrix.c'],
+  include_directories: include_directories('../../native'),
+  dependencies: math,
+)
+test('HDR ICC matrix colorants and malformed profiles', hdr_icc_matrix_test, suite: 'unit')
+
+icc_decode_budget_test = executable(
+  'test-icc-decode-budget',
+  ['test-icc-decode-budget.c', '../../native/icc-decode-budget.c'],
+  include_directories: include_directories('../../native'),
+)
+test('ICC decoder allocation budget', icc_decode_budget_test, suite: 'unit')
+
+jxl_gain_box_test = executable(
+  'test-jxl-gain-box',
+  ['test-jxl-gain-box.c', '../../native/jxl-gain-box.c'],
+  include_directories: include_directories('../../native'),
+  dependencies: [dependency('libbrotlidec'), dependency('libbrotlienc')],
+)
+test('JPEG XL gain-box framing and expansion budget', jxl_gain_box_test, suite: 'unit')
+
+hdr_sequence_metadata_test = executable(
+  'test-hdr-sequence-metadata',
+  'test-hdr-sequence-metadata.c',
+  dependencies: native_api,
+)
+test('PQ and HLG APNG static metadata round trip', hdr_sequence_metadata_test, suite: 'unit')
+
+jxl_gain_map_test = executable(
+  'test-jxl-gain-map',
+  'test-jxl-gain-map.c',
+  dependencies: native_api,
+  c_args: native_c_args,
+)
+test('JPEG XL gain-map raster round trip', jxl_gain_map_test, suite: 'unit')
+
+heif_hdr_metadata_test = executable(
+  'test-heif-hdr-metadata',
+  'test-heif-hdr-metadata.c',
+  dependencies: native_api,
+)
+test('HEIF HDR metadata conversion and attachment', heif_hdr_metadata_test, suite: 'unit')
+
 exr_tests = executable('test-exr', 'test-exr.cpp', dependencies: native_api)
 color_tests = executable(
   'test-imaging',

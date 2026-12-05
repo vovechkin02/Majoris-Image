@@ -1,3 +1,22 @@
+astcenc = c_compiler.find_library('astcenc', required: true)
+if not meson.get_compiler('cpp').links(
+  '''
+  #define ASTCENC_DYNAMIC_LIBRARY 1
+  #include <astcenc.h>
+  int main() {
+    astcenc_config config{};
+    astcenc_context *context = nullptr;
+    if (astcenc_config_init(ASTCENC_PRF_LDR_SRGB, 4, 4, 1,
+                           ASTCENC_PRE_FAST, 0, &config) != ASTCENC_SUCCESS) return 1;
+    return astcenc_context_alloc(&config, 1, &context);
+  }
+  ''',
+  dependencies: astcenc,
+  name: 'Required astcenc 5.2-compatible LDR codec API',
+)
+  error('The required ASTC codec API is unavailable')
+endif
+jxl = dependency('libjxl', version: '>=0.11')
 native_deps = [
   gio,
   json,
@@ -5,10 +24,18 @@ native_deps = [
   dependency('vips', version: '>=8.14'),
   dependency('libraw'),
   dependency('lcms2'),
-  dependency('libheif', version: '>=1.15'),
+  dependency('libbrotlidec'),
+  dependency('libheif', version: '>=1.19'),
+  dependency('libpng'),
+  dependency('libxml-2.0'),
+  dependency('libcrypto'),
+  dependency('libtiff-4'),
+  dependency('zlib'),
   dependency('OpenEXR', version: '>=3.1'),
-  dependency('libjxl', version: '>=0.10'),
+  jxl,
   dependency('librsvg-2.0', version: '>=2.54'),
+  dependency('MagickWand', version: '>=7.1'),
+  astcenc,
 ]
 uhdr = dependency('libuhdr', version: '>=2.0.2', required: get_option('ultrahdr'))
 ultra_containers = false
@@ -22,9 +49,37 @@ if uhdr.found()
     name: 'Majoris libuhdr HEIF and AVIF containers',
   )
 
+  if get_option('ultrahdr').enabled() and not ultra_containers
+    error('The required gain-map profile needs libuhdr HEIF and AVIF container APIs')
+  endif
   native_deps += [uhdr]
 endif
-native_c_args = []
+native_c_args = ['-DIMAGE_CODEC_JXL_SEQUENCE=1']
+jxl_gain_map = c_compiler.links(
+  '''
+  #include <jxl/compressed_icc.h>
+  #include <jxl/gain_map.h>
+  int main(void) {
+    JxlGainMapBundle bundle = {0};
+    size_t size = 0;
+    uint8_t bytes[64] = {0};
+    uint8_t *icc = 0;
+    return JxlICCProfileEncode(0, bytes, sizeof(bytes), &icc, &size) &&
+        JxlICCProfileDecode(0, bytes, sizeof(bytes), &icc, &size) &&
+        JxlGainMapGetBundleSize(&bundle, &size) &&
+        JxlGainMapWriteBundle(&bundle, bytes, sizeof(bytes), &size) &&
+        JxlGainMapReadBundle(&bundle, bytes, sizeof(bytes), &size);
+  }
+  ''',
+  dependencies: jxl,
+  name: 'JPEG XL gain-map bundle API',
+)
+if get_option('ultrahdr').enabled() and not jxl_gain_map
+  error('The full gain-map profile requires libjxl gain-map bundle APIs')
+endif
+if jxl_gain_map
+  native_c_args += ['-DIMAGE_CODEC_JXL_GAIN_MAP=1']
+endif
 avif_sequence = dependency('libavif', version: '>=1.1', required: get_option('sequence'))
 heif_sequence = false
 if not get_option('sequence').disabled()
@@ -35,12 +90,26 @@ if not get_option('sequence').disabled()
     int main(void) {
       heif_decoding_options *options = heif_decoding_options_alloc();
       options->ignore_sequence_editlist = 1;
-      return heif_track_get_number_of_repetitions(0);
+      heif_track_options *track_options = heif_track_options_alloc();
+      heif_track_options_set_timescale(track_options, 1000);
+      heif_sequence_encoding_options *encoding = heif_sequence_encoding_options_alloc();
+      encoding->gop_structure = heif_sequence_gop_structure_intra_only;
+      encoding->save_alpha_channel = 1;
+      heif_context_set_number_of_sequence_repetitions(0, 1);
+      heif_track *track = 0;
+      heif_context_add_visual_sequence_track(0, 1, 1, heif_track_type_image_sequence,
+                                             track_options, encoding, &track);
+      heif_track_encode_sequence_image(track, 0, 0, encoding);
+      heif_track_encode_end_of_sequence(track, 0);
+      return heif_track_get_number_of_repetitions(track);
     }
   ''',
     dependencies: dependency('libheif'),
-    name: 'HEIF visual-track decoding and loop control',
+    name: 'HEIF image-sequence decoding, encoding and loop control',
   )
+  if get_option('sequence').enabled() and not heif_sequence
+    error('The full sequence profile requires libheif 1.23-compatible image-sequence APIs')
+  endif
 endif
 if avif_sequence.found()
   native_deps += avif_sequence
@@ -56,21 +125,45 @@ if ultra_containers
   native_c_args += ['-DIMAGE_CODEC_UHDR_CONTAINERS=1']
 endif
 native_sources = files(
+  'apng-reader.c',
+  'astc-codec.cpp',
   'bridge.c',
   'codec-catalog.c',
+  'collection-writer.c',
   'color.c',
+  'exr-collection.cpp',
   'exr-encoder.cpp',
   'exr-source.cpp',
+  'farbfeld.c',
+  'gain-map.c',
+  'hdr-codecs.c',
+  'hdr-icc-matrix.c',
+  'hdr-metadata.c',
+  'hdr-transfer.c',
+  'heif-collection.c',
+  'heif-hdr-metadata.c',
+  'icc-decode-budget.c',
+  'icon-container.c',
   'jxl.c',
+  'jxl-gain-box.c',
+  'jxl-gain-map.c',
+  'jxl-sequence.c',
+  'live-photo.c',
   'metadata.c',
+  'motion-photo.c',
   'pixels.c',
+  'portable-codecs.c',
   'profiles.c',
+  'raster-codecs.c',
   'raw.c',
+  'sequence-writer.c',
   'sequences.c',
   'svg.c',
+  'texture-codecs.c',
+  'tiff-metadata.c',
 )
 if heif_sequence
-  native_sources += files('sequence-timeline.c')
+  native_sources += files('heif-sequence-writer.c', 'sequence-timeline.c')
 endif
 native_sources += uhdr.found() ? files('ultra.c') : files('ultra-unavailable.c')
 

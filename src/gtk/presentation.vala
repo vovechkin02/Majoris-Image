@@ -1,19 +1,29 @@
 namespace ImageKit {
     /** A snapshot of available output color/HDR capabilities. */
     internal enum OutputCapability {
-        UNREALIZED, SDR, VERIFIED_HDR, UNKNOWN
+        UNREALIZED, SDR, VERIFIED_HDR, UNKNOWN, PREFERRED_PQ, PREFERRED_SDR
     }
 
     /** One decision for base images, animation frames and tiles. */
     internal struct PresentationDecision {
         public PresentationStatus status;
         public bool tone_map;
+        public bool hdr_texture;
+
+        /** Determines whether the same prepared texture can be reused. */
+        public bool same_pixels (PresentationDecision other) {
+            return tone_map == other.tone_map && hdr_texture == other.hdr_texture;
+        }
         public unowned string diagnostic;
     }
 
     /** Chooses an output color state and constructs presentation-ready textures. */
     internal class Presentation : Object {
 #if !PRESENTATION_POLICY_ONLY
+        /** Reads the completed preferred color description without blocking GTK. */
+        [CCode (cname = "image_output_feedback_get", cheader_filename = "output-feedback.h")]
+        private extern static int preferred_output (Gtk.Widget view);
+
         /** Inspects output and compositor support for color-aware HDR presentation. */
         private static OutputCapability output_capability (Gtk.Widget view) {
             var native = view.get_native ();
@@ -31,8 +41,12 @@ namespace ImageKit {
             if (renderer is Gsk.CairoRenderer) {
                 return OutputCapability.SDR;
             }
-            // Public GDK has no surface-level HDR negotiation or scanout query.
-            return OutputCapability.UNKNOWN;
+            // Only the compositor preference is known; scanout is not verified.
+            switch (preferred_output (view)) {
+                case 2: return OutputCapability.PREFERRED_PQ;
+                case 1: return OutputCapability.PREFERRED_SDR;
+                default: return OutputCapability.UNKNOWN;
+            }
         }
 
         /** Reads output capability information without changing the current presentation. */
@@ -52,7 +66,12 @@ namespace ImageKit {
             } else if (policy != PresentationPolicy.SDR &&
                        output == OutputCapability.VERIFIED_HDR) {
                 result.status = PresentationStatus.NATIVE_HDR;
+                result.hdr_texture = true;
                 result.diagnostic = "Native HDR presentation verified.";
+            } else if (policy != PresentationPolicy.SDR && output == OutputCapability.PREFERRED_PQ) {
+                result.status = PresentationStatus.HDR_SUBMITTED;
+                result.hdr_texture = true;
+                result.diagnostic = "Rec.2100 PQ submitted to GTK; physical HDR output is unverified.";
             } else {
                 result.tone_map = true;
                 result.status = policy == PresentationPolicy.HDR_PREFERRED ?
@@ -63,6 +82,8 @@ namespace ImageKit {
                     result.diagnostic = "No realized output surface. Showing tone-mapped SDR.";
                 } else if (output == OutputCapability.SDR) {
                     result.diagnostic = "SDR renderer. Showing tone-mapped SDR.";
+                } else if (output == OutputCapability.PREFERRED_SDR) {
+                    result.diagnostic = "Compositor does not prefer supported PQ. Showing tone-mapped SDR.";
                 } else {
                     result.diagnostic = "GDK cannot verify HDR output for this surface. Showing tone-mapped SDR.";
                 }
@@ -85,10 +106,18 @@ namespace ImageKit {
             return decision;
         }
 
-        /** Converts a decoded buffer into a texture for the selected output color state. */
-        internal static async PixelBuffer render_pixels (ImageDocument document,
+        /** Prepares a document preview and its selected texture color state. */
+        internal static async Gdk.Texture render_texture (ImageDocument document,
             PresentationDecision decision, Cancellable stop) throws Error {
-            return yield document.render_preview (decision.tone_map, stop);
+            var pixels = yield document.render_preview (decision.tone_map, stop);
+            return yield presentation_texture_for_pixels (pixels, decision.hdr_texture, stop);
+        }
+
+        /** Describes a safe SDR fallback if HDR texture preparation failed. */
+        internal static PresentationDecision failed_hdr (PresentationPolicy policy) {
+            var fallback = choose (policy, true, OutputCapability.UNKNOWN);
+            fallback.diagnostic = "HDR texture preparation failed. Showing tone-mapped SDR.";
+            return fallback;
         }
 #endif
     }

@@ -1,6 +1,7 @@
 #include <math.h>
 #include <string.h>
 
+#include <gio/gio.h>
 #include <glycin.h>
 
 // Glycin stores integer components in native byte order, with no alignment guarantee.
@@ -75,7 +76,8 @@ static const double *transfer_table16(gboolean gray_gamma)
 static GBytes *convert_pixels(GlyFrame *frame, int edge, double left, double top,
                               double region_width, double region_height, gboolean nearest,
                               gboolean gray_icc, gboolean linear_rgb, int *width, int *height,
-                              int *depth, GCancellable *stop, GError **error)
+                              int *depth, GOutputStream *storage, GCancellable *stop,
+                              GError **error)
 {
     guint w = gly_frame_get_width(frame), h = gly_frame_get_height(frame);
     guint stride = gly_frame_get_stride(frame);
@@ -151,7 +153,7 @@ static GBytes *convert_pixels(GlyFrame *frame, int edge, double left, double top
     int component = sample_depth / 8, pixel = bands * component;
     gsize size;
     const guint8 *input = g_bytes_get_data(gly_frame_get_buf_bytes(frame), &size);
-    if (!w || !h || edge < 1 || edge > 4096 || (guint64)w * h > 67108864 ||
+    if (!w || !h || edge < 0 || edge > 4096 || (guint64)w * h > 67108864 ||
         (guint64)w * pixel > stride || (guint64)(h - 1) * stride + (guint64)w * pixel > size) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "Invalid Glycin frame extent or stride");
@@ -162,14 +164,36 @@ static GBytes *convert_pixels(GlyFrame *frame, int edge, double left, double top
     int y0 = MIN((int)h - 1, (int)floor(top * h + 1e-7));
     int crop_w = MAX(1, MIN((int)w - x0, (int)floor(region_width * w + 1e-7)));
     int crop_h = MAX(1, MIN((int)h - y0, (int)floor(region_height * h + 1e-7)));
-    double scale = MIN(1.0, (double)edge / MAX(crop_w, crop_h));
+    // Edge zero is the internal full-resolution export request, never a preview.
+    double scale = edge == 0 ? 1.0 : MIN(1.0, (double)edge / MAX(crop_w, crop_h));
     *width = MAX(1, (int)round(crop_w * scale));
     *height = MAX(1, (int)round(crop_h * scale));
+    if (storage && g_cancellable_set_error_if_cancelled(stop, error)) {
+        return NULL;
+    }
+    // The disk transport is export-only and does not change preview memory limits.
+    guint64 pixel_limit = storage ? 67108863 : 16777216;
+    if (*width > 16384 || *height > 16384 || (guint64)*width * *height > pixel_limit ||
+        (storage && edge != 0)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                            "Glycin output exceeds the pixel transport budget");
+        return NULL;
+    }
     gsize count = (gsize)*width * *height * 4;
-    float *out = g_try_new(float, count);
+    gsize row_count = (gsize)*width * 4;
+    float *out = g_try_new(float, storage ? row_count : count);
     if (!out) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "Glycin preview memory limit");
         return NULL;
+    }
+    if (storage) {
+        // MIF2 is private native-endian float32 data on the same host, like MIF1.
+        guint32 dimensions[] = {GUINT32_TO_BE(*width), GUINT32_TO_BE(*height)};
+        if (!g_output_stream_write_all(storage, "MIF2", 4, NULL, stop, error) ||
+            !g_output_stream_write_all(storage, dimensions, sizeof dimensions, NULL, stop, error)) {
+            g_free(out);
+            return NULL;
+        }
     }
     gboolean premultiplied = gly_memory_format_is_premultiplied(format);
     gboolean gray_gamma = gray_icc && r == g;
@@ -195,6 +219,10 @@ static GBytes *convert_pixels(GlyFrame *frame, int edge, double left, double top
     // Integrate the source-pixel area of each destination sample. This keeps
     // memory bounded for large fallback images and avoids dark alpha fringes.
     for (int y = 0; y < *height; y++) {
+        if (storage && g_cancellable_set_error_if_cancelled(stop, error)) {
+            g_free(out);
+            return NULL;
+        }
         double sy0 = y0 + y * dy;
         double sy1 = MIN(y0 + crop_h, sy0 + dy);
         if (nearest) {
@@ -210,7 +238,7 @@ static GBytes *convert_pixels(GlyFrame *frame, int edge, double left, double top
             }
             double sum[4] = {0};
             for (int sy = (int)sy0; sy < (int)ceil(sy1); sy++) {
-                if (g_cancellable_set_error_if_cancelled(stop, error)) {
+                if (!storage && g_cancellable_set_error_if_cancelled(stop, error)) {
                     g_free(out);
                     return NULL;
                 }
@@ -247,12 +275,21 @@ static GBytes *convert_pixels(GlyFrame *frame, int edge, double left, double top
                     sum[3] += weight;
                 }
             }
-            float *dst = out + 4 * ((gsize)y * *width + x);
+            float *dst = out + 4 * ((storage ? 0 : (gsize)y * *width) + x);
             for (int c = 0; c < 3; c++) {
                 dst[c] = sum[3] > 0 ? sum[c] / sum[3] : 0;
             }
             dst[3] = CLAMP(sum[3] / ((sx1 - sx0) * (sy1 - sy0)), 0, 1);
         }
+        if (storage && !g_output_stream_write_all(storage, out, row_count * sizeof(float),
+                                                  NULL, stop, error)) {
+            g_free(out);
+            return NULL;
+        }
+    }
+    if (storage) {
+        g_free(out);
+        return g_bytes_new(NULL, 0);
     }
     return g_bytes_new_take(out, count * sizeof(float));
 }
@@ -263,12 +300,14 @@ typedef struct {
     int edge, width, height, depth;
     double left, top, region_width, region_height;
     gboolean nearest, gray_icc, linear_rgb;
+    GOutputStream *storage;
 } PixelJob;
 
 /** Releases input references and output buffers owned by a conversion job. */
 static void pixel_job_free(PixelJob *job)
 {
     g_object_unref(job->frame);
+    g_clear_object(&job->storage);
     g_free(job);
 }
 
@@ -281,7 +320,7 @@ static void convert_thread(GTask *task, gpointer source G_GNUC_UNUSED, gpointer 
     GBytes *pixels =
         convert_pixels(job->frame, job->edge, job->left, job->top, job->region_width,
                        job->region_height, job->nearest, job->gray_icc, job->linear_rgb,
-                       &job->width, &job->height, &job->depth, stop, &error);
+                       &job->width, &job->height, &job->depth, job->storage, stop, &error);
     if (pixels) {
         g_task_return_pointer(task, pixels, (GDestroyNotify)g_bytes_unref);
     } else {
@@ -289,11 +328,11 @@ static void convert_thread(GTask *task, gpointer source G_GNUC_UNUSED, gpointer 
     }
 }
 
-/** Begins asynchronous Glycin conversion with an explicit output profile. */
-void image_glycin_pixels_profile_async(GlyFrame *frame, int edge, double left, double top,
-                                       double region_width, double region_height, gboolean nearest,
-                                       gboolean gray_icc, gboolean linear_rgb, GCancellable *stop,
-                                       GAsyncReadyCallback callback, gpointer data)
+/** Starts a conversion job using memory or a caller-owned private output stream. */
+static void start_conversion(GlyFrame *frame, int edge, double left, double top,
+                             double region_width, double region_height, gboolean nearest,
+                             gboolean gray_icc, gboolean linear_rgb, GOutputStream *storage,
+                             GCancellable *stop, GAsyncReadyCallback callback, gpointer data)
 {
     PixelJob *job = g_new0(PixelJob, 1);
     job->frame = g_object_ref(frame);
@@ -305,10 +344,30 @@ void image_glycin_pixels_profile_async(GlyFrame *frame, int edge, double left, d
     job->nearest = nearest;
     job->gray_icc = gray_icc;
     job->linear_rgb = linear_rgb;
+    job->storage = storage ? g_object_ref(storage) : NULL;
     GTask *task = g_task_new(NULL, stop, callback, data);
     g_task_set_task_data(task, job, (GDestroyNotify)pixel_job_free);
     g_task_run_in_thread(task, convert_thread);
     g_object_unref(task);
+}
+
+/** Begins asynchronous Glycin conversion with an explicit output profile. */
+void image_glycin_pixels_profile_async(GlyFrame *frame, int edge, double left, double top,
+                                       double region_width, double region_height, gboolean nearest,
+                                       gboolean gray_icc, gboolean linear_rgb, GCancellable *stop,
+                                       GAsyncReadyCallback callback, gpointer data)
+{
+    start_conversion(frame, edge, left, top, region_width, region_height, nearest,
+                     gray_icc, linear_rgb, NULL, stop, callback, data);
+}
+
+/** Writes full-resolution linear rows without allocating a second complete frame. */
+void image_glycin_stage_async(GlyFrame *frame, GOutputStream *storage, gboolean gray_icc,
+                             gboolean linear_rgb, GCancellable *stop,
+                             GAsyncReadyCallback callback, gpointer data)
+{
+    start_conversion(frame, 0, 0, 0, 1, 1, TRUE, gray_icc, linear_rgb,
+                     storage, stop, callback, data);
 }
 
 /** Begins asynchronous Glycin pixel conversion using the default color policy. */

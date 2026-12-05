@@ -5,6 +5,7 @@ namespace ImageKit {
         public int64 duration_us;
         public ImageDocument? source;
         public PresentationDecision decision;
+        public PresentationDecision requested_decision;
 
         /** Associates decoded frame pixels with the presentation timestamp. */
         public AnimationFrame (Gdk.Texture texture, int64 duration_us) {
@@ -184,11 +185,25 @@ namespace ImageKit {
             }
         }
 
+        /** Restarts the current frame timer after a preview preference change. */
+        internal void refresh_timing (bool repeat_changed) {
+            if (repeat_changed && view != null) {
+                frames_presented = view.current_frame + 1;
+            }
+            stop_timer ();
+            schedule_frame ();
+        }
+
         /** Handles end-of-sequence repeat or stop behavior. */
         private bool playback_finished () {
-            var source = view?.document;
-            return source != null && source.frame_count > 1 && source.loop_count > 0 &&
-                frames_presented >= (int64) source.frame_count * source.loop_count;
+            var owner = view;
+            var source = owner?.document;
+            if (owner == null || source == null || source.frame_count <= 1 ||
+                owner.playback_loop == "repeat") {
+                return false;
+            }
+            var loops = owner.playback_loop == "once" ? 1 : source.loop_count;
+            return loops > 0 && frames_presented >= (int64) source.frame_count * loops;
         }
 
         /** Schedules the next frame according to its declared presentation duration. */
@@ -197,7 +212,8 @@ namespace ImageKit {
                 view.is_presentation_pending () || animation_timer != 0 || advance_due) {
                 return;
             }
-            animation_timer = Timeout.add ((uint) (frame_delay_us / 1000).clamp (10, uint.MAX), () => {
+            var delay_ms = (frame_delay_us / (1000.0 * view.playback_rate)).clamp (10, uint.MAX);
+            animation_timer = Timeout.add ((uint) delay_ms, () => {
                 animation_timer = 0;
                 if (playback_finished ()) {
                     pause ();
@@ -234,9 +250,15 @@ namespace ImageKit {
             var loaded = prefetched;
             prefetched = null;
             if (loaded.source != null && loaded.source.hdr &&
-                loaded.decision.tone_map != Presentation.inspect (view, view.presentation_policy, true).tone_map) {
+                !loaded.requested_decision.same_pixels (
+                    Presentation.inspect (view, view.presentation_policy, true))) {
                 prefetch.begin ();
                 return;
+            }
+            if (loaded.source != null) {
+                var latest = Presentation.inspect (view, view.presentation_policy, loaded.source.hdr);
+                loaded.decision = loaded.decision.same_pixels (latest) ? latest :
+                    Presentation.failed_hdr (view.presentation_policy);
             }
             advance_due = manual_advance = false;
             publish_frame (loaded, next_frame_index (), frames_presented + 1);
@@ -252,14 +274,30 @@ namespace ImageKit {
                     throw new IOError.CANCELLED ("Viewer was disposed");
                 }
                 var decision = Presentation.inspect (view, view.presentation_policy, frame.hdr);
-                var pixels = yield Presentation.render_pixels (frame, decision, stop);
+                var requested = decision;
+                Gdk.Texture texture;
+                try {
+                    texture = yield Presentation.render_texture (frame, decision, stop);
+                } catch (Error error) {
+                    if (!decision.hdr_texture || stop.is_cancelled () || view == null) {
+                        throw error;
+                    }
+                    decision = Presentation.failed_hdr (view.presentation_policy);
+                    texture = yield Presentation.render_texture (frame, decision, stop);
+                }
                 stop.set_error_if_cancelled ();
-                if (decision.tone_map != Presentation.inspect (view, view.presentation_policy, frame.hdr).tone_map) {
+                if (view == null) {
+                    throw new IOError.CANCELLED ("Viewer was disposed");
+                }
+                var latest = Presentation.inspect (view, view.presentation_policy, frame.hdr);
+                if (!requested.same_pixels (latest)) {
                     continue;
                 }
-                var result = new AnimationFrame (texture_for_pixels (pixels), frame.frame_duration_us);
+                var result = new AnimationFrame (texture, frame.frame_duration_us);
                 result.source = frame;
-                result.decision = decision;
+                result.requested_decision = latest;
+                result.decision = decision.same_pixels (latest) ? latest :
+                    Presentation.failed_hdr (view.presentation_policy);
                 return result;
             }
         }

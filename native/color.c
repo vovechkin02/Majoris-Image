@@ -3,6 +3,8 @@
 #include <lcms2.h>
 
 #include "bridge.h"
+#include "hdr-transfer.h"
+#include "hdr-icc-matrix.h"
 
 /** Holds color-profile transfer state retained for lazy libvips generation. */
 typedef struct {
@@ -11,7 +13,12 @@ typedef struct {
     double divisor;
     double alpha;
     double luminance_scale;
+    double hlg_peak_nits;
+    double hlg_gamma;
+    gboolean custom_hlg;
     cmsHTRANSFORM transform;
+    ImageHdrIccMatrix matrix;
+    gboolean custom_matrix;
 } LinearContext;
 /** Releases transform state and embedded profiles owned by the color conversion. */
 static void free_context(void *data)
@@ -94,13 +101,37 @@ static int linear_generate(VipsRegion *out, void *sequence, void *a, void *b, gb
                              : value;
             }
             if (ctx->transfer == 18) {
-                double luminance = MAX(0, .2627 * rgb[0] + .6780 * rgb[1] + .0593 * rgb[2]);
-                double ootf = pow(luminance, .2) * 1000.0 / 203.0;
+                double ootf;
+                if (ctx->custom_matrix) {
+                    double light = 0;
+                    for (int c = 0; c < 3; c++) {
+                        light += ctx->matrix.luminance[c] * rgb[c];
+                    }
+                    double gamma = ctx->custom_hlg ? ctx->hlg_gamma : 1.2;
+                    double peak = ctx->custom_hlg ? ctx->hlg_peak_nits : 1000;
+                    ootf = (gamma == 1 ? 1 : pow(fmax(0, light), gamma - 1)) * peak / 203;
+                } else if (ctx->custom_hlg) {
+                    if (!image_codec_hlg_display_scale_configured(rgb, ctx->primaries,
+                            ctx->hlg_peak_nits, ctx->hlg_gamma, &ootf)) {
+                        vips_error("ImageKit", "%s", "Invalid HLG display sample");
+                        return -1;
+                    }
+                } else {
+                    ootf = image_codec_hlg_display_scale(rgb, ctx->primaries);
+                }
                 for (int c = 0; c < 3; c++) {
                     rgb[c] *= ootf;
                 }
             }
-            if (ctx->primaries == 9) {
+            if (ctx->custom_matrix) {
+                for (int row = 0; row < 3; row++) {
+                    double value = 0;
+                    for (int channel = 0; channel < 3; channel++) {
+                        value += ctx->matrix.rgb[row][channel] * rgb[channel];
+                    }
+                    dst[row] = value;
+                }
+            } else if (ctx->primaries == 9) {
                 dst[0] = 1.660491 * rgb[0] - .587641 * rgb[1] - .072850 * rgb[2];
                 dst[1] = -.124550 * rgb[0] + 1.132900 * rgb[1] - .008349 * rgb[2];
                 dst[2] = -.018151 * rgb[0] - .100579 * rgb[1] + 1.118730 * rgb[2];
@@ -124,9 +155,26 @@ static int linear_generate(VipsRegion *out, void *sequence, void *a, void *b, gb
     return 0;
 }
 
-/** Converts image pixels to linear-light float samples while retaining color metadata. */
-VipsImage *image_codec_to_linear(VipsImage *image, GError **error)
+/** Converts samples using the legacy or explicitly configured HLG display contract. */
+static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_nits,
+                            double gamma, GError **error)
 {
+    if (custom_hlg) {
+        int transfer = 0;
+        int primaries = 0;
+        double black[3] = {0};
+        double scale;
+        if (vips_image_get_typeof(image, "majoris-image-working-linear") ||
+            !vips_image_get_typeof(image, "majoris-image-transfer") ||
+            vips_image_get_int(image, "majoris-image-transfer", &transfer) || transfer != 18 ||
+            vips_image_get_int(image, "majoris-image-primaries", &primaries) ||
+            !image_codec_hlg_display_scale_configured(black, primaries == 2 ? 1 : primaries,
+                                                      peak_nits, gamma, &scale)) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                                "Configured HLG display requires original supported HLG samples");
+            return NULL;
+        }
+    }
     if (vips_image_get_typeof(image, "majoris-image-working-linear")) {
         return g_object_ref(image);
     }
@@ -137,6 +185,8 @@ VipsImage *image_codec_to_linear(VipsImage *image, GError **error)
     int transfer = 0;
     int primaries = 1;
     gboolean encoded = vips_image_get_typeof(image, "majoris-image-transfer") != 0;
+    ImageHdrIccMatrix matrix = {0};
+    gboolean custom_matrix = FALSE;
     double max = image->BandFmt == VIPS_FORMAT_USHORT  ? 65535.0
                  : image->BandFmt == VIPS_FORMAT_UCHAR ? 255.0
                                                        : 1.0;
@@ -144,6 +194,16 @@ VipsImage *image_codec_to_linear(VipsImage *image, GError **error)
         if (vips_image_get_int(image, "majoris-image-transfer", &transfer) ||
             vips_image_get_int(image, "majoris-image-primaries", &primaries)) {
             goto fail;
+        }
+        if (primaries == 2 && (transfer == 16 || transfer == 18)) {
+            const void *profile = NULL;
+            size_t profile_size = 0;
+            if (vips_image_get_blob(image, VIPS_META_ICC_NAME, &profile, &profile_size) ||
+                !image_codec_hdr_icc_matrix(profile, profile_size, transfer, &matrix)) {
+                vips_error("ImageKit", "%s", "Invalid HDR ICC colorant matrix");
+                goto fail;
+            }
+            custom_matrix = TRUE;
         }
         rgb = g_object_ref(image);
     } else if (vips_image_get_typeof(image, VIPS_META_ICC_NAME) &&
@@ -200,11 +260,16 @@ VipsImage *image_codec_to_linear(VipsImage *image, GError **error)
     out->BandFmt = VIPS_FORMAT_FLOAT;
     out->Type = VIPS_INTERPRETATION_scRGB;
     LinearContext *ctx = g_new0(LinearContext, 1);
+    ctx->custom_matrix = custom_matrix;
+    ctx->matrix = matrix;
     ctx->transfer = transfer;
     ctx->primaries = primaries;
     ctx->divisor = encoded ? max : 1.0;
     ctx->alpha = max;
     ctx->luminance_scale = 1;
+    ctx->custom_hlg = custom_hlg;
+    ctx->hlg_peak_nits = peak_nits;
+    ctx->hlg_gamma = gamma;
     double white_nits = 203;
     if (vips_image_get_typeof(image, "majoris-image-linear-white-nits") &&
         !vips_image_get_double(image, "majoris-image-linear-white-nits", &white_nits)) {
@@ -222,7 +287,8 @@ VipsImage *image_codec_to_linear(VipsImage *image, GError **error)
     // when the libvips operation cache is disabled or evicts the cast operation.
     g_object_set_data_full(G_OBJECT(out), "majoris-image-linear-input", g_object_ref(floating),
                            g_object_unref);
-    if (vips_image_get_typeof(image, VIPS_META_ICC_NAME)) {
+    // An authoritative CICP signal, not a conflicting ICC blob, defines these samples.
+    if (!encoded && vips_image_get_typeof(image, VIPS_META_ICC_NAME)) {
         const void *profile;
         size_t size;
         if (!vips_image_get_blob(image, VIPS_META_ICC_NAME, &profile, &size)) {
@@ -253,4 +319,17 @@ fail:
     g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, vips_error_buffer());
     vips_error_clear();
     return NULL;
+}
+
+/** Converts pixels with the legacy 1000-nit HLG reference display. */
+VipsImage *image_codec_to_linear(VipsImage *image, GError **error)
+{
+    return to_linear(image, FALSE, 1000, 1.2, error);
+}
+
+/** Converts original HLG pixels using explicit reference-display parameters. */
+VipsImage *image_codec_to_linear_hlg(VipsImage *image, double peak_nits, double gamma,
+                                     GError **error)
+{
+    return to_linear(image, TRUE, peak_nits, gamma, error);
 }

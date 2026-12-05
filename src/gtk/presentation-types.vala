@@ -18,11 +18,13 @@ namespace ImageKit {
         SDR,
         /** HDR samples have been tone mapped for SDR output. */
         SDR_TONE_MAPPED,
-        /** Samples are presented using an HDR-capable output state. */
+        /** End-to-end HDR output has been independently verified (reserved). */
         NATIVE_HDR,
         /** Requested HDR output is unavailable on the current surface. */
         HDR_UNAVAILABLE,
         /** External texture color/output state could not be fully verified. */
-        EXTERNAL_UNVERIFIED
+        EXTERNAL_UNVERIFIED,
+        /** PQ content submitted to GTK for a compositor-preferred HDR encoding; scanout unverified. */
+        HDR_SUBMITTED
     }
 }

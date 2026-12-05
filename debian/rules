@@ -2,10 +2,10 @@
 
 include /usr/share/dpkg/architecture.mk
 
-ifneq ($(filter pkg.majoris-image.gainmap,$(DEB_BUILD_PROFILES)),)
-gainmap = enabled
-else
+ifneq ($(filter pkg.majoris-image.nogainmap,$(DEB_BUILD_PROFILES)),)
 gainmap = disabled
+else
+gainmap = enabled
 endif
 
 ifneq ($(filter pkg.majoris-image.nosequence,$(DEB_BUILD_PROFILES)),)

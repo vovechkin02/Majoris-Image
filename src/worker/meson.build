@@ -1,13 +1,17 @@
 gexiv = dependency('gexiv2')
 native_vala_flags = [
   '--define=WORKER_PROCESS',
+  '--define=RENDER_OPTIONS_DEFAULT_CHECK',
   '--vapidir=' + meson.project_source_root() / 'vapi',
   '--pkg=image-native',
   '--pkg=image-vips',
 ]
 worker_sources = files(
+  'animation-writer.vala',
+  'apng-range-writer.vala',
   'color-adjustments.vala',
   'export-engine.vala',
+  'fallback-metadata.vala',
   'lossless-jpeg.vala',
   'lossless-jpeg.c',
   'float-ops.vala',

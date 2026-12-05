@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <glib/gstdio.h>
 
@@ -101,9 +102,17 @@ done:
     return ok;
 }
 
-/** Maps and validates pixel transport bytes before constructing an image. */
-VipsImage *image_codec_read_pixels(const char *path, GError **error)
+/** Validates the private transport before mapping only the bounded regular file. */
+static VipsImage *read_pixel_transport(const char *path, gboolean staged, GError **error)
 {
+    GStatBuf info;
+    guint64 limit = staged ? 1073741824 : 268435468;
+    if (g_stat(path, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 12 ||
+        (guint64)info.st_size > limit) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Invalid pixel transport file size or type");
+        return NULL;
+    }
     GMappedFile *mapping = g_mapped_file_new(path, FALSE, error);
     if (!mapping) {
         return NULL;
@@ -111,12 +120,13 @@ VipsImage *image_codec_read_pixels(const char *path, GError **error)
     gsize length = g_mapped_file_get_length(mapping);
     const char *data = g_mapped_file_get_contents(mapping);
     guint32 dimensions[2] = {0};
-    if (length >= 12 && memcmp(data, "MIF1", 4) == 0) {
+    if (length >= 12 && memcmp(data, staged ? "MIF2" : "MIF1", 4) == 0) {
         memcpy(dimensions, data + 4, 8);
     }
     guint32 width = GUINT32_FROM_BE(dimensions[0]), height = GUINT32_FROM_BE(dimensions[1]);
-    if (!width || !height || width > 4096 || height > 4096 ||
-        length != 12 + (guint64)width * height * 16) {
+    if (!width || !height || width > 16384 || height > 16384 ||
+        (guint64)width * height > (staged ? 67108863 : 16777216) ||
+        length > limit || length != 12 + (guint64)width * height * 16) {
         g_mapped_file_unref(mapping);
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "Invalid linear RGBA input buffer");
@@ -134,4 +144,16 @@ VipsImage *image_codec_read_pixels(const char *path, GError **error)
     image->Type = VIPS_INTERPRETATION_scRGB;
     vips_image_set_int(image, "majoris-image-working-linear", 1);
     return image;
+}
+
+/** Maps the original preview transport with its unchanged allocation budget. */
+VipsImage *image_codec_read_pixels(const char *path, GError **error)
+{
+    return read_pixel_transport(path, FALSE, error);
+}
+
+/** Maps export-only row storage; libvips evaluates the mapped samples on demand. */
+VipsImage *image_codec_read_staged_pixels(const char *path, GError **error)
+{
+    return read_pixel_transport(path, TRUE, error);
 }

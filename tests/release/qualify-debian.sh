@@ -17,7 +17,7 @@ python3 tests/release/check_release_modes.py "$work/source.tar.gz"
 tar -xzf "$work/source.tar.gz" -C "$work/source"
 (
     cd "$work/source"
-    dpkg-buildpackage -Ppkg.majoris-image.gainmap -us -uc -b
+    dpkg-buildpackage -us -uc -b
 )
 set -- "$work"/libmajoris-image2_*.deb "$work"/libmajoris-image-gtk4-2_*.deb \
     "$work"/libmajoris-image-dev_*.deb "$work"/majoris-image-worker_*.deb \

@@ -10,11 +10,18 @@ namespace ImageKit {
         /** Converts GTK viewport geometry into the source-relative tile planning bounds. */
         public static TileBounds from_view (int width, int height, double center_x, double center_y,
                                             double offset_x, double offset_y, double scale,
-                                            int turns, bool flipped_x, bool flipped_y) {
+                                            int turns, bool flipped_x, bool flipped_y,
+                                            double angle = 0) {
             TileBounds result = { double.MAX, double.MAX, -double.MAX, -double.MAX };
+            var radians = angle * Math.PI / 180;
+            var cosine = Math.cos (radians);
+            var sine = Math.sin (radians);
             for (int i = 0; i < 4; i++) {
                 double x = (i % 2 == 0 ? 0 : width) - center_x;
                 double y = (i < 2 ? 0 : height) - center_y;
+                var rotated_x = cosine * x + sine * y;
+                y = -sine * x + cosine * y;
+                x = rotated_x;
                 for (int turn = 0; turn < turns; turn++) {
                     double old_x = x;
                     x = y;
@@ -133,6 +140,7 @@ namespace ImageKit {
         private double planned_zoom;
         private ImageDocument? document;
         private bool tone_map;
+        private bool hdr_texture;
         private uint active;
         private uint generation;
         private int64 reserved_bytes;
@@ -140,15 +148,16 @@ namespace ImageKit {
         public signal void changed ();
 
         /** Cancels pending tile work and clears tiles invalidated by a new document. */
-        public void reset (ImageDocument? source, bool tone_map = false) {
+        public void reset (ImageDocument? source, bool tone_map = false, bool hdr_texture = false) {
             if (source != null && !source.supports_regions) {
                 source = null;
             }
-            if (document == source && this.tone_map == tone_map) {
+            if (document == source && this.tone_map == tone_map && this.hdr_texture == hdr_texture) {
                 return;
             }
             generation++;
             this.tone_map = tone_map;
+            this.hdr_texture = hdr_texture;
             planned_visible = null;
             planned_prefetch.clear ();
             foreach (var tile in tiles.values) {
@@ -324,13 +333,13 @@ namespace ImageKit {
                 }
                 tile.request = new Cancellable ();
                 active++;
-                load.begin (document, tile, generation, tone_map, tile.request);
+                load.begin (document, tile, generation, tone_map, hdr_texture, tile.request);
             }
         }
 
         /** Finishes one requested tile and publishes it only if the cache generation matches. */
         private async void load (ImageDocument source, ImageTile tile, uint request_generation,
-            bool tone_map, Cancellable stop) {
+            bool tone_map, bool hdr_texture, Cancellable stop) {
             try {
                 var pixels = yield source.render_region (tile.decode_x, tile.decode_y,
                     tile.decode_width, tile.decode_height, tile.edge, tone_map, stop);
@@ -338,9 +347,10 @@ namespace ImageKit {
                     pixels.bytes.get_size () > tile.charge) {
                     throw new ImageError.INVALID_RESPONSE ("Region decoder exceeded the tile allocation");
                 }
+                var prepared = yield presentation_texture_for_pixels (pixels, hdr_texture, stop);
                 if (!stop.is_cancelled () && generation == request_generation &&
                     tiles[tile.key] == tile) {
-                    tile.texture = texture_for_pixels (pixels);
+                    tile.texture = prepared;
                 }
             } catch (Error e) {
                 if (!stop.is_cancelled ()) {

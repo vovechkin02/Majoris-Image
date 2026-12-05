@@ -235,6 +235,68 @@ namespace ImageKit {
             }
         }
 
+        /**
+         * Processes an individual decoded media frame in isolation, keeping timing and the
+         * declared dynamic range. An SDR presentation explicitly tone-maps an HDR input.
+         * A zero edge requests original dimensions, subject to the PixelBuffer size budget.
+         */
+        public async MediaFrame render_media_frame (MediaFrame frame, RenderOptions transform,
+                                                    int edge = 0, bool sdr = false,
+                                                    Cancellable? cancel = null) throws Error {
+            if (edge < 0 || edge > 4096) {
+                throw new IOError.INVALID_ARGUMENT ("Invalid media frame output edge");
+            }
+            transform.validate ();
+            var recipe = transform.copy ();
+            var stop = cancel ?? new Cancellable ();
+            var options = new DecodeOptions ();
+            options.source_hdr = frame.hdr ? 1 : 0;
+            options.sdr_presentation = sdr && frame.hdr;
+            var staged = yield WorkerClient.stage_pixels (frame.pixels, stop);
+            var output = yield new WorkerClient ().run (staged.file, "render-media-frame",
+                recipe, stop, edge, options);
+            try {
+                var pixels = yield WorkerClient.read_pixels (output, stop);
+                if (edge != 0 && (pixels.width > edge || pixels.height > edge)) {
+                    throw new ImageError.INVALID_RESPONSE ("Media frame exceeded render edge");
+                }
+                stop.set_error_if_cancelled ();
+                return new MediaFrame (pixels, frame.hdr && !sdr,
+                    frame.timestamp_us, frame.duration_us);
+            } finally {
+                WorkerClient.cleanup (output);
+            }
+        }
+
+        /** Renders a file-backed media frame to a bounded in-memory preview, retaining timing. */
+        public async MediaFrame render_media_source (MediaFrameSource frame,
+                                                     RenderOptions transform, int edge = 4096,
+                                                     bool sdr = false,
+                                                     Cancellable? cancel = null) throws Error {
+            if (edge < 1 || edge > 4096) {
+                throw new IOError.INVALID_ARGUMENT ("Invalid media preview edge");
+            }
+            transform.validate ();
+            var recipe = transform.copy ();
+            var stop = cancel ?? new Cancellable ();
+            var options = new DecodeOptions ();
+            options.source_hdr = frame.hdr ? 1 : 0;
+            options.sdr_presentation = sdr && frame.hdr;
+            var output = yield new WorkerClient ().run (frame.source.file,
+                "render-media-source", recipe, stop, edge, options);
+            try {
+                var pixels = yield WorkerClient.read_pixels (output, stop);
+                if (pixels.width > edge || pixels.height > edge) {
+                    throw new ImageError.INVALID_RESPONSE ("Media frame exceeded render edge");
+                }
+                stop.set_error_if_cancelled ();
+                return new MediaFrame (pixels, frame.hdr && !sdr,
+                    frame.timestamp_us, frame.duration_us);
+            } finally {
+                WorkerClient.cleanup (output);
+            }
+        }
+
         /** Render a transformed source without modifying it. */
         public async PixelBuffer render (ImageSource source, RenderOptions transform, int edge,
                                          DecodeOptions? options = null,

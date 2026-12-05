@@ -131,9 +131,20 @@ namespace ImageKit {
             var raw_parser = new Json.Parser ();
             raw_parser.load_from_data (probe.metadata);
             output.set_member ("raw-details", raw_parser.get_root ().copy ());
+            var page_local = probe.mime == "image/tiff" && probe.pages > 1;
+            if (page_local) {
+                output.set_int_member ("page-index", page);
+                var parser = new Json.Parser ();
+                parser.load_from_data (ImageNative.tiff_page_details (path, page));
+                var details = parser.get_root ().get_object ();
+                output.set_object_member ("page-descriptive", details);
+                foreach (var name in details.get_members ()) {
+                    output.set_member (name, details.get_member (name).copy ());
+                }
+            }
             var metadata = new GExiv2.Metadata ();
             try {
-                if (metadata.open_path (path)) {
+                if (!page_local && metadata.open_path (path)) {
                     string[] mappings = {
                         "camera-make", "Exif.Image.Make",
                         "camera-model", "Exif.Image.Model",
@@ -202,6 +213,13 @@ namespace ImageKit {
                     output.set_member ("colour", parser.get_root ().copy ());
                     var details = new Json.Object ();
                     foreach (var field in image.fields ()) {
+                        if (field.has_prefix ("hdr-mastering-") || field == "hdr-max-cll-nits" ||
+                            field == "hdr-max-fall-nits") {
+                            double value;
+                            if (image.get_double (field, out value) == 0) {
+                                details.set_double_member (field, value);
+                            }
+                        }
                         if (field.has_prefix ("exr") || field == "compression" || field == "xres" ||
                             field == "yres") {
                             string value;

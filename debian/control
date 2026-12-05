@@ -4,23 +4,24 @@ Priority: optional
 Maintainer: Majoris contributors <packages@majoris.invalid>
 Build-Depends: debhelper-compat (= 13), meson (>= 1.4), ninja-build, valac, pkgconf,
  libglib2.0-dev, libgee-0.8-dev, libjson-glib-dev, zlib1g-dev,
- libgtk-4-dev (>= 4.16), libglycin-1-dev, glycin-loaders,
- libvips-dev, libturbojpeg0-dev, libraw-dev, liblcms2-dev, libheif-dev, libjxl-dev, libopenexr-dev,
+ libgtk-4-dev (>= 4.16), libwayland-dev (>= 1.23), libwayland-bin,
+ wayland-protocols (>= 1.41), libglycin-1-dev, glycin-loaders,
+ libvips-dev, libpng-dev, libxml2-dev, libssl-dev, libtiff-dev, libmagickwand-dev, libastcenc-dev (>= 5.2), libturbojpeg0-dev, libraw-dev, liblcms2-dev, libheif-dev (>= 1.19), libbrotli-dev, libjxl-dev (>= 0.11), libopenexr-dev,
  librsvg2-dev, libgexiv2-dev, bubblewrap (>= 0.10.0), xvfb, xauth, libxtst-dev <!nocheck>,
  girepository-tools,
- libheif-plugin-libde265, libheif-plugin-dav1d,
+ libheif-plugin-libde265, libheif-plugin-dav1d, libheif-plugin-x265, libheif-plugin-aomenc,
  libavif-dev <!pkg.majoris-image.nosequence>,
- libuhdr-dev (>= 2.0.2) <pkg.majoris-image.gainmap>
+ libheif-dev (>= 1.23.0) <!pkg.majoris-image.nosequence>,
+ libuhdr-dev (>= 2.0.2) <!pkg.majoris-image.nogainmap>
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 
 Package: libmajoris-image2
 Architecture: any
 Multi-Arch: same
-Depends: ${shlibs:Depends}, ${misc:Depends}, majoris-image-worker (= ${binary:Version})
+Depends: ${shlibs:Depends}, ${misc:Depends}, majoris-image-worker (= ${binary:Version}), glycin-loaders
 Breaks: libmajoris-image-1 (>= 2.0.0~)
 Replaces: libmajoris-image-1 (>= 2.0.0~)
-Recommends: glycin-loaders
 Description: shared sandboxed image processing library
  Majoris Image provides asynchronous image opening, metadata, floating-point
  image data, region rendering, export and headless PNG thumbnail generation.
@@ -39,8 +40,8 @@ Description: reusable Majoris Image GTK4 widget
 Package: majoris-image-worker
 Architecture: any
 Multi-Arch: foreign
-Depends: ${shlibs:Depends}, ${misc:Depends}, bubblewrap (>= 0.10.0)
-Recommends: libheif-plugin-libde265, libheif-plugin-dav1d
+Depends: ${shlibs:Depends}, ${misc:Depends}, bubblewrap (>= 0.10.0),
+ libheif-plugin-libde265, libheif-plugin-dav1d, libheif-plugin-x265, libheif-plugin-aomenc
 Suggests: gvfs-backends
 Description: isolated Majoris Image decoding worker
  Runs native codec, color-management and image-processing operations inside

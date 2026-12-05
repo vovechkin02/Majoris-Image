@@ -1146,15 +1146,16 @@ namespace ImageKit {
                 precision_layout && (settings.output_hdr (false) || settings.dynamic_range == "preserve");
             var linear_gray = linear_tiff_layout &&
                 settings.compression in new string[] { "grayscale", "grayscale-alpha" };
-            var precision_capability = format.kind == EncoderKind.TIFF ?
+            unowned string precision_capability = format.kind == EncoderKind.TIFF ?
                 (linear_gray ? "tiff-linear-gray-layouts" :
                     linear_tiff_layout ? "tiff-linear-sample-layouts" : "tiff-sample-layouts") :
                 (settings.lossless ? "jp2-precision-layouts" : "jp2-lossy-precision-layouts");
-            var capability = bc_supercompression ? "ktx2-bc-supercompression" :
+            unowned string capability = bc_supercompression ? "ktx2-bc-supercompression" :
                 precision_layout ? precision_capability : mipmaps ?
                 (settings.compression == "generate-mipmaps" ? "generated-mipmaps" :
                     "generated-bc-mipmaps") : bmp_bitfields ? "bmp-bitfield-variants" :
-                pam_gray ? "pam-gray" : tiff_extended ? "tiff-" + settings.compression :
+                pam_gray ? "pam-gray" : tiff_extended ?
+                (settings.compression == "packbits" ? "tiff-packbits" : "tiff-zstd") :
                 bc_signed ? "bc-signed-textures" : bc_data ? "bc-data-textures" :
                 ktx2_bc ? "ktx2-bc" : bmp_rle ? "bmp-rle" : icns_indexed ? "icns-indexed" :
                 settings.uses_hlg_gain_map_profile () ? "jxl-gain-map-hlg" :

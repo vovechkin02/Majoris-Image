@@ -545,6 +545,37 @@ static gboolean prepare_rasters(VipsImage *linear, uint16_t *base, uint16_t *map
     return TRUE;
 }
 
+/** Returns the raw codestream from the single-frame encoder output. */
+static gboolean gain_map_codestream(const GByteArray *encoded, const uint8_t **data,
+                                    uint32_t *length)
+{
+    JxlSignature signature = JxlSignatureCheck(encoded->data, encoded->len);
+    if (signature == JXL_SIG_CODESTREAM) {
+        *data = encoded->data;
+        *length = encoded->len;
+        return TRUE;
+    }
+    if (signature != JXL_SIG_CONTAINER) {
+        return FALSE;
+    }
+    // Level 10 wraps the single gain-map frame in a container with a jxlc box.
+    for (size_t offset = 12; encoded->len - offset >= 8;) {
+        const uint8_t *box = encoded->data + offset;
+        uint32_t size = ((uint32_t)box[0] << 24) | ((uint32_t)box[1] << 16) |
+            ((uint32_t)box[2] << 8) | box[3];
+        if (size < 8 || size > encoded->len - offset) {
+            return FALSE;
+        }
+        if (!memcmp(box + 4, "jxlc", 4)) {
+            *data = box + 8;
+            *length = size - 8;
+            return JxlSignatureCheck(*data, *length) == JXL_SIG_CODESTREAM;
+        }
+        offset += size;
+    }
+    return FALSE;
+}
+
 /** Authors a selected base transfer with an ISO gain-map bundle, then reopens it. */
 static gboolean write_profile(VipsImage *image, const char *path,
                               JxlTransferFunction base_transfer, gboolean rgb_map,
@@ -590,14 +621,14 @@ static gboolean write_profile(VipsImage *image, const char *path,
     }
     map_encoder = create_encoder(map, linear->Xsize, linear->Ysize, map_channels, TRUE,
                                  JXL_TRANSFER_FUNCTION_LINEAR);
-    if (!map_encoder || !(encoded_map = finish_encoder(map_encoder)) || encoded_map->len < 2 ||
-        encoded_map->data[0] != 0xff || encoded_map->data[1] != 0x0a) {
+    JxlGainMapBundle bundle = {0};
+    if (!map_encoder || !(encoded_map = finish_encoder(map_encoder)) ||
+        !gain_map_codestream(encoded_map, &bundle.gain_map, &bundle.gain_map_size)) {
         goto done;
     }
     JxlEncoderDestroy(map_encoder);
     map_encoder = NULL;
     g_clear_pointer(&map, g_free);
-    JxlGainMapBundle bundle = {0};
     bundle.gain_map_metadata = metadata;
     bundle.gain_map_metadata_size = metadata_size;
     bundle.has_color_encoding = JXL_TRUE;
@@ -608,8 +639,6 @@ static gboolean write_profile(VipsImage *image, const char *path,
         bundle.color_encoding.primaries = JXL_PRIMARIES_2100;
         // The SDR alternate retains the base's Rec.2020 linear math space.
     }
-    bundle.gain_map = encoded_map->data;
-    bundle.gain_map_size = encoded_map->len;
     size_t bundle_size;
     size_t written;
     if (!JxlGainMapGetBundleSize(&bundle, &bundle_size) || bundle_size > MAX_GAIN_MAP_BYTES ||

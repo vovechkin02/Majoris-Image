@@ -383,10 +383,18 @@ namespace ImageKit {
                 "image/heif", "image/heic", "image/avif" }) {
                 collection = ImageNative.heif_collection_read (path, page);
             }
-            Vips.Image? image = collection ?? direct_jxl ?? (raster != null ?
-                read_raster (path, raster, page) : exr ? ImageNative.exr_image (path, page) : page > 0
-                ? Vips.Image.from_file (path, "page", page, "n", 1, null) :
-                Vips.Image.from_file (path, null));
+            Vips.Image? image = collection ?? direct_jxl;
+            if (image == null) {
+                if (raster != null) {
+                    image = read_raster (path, raster, page);
+                } else if (exr) {
+                    image = ImageNative.exr_image (path, page);
+                } else if (page > 0) {
+                    image = Vips.Image.from_file (path, "page", page, "n", 1, null);
+                } else {
+                    image = Vips.Image.from_file (path, null);
+                }
+            }
             if (collection != null) {
                 prepared = collection;
             }

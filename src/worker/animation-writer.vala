@@ -151,7 +151,8 @@ namespace ImageKit {
         private static void verify_timeline (string path, int width, int height, int[] delays,
                                              int loops) throws Error {
             var image = Vips.Image.from_file (path, "fail_on", 2, null);
-            int pages, actual_loops;
+            var pages = 0;
+            var actual_loops = 0;
             if (image == null || image.width () != width || image.height () != height ||
                 image.get_int ("n-pages", out pages) != 0 || pages != delays.length ||
                 image.get_int ("loop", out actual_loops) != 0 || actual_loops != loops) {

@@ -652,9 +652,9 @@ static VipsImage *read_heif_item(const char *path, int page, gboolean collection
     if (page < 0 || heif_context_read_from_file(context, path, NULL).code != heif_error_Ok) {
         goto done;
     }
-    int count = heif_context_get_number_of_top_level_images(context);
-    if (collection && count <= 1) {
-        if (count != 1 || page != 0) {
+    int item_count = heif_context_get_number_of_top_level_images(context);
+    if (collection && item_count <= 1) {
+        if (item_count != 1 || page != 0) {
             goto done;
         }
         // Reuse this open context for a primary direct HDR still, avoiding a second probe.
@@ -775,7 +775,7 @@ static VipsImage *read_heif_item(const char *path, int page, gboolean collection
         }
     }
     if (collection) {
-        vips_image_set_int(image, "n-pages", count);
+        vips_image_set_int(image, "n-pages", item_count);
     }
 done:
     g_free(samples);

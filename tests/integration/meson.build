@@ -1,7 +1,7 @@
 decoder_test = executable(
-  'test-decoders', 'test-decoder-selection.vala', dependencies: [core_api, gexiv],
+  'test-decoders', 'test-decoder-selection.vala', dependencies: [core_api, gexiv, json],
 )
-headless = executable('test-headless', 'test-core-api.vala', dependencies: core_api)
+headless = executable('test-headless', 'test-core-api.vala', dependencies: [core_api, json])
 encoder_catalog_test = executable(
   'test-encoder-catalog',
   'test-encoder-catalog.vala',

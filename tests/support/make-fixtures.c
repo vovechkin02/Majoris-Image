@@ -8,7 +8,7 @@ int main(int argc, char **argv)
         return 1;
     }
     VipsImage *pattern = NULL, *repeated = NULL, *tiff = NULL, *raster = NULL;
-    VipsImage *still = NULL;
+    VipsImage *still = NULL, *webp = NULL;
     VipsImage *working = NULL, *profiled = NULL, *gray = NULL;
     g_autoptr(GError) error = NULL;
     int rc = 1;
@@ -50,10 +50,16 @@ int main(int argc, char **argv)
     if (vips_gifsave(raster, argv[2], NULL)) {
         goto done;
     }
-    vips_image_set_int(raster, "loop", 0);
+    // Give WebP its own source so cached libvips conversions cannot reuse GIF metadata.
+    webp = vips_image_new_from_memory(pixels, sizeof pixels, 8, 24, 3, VIPS_FORMAT_UCHAR);
+    if (!webp) {
+        goto done;
+    }
+    vips_image_set_int(webp, "page-height", 8);
+    vips_image_set_int(webp, "loop", 0);
     int alternate[] = {40, 170, 250};
-    vips_image_set_array_int(raster, "delay", alternate, 3);
-    if (vips_webpsave(raster, argv[3], "lossless", TRUE, NULL)) {
+    vips_image_set_array_int(webp, "delay", alternate, 3);
+    if (vips_webpsave(webp, argv[3], "lossless", TRUE, NULL)) {
         goto done;
     }
     still = vips_image_new_from_memory(pixels, 8 * 8 * 3, 8, 8, 3, VIPS_FORMAT_UCHAR);
@@ -119,6 +125,7 @@ int main(int argc, char **argv)
     rc = 0;
 done:
     g_clear_object(&still);
+    g_clear_object(&webp);
     g_clear_object(&gray);
     if (rc) {
         g_printerr("%s\n", vips_error_buffer());

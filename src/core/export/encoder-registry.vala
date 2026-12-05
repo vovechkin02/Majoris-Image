@@ -951,9 +951,13 @@ namespace ImageKit {
                 try {
                     output = yield worker.run (source.file, "export", recipe, stop, 0, request,
                         settings, false, protected_source, selection_kind);
-                } catch (ExportSourceError error) {
-                    Error original = error is ExportSourceError.CODEC_MISSING
-                        ? new ImageError.CODEC_MISSING ("%s", error.message)
+                } catch (Error error) {
+                    if (!(error is ExportSourceError.CODEC_MISSING) &&
+                        !(error is ExportSourceError.UNSUPPORTED)) {
+                        throw error;
+                    }
+                    Error original = (error is ExportSourceError.CODEC_MISSING)
+                        ? (Error) new ImageError.CODEC_MISSING ("%s", error.message)
                         : new ImageError.UNSUPPORTED ("%s", error.message);
                     // Only the fallback path needs a selected document for its provenance.
                     var fallback_selection = selection;

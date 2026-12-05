@@ -29,9 +29,18 @@ namespace ImageKit {
         /** Whether the selected composition guides appear inside the output rectangle. */
         public bool show_guides { get; set; default = true; }
         /** Composition guides: thirds, quarters, golden-ratio, or center. */
-        public string guide_mode { get; private set; default = "thirds"; }
+        public string guide_mode {
+            get;
+            [CCode (cname = "image_kit_image_crop_view_set_guide_mode_property")]
+            private set;
+            default = "thirds";
+        }
         /** Automatically trim empty rotation corners while retaining the selected ratio. */
-        public bool auto_trim { get; private set; }
+        public bool auto_trim {
+            get;
+            [CCode (cname = "image_kit_image_crop_view_set_auto_trim_property")]
+            private set;
+        }
         /** Route touch to viewer pan/pinch rather than crop handles when enabled. */
         public bool touch_navigation { get; set; }
         /** Post-crop straightening angle in degrees, applied by the render/export recipe. */
@@ -529,7 +538,7 @@ namespace ImageKit {
             pivot.init ((float) x, (float) y);
             snapshot.translate (pivot);
             snapshot.rotate ((float) straighten_angle);
-            pivot.init ((float) -x, (float) -y);
+            pivot.init ((float) (-x), (float) (-y));
             snapshot.translate (pivot);
         }
 

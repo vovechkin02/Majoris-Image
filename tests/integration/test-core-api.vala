@@ -433,8 +433,8 @@ private async void verify_media_interop (DecoderRegistry registry, ImageDocument
         var file_export = yield registry.open (new ImageSource (encoded));
         assert (file_export.hdr && file_export.width == 1 && file_export.height == 2);
         assert (Math.fabs (sample (file_export.preview, 0, 0, 0) - 2.0) < 0.001);
-        foreach (var length in new int[] { 31, 33 }) {
-            var malformed = new MemoryInputStream.from_bytes (new Bytes (new uint8[length]));
+        foreach (var invalid_length in new int[] { 31, 33 }) {
+            var malformed = new MemoryInputStream.from_bytes (new Bytes (new uint8[invalid_length]));
             try {
                 yield MediaFrameSource.from_stream (malformed, 2, 1, false);
                 assert_not_reached ();

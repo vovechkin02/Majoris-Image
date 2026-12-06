@@ -580,9 +580,7 @@ private async void verify_gain_map_pair (DecoderRegistry registry) throws Error 
     var encoder = new EncoderRegistry ();
     var parser = new Json.Parser ();
     parser.load_from_data (yield encoder.installed_encoders ());
-    if (!parser.get_root ().get_object ().get_boolean_member ("jxl-gain-map-pair")) {
-        return; // Reduced builds have no JPEG XL gain-map bundle API.
-    }
+    var jxl_pair = parser.get_root ().get_object ().get_boolean_member ("jxl-gain-map-pair");
     float[] low = { 0.1f, 0.4f, 0.9f, 0.5f, 0.0f, 0.7f, 0.4f, 1.0f };
     float[] high = { 1.5f, 0.2f, 0.5f, 0.5f, 2.0f, 0.1f, 0.0f, 1.0f };
     var low_bytes = new uint8[32];
@@ -593,26 +591,76 @@ private async void verify_gain_map_pair (DecoderRegistry registry) throws Error 
     var hdr = new PixelBuffer (2, 1, new Bytes (high_bytes));
     var directory = DirUtils.make_tmp ("imagekit-pair-XXXXXX");
     var target = File.new_for_path (Path.build_filename (directory, "pair.jxl"));
+    var png = File.new_for_path (Path.build_filename (directory, "pair.png"));
+    assert (parser.get_root ().get_object ().get_boolean_member ("png-gain-map-pair"));
+    File[] outputs = jxl_pair ? new File[] { target, png } : new File[] { png };
     try {
         foreach (var transfer in new string[] { "srgb", "pq", "hlg" }) {
-            yield encoder.encode_gain_map_pair (sdr, hdr, target, transfer);
-            var decoded = yield registry.open (new ImageSource (target));
-            assert (decoded.hdr && decoded.width == 2 && decoded.height == 1);
-            for (var x = 0; x < 2; x++) {
-                for (var channel = 0; channel < 4; channel++) {
-                    assert (Math.fabs (sample (decoded.preview, x, 0, channel) -
-                        high[x * 4 + channel]) < 0.01);
+            foreach (var output in outputs) {
+                yield encoder.encode_gain_map_pair (sdr, hdr, output, transfer);
+                var decoded = yield registry.open (new ImageSource (output));
+                assert (decoded.hdr && decoded.width == 2 && decoded.height == 1);
+                for (var x = 0; x < 2; x++) {
+                    for (var channel = 0; channel < 4; channel++) {
+                        assert (Math.fabs (sample (decoded.preview, x, 0, channel) -
+                            high[x * 4 + channel]) < 0.01);
+                    }
                 }
             }
         }
-        var before = yield target.load_bytes_async (null, null);
-        try {
-            yield encoder.encode_gain_map_pair (hdr, sdr, target);
-            assert_not_reached ();
-        } catch (ImageError.EXPORT error) {
-            // An invalid rendition must not replace a previously published image.
+        foreach (var output in outputs) {
+            var before = yield output.load_bytes_async (null, null);
+            try {
+                yield encoder.encode_gain_map_pair (hdr, sdr, output);
+                assert_not_reached ();
+            } catch (ImageError.EXPORT error) {
+                // An invalid rendition must not replace a previously published image.
+            }
+            assert ((yield output.load_bytes_async (null, null)).compare (before) == 0);
         }
-        assert ((yield target.load_bytes_async (null, null)).compare (before) == 0);
+    } finally {
+        FileUtils.unlink (target.get_path ());
+        FileUtils.unlink (png.get_path ());
+        DirUtils.remove (directory);
+    }
+}
+
+/** Exercises all explicit PNG gain-map profiles through the public worker API. */
+private async void verify_png_gain_maps (DecoderRegistry registry) throws Error {
+    var encoder = new EncoderRegistry ();
+    var parser = new Json.Parser ();
+    parser.load_from_data (yield encoder.installed_encoders ());
+    assert (parser.get_root ().get_object ().get_boolean_member ("png-gain-map"));
+    float[] values = { 0.5f, 1.25f, 2.0f, 0.5f, 0.125f, 0.25f, 0.5f, 1.0f };
+    var bytes = new uint8[32];
+    Memory.copy (bytes, values, 32);
+    var frame = new MediaFrame (new PixelBuffer (2, 1, new Bytes (bytes)), true);
+    var directory = DirUtils.make_tmp ("imagekit-png-gain-XXXXXX");
+    var target = File.new_for_path (Path.build_filename (directory, "gain.png"));
+    try {
+        foreach (var mode in new string[] { "gain-map", "gain-map-rgb", "gain-map-hdr-base",
+            "gain-map-hdr-base-rgb", "gain-map-hlg-base", "gain-map-hlg-base-rgb" }) {
+            var options = new ExportOptions ();
+            options.format = "png";
+            options.dynamic_range = "hdr";
+            options.hdr_representation = mode;
+            options.metadata = "remove-all";
+            options.bit_depth = 0;
+            options.quality = 90;
+            options.compression = "deflate";
+            options.profile = "source";
+            options.alpha_mode = "preserve";
+            yield encoder.encode_media_frame (frame, target, options);
+            var decoded = yield registry.open (new ImageSource (target));
+            assert (decoded.hdr && decoded.width == 2 && decoded.height == 1);
+            assert (decoded.decoder == "png-gain-map-native");
+            for (var x = 0; x < 2; x++) {
+                for (var channel = 0; channel < 4; channel++) {
+                    assert (Math.fabs (sample (decoded.preview, x, 0, channel) -
+                        values[x * 4 + channel]) < 0.003);
+                }
+            }
+        }
     } finally {
         FileUtils.unlink (target.get_path ());
         DirUtils.remove (directory);
@@ -683,6 +731,7 @@ async void verify_headless_core_api (string directory, string large_path) throws
     yield verify_direct_rendering (registry, source, document.preview);
     yield verify_media_interop (registry, document);
     yield verify_gain_map_pair (registry);
+    yield verify_png_gain_maps (registry);
     yield verify_source_replacement (registry, source, rgb8.source);
     var pixels = yield document.render_region (0, 0, 1, 1, 1);
     assert (pixels.width == 1 && pixels.height == 1 && pixels.bytes.get_size () == 16);

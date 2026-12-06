@@ -249,6 +249,10 @@ namespace ImageKit {
             if (apng_mastering != null && apng_mastering.get_value_type () != typeof (bool)) {
                 throw new ImageError.INVALID_RESPONSE ("Invalid APNG mastering capability");
             }
+            var heif_sequence_hdr = object.get_member ("heif-sequence-static-hdr");
+            if (heif_sequence_hdr != null && heif_sequence_hdr.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid HEIF sequence HDR capability");
+            }
             var heif_collection_hdr = object.get_member ("heif-collection-static-hdr");
             if (heif_collection_hdr != null &&
                 heif_collection_hdr.get_value_type () != typeof (bool)) {
@@ -269,6 +273,17 @@ namespace ImageKit {
             }
             var supports_heif_static_hdr = supports_extended_hdr && heif_static_hdr != null &&
                 heif_static_hdr.get_boolean ();
+            var png_gain_map = object.get_member ("png-gain-map");
+            if (png_gain_map != null && png_gain_map.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid PNG gain-map capability");
+            }
+            var supports_png_gain_map = png_gain_map != null && png_gain_map.get_boolean ();
+            var png_pair = object.get_member ("png-gain-map-pair");
+            if (png_pair != null && png_pair.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid PNG rendition pair capability");
+            }
+            var supports_png_pair = supports_png_gain_map && png_pair != null &&
+                png_pair.get_boolean ();
             var jxl_gain_map = object.get_member ("jxl-gain-map");
             if (jxl_gain_map != null && jxl_gain_map.get_value_type () != typeof (bool)) {
                 throw new ImageError.INVALID_RESPONSE ("Invalid JPEG XL gain-map capability");
@@ -349,7 +364,7 @@ namespace ImageKit {
                     multipage != null && multipage.get_boolean (), supports_incremental,
                     supports_extended_hdr, supports_source_metadata, supports_extended_sequence,
                     supports_heif_static_hdr, supports_jxl_gain_map, supports_jxl_profiles,
-                    supports_jxl_hlg);
+                    supports_jxl_hlg, supports_png_gain_map);
                 if (format.supports_advanced_textures () && !supports_advanced_textures) {
                     var hdr_mode = description.get_object_member ("hdr");
                     hdr_mode.set_boolean_member ("available", false);
@@ -783,6 +798,14 @@ namespace ImageKit {
                 if (format.kind == EncoderKind.HEIF || format.kind == EncoderKind.AVIF) {
                     collection.set_boolean_member ("extended-hdr-policies", item_metadata);
                 }
+                if (format.kind == EncoderKind.HEIF) {
+                    var sequence = description.get_object_member ("animation");
+                    var frame_metadata = supports_source_metadata && supports_extended_sequence &&
+                        heif_sequence_hdr != null && heif_sequence_hdr.get_boolean () &&
+                        sequence.get_boolean_member_with_default ("hdr-available", false);
+                    sequence.set_boolean_member ("static-hdr-metadata", frame_metadata);
+                    sequence.set_boolean_member ("source-mastering-retention", frame_metadata);
+                }
                 result.add_object_element (description);
             }
             var catalog = new Json.Object ();
@@ -827,9 +850,14 @@ namespace ImageKit {
             catalog.set_boolean_member ("apng-source-mastering", supports_source_metadata &&
                 supports_extended_sequence && apng_mastering != null &&
                 apng_mastering.get_boolean ());
+            catalog.set_boolean_member ("heif-sequence-static-hdr", supports_source_metadata &&
+                supports_extended_sequence && heif_sequence_hdr != null &&
+                heif_sequence_hdr.get_boolean ());
             catalog.set_boolean_member ("heif-collection-static-hdr", supports_source_metadata &&
                 supports_extended_sequence && supports_heif_static_hdr &&
                 heif_collection_hdr != null && heif_collection_hdr.get_boolean ());
+            catalog.set_boolean_member ("png-gain-map", supports_png_gain_map);
+            catalog.set_boolean_member ("png-gain-map-pair", supports_png_pair);
             catalog.set_boolean_member ("jxl-gain-map", supports_jxl_gain_map);
             catalog.set_boolean_member ("jxl-gain-map-profiles", supports_jxl_profiles);
             catalog.set_boolean_member ("jxl-gain-map-hlg", supports_jxl_hlg);
@@ -969,8 +997,8 @@ namespace ImageKit {
         }
 
         /**
-         * Authors a JPEG XL RGB gain map from independently supplied, aligned SDR and HDR
-         * linear RGBA buffers. Samples use the 203-nit working-white convention; dimensions
+         * Authors an RGB gain map from independently supplied, aligned SDR and HDR
+         * linear RGBA buffers. A .png destination selects PNG; otherwise JPEG XL remains the default. Samples use the 203-nit working-white convention; dimensions
          * and alpha must match. Base transfer is srgb, pq, or hlg (1000-nit reference display).
          * No resizing, tone mapping or source metadata is applied. The worker rejects invalid
          * samples and publishes only a successfully reopened staged result.
@@ -987,12 +1015,14 @@ namespace ImageKit {
             var stop = cancel ?? new Cancellable ();
             var parser = new Json.Parser ();
             parser.load_from_data (yield installed_encoders (stop));
-            if (!parser.get_root ().get_object ().get_boolean_member_with_default (
-                "jxl-gain-map-pair", false)) {
-                throw new ImageError.CODEC_MISSING ("Update the worker for JPEG XL rendition pairs");
+            var basename = destination.get_basename ();
+            var png = basename != null && basename.down ().has_suffix (".png");
+            var flag = png ? "png-gain-map-pair" : "jxl-gain-map-pair";
+            if (!parser.get_root ().get_object ().get_boolean_member_with_default (flag, false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for the requested rendition pair");
             }
             var settings = new ExportOptions ();
-            settings.format = "jxl";
+            settings.format = png ? "png" : "jxl";
             settings.hdr = true;
             settings.bit_depth = 0;
             settings.metadata = "remove-all";
@@ -1005,9 +1035,9 @@ namespace ImageKit {
             string? output = null;
             try {
                 protected_source = yield prepare_export (low.file, destination, stop);
-                output = yield worker.run (low.file, "export-jxl-pair", null, stop, 0,
-                    null, settings, false, protected_source, "none", high.file);
-                var payload = yield transfer_output (output + ".jxl", destination,
+                output = yield worker.run (low.file, png ? "export-png-pair" : "export-jxl-pair",
+                    null, stop, 0, null, settings, false, protected_source, "none", high.file);
+                var payload = yield transfer_output (output + "." + settings.format, destination,
                     protected_source, MAX_EXPORT_BYTES, stop);
                 if (payload != null) {
                     yield publish_non_native_async (destination, payload, stop);
@@ -1225,13 +1255,14 @@ namespace ImageKit {
             }
             var heif_items = pages && (capability.kind == EncoderKind.HEIF ||
                 capability.kind == EncoderKind.AVIF);
-            var apng_mastering = document.animated && document.mime_type == "image/apng" &&
-                document.decoder == "apng-native";
+            var apng_mastering = document.animated && document.decoder in new string[] {
+                "apng-native", "libheif-sequence"
+            };
             var item_mastering = heif_items && !document.animated &&
                 document.decoder == "libheif-collection";
             if (settings.retain_hdr_mastering && (!document.hdr ||
                 (pages && !heif_items) || (!apng_mastering && !item_mastering))) {
-                throw new ImageError.EXPORT ("Mastering retention requires native HDR APNG or items");
+                throw new ImageError.EXPORT ("Mastering retention requires native HDR APNG, HEIF frames, or items");
             }
             var collection = pages && capability.uses_collection_writer ();
             var resolved = capability.resolve (settings, document.hdr);
@@ -1391,7 +1422,7 @@ namespace ImageKit {
             if (!parity_closure && !advanced_profiles && !final_layout && !specialist && !advanced_texture && !precision_layout && !mipmaps && !bmp_bitfields && !pam_gray && !tiff_extended &&
                 !bc_data && !bc_signed && !ktx2_bc && !bmp_rle && !bc_supercompression &&
                 !icns_indexed &&
-                !settings.uses_extended_gain_map_profile ()) {
+                !settings.uses_extended_gain_map_profile () && !format.is_png_gain_map (settings)) {
                 return;
             }
             var parser = new Json.Parser ();
@@ -1405,7 +1436,8 @@ namespace ImageKit {
                 (linear_gray ? "tiff-linear-gray-layouts" :
                     linear_tiff_layout ? "tiff-linear-sample-layouts" : "tiff-sample-layouts") :
                 (settings.lossless ? "jp2-precision-layouts" : "jp2-lossy-precision-layouts");
-            unowned string capability = parity_closure ? "priority2-parity-closure" : advanced_profiles ? "priority2-advanced-profiles" :
+            unowned string capability = format.is_png_gain_map (settings) ? "png-gain-map" :
+                parity_closure ? "priority2-parity-closure" : advanced_profiles ? "priority2-advanced-profiles" :
                 final_layout ? "priority2-final-layouts" :
                 specialist ? "priority2-specialist-layouts" : advanced_texture ? "advanced-still-textures" :
                 bc_supercompression ? "ktx2-bc-supercompression" :
@@ -1453,7 +1485,12 @@ namespace ImageKit {
                 throw new ImageError.CODEC_MISSING ("Update the worker for extended sequence HDR");
             }
             var heif_items = pages && (id == "heif" || id == "avif");
-            if (heif_items && (settings.requires_extended_hdr_protocol () ||
+            if (!pages && id == "heif" && (settings.has_hdr_metadata () ||
+                settings.retain_hdr_mastering)) {
+                if (!root.get_boolean_member_with_default ("heif-sequence-static-hdr", false)) {
+                    throw new ImageError.CODEC_MISSING ("Update the worker for HEIF frame HDR metadata");
+                }
+            } else if (heif_items && (settings.requires_extended_hdr_protocol () ||
                 settings.retain_hdr_mastering)) {
                 if (!root.get_boolean_member_with_default ("heif-collection-static-hdr", false)) {
                     throw new ImageError.CODEC_MISSING ("Update the worker for HEIF item HDR metadata");

@@ -931,9 +931,9 @@ gain-map references`, `JPEG XL gain-map raster round trip`, and `PQ and HLG
 sequence static metadata round trip` targets. The headless test now exercises
 all three independent rendition base transfers through the public export API.
 The sequence target also tests staged SDR, PQ, and HLG JPEG XL output with exact
-sample and timeline read-back. The AVIF sequence content-light test rejects
-unsupported authoring by default; enable `-Davif_sequence_static_hdr=true` only
-on a dependency build that passes that specific round trip. Preserve the
+sample and timeline read-back. The enabled AVIF sequence profile now requires a successful content-light
+configuration probe and full PQ/HLG 10/12-bit round trips. The external library
+patch and dependency instructions are in `debian/dependencies/libavif`. Preserve the
 original 293-symbol Core ABI expectation and run installed consumer checks
 before reporting release qualification.
 
@@ -1083,3 +1083,25 @@ and KTX2 zero mip-count input. Native OpenEXR and worker integration cases
 exercise new named FLOAT channels, invalid names and mismatched page counts;
 these latter cases require Codex's complete development environment. The
 fixture `named-planes.tiff` is a generated four-page grayscale TIFF.
+
+### Priority 3 colorimetric qualification
+
+`HDR ICC colorimetric LUT and ICC.2 contracts` checks a sampled PQ LUT,
+separate color and alpha code maxima, D50 XYZ reference-white normalization,
+ICC.2 matrix and floating CLUT pipelines, and malformed or unsupported tags.
+The HDR reference suite exercises peak-derived HLG gamma. Sequence tests check
+APNG forward-range metadata, native AVIF decoded content-light fields and
+PQ/HLG 10/12-bit sequence readback. Run the complete installed release suite
+with the required patched libavif and iccDEV development/runtime packages.
+
+### Priority 3 continuation regression coverage
+
+The PNG gain-map suite includes independent SDR/HDR pairs with all three base
+transfers and malformed pair rejection. ICC MPE tests validate both branches,
+selection cases, nested calls, resource budgets, explicit reversible
+connections and spectral projections. The CMM execution suite includes
+conditional and nested calculator fixtures. The HEIF sample-description
+suite independently exercises 32-bit and 64-bit chunk offsets, distinct
+mastering/content-light fields and unchanged media/timing. The native HDR
+sequence suite and public integration tests must also pass actual libheif
+encode/decode and PNG pair worker round trips in the full profile.

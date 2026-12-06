@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "hdr-image-metadata.h"
 
 #include <math.h>
 
@@ -12,6 +13,9 @@
 #endif
 
 #include "sequence-timeline.h"
+#ifdef IMAGE_CODEC_HEIF_SEQUENCE
+#include "heif-hdr-metadata.h"
+#endif
 
 #define PIXEL_LIMIT 16777216
 
@@ -70,13 +74,25 @@ static gboolean set_color(VipsImage *image, const void *profile, size_t size, in
         vips_image_set_blob_copy(image, VIPS_META_ICC_NAME, profile, size);
         return TRUE;
     }
-    if (primaries == 2 || primaries == 0) {
+    if (hdr && (primaries == 2 || primaries == 0)) {
+        int icc_transfer;
+        if (!profile || !size ||
+            image_codec_hdr_icc_signaling(profile, size, &primaries, &icc_transfer) != 1 ||
+            icc_transfer != transfer) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                                "Unspecified sequence HDR primaries require matching ICC signaling");
+            return FALSE;
+        }
+        if (primaries == 2) {
+            vips_image_set_blob_copy(image, VIPS_META_ICC_NAME, profile, size);
+        }
+    } else if (primaries == 2 || primaries == 0) {
         primaries = 1;
     }
     if (transfer == 2 || transfer == 0) {
         transfer = 13;
     }
-    if ((primaries != 1 && primaries != 9 && primaries != 12) ||
+    if ((primaries != 1 && primaries != 9 && primaries != 12 && !(hdr && primaries == 2)) ||
         (transfer != 1 && transfer != 6 && transfer != 8 && transfer != 13 && transfer != 14 &&
          transfer != 15 && !hdr)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
@@ -157,6 +173,9 @@ static VipsImage *load_avif(const char *path, int frame, GError **error)
         g_clear_object(&image);
     }
     if (image) {
+        if (src->transferCharacteristics == 16 || src->transferCharacteristics == 18) {
+            image_codec_annotate_content_light(image, src->clli.maxCLL, src->clli.maxPALL);
+        }
         int repeats = decoder->repetitionCount;
         int loops = repeats == AVIF_REPETITION_COUNT_INFINITE ? 0
                     : repeats < 0                             ? 1
@@ -514,6 +533,17 @@ static VipsImage *load_heif(const char *path, int frame, int known_count, GError
                    color ? color->transfer_characteristics : 13, error)) {
         g_clear_object(&image);
         goto done;
+    }
+    if (color && (color->transfer_characteristics == 16 || color->transfer_characteristics == 18)) {
+        struct heif_mastering_display_colour_volume volume = {0};
+        struct heif_content_light_level light = {0};
+        ImageHdrPngMetadata metadata = {0};
+        heif_image_get_mastering_display_colour_volume(decoded, &volume);
+        metadata.has_mdcv = image_codec_heif_unpack_mastering(&volume, metadata.mdcv);
+        image_codec_annotate_static_metadata(image, &metadata);
+        heif_image_get_content_light_level(decoded, &light);
+        image_codec_annotate_content_light(image, light.max_content_light_level,
+                                           light.max_pic_average_light_level);
     }
     int loops = infinite ? 0 : (int)repetitions;
     set_timing(image, "libheif-sequence", count, loops,

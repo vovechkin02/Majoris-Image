@@ -16,7 +16,14 @@ static void check_hlg(void)
     assert(fabs(scale - pow(.5, .1) * 600 / 203) < 1e-10);
     assert(image_codec_hlg_display_scale_configured(scene, 1, 1000, 1.2, &scale));
     assert(fabs(scale - image_codec_hlg_display_scale(scene, 1)) < 1e-10);
+    double automatic_gamma;
+    assert(image_codec_hlg_resolve_gamma(600, 0, &automatic_gamma));
+    assert(automatic_gamma > 1 && automatic_gamma < 1.2);
+    assert(!image_codec_hlg_resolve_gamma(100, 0, &automatic_gamma));
+    assert(image_codec_hlg_display_scale_configured(scene, 9, 600, 0, &scale));
+    double automatic_scale = scale;
     assert(image_codec_hlg_display_scale_for_peak(scene, 9, 600, &scale));
+    assert(fabs(scale - automatic_scale) < 1e-12);
     double gamma = 1.2 * pow(1.111, log2(.6));
     assert(fabs(scale - pow(.5, gamma - 1) * 600 / 203) < 1e-10);
     assert(image_codec_hlg_display_scale_for_peak(scene, 9, 2000, &scale));

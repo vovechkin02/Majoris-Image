@@ -26,7 +26,7 @@ namespace ImageKit {
         public bool straighten_crop { get; set; }
         /** HLG source reference-display peak in nits; recipe version 4 opts in. */
         public double hlg_display_peak_nits { get; set; default = 1000; }
-        /** HLG source system gamma; recipe version 4 opts in. */
+        /** HLG source system gamma; zero derives gamma from the configured peak. */
         public double hlg_system_gamma { get; set; default = 1.2; }
         /** Exposure compensation in stops, restricted to -10..10. */
         public double exposure { get; set; }
@@ -87,7 +87,8 @@ namespace ImageKit {
             if (version < 1 || version > 4 || (straighten_crop && version < 3) ||
                 !hlg_display_peak_nits.is_finite () || hlg_display_peak_nits < 100 ||
                 hlg_display_peak_nits > 10000 || !hlg_system_gamma.is_finite () ||
-                hlg_system_gamma < 1 || hlg_system_gamma > 2 ||
+                (hlg_system_gamma != 0 && (hlg_system_gamma < 1 || hlg_system_gamma > 2)) ||
+                (hlg_system_gamma == 0 && !valid_automatic_hlg_gamma ()) ||
                 (version < 4 && (hlg_display_peak_nits != 1000 || hlg_system_gamma != 1.2)) ||
                 !saturation.is_finite () || saturation < 0 ||
                 saturation > 3 || !sharpness.is_finite () || sharpness < 0 || sharpness > 2 ||
@@ -149,6 +150,13 @@ namespace ImageKit {
             rename_json_member (recipe.get_object (),
                 writing ? PROPERTY_NEAREST : RECIPE_NEAREST,
                 writing ? RECIPE_NEAREST : PROPERTY_NEAREST);
+        }
+
+        /** Validates peak-derived gamma using the same reference formula as the worker. */
+        private bool valid_automatic_hlg_gamma () {
+            var gamma = 1.2 * Math.pow (1.111, Math.log (hlg_display_peak_nits / 1000) /
+                Math.log (2));
+            return gamma.is_finite () && gamma >= 1 && gamma <= 2;
         }
 
         /** Serializes explicitly opted-in HLG settings, including default-valued members. */

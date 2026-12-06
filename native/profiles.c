@@ -11,6 +11,7 @@
 
 #include "advanced-texture.h"
 #include "bridge.h"
+#include "hdr-image-metadata.h"
 #include "sequence-writer.h"
 #include "collection-writer.h"
 #include "jp2-codestream.h"
@@ -465,6 +466,20 @@ gboolean image_codec_write_avif_hdr(const char *source, const char *target, int 
     return TRUE;
 }
 
+/** Writes and verifies standard per-sample HEIF HDR metadata before publication. */
+gboolean image_codec_write_heif_sequence_hdr(const char *source, const char *target, int depth,
+    int transfer, int quality, const char *display, double minimum, double maximum,
+    int cll, int fall, gboolean retain_mastering, GError **error)
+{
+    if (!image_sequence_write_heif_hdr(source, target, depth, transfer, quality, display,
+            minimum, maximum, cll, fall, retain_mastering)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+            "HEIF sequence HDR metadata or container verification failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /** Retains common mastering metadata from verified staged HDR PNG records. */
 gboolean image_codec_write_apng_retaining_mastering(const char *source, const char *target,
     int transfer, const char *compression, int cll, int fall, GError **error)
@@ -556,6 +571,9 @@ static VipsImage *sequence_raster(ImageSequenceFrame *frame, const char *loader)
     vips_image_set_int(image, "majoris-image-hdr", frame->transfer != 13);
     vips_image_set_int(image, "majoris-image-transfer", frame->transfer);
     vips_image_set_int(image, "majoris-image-primaries", frame->transfer == 13 ? 1 : 9);
+    if (frame->transfer == 18 && frame->hlg_peak_nits > 0) {
+        vips_image_set_double(image, "majoris-image-hlg-source-peak", frame->hlg_peak_nits);
+    }
     vips_image_set_int(image, "n-pages", frame->count);
     vips_image_set_int(image, "loop", frame->loops);
     vips_image_set_double(image, "majoris-image-frame-pts", frame->timestamp_us / 1000000.0);
@@ -596,6 +614,7 @@ VipsImage *image_codec_read_apng(const char *source, int page)
 typedef struct {
     ImageApngVisitor visitor;
     gpointer context;
+    ImageHdrPngMetadata metadata;
 } ApngVisitContext;
 
 /** Gives the Vips graph a private frame copy, never a pointer to a mutable canvas. */
@@ -613,6 +632,9 @@ static bool visit_apng_frame(const ImageSequenceFrame *frame, unsigned index, vo
     if (!image) {
         return false;
     }
+    if (frame->transfer != 13) {
+        image_codec_annotate_static_metadata(image, &visit->metadata);
+    }
     gboolean ok = visit->visitor(image, index, frame->count, frame->loops,
                                  frame->transfer != 13, (gint64)frame->duration_us,
                                  visit->context);
@@ -624,8 +646,9 @@ static bool visit_apng_frame(const ImageSequenceFrame *frame, unsigned index, vo
 gboolean image_codec_visit_apng(const char *source, int first, int count,
                                  ImageApngVisitor visitor, gpointer context)
 {
-    ApngVisitContext visit = {visitor, context};
-    return first >= 0 && count > 0 && visitor && image_sequence_visit_apng(source,
+    ApngVisitContext visit = {.visitor = visitor, .context = context};
+    return first >= 0 && count > 0 && visitor &&
+        image_codec_hdr_png_metadata(source, &visit.metadata) && image_sequence_visit_apng(source,
         (unsigned)first, (unsigned)count, visit_apng_frame, &visit);
 }
 

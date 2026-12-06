@@ -45,12 +45,15 @@ bool image_codec_hdr_codes_policy(const float rgb[3], int transfer, double white
  */
 double image_codec_hlg_display_scale(const double scene[3], int primaries);
 
+/** Resolves explicit or peak-derived (zero) gamma within the supported display range. */
+bool image_codec_hlg_resolve_gamma(double peak_nits, double requested, double *gamma);
+
 /**
  * image_codec_hlg_display_scale_configured:
  * @scene: Three normalized scene-linear RGB samples.
  * @primaries: CICP RGB primaries (1, 9, or 12).
  * @peak_nits: Reference-display peak luminance in nits (100..10000).
- * @gamma: HLG system gamma (1..2).
+ * @gamma: HLG system gamma (1..2), or zero to derive it from peak luminance.
  * @scale: Receives the scene-to-working-light multiplier.
  *
  * Computes the OOTF for a caller-selected display without changing source signaling.

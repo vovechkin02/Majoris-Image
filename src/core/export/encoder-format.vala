@@ -559,13 +559,15 @@ namespace ImageKit {
                 (hdr && !pages && !is_direct_hdr (options)) ||
                 !(options.profile in allowed_profiles) ||
                 (options.metadata != "remove-all" && !(pages && options.retain_page_metadata)) ||
-                (options.retain_hdr_mastering && !(kind == EncoderKind.PNG && direct)) ||
+                (options.retain_hdr_mastering && !((kind == EncoderKind.PNG ||
+                    kind == EncoderKind.HEIF) && direct)) ||
                 options.width > MAX_ANIMATION_EDGE || options.height > MAX_ANIMATION_EDGE ||
                 (!pages && (int64) options.width * options.height >
                     animation_frame_pixel_limit ()) ||
                 (kind == EncoderKind.GIF && options.alpha_mode == "preserve") ||
                 (pages && options.has_sequence_policy ()) ||
                 (options.has_hdr_metadata () && !(direct && (kind == EncoderKind.PNG ||
+                    kind == EncoderKind.HEIF ||
                     (kind == EncoderKind.AVIF && options.mastering_display == "none"))))) {
                 throw new ImageError.EXPORT (
                     "Incompatible sequence range, profile or timing policy");
@@ -689,6 +691,12 @@ namespace ImageKit {
         /** Identifies the JPEG XL forward or backward gain-map authoring modes. */
         internal bool is_jxl_gain_map (ExportOptions options) {
             return kind == EncoderKind.JXL && (representation (options) == "gain-map" ||
+                options.uses_extended_gain_map_profile ());
+        }
+
+        /** Identifies explicitly selected Android-compatible PNG gain-map profiles. */
+        internal bool is_png_gain_map (ExportOptions options) {
+            return kind == EncoderKind.PNG && (representation (options) == "gain-map" ||
                 options.uses_extended_gain_map_profile ());
         }
 
@@ -955,17 +963,18 @@ namespace ImageKit {
                 }
                 return;
             }
-            if (hdr && options.uses_extended_gain_map_profile () && kind != EncoderKind.JXL) {
-                throw new ImageError.EXPORT ("Extended gain-map profiles require JPEG XL");
+            if (hdr && options.uses_extended_gain_map_profile () &&
+                kind != EncoderKind.JXL && kind != EncoderKind.PNG) {
+                throw new ImageError.EXPORT ("Extended gain-map profiles require JPEG XL or PNG");
             }
-            if (hdr && is_jxl_gain_map (options)) {
+            if (hdr && (is_jxl_gain_map (options) || is_png_gain_map (options))) {
                 if (options.bit_depth != 0 || options.lossless || options.quality != 90 ||
                     !(options.profile in (options.uses_hlg_gain_map_profile () ?
                         new string[] { "source", "rec2020" } : new string[] { "source", "srgb" })) ||
                     options.metadata != "remove-all" || options.reference_white_nits != 203 ||
                     options.peak_luminance_nits != 0 || options.has_hdr_metadata () ||
                     options.hdr_gamut_policy != "reject" || options.compression != "deflate") {
-                    throw new ImageError.EXPORT ("Invalid JPEG XL gain-map export settings");
+                    throw new ImageError.EXPORT ("Invalid gain-map export settings");
                 }
                 return;
             }
@@ -1065,7 +1074,8 @@ namespace ImageKit {
                 resolved.profile = "srgb";
             }
             resolved.dynamic_range = "legacy";
-            if (resolved.bit_depth == 0 && !(hdr && is_jxl_gain_map (options))) {
+            if (resolved.bit_depth == 0 && !(hdr &&
+                (is_jxl_gain_map (options) || is_png_gain_map (options)))) {
                 var depths = hdr && is_direct_hdr (options) ? direct_depths () :
                     hdr ? hdr_depths : sdr_depths;
                 // Gain maps do not consume this internal placeholder.
@@ -1260,7 +1270,8 @@ namespace ImageKit {
                                        bool heif_static_hdr_available = false,
                                        bool jxl_gain_map_available = false,
                                        bool jxl_profiles_available = false,
-                                       bool jxl_hlg_available = false) {
+                                       bool jxl_hlg_available = false,
+                                       bool png_gain_map_available = false) {
             var entry = new Json.Object ();
             entry.set_string_member ("id", id);
             entry.set_string_member ("extension", extension);
@@ -1329,7 +1340,7 @@ namespace ImageKit {
             } else if (supports_hdr () && kind != EncoderKind.PNG) {
                 representations.set_object_member ("linear", describe_mode (true, hdr_available));
             }
-            if (kind == EncoderKind.JXL) {
+            if (kind == EncoderKind.JXL || kind == EncoderKind.PNG) {
                 foreach (var mode in new string[] { "gain-map", "gain-map-hdr-base",
                     "gain-map-rgb", "gain-map-hdr-base-rgb", "gain-map-hlg-base",
                     "gain-map-hlg-base-rgb" }) {
@@ -1339,9 +1350,10 @@ namespace ImageKit {
                     var rgb = mode == "gain-map-rgb" || mode == "gain-map-hdr-base-rgb" ||
                         mode == "gain-map-hlg-base-rgb";
                     var gain = new Json.Object ();
-                    gain.set_boolean_member ("available", jxl_gain_map_available &&
+                    gain.set_boolean_member ("available", kind == EncoderKind.PNG ?
+                        png_gain_map_available : jxl_gain_map_available &&
                         (hlg ? jxl_hlg_available : legacy || jxl_profiles_available));
-                    gain.set_boolean_member ("required-baseline", legacy);
+                    gain.set_boolean_member ("required-baseline", kind == EncoderKind.PNG || legacy);
                     gain.set_boolean_member ("continuous-alpha", true);
                     gain.set_boolean_member ("quality-selectable", false);
                     gain.set_boolean_member ("lossless-selectable", false);
@@ -1464,6 +1476,9 @@ namespace ImageKit {
 
         /** Checks the selected representation, not the legacy aggregate HDR flag. */
         private bool available_for (ExportOptions options, bool hdr) {
+            if (hdr && is_png_gain_map (options)) {
+                return true;
+            }
             if (hdr && is_jxl_gain_map (options)) {
                 return ImageNative.jxl_gain_map_available ();
             }
@@ -1615,6 +1630,10 @@ namespace ImageKit {
                 ImageNative.avif_sequence_hdr_available ());
             root.set_boolean_member ("apng-source-mastering", true);
             root.set_boolean_member ("heif-collection-static-hdr", true);
+            root.set_boolean_member ("heif-sequence-static-hdr",
+                ImageNative.animation_encoder_available ("heif"));
+            root.set_boolean_member ("png-gain-map", true);
+            root.set_boolean_member ("png-gain-map-pair", true);
             root.set_boolean_member ("jxl-gain-map", ImageNative.jxl_gain_map_available ());
             root.set_boolean_member ("jxl-gain-map-profiles",
                 ImageNative.jxl_gain_map_available ());

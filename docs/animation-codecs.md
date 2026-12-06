@@ -118,10 +118,10 @@ content-light measurement or copying is performed.
 
 The native AVIF adapter can attach explicit output MaxCLL and MaxFALL to
 sequence images and verify the decoded track metadata. It does not copy stale
-source measurements or claim mastering-display support. The capability is
-disabled by default: libavif 1.2.1 crashes during the nonzero-CLL encode
-fixture. The opt-in build requires a dependency that passes the registered
-round-trip test. Existing AVIF output without content-light values is unaffected.
+source measurements or claim mastering-display support. The full profile requires a dependency that passes the configuration and
+registered round-trip tests. The libavif 1.2.1 sequence writer fix is supplied
+under `debian/dependencies/libavif`. Existing AVIF output without content-light
+values is unaffected.
 
 ### Timed frame budget
 

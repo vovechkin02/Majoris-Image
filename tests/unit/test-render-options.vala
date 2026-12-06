@@ -191,11 +191,15 @@ private void check_hlg_reference_display () {
         var parsed = RenderOptions.deserialize (recipe.serialize ());
         assert (parsed.version == 4 && parsed.hlg_display_peak_nits == 600);
         assert (parsed.hlg_system_gamma == 1.1);
+        recipe.hlg_system_gamma = 0;
+        parsed = RenderOptions.deserialize (recipe.serialize ());
+        assert (parsed.hlg_system_gamma == 0 && parsed.copy ().hlg_system_gamma == 0);
         foreach (var text in new string[] {
             "{\"version\":4}",
             "{\"version\":4,\"hlg-display-peak-nits\":600}",
             "{\"version\":3,\"hlg-display-peak-nits\":600}",
-            "{\"version\":4,\"hlg-display-peak-nits\":0,\"hlg-system-gamma\":1.2}"
+            "{\"version\":4,\"hlg-display-peak-nits\":0,\"hlg-system-gamma\":1.2}",
+            "{\"version\":4,\"hlg-display-peak-nits\":100,\"hlg-system-gamma\":0}"
         }) {
             try {
                 RenderOptions.deserialize (text);

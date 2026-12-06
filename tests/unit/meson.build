@@ -43,6 +43,23 @@ hdr_representations_test = executable(
 )
 test('HDR display and ISO gain-map references', hdr_representations_test, suite: 'unit')
 
+png_gain_map_test = executable(
+  'test-png-gain-map',
+  ['test-png-gain-map.c', '../../native/png-gain-map.c', '../../native/gain-map.c',
+   '../../native/hdr-transfer.c', '../../native/hdr-icc-matrix.c'],
+  include_directories: include_directories('../../native'),
+  dependencies: [math, dependency('libpng'), dependency('zlib')],
+)
+test('PNG ISO gain-map carrier round trips', png_gain_map_test, suite: 'unit')
+
+hdr_icc_mpe_test = executable(
+  'test-hdr-icc-mpe',
+  ['test-hdr-icc-mpe.c', '../../native/hdr-icc-mpe.c', '../../native/hdr-icc-pcs.c'],
+  include_directories: include_directories('../../native'),
+  dependencies: math,
+)
+test('Bounded ICC curve and calculator validation', hdr_icc_mpe_test, suite: 'unit')
+
 hdr_icc_matrix_test = executable(
   'test-hdr-icc-matrix',
   ['test-hdr-icc-matrix.c', '../../native/hdr-icc-matrix.c'],
@@ -50,6 +67,13 @@ hdr_icc_matrix_test = executable(
   dependencies: math,
 )
 test('HDR ICC matrix colorants and malformed profiles', hdr_icc_matrix_test, suite: 'unit')
+
+hdr_icc_transform_test = executable(
+  'test-hdr-icc-transform',
+  'test-hdr-icc-transform.c',
+  dependencies: native_api,
+)
+test('HDR ICC colorimetric LUT and ICC.2 contracts', hdr_icc_transform_test, suite: 'unit')
 
 icc_decode_budget_test = executable(
   'test-icc-decode-budget',
@@ -88,6 +112,15 @@ heif_hdr_metadata_test = executable(
   dependencies: native_api,
 )
 test('HEIF HDR metadata conversion and attachment', heif_hdr_metadata_test, suite: 'unit')
+
+heif_sequence_metadata_test = executable(
+  'test-heif-sequence-metadata',
+  ['test-heif-sequence-metadata.c', '../../native/heif-sequence-metadata.c',
+   '../../native/hdr-metadata.c'],
+  include_directories: include_directories('../../native'),
+  dependencies: [math, dependency('libpng'), dependency('zlib')],
+)
+test('HEIF independent sequence HDR sample descriptions', heif_sequence_metadata_test, suite: 'unit')
 
 bmp_rle_test = executable(
   'test-bmp-rle',

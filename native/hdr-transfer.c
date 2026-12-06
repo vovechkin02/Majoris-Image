@@ -84,12 +84,26 @@ double image_codec_hlg_display_scale(const double scene[3], int primaries)
     return pow(fmax(0, light), .2) * 1000.0 / 203.0;
 }
 
+/** Resolves the BT.2100 peak-derived gamma or an explicit supported override. */
+bool image_codec_hlg_resolve_gamma(double peak_nits, double requested, double *gamma)
+{
+    if (!gamma || !isfinite(peak_nits) || peak_nits < 100 || peak_nits > 10000 ||
+        !isfinite(requested)) {
+        return false;
+    }
+    double result = requested == 0 ? 1.2 * pow(1.111, log2(peak_nits / 1000)) : requested;
+    if (result < 1 || result > 2) {
+        return false;
+    }
+    *gamma = result;
+    return true;
+}
+
 /** Evaluates an explicit HLG reference-display OOTF in the working white units. */
 bool image_codec_hlg_display_scale_configured(const double scene[3], int primaries,
                                                double peak_nits, double gamma, double *scale)
 {
-    if (!scene || !scale || !isfinite(peak_nits) || peak_nits < 100 || peak_nits > 10000 ||
-        !isfinite(gamma) || gamma < 1 || gamma > 2 ||
+    if (!scene || !scale || !image_codec_hlg_resolve_gamma(peak_nits, gamma, &gamma) ||
         (primaries != 1 && primaries != 9 && primaries != 12)) {
         return false;
     }
@@ -114,12 +128,7 @@ bool image_codec_hlg_display_scale_configured(const double scene[3], int primari
 bool image_codec_hlg_display_scale_for_peak(const double scene[3], int primaries,
                                              double peak_nits, double *scale)
 {
-    if (!isfinite(peak_nits) || peak_nits < 100 || peak_nits > 10000) {
-        return false;
-    }
-    double gamma = 1.2 * pow(1.111, log2(peak_nits / 1000));
-    return image_codec_hlg_display_scale_configured(scene, primaries, peak_nits, gamma,
-                                                     scale);
+    return image_codec_hlg_display_scale_configured(scene, primaries, peak_nits, 0, scale);
 }
 
 /** Selects a D65 RGB/XYZ matrix pair for a supported CICP primary set. */

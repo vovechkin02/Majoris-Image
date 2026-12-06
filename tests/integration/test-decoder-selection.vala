@@ -205,7 +205,7 @@ private async void verify_extended_animation (DecoderRegistry registry, ImageDoc
     options.sequence_duration_ms = 75;
     options.sequence_loop_count = 2;
     options.lossless = format == "jxl";
-    if (format == "png" && hdr) {
+    if ((format == "png" || format == "heif") && hdr) {
         options.mastering_display = "display-p3";
         options.mastering_min_nits = 0.005;
         options.mastering_max_nits = 1000;
@@ -292,6 +292,38 @@ private async void verify_extended_animation (DecoderRegistry registry, ImageDoc
             assert (result.decoder == "jxl-sequence-native");
         } else if (format == "heif") {
             assert (result.decoder == "libheif-sequence");
+            if (hdr) {
+                var parser = new Json.Parser ();
+                for (var index = 0; index < 2; index++) {
+                    var frame = yield result.open_frame (index);
+                    parser.load_from_data (frame.metadata.json);
+                    var details = parser.get_root ().get_object ().get_object_member ("image-details");
+                    assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
+                    assert (details.get_double_member ("hdr-max-cll-nits") == 800);
+                    assert (details.get_double_member ("hdr-max-fall-nits") == 200);
+                }
+                var retained = File.new_for_path (Path.build_filename (directory, "retained.heif"));
+                try {
+                    options.mastering_display = "none";
+                    options.mastering_min_nits = 0;
+                    options.mastering_max_nits = 0;
+                    options.max_cll_nits = 0;
+                    options.max_fall_nits = 0;
+                    options.retain_hdr_mastering = true;
+                    yield encoder.encode_animation (result, retained, 0, 2, options);
+                    var reopened = yield registry.open (new ImageSource (retained));
+                    for (var index = 0; index < 2; index++) {
+                        var frame = yield reopened.open_frame (index);
+                        parser.load_from_data (frame.metadata.json);
+                        var details = parser.get_root ().get_object ()
+                            .get_object_member ("image-details");
+                        assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
+                        assert (!details.has_member ("hdr-max-cll-nits"));
+                    }
+                } finally {
+                    FileUtils.unlink (retained.get_path ());
+                }
+            }
         }
     } finally {
         FileUtils.unlink (target.get_path ());

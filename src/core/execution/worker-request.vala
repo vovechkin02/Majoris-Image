@@ -4,8 +4,8 @@ namespace ImageKit {
         /** Wire versions: legacy 1, policies 2, selection 3, animation 4,
          * HDR 5, crop 6, extended sequence 7, extended HDR 8, collections 9,
          * APNG range 10, source metadata 11, HLG source display 12,
-         * extended HEIF/AVIF collections 13, JPEG XL gain-map profiles 14,
-         * and HLG-base JPEG XL gain maps 15. */
+         * extended HEIF/AVIF collections 13, gain-map profiles 14,
+         * and HLG-base gain maps 15. */
         public int version { get; set; default = 1; }
         /** Serialized rendering recipe applied by the worker. */
         public RenderOptions transform { get; set; default = new RenderOptions (); }
@@ -210,7 +210,7 @@ namespace ImageKit {
             if (request.version == 14 || request.version == 15) {
                 if (!(request.export_selection in new string[] { "none", "frame", "page" }) ||
                     request.sequence_frames != 0) {
-                    throw new ImageError.DECODE ("Invalid JPEG XL gain-map profile selection");
+                    throw new ImageError.DECODE ("Invalid gain-map profile selection");
                 }
                 request.export_options.validate ();
             }

@@ -272,6 +272,23 @@ namespace ImageKit {
             }
             if (signature.length >= 8 && read_be32 (signature, 0) == 0x89504e47 &&
                 read_be32 (signature, 4) == 0x0d0a1a0a) {
+                var png_gain = ImageNative.png_gain_map_read (path);
+                if (png_gain != null) {
+                    if (page != 0) {
+                        throw new IOError.INVALID_ARGUMENT ("PNG gain map has one image");
+                    }
+                    prepared = png_gain;
+                    probe.mime = "image/png";
+                    probe.loader = "png-gain-map-native";
+                    probe.width = png_gain.width ();
+                    probe.height = png_gain.height ();
+                    probe.hdr = probe.gain_map = probe.color_managed = true;
+                    int depth;
+                    png_gain.get_int ("majoris-image-bit-depth", out depth);
+                    probe.depth = probe.source_bit_depth = depth;
+                    probe.has_alpha = png_gain.has_alpha ();
+                    return probe;
+                }
                 read_apng_control (path, probe);
                 if (probe.timed_sequence) {
                     var frame = ImageNative.read_apng (path, page);
@@ -590,6 +607,13 @@ namespace ImageKit {
                                                      options.raw_quality, options.camera_white_balance);
                     source = "/job/developed.tif";
                 }
+            }
+            if (probe.gain_map && probe.loader == "png-gain-map-native") {
+                var gain = ImageNative.png_gain_map_read (source);
+                if (gain == null) {
+                    throw new ImageError.CORRUPT ("PNG gain map disappeared");
+                }
+                return gain;
             }
             if (probe.gain_map && probe.loader == "jxl-gain-map-native") {
                 var gain = ImageNative.jxl_gain_map_read (source);

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "sequence-writer.h"
+#include "hdr-metadata.h"
 
 /** Owns a JPEG XL encoder and its shared animation settings. */
 typedef struct JxlSequenceWriter JxlSequenceWriter;
@@ -45,7 +46,7 @@ bool image_heif_sequence_add(HeifSequenceWriter *writer, const unsigned char *pi
 
 /** Writes and reopens the image track to validate timing, geometry, color and depth. */
 bool image_heif_sequence_finish(HeifSequenceWriter *writer, const char *path, unsigned count,
-                                const uint32_t *delays);
+                                const uint32_t *delays, const ImageHdrPngMetadata *frames);
 
 /** Releases the sequence track, codec and context. */
 void image_heif_sequence_free(HeifSequenceWriter *writer);

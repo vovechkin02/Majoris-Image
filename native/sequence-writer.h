@@ -27,6 +27,11 @@ bool image_sequence_avif_hdr_available(void);
 bool image_sequence_write_avif_hdr(const char *source, const char *target, int depth,
                                    int transfer, int quality, int cll, int fall);
 
+/** Writes standard per-sample HEIF HDR mastering and content-light properties. */
+bool image_sequence_write_heif_hdr(const char *source, const char *target, int depth,
+    int transfer, int quality, const char *display, double minimum, double maximum,
+    int cll, int fall, bool retain_mastering);
+
 /** Assembles HDR APNG from records sharing the same verified mastering-display payload.
  * Content-light values are explicit output values; staged source values are not copied.
  */
@@ -42,6 +47,7 @@ typedef struct {
     unsigned count;
     unsigned loops;
     unsigned transfer;
+    double hlg_peak_nits;
     unsigned long long timestamp_us;
     unsigned long long duration_us;
     unsigned char *pixels;

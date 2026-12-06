@@ -253,6 +253,9 @@ char *image_codec_catalog_json(void)
                         IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_ANIMATION |
                             IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_HDR |
                             IMAGE_CAPABILITY_THUMBNAIL | IMAGE_CAPABILITY_METADATA);
+    add_decoder_backend(builder, "png-gain-map-native", "image/png",
+                        IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_HIGH_DEPTH |
+                            IMAGE_CAPABILITY_HDR | IMAGE_CAPABILITY_THUMBNAIL);
     add_decoder_backend(builder, "jxl-sequence-native", "image/jxl",
                         IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_ANIMATION |
                             IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_HDR |

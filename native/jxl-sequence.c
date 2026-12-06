@@ -1,4 +1,5 @@
 #include "sequence-codecs.h"
+#include "hdr-transfer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -134,6 +135,11 @@ static int decode_animation(const char *path, unsigned index, ImageSequenceFrame
             format.data_type = frame->depth == 16 ? JXL_TYPE_UINT16 : JXL_TYPE_UINT8;
         } else if (event == JXL_DEC_COLOR_ENCODING) {
             color = decode_profile(decoder, &info, &frame->transfer);
+            if (color && frame->transfer == 18) {
+                double gamma;
+                frame->hlg_peak_nits = info.intensity_target == 0 ? 1000 : info.intensity_target;
+                color = image_codec_hlg_resolve_gamma(frame->hlg_peak_nits, 0, &gamma);
+            }
             if (!color) {
                 break;
             }

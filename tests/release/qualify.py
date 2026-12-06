@@ -16,12 +16,16 @@ CORE_TESTS = {
     "Private decoder routing compatibility",
     "Glycin source precision reconciliation",
     "HDR display and ISO gain-map references",
+    "PNG ISO gain-map carrier round trips",
+    "Bounded ICC curve and calculator validation",
     "HDR ICC matrix colorants and malformed profiles",
     "ICC decoder allocation budget",
+    "HDR ICC colorimetric LUT and ICC.2 contracts",
     "JPEG XL gain-box framing and expansion budget",
     "PQ and HLG sequence static metadata round trip",
     "JPEG XL gain-map raster round trip",
     "HEIF HDR metadata conversion and attachment",
+    "HEIF independent sequence HDR sample descriptions",
     "Render recipe copying and compatibility",
     "Source sniffing stream closure and error precedence",
     "Lossless JPEG public export",
@@ -110,6 +114,7 @@ def verify_profile(
             )
         expected.update(
             extended_tests=True,
+            avif_sequence_static_hdr=True,
             glycin="enabled",
             sequence="enabled",
             ultrahdr="enabled",
@@ -130,6 +135,7 @@ def verify_profile(
         for feature in (
             "JXL_SEQUENCE",
             "AVIF_SEQUENCE",
+            "AVIF_SEQUENCE_STATIC_HDR",
             "HEIF_SEQUENCE",
             "UHDR_AVAILABLE",
             "UHDR_CONTAINERS",

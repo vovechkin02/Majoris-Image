@@ -5,6 +5,7 @@
 #include "bridge.h"
 #include "hdr-transfer.h"
 #include "hdr-icc-matrix.h"
+#include "hdr-icc-transform.h"
 
 /** Holds color-profile transfer state retained for lazy libvips generation. */
 typedef struct {
@@ -17,6 +18,7 @@ typedef struct {
     double hlg_gamma;
     gboolean custom_hlg;
     cmsHTRANSFORM transform;
+    ImageHdrIccTransform *hdr_transform;
     ImageHdrIccMatrix matrix;
     gboolean custom_matrix;
 } LinearContext;
@@ -27,6 +29,7 @@ static void free_context(void *data)
     if (ctx->transform) {
         cmsDeleteTransform(ctx->transform);
     }
+    image_hdr_icc_transform_free(ctx->hdr_transform);
     g_free(ctx);
 }
 
@@ -35,7 +38,8 @@ static cmsHTRANSFORM float_profile_transform(VipsImage *image)
 {
     const void *data;
     size_t size;
-    if (vips_image_get_blob(image, VIPS_META_ICC_NAME, &data, &size)) {
+    if (vips_image_get_blob(image, VIPS_META_ICC_NAME, &data, &size) ||
+        size < 132 || size > 16U * 1024 * 1024) {
         return NULL;
     }
     cmsHPROFILE source = cmsOpenProfileFromMem(data, size);
@@ -104,6 +108,14 @@ static int linear_generate(VipsRegion *out, void *sequence, void *a, void *b, gb
     for (int y = area.top; y < VIPS_RECT_BOTTOM(&area); y++) {
         const float *src = (const float *)VIPS_REGION_ADDR(in, area.left, y);
         float *dst = (float *)VIPS_REGION_ADDR(out, area.left, y);
+        if (ctx->hdr_transform) {
+            if (!image_hdr_icc_transform_apply(ctx->hdr_transform, src, dst,
+                    area.width, bands, ctx->divisor, ctx->alpha)) {
+                vips_error("ImageKit", "%s", "Invalid HDR ICC LUT sample");
+                return -1;
+            }
+            continue;
+        }
         if (ctx->transform) {
             cmsDoTransform(ctx->transform, src, dst, area.width);
             if (ctx->luminance_scale != 1) {
@@ -188,6 +200,11 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
                             double gamma, GError **error)
 {
     if (custom_hlg) {
+        if (!image_codec_hlg_resolve_gamma(peak_nits, gamma, &gamma)) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                                "Invalid HLG reference-display gamma");
+            return NULL;
+        }
         int transfer = 0;
         int primaries = 0;
         double black[3] = {0};
@@ -210,6 +227,7 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
     VipsImage *floating = NULL;
     VipsImage *out = NULL;
     cmsHTRANSFORM transform = NULL;
+    ImageHdrIccTransform *hdr_transform = NULL;
     int transfer = 0;
     int primaries = 1;
     gboolean encoded = vips_image_get_typeof(image, "majoris-image-transfer") != 0;
@@ -218,20 +236,49 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
     double max = image->BandFmt == VIPS_FORMAT_USHORT  ? 65535.0
                  : image->BandFmt == VIPS_FORMAT_UCHAR ? 255.0
                                                        : 1.0;
+    if (!encoded && vips_image_get_typeof(image, VIPS_META_ICC_NAME)) {
+        const void *profile = NULL;
+        size_t size = 0;
+        if (!vips_image_get_blob(image, VIPS_META_ICC_NAME, &profile, &size) &&
+            size >= 132 && ((const unsigned char *)profile)[8] == 5) {
+            vips_error("ImageKit", "%s", "Unsupported unannotated ICC.2 profile");
+            goto fail;
+        }
+    }
     if (encoded) {
         if (vips_image_get_int(image, "majoris-image-transfer", &transfer) ||
             vips_image_get_int(image, "majoris-image-primaries", &primaries)) {
             goto fail;
         }
+        if (!custom_hlg && transfer == 18 && primaries != 2 &&
+            vips_image_get_typeof(image, "majoris-image-hlg-source-peak")) {
+            if (vips_image_get_double(image, "majoris-image-hlg-source-peak", &peak_nits) ||
+                !image_codec_hlg_resolve_gamma(peak_nits, 0, &gamma)) {
+                vips_error("ImageKit", "%s", "Unsupported source HLG display peak");
+                goto fail;
+            }
+            custom_hlg = TRUE;
+        }
         if (primaries == 2 && (transfer == 16 || transfer == 18)) {
             const void *profile = NULL;
             size_t profile_size = 0;
-            if (vips_image_get_blob(image, VIPS_META_ICC_NAME, &profile, &profile_size) ||
-                !image_codec_hdr_icc_matrix(profile, profile_size, transfer, &matrix)) {
-                vips_error("ImageKit", "%s", "Invalid HDR ICC colorant matrix");
+            if (vips_image_get_blob(image, VIPS_META_ICC_NAME, &profile, &profile_size)) {
                 goto fail;
             }
-            custom_matrix = TRUE;
+            custom_matrix = image_codec_hdr_icc_matrix(profile, profile_size, transfer, &matrix);
+            if (!custom_matrix) {
+                // A colorimetric LUT already includes the transfer and display rendering.
+                // Reconfiguring HLG would apply an unrelated second display transform.
+                if (custom_hlg) {
+                    vips_error("ImageKit", "%s", "HLG LUT fixes its reference display");
+                    goto fail;
+                }
+                hdr_transform = image_hdr_icc_transform_new(profile, profile_size, transfer);
+                if (!hdr_transform) {
+                    vips_error("ImageKit", "%s", "Unsupported HDR ICC colorimetric transform");
+                    goto fail;
+                }
+            }
         }
         if (image->Bands == 1 || image->Bands == 2) {
             g_autoptr(VipsImage) gray = NULL;
@@ -352,13 +399,16 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
     }
     ctx->transform = transform;
     transform = NULL;
+    ctx->hdr_transform = hdr_transform;
+    hdr_transform = NULL;
     g_object_set_data_full(G_OBJECT(out), "majoris-image-linear-context", ctx, free_context);
     // The generator's input must outlive every lazy region request, including
     // when the libvips operation cache is disabled or evicts the cast operation.
     g_object_set_data_full(G_OBJECT(out), "majoris-image-linear-input", g_object_ref(floating),
                            g_object_unref);
     // An authoritative CICP signal, not a conflicting ICC blob, defines these samples.
-    if (!encoded && vips_image_get_typeof(image, VIPS_META_ICC_NAME)) {
+    if (!encoded &&
+        vips_image_get_typeof(image, VIPS_META_ICC_NAME)) {
         const void *profile;
         size_t size;
         if (!vips_image_get_blob(image, VIPS_META_ICC_NAME, &profile, &size)) {
@@ -380,6 +430,7 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
     g_object_unref(floating);
     return out;
 fail:
+    image_hdr_icc_transform_free(hdr_transform);
     if (transform) {
         cmsDeleteTransform(transform);
     }

@@ -660,9 +660,11 @@ and expansion each limited to 32 MiB). Check
 requires the libjxl bundle symbols at build time, not merely a version number.
 
 For native still HLG sources, opt in to `RenderOptions.version=4` and set
-`hlg_display_peak_nits` (100–10000) and `hlg_system_gamma` (1–2). Both settings
+`hlg_display_peak_nits` (100–10000) and `hlg_system_gamma` (1–2, or zero
+for automatic peak-derived gamma within that range). Both settings
 must be explicit in serialized version-four recipes and worker version 12.
-Legacy recipes keep their previous 1000-nit, gamma-1.2 interpretation.
+Legacy recipes retain the 1000-nit, gamma-1.2 default for sources without an explicit
+supported display intensity target.
 This adjusts source HLG reconstruction, not the output encoding peak cap.
 It requires original supported HLG code values; non-HLG, gain-map, sequence,
 RAW, vector and already-linear inputs cannot use the override. The decoder
@@ -670,7 +672,14 @@ also recognizes supported full-range RGB PQ/HLG ICC CICP signaling in PNG and
 original-profile JPEG XL. For explicitly signaled PQ/HLG with unspecified CICP
 primaries (code 2), validated D50 matrix colorants are converted to linear sRGB.
 HLG additionally requires Bradford D65 adaptation and uses the derived native
-luminance weights. LUT-based HDR ICC and implicit transfer inference are not covered.
+luminance weights. For explicitly signaled HDR ICC.1 LUT profiles with unspecified
+primaries, the colorimetric PCS and a validated absolute luminance tag supply the
+reference-white scale. ICC.2 uses the required iccDEV CMM for bounded standard
+D50 XYZ matrix and float CLUT pipelines. HLG LUT profiles define their own fixed
+1000-nit display transform and cannot be overridden. Unsupported custom PCS,
+spectral/calculator profiles and implicit transfer inference fail closed. Structured
+HLG JPEG XL stills and animations honor a supported source intensity target;
+explicit still-source recipe settings override that target.
 
 For direct HDR choose `profile="rec2020"` (or `source`, which selects
 Rec.2020 in this mode) and `metadata="remove-all"`. The direct native paths
@@ -778,17 +787,19 @@ Cycle 4 Priority 2 extends gamut and peak policies to direct-HDR animations
 and TIFF page exports. The host checks `extended-sequence-hdr` before staging;
 extended APNG inputs use individual frame staging. APNG accepts explicit
 sequence-wide mastering and content-light values, writes them before acTL,
-and verifies their CRCs and payloads before publication. Other sequence
-containers reject static HDR metadata. `retain_hdr_mastering=true` additionally
+and verifies their CRCs and payloads before publication. AVIF also supports
+explicit content-light values with its qualified dependency; other timed
+containers do not currently author static HDR metadata. `retain_hdr_mastering=true` additionally
 supports direct HDR APNG export from a native HDR APNG source. The staged
 frames must carry the same valid mastering payload; explicit mastering
 presets are incompatible with retention. Source content-light measurements
 are omitted unless replaced by explicit output measurements. Linear TIFF
 behavior is unchanged. TIFF and JPEG XL still decoding accepts structured
 BT.709, Rec.2020 and Display P3 PQ/HLG RGB; HLG uses the declared primaries for
-its reference-display luminance calculation. Standardized PNG gain maps,
-arbitrary JPEG XL rendition-pair authoring, LUT-based HDR ICC interpretation
-and static metadata in other sequence containers remain outstanding.
+its reference-display luminance calculation. Standardized PNG gain-map
+interoperability, unrestricted ICC.2 processing and additional timed metadata
+carriers remain outside the implemented contract. See the independent JPEG XL
+rendition-pair and colorimetric ICC sections for the implemented paths.
 PNG and HEIF/AVIF support explicit mastering retention between their direct
 HDR still representations.
 See [PNG 3 HDR metadata](https://www.w3.org/TR/png/#11cICP) and
@@ -1636,7 +1647,7 @@ and `source-mastering-retention` facts for the compatible worker. See
 [metadata preservation](metadata-preservation.md) for the allowlist, ICC and
 privacy contract and remaining limitations.
 
-## Independent JPEG XL rendition pairs
+## Independent JPEG XL and PNG rendition pairs
 
 Use `EncoderRegistry.encode_gain_map_pair(sdr, hdr, destination, base_transfer, cancel)`
 with two aligned linear sRGB RGBA `PixelBuffer` instances. Both buffers use
@@ -1648,8 +1659,10 @@ supports channels that become darker as well as brighter. Inputs are not tone
 mapped, resized, or metadata-transferred. The 160 MiB combined encoded-raster
 budget applies before container assembly. Nonfinite, invalid, or out-of-range
 samples fail rather than clip. The old six generated-rendition profiles are
-unchanged. The new `jxl-gain-map-pair` catalog flag and isolated operation are
-required; existing protocol 14/15 option validation is reused.
+unchanged. A `.png` destination selects the PNG carrier and requires the
+`png-gain-map-pair` capability. Other destination names retain the JPEG XL
+contract and require `jxl-gain-map-pair`. Both use isolated operations and
+existing protocol 14/15 option validation.
 
 For AVIF timed HDR sequences, explicit `max_cll_nits` and `max_fall_nits`
 are accepted only when the installed worker advertises
@@ -1874,3 +1887,50 @@ RGBA/constant swizzles and premultiplied/opaque alpha declarations within the
 validated container profiles. Unsupported or ambiguous combinations fail
 rather than silently discard information. Existing encoder defaults remain
 unchanged.
+
+### PNG embedded ISO gain maps
+
+The explicit PNG HDR representations `gain-map`, `gain-map-rgb`,
+`gain-map-hdr-base`, `gain-map-hdr-base-rgb`, `gain-map-hlg-base`, and
+`gain-map-hlg-base-rgb` author the Android/Skia embedded PNG interoperability
+profile (`gmAP`/`gdAT`, ISO 21496-1 version-zero metadata). They are distinct
+from the default direct PQ PNG export. Use automatic bit depth (0), quality
+90, `deflate`, `metadata=remove-all`, 203-nit reference white, no explicit peak
+or mastering override, and the default reject gamut policy. Profile `source`
+or `srgb` applies to SDR/PQ-base exports; `source` or `rec2020` applies to HLG
+base. Straight alpha remains independent of the gain. HLG authoring uses the
+1000-nit reference display. The generated base and map are 16-bit; the reader
+also accepts bounded 8-bit base/map carriers, shared metadata with distinct RGB
+map samples, and lower-resolution maps. It reconstructs the full HDR rendition
+into the existing linear working space. The worker advertises `png-gain-map`;
+unsupported or malformed carrier metadata fails explicitly. This is the
+published Android/Skia interoperability convention, not a claim of a finalized
+W3C PNG gain-map extension. The existing public independent rendition-pair API also supports PNG
+when the destination ends in `.png` (case-insensitive).
+
+### Expanded HDR ICC processing
+
+In addition to the existing matrix and floating CLUT paths, colorimetric
+multiprocess pipelines accept bounded segmented curve sets, ICC.2 sampled
+curves, extended CLUT storage encodings, standard-condition emission and
+reflectance CLUTs, and bounded calculator arithmetic with statically validated stack and channel
+access, including conditional branches, selection and nested sub-elements. The ICC.2 CMM remains the implementation
+of spectral integration and calculator evaluation; no approximate replacement
+is used. Explicit reversible matrix connections to D50 and same-grid spectral PCS
+projection are supported within the validated contracts. Arbitrary dynamic
+environments, unsupported spectral elements and unvalidated connection
+conditions are rejected. The existing explicit HDR luminance and
+D50-relative PCS contract remains unchanged. Full CMM execution tests are
+required before release qualification.
+
+### Independent HEIF sequence HDR metadata
+
+PQ and HLG HEIF sequence export accepts explicit mastering-display and
+content-light values and can retain the mastering metadata of each selected
+source frame. The `heif-sequence-static-hdr` capability is required. The writer
+creates a visual sample description for each frame in the generated file;
+media bytes and timing are unchanged. Reopening must verify each frame's
+metadata before publication. Source content-light measurements are not copied
+automatically; use explicit output values when they remain valid. The
+implementation is restricted to the library's generated, unfragmented image
+sequence layout, not arbitrary third-party track rewriting.

@@ -64,16 +64,32 @@ independent interoperability qualification.
 
 ### AVIF timed-sequence content-light qualification
 
-The local libavif 1.2.1 build crashes in `avifEncoderFinish()` when encoding
-our two-frame HDR sequence with nonzero content-light metadata, while the same
-sequence without that metadata encodes and decodes correctly. Accordingly,
-`-Davif_sequence_static_hdr=false` (default) does not advertise this capability
-and rejects the new operation before writing. Do not enable it in a production
-build until a matching libavif build passes the native PQ and HLG sequence
-metadata round-trip test with `-Davif_sequence_static_hdr=true`. This option
-is an explicit dependency qualification gate, not a claim that a particular
-newer version is fixed. Ordinary AVIF sequence authoring remains available.
+The previous libavif 1.2.1 dependency crashed during nonzero content-light
+sequence authoring. `debian/dependencies/libavif` supplies a targeted upstream
+source patch and packaging instructions. The enabled sequence profile now
+requires an actual native two-frame content-light encode/decode configuration
+probe by default. Release qualification requires `avif_sequence_static_hdr=true`
+and the registered PQ/HLG 10/12-bit round trips. Cross builds must pass the
+same tests on the target. Do not bypass the probe or weaken the tests.
+
+### ICC.2 colorimetric dependency
+
+The required shared iccDEV IccProfLib2 dependency uses the explicit Majoris
+`iccproflib` pkg-config contract (2.3.1 or newer with applicable security fixes).
+See `debian/dependencies/iccdev` for packaging and qualification requirements.
+The CMM is mandatory, with a configure-time C++ API link check and a separate
+native transform regression test. LittleCMS remains the ICC.1 backend.
 
 The JPEG XL native round-trip suite also includes independent SDR/HDR inputs
 with sRGB, PQ and HLG bases. Run it with the matching five-symbol dependency
 and qualify the additive Core API through the installed ABI/GIR checks.
+
+### HEIF sequence sample descriptions
+
+The full sequence profile requires a libheif implementation that interprets
+`mdcv` and `clli` in the visual sample description selected for each sample
+(for example, the 1.23.7 implementation or a verified equivalent backport).
+The existing sequence API link check is necessary but not sufficient. The
+mandatory HDR sequence regression must verify distinct per-frame mastering
+values and explicit content-light metadata after reopening the generated
+file. A dependency that ignores per-description metadata cannot qualify.

@@ -431,6 +431,11 @@ gboolean image_codec_direct_hdr_write_retaining_item_mastering(VipsImage *image,
     const char *format, int depth, int transfer, double white_nits, double peak_nits, int quality,
     int compression, gboolean lossless, const char *policy, const char *source, int page,
     int max_cll, int max_fall, GError **error);
+/** Retains validated mastering metadata from the original decoded frame. */
+gboolean image_codec_direct_hdr_write_retaining_frame_mastering(VipsImage *image,
+    const char *path, const char *format, int depth, int transfer, double white_nits,
+    double peak_nits, int quality, int compression, gboolean lossless, const char *policy,
+    VipsImage *frame, int max_cll, int max_fall, GError **error);
 /**
  * image_codec_jxl_direct_encode:
  * @image: Working-linear image.
@@ -580,9 +585,20 @@ gboolean image_codec_exr_copy_part(const char *source, const char *target, int p
  * @transfer: Receives PQ or HLG transfer code.
  *
  * Returns: 1 for supported HDR signaling, 0 for no recognized HDR tag,
- * or -1 for a recognized but unsupported HDR color representation.
+ * or -1 for malformed profiles or unsupported explicit HDR/ICC.2 representations.
  */
 int image_codec_hdr_icc_signaling(const void *data, size_t size, int *primaries, int *transfer);
+
+/** Reads a supported PNG gain map, returning null for an ordinary PNG. */
+VipsImage *image_codec_png_gain_map_read(const char *path, GError **error);
+
+/** Writes an independent PNG rendition pair from canonical working-light samples. */
+gboolean image_codec_png_gain_map_write_pair(VipsImage *sdr, VipsImage *hdr,
+    const char *path, int transfer, GError **error);
+
+/** Writes a bounded PNG gain map using the selected base transfer and map channels. */
+gboolean image_codec_png_gain_map_write(VipsImage *image, const char *path, int transfer,
+    int channels, GError **error);
 
 /**
  * image_codec_jxl_gain_map_available:
@@ -771,6 +787,11 @@ gboolean image_codec_avif_sequence_hdr_available(void);
 /** Writes verified AVIF sequence-wide content-light values. */
 gboolean image_codec_write_avif_hdr(const char *source, const char *target, int depth,
     int transfer, int quality, int cll, int fall, GError **error);
+
+/** Writes validated per-sample HEIF mastering and content-light metadata. */
+gboolean image_codec_write_heif_sequence_hdr(const char *source, const char *target, int depth,
+    int transfer, int quality, const char *display, double minimum, double maximum,
+    int cll, int fall, gboolean retain_mastering, GError **error);
 
 /** Retains a common validated mastering payload in the assembled direct HDR APNG. */
 gboolean image_codec_write_apng_retaining_mastering(const char *source, const char *target,

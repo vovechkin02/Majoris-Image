@@ -12,7 +12,8 @@ namespace ImageKit {
 
         /** Encodes with a trusted original source path only for explicit mastering retention. */
         internal static void write_with_source (Vips.Image input, string target,
-            ExportOptions options, bool source_hdr, string? mastering_source, int mastering_page = -1) throws Error {
+            ExportOptions options, bool source_hdr, string? mastering_source, int mastering_page = -1,
+            Vips.Image? mastering_frame = null) throws Error {
             Vips.Image image = input;
             var capability = EncoderFormat.lookup (options.format);
             if (options.format == "exr" && options.compression == "source-channels") {
@@ -24,7 +25,7 @@ namespace ImageKit {
             var settings = capability.resolve (options, source_hdr);
             if (settings.metadata == "remove-gps" || settings.metadata == "remove-identifying" ||
                 settings.retain_page_metadata ||
-                settings.retain_hdr_mastering != (mastering_source != null)) {
+                settings.retain_hdr_mastering != (mastering_source != null || mastering_frame != null)) {
                 throw new ImageError.EXPORT ("Source metadata policy requires the metadata adapter");
             }
             capability.validate_installed (settings);
@@ -94,6 +95,16 @@ namespace ImageKit {
                 }
                 if (capability.is_direct_hdr (settings)) {
                     try {
+                        if (mastering_frame != null) {
+                            ImageNative.direct_hdr_write_retaining_frame_mastering (image, target,
+                                capability.id, settings.bit_depth,
+                                capability.representation (settings) == "hlg" ? 18 : 16,
+                                settings.reference_white_nits, capability.direct_peak (settings),
+                                settings.quality, settings.compression == "none" ? 0 : 6,
+                                settings.lossless, settings.hdr_gamut_policy, mastering_frame,
+                                settings.max_cll_nits, settings.max_fall_nits);
+                            return;
+                        }
                         if (mastering_source != null && mastering_page >= 0) {
                             ImageNative.direct_hdr_write_retaining_item_mastering (image, target,
                                 capability.id, settings.bit_depth,
@@ -131,6 +142,14 @@ namespace ImageKit {
                 if (capability.uses_portable_writer ()) {
                     write_portable (image, target, capability.kind == EncoderKind.PFM &&
                         settings.compression == "grayscale" ? "pfm-gray" : capability.id);
+                    return;
+                }
+                if (capability.is_png_gain_map (settings)) {
+                    var mode = capability.representation (settings);
+                    int transfer = settings.uses_hlg_gain_map_profile () ? 18 :
+                        mode == "gain-map-hdr-base" || mode == "gain-map-hdr-base-rgb" ? 16 : 13;
+                    ImageNative.png_gain_map_write (image, target, transfer,
+                        mode.has_suffix ("-rgb") ? 3 : 1);
                     return;
                 }
                 if (capability.is_jxl_gain_map (settings)) {

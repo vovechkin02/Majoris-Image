@@ -1,0 +1,5 @@
+--- a/src/write.c
++++ b/src/write.c
+@@ -3438 +3438 @@
+-                AVIF_CHECKRES(avifEncoderWriteHDRProperties(NULL, &s, imageMetadata, NULL, NULL));
++                AVIF_CHECKRES(avifEncoderWriteHDRProperties(&s, &s, imageMetadata, NULL, NULL));

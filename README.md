@@ -156,7 +156,8 @@ Inspect individual files for actual capabilities.
   Direct HDR HEIF/AVIF collections accept caller-supplied static metadata per item
   and exact mastering retention from native HDR APNG frames or selected HEIF/AVIF
   items; stale source content-light measurements are never copied automatically.
-  PNG/JPEG XL accept validated matrix ICC colorants with explicit HDR CICP.
+  PNG/JPEG XL accept validated matrix ICC colorants with explicit HDR CICP,
+  bounded colorimetric ICC.1 LUTs and standard-PCS ICC.2 matrix/CLUT profiles.
   PNG gain maps are not implemented. Explicit HLG
   source-display settings are available in recipe version 4; native qualification
   is required for the new JPEG XL, TIFF and HLG paths.
@@ -653,8 +654,8 @@ particular combination and distribution model.
 `PixelBuffer` inputs and writes a JPEG XL RGB gain map with an sRGB, PQ, or HLG
 base. Both inputs use the 203-nit working-white convention. The worker must
 advertise `jxl-gain-map-pair`; see [API documentation](docs/api-2.md).
-AVIF sequence content-light authoring requires an explicitly qualified libavif
-build and is disabled by default (see [HDR build requirements](docs/hdr-build.md)).
+AVIF sequence content-light authoring requires a successful encode/decode
+configuration probe by default (see [HDR build requirements](docs/hdr-build.md)).
 
 ### Post-Codex regression closure
 
@@ -847,3 +848,13 @@ external texture metadata handling extend the existing texture paths.
 See [API details](docs/api-2.md) and the
 [verification report](docs/verification/verification-post-codex-priority2-parity-closure.md)
 for limits and current qualification status.
+
+### HDR interoperability continuation
+
+The explicit PNG gain-map profiles implement the Android/Skia embedded PNG
+carrier convention alongside existing JPEG XL and JPEG/HEIF/AVIF gain-map
+paths. ICC processing includes additional bounded colorimetric curves,
+calculators and spectral CLUTs. Selected native HDR frame mastering data may
+be retained without copying stale content-light measurements. See the
+[Priority 3 continuation report](docs/verification/verification-post-codex-priority3-gain-map-icc-metadata.md)
+for the precise contract and Codex qualification requirements.

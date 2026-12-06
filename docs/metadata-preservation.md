@@ -160,3 +160,29 @@ not retained source values. Their native writer and read-back verification are
 behind a dependency qualification gate. See `hdr-build.md` for the observed
 libavif failure. Independent JPEG XL rendition-pair export does not transfer
 source metadata.
+
+### Priority 3 decoded HDR metadata consistency
+
+Native APNG forward-range decoding carries the same validated global mastering
+and content-light fields as single-frame decoding. AVIF timed-frame decoding
+exposes independently known MaxCLL/MaxFALL values. HEIF timed-frame decoding
+imports valid mastering and content-light information when supplied by the
+native decoded image. These are source metadata for inspection; edits must not
+automatically reuse content-light measurements as output measurements. Existing
+exact mastering retention between supported PNG, HEIF and AVIF representations
+remains intact. No private metadata is fabricated for containers lacking an
+interoperable standardized carrier.
+
+### Selected native HDR frame mastering retention
+
+The native APNG and HEIF frame decoders attach the original validated 24-byte
+mastering-display payload to the decoded frame. For an explicitly selected
+frame, retention reads these exact bytes from the trusted decoded raster before
+rendering; it does not substitute metadata from a different item, frame, or
+container-level default. Direct PQ/HLG PNG, HEIF, and AVIF still exports may
+retain this payload, and the APNG assembler continues to require identical
+mastering metadata across retained frames. Content-light measurements are not
+copied automatically; explicit output values retain their existing policy.
+Frames lacking valid mastering metadata fail the retention request. Actual
+HEIF/AVIF timed metadata availability is determined by the decoder and must
+be qualified using the patched dependencies.

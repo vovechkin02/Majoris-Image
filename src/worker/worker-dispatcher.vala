@@ -16,6 +16,14 @@ namespace ImageKit {
             var transfer = hdr && capability.is_direct_hdr (settings) ?
                 capability.representation (settings) == "hlg" ? 18 : 16 : 13;
             try {
+                if (capability.id == "heif" && (settings.has_hdr_metadata () ||
+                    settings.retain_hdr_mastering)) {
+                    ImageNative.write_heif_sequence_hdr (source, output + ".heif", settings.bit_depth,
+                        transfer, settings.quality, settings.mastering_display,
+                        settings.mastering_min_nits, settings.mastering_max_nits,
+                        settings.max_cll_nits, settings.max_fall_nits, settings.retain_hdr_mastering);
+                    return;
+                }
                 if (settings.retain_hdr_mastering) {
                     ImageNative.write_apng_retaining_mastering (source, output + "." + capability.id,
                         transfer, settings.compression, settings.max_cll_nits, settings.max_fall_nits);
@@ -147,11 +155,12 @@ namespace ImageKit {
             var options = request.options;
             if ((request.version == 14 || request.version == 15) &&
                 !(operation in new string[] { "export", "export-buffer", "export-staged",
-                    "export-media-frame", "export-media-source", "export-jxl-pair" })) {
-                throw new ImageError.DECODE ("JPEG XL gain-map profiles require a still export");
+                    "export-media-frame", "export-media-source", "export-jxl-pair", "export-png-pair" })) {
+                throw new ImageError.DECODE ("Gain-map profiles require a still export");
             }
-            if (operation == "export-jxl-pair") {
-                write_gain_map_pair (source, output, request, edge_argument);
+            if (operation == "export-jxl-pair" || operation == "export-png-pair") {
+                write_gain_map_pair (source, output, request, edge_argument,
+                    operation == "export-png-pair" ? "png" : "jxl");
                 return;
             }
             if (request.transform.version == 4 && operation != "decode" && operation != "export") {
@@ -362,8 +371,7 @@ namespace ImageKit {
                 EncoderFormat.MAX_ANIMATION_PIXELS) {
                 throw new ImageError.MEMORY ("Sequence frame exceeds the per-image pixel budget");
             }
-            process_source (operation, source, output, request, edge, probe, prepared,
-                sequence_frame);
+            process_source (operation, source, output, request, edge, probe, prepared);
             if (sequence_frame) {
                 // The manifest and encoded still describe the same decoded frame.
                 FileUtils.set_contents (output, probe.serialize ());
@@ -399,13 +407,14 @@ namespace ImageKit {
 
         /** Validates both canonical inputs and the fixed independent-pair export contract. */
         private static void write_gain_map_pair (string source, string output,
-                                                WorkerRequest request, string edge) throws Error {
+                                                WorkerRequest request, string edge,
+                                                string format) throws Error {
             var settings = request.export_options;
             var mode = settings.hdr_representation;
             if (edge != "0" || request.export_selection != "none" ||
                 !(request.version in new int[] { 14, 15 }) || request.options.page != 0 ||
                 request.sequence_frames != 0 || request.hdr_hint != -1 ||
-                !request.transform.is_default () || settings.format != "jxl" ||
+                !request.transform.is_default () || settings.format != format ||
                 !settings.hdr || settings.dynamic_range != "legacy" ||
                 settings.metadata != "remove-all" || settings.retain_hdr_mastering ||
                 settings.retain_page_metadata || settings.has_hdr_metadata () ||
@@ -418,16 +427,20 @@ namespace ImageKit {
                     "gain-map-hlg-base-rgb" }) ||
                 ImageNative.media_validate_pixels (source) != 1 ||
                 ImageNative.media_validate_pixels ("/alternate-source") != 1) {
-                throw new ImageError.EXPORT ("Invalid JPEG XL rendition pair request");
+                throw new ImageError.EXPORT ("Invalid gain-map rendition pair request");
             }
             settings.validate ();
             var low = ImageNative.read_pixels (source);
             var high = ImageNative.read_pixels ("/alternate-source");
             int transfer = mode == "gain-map-rgb" ? 13 : mode == "gain-map-hdr-base-rgb" ? 16 : 18;
             try {
-                ImageNative.jxl_gain_map_write_pair (low, high, output + ".jxl", transfer);
+                if (format == "png") {
+                    ImageNative.png_gain_map_write_pair (low, high, output + ".png", transfer);
+                } else {
+                    ImageNative.jxl_gain_map_write_pair (low, high, output + ".jxl", transfer);
+                }
             } catch (Error error) {
-                throw new ImageError.EXPORT ("JPEG XL rendition pair: %s", error.message);
+                throw new ImageError.EXPORT ("Gain-map rendition pair: %s", error.message);
             }
         }
 
@@ -442,7 +455,7 @@ namespace ImageKit {
         /** Encodes either native-decoded or transported full-resolution working pixels. */
         private void write_export (Vips.Image image, string output, WorkerRequest request,
                                    bool hdr, string? mastering_source = null,
-                                   int mastering_page = -1) throws Error {
+                                   int mastering_page = -1, Vips.Image? mastering_frame = null) throws Error {
             var extension = request.export_options.format == "uhdr" ? "jpg"
                 : request.export_options.format;
             if (request.export_selection != "none") {
@@ -453,7 +466,7 @@ namespace ImageKit {
                 }
             }
             ExportEngine.write_with_source (image, output + "." + extension,
-                request.export_options, hdr, mastering_source, mastering_page);
+                request.export_options, hdr, mastering_source, mastering_page, mastering_frame);
         }
 
         /** Produces a bounded worker pixel-buffer representation. */
@@ -471,7 +484,7 @@ namespace ImageKit {
         /** Loads the requested source inside the validated worker environment. */
         private void process_source (string operation, string source, string output,
                                      WorkerRequest request, int edge, ImageProbe probe,
-                                     Vips.Image? prepared, bool sequence_frame) throws Error {
+                                     Vips.Image? prepared) throws Error {
             var options = request.options;
             if (request.transform.version == 4 && (probe.animated || probe.timed_sequence ||
                 probe.pages > 1 || probe.gain_map || probe.raw || probe.vector)) {
@@ -518,16 +531,15 @@ namespace ImageKit {
             if (operation == "export") {
                 var settings = request.export_options;
                 if (settings.retain_page_metadata || settings.retain_hdr_mastering) {
-                    var apng_mastering = sequence_frame && probe.mime == "image/apng" &&
-                        probe.loader == "apng-native" && probe.animated &&
-                        settings.format == "png";
+                    var frame_mastering = request.export_selection == "frame" && probe.animated &&
+                        probe.loader in new string[] { "apng-native", "libheif-sequence" };
                     var item_mastering = request.export_selection == "page" &&
                         probe.loader == "libheif-collection" && !probe.animated &&
                         !probe.timed_sequence && !probe.gain_map && probe.pages > 1;
                     if (settings.retain_page_metadata &&
                         (probe.mime != "image/tiff" || probe.animated) ||
                         settings.retain_hdr_mastering &&
-                        (!probe.hdr || (!apng_mastering && !item_mastering &&
+                        (!probe.hdr || (!frame_mastering && !item_mastering &&
                          (!(probe.mime in new string[] { "image/png", "image/heif", "image/heic",
                             "image/avif" }) || probe.timed_sequence || probe.animated ||
                             probe.pages > 1)))) {
@@ -538,8 +550,9 @@ namespace ImageKit {
                     encoding.retain_page_metadata = false;
                     request.export_options = encoding;
                     write_export (image, output, request, probe.hdr,
-                        settings.retain_hdr_mastering ? source : null,
-                        settings.retain_hdr_mastering && item_mastering ? options.page : -1);
+                        settings.retain_hdr_mastering && !frame_mastering ? source : null,
+                        settings.retain_hdr_mastering && item_mastering ? options.page : -1,
+                        settings.retain_hdr_mastering && frame_mastering ? input : null);
                     var target = output + "." + encoding.format;
                     if (settings.retain_page_metadata) {
                         var before = ImageNative.metadata_color_identity (target);

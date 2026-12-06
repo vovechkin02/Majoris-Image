@@ -1,0 +1,9 @@
+prefix=@PREFIX@
+libdir=@LIBDIR@
+includedir=@INCLUDEDIR@
+
+Name: iccproflib
+Description: ICC reference color management library (IccProfLib2)
+Version: @VERSION@
+Libs: -L${libdir} -lIccProfLib2
+Cflags: -I${includedir}

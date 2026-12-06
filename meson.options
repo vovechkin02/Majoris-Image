@@ -53,6 +53,6 @@ option(
 option(
   'avif_sequence_static_hdr',
   type: 'boolean',
-  value: false,
+  value: true,
   description: 'Enable AVIF sequence content-light metadata only with a qualified libavif',
 )

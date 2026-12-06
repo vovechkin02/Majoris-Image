@@ -36,6 +36,22 @@ if not c_compiler.links(
 )
   error('The required libktx 4.4 Basis encoder API is unavailable')
 endif
+# The ICC.2 adapter uses the upstream C++ CMM, not a downgraded ICC.1 profile.
+# The Majoris package supplies the pkg-config interface for the tested build.
+iccdev = dependency('iccproflib', version: '>=2.3.1', required: true)
+if not meson.get_compiler('cpp').links(
+  '''
+  #include <IccCmm.h>
+  int main() {
+    CIccCmm cmm(icSigRgbData, icSigXYZData, true);
+    return cmm.GetSourceSamples();
+  }
+  ''',
+  dependencies: iccdev,
+  name: 'Required iccDEV colorimetric CMM API',
+)
+  error('The required ICC.2 CMM API is unavailable')
+endif
 native_deps = [
   gio,
   json,
@@ -43,6 +59,7 @@ native_deps = [
   dependency('vips', version: '>=8.14'),
   dependency('libraw'),
   dependency('lcms2'),
+  iccdev,
   dependency('libbrotlidec'),
   dependency('libheif', version: '>=1.19'),
   dependency('libpng'),
@@ -138,9 +155,21 @@ if avif_sequence.found()
   native_deps += avif_sequence
   native_c_args += '-DIMAGE_CODEC_AVIF_SEQUENCE=1'
 endif
-if get_option('avif_sequence_static_hdr')
+if get_option('avif_sequence_static_hdr') and not get_option('sequence').disabled()
   if not avif_sequence.found()
     error('AVIF sequence content-light metadata requires libavif')
+  endif
+  if meson.can_run_host_binaries()
+    avif_hdr_probe = c_compiler.run(
+      files('../tests/support/avif-static-hdr-probe.c')[0],
+      dependencies: avif_sequence,
+      name: 'AVIF sequence HDR content-light encode and decode',
+    )
+    if not avif_hdr_probe.compiled() or avif_hdr_probe.returncode() != 0
+      error('AVIF sequence HDR metadata requires the qualified libavif fix in debian/dependencies/libavif')
+    endif
+  else
+    message('Cross-build: AVIF content-light round trip must pass on the target before release')
   endif
   native_c_args += '-DIMAGE_CODEC_AVIF_SEQUENCE_STATIC_HDR=1'
 endif
@@ -177,11 +206,16 @@ native_sources = files(
   'gain-map.c',
   'hdr-codecs.c',
   'hdr-icc-matrix.c',
+  'hdr-icc-mpe.c',
+  'hdr-icc-pcs.c',
+  'hdr-icc-transform.c',
   'hdr-metadata.c',
   'hdr-transfer.c',
   'heif-collection.c',
   'heif-hdr-metadata.c',
+  'heif-sequence-metadata.c',
   'icc-decode-budget.c',
+  'iccmax-transform.cpp',
   'icon-collection.c',
   'icon-container.c',
   'icon-jpeg2000.c',
@@ -198,6 +232,8 @@ native_sources = files(
   'metadata.c',
   'motion-photo.c',
   'pixels.c',
+  'png-gain-map-adapter.c',
+  'png-gain-map.c',
   'portable-codecs.c',
   'portable-samples.c',
   'profiles.c',

@@ -143,13 +143,14 @@ namespace ImageKit {
                 }
                 if (metadata_source != null) {
                     var metadata_path = metadata_source.get_path ();
-                    if (!(operation in new string[] { "export-staged", "export-jxl-pair" }) ||
+                    if (!(operation in new string[] { "export-staged", "export-jxl-pair", "export-png-pair" }) ||
                         metadata_path == null) {
                         throw new IOError.INVALID_ARGUMENT ("Invalid fallback metadata source");
                     }
                     argv += "--ro-bind";
                     argv += metadata_path;
-                    argv += operation == "export-jxl-pair" ? "/alternate-source" : "/metadata-source";
+                    argv += operation in new string[] { "export-jxl-pair", "export-png-pair" } ?
+                        "/alternate-source" : "/metadata-source";
                 }
                 foreach (var arg in new string[] {
                     "/usr/bin/prlimit", "--as=2147483648", "--cpu=90",

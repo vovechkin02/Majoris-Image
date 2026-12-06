@@ -239,6 +239,16 @@ static gboolean linear_base_pixel(const GainMapRaster *base, size_t offset, int 
         case JXL_TRANSFER_FUNCTION_SRGB:
             linear[channel] = code <= .04045 ? code / 12.92 : pow((code + .055) / 1.055, 2.4);
             break;
+        case JXL_TRANSFER_FUNCTION_709:
+            linear[channel] = code < .081 ? code / 4.5 : pow((code + .099) / 1.099, 1 / .45);
+            break;
+        case JXL_TRANSFER_FUNCTION_GAMMA:
+            if (!isfinite(base->color.gamma) || base->color.gamma < .1 ||
+                base->color.gamma > 10) {
+                return FALSE;
+            }
+            linear[channel] = pow(code, 1 / base->color.gamma);
+            break;
         case JXL_TRANSFER_FUNCTION_PQ:
             linear[channel] = image_codec_pq_to_linear(code) / 203.0;
             break;

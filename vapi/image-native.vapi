@@ -26,6 +26,17 @@ namespace ImageNative {
     [CCode (cname = "image_codec_svg_region")]
     public Vips.Image svg_region (string path, double x, double y, double width, double height,
         int source_width, int source_height, int size) throws GLib.Error;
+    /** Reads the supported embedded PNG gain-map representation. */
+    [CCode (cname = "image_codec_png_gain_map_read")]
+    public Vips.Image? png_gain_map_read (string path) throws GLib.Error;
+    /** Writes an independent PNG rendition pair from canonical working-light samples. */
+    [CCode (cname = "image_codec_png_gain_map_write_pair")]
+    public bool png_gain_map_write_pair (Vips.Image sdr, Vips.Image hdr, string path,
+        int transfer) throws GLib.Error;
+    /** Writes the requested PNG gain-map profile. */
+    [CCode (cname = "image_codec_png_gain_map_write")]
+    public bool png_gain_map_write (Vips.Image image, string path, int transfer,
+        int channels) throws GLib.Error;
     [CCode (cname = "image_codec_jxl_gain_map_available")]
     public bool jxl_gain_map_available ();
     [CCode (cname = "image_codec_jxl_gain_map_read")]
@@ -94,6 +105,12 @@ namespace ImageNative {
     public bool direct_hdr_write_retaining_item_mastering (Vips.Image image, string path,
         string format, int depth, int transfer, double white_nits, double peak_nits,
         int quality, int compression, bool lossless, string policy, string source, int page,
+        int max_cll, int max_fall) throws GLib.Error;
+    /** Retains mastering metadata from the original native-decoded frame. */
+    [CCode (cname = "image_codec_direct_hdr_write_retaining_frame_mastering")]
+    public bool direct_hdr_write_retaining_frame_mastering (Vips.Image image, string path,
+        string format, int depth, int transfer, double white_nits, double peak_nits,
+        int quality, int compression, bool lossless, string policy, Vips.Image frame,
         int max_cll, int max_fall) throws GLib.Error;
     /** Reads a direct PQ/HLG JPEG XL still or returns null for other representations. */
     [CCode (cname = "image_codec_jxl_direct_read")]
@@ -270,6 +287,11 @@ namespace ImageNative {
     [CCode (cname = "image_codec_write_avif_hdr")]
     public bool write_avif_hdr (string source, string target, int depth, int transfer,
         int quality, int cll, int fall) throws GLib.Error;
+    /** Writes independent standard HEIF sample-description HDR metadata. */
+    [CCode (cname = "image_codec_write_heif_sequence_hdr")]
+    public bool write_heif_sequence_hdr (string source, string target, int depth, int transfer,
+        int quality, string display, double minimum, double maximum, int cll, int fall,
+        bool retain_mastering) throws GLib.Error;
     /** Retains common source mastering metadata across staged HDR PNG frames. */
     [CCode (cname = "image_codec_write_apng_retaining_mastering")]
     public bool write_apng_retaining_mastering (string source, string target, int transfer,

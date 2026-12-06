@@ -929,9 +929,9 @@ static bool write_sequence(const char *source, const char *target, const char *f
         image_tiff_compression_from_name(tiff_layout ? "deflate" : compression) : 0;
     if ((tiff_layout && retain_metadata) || (tiff && !tiff_method) || !image_sequence_writer_available(format) ||
         (retain_metadata && !tiff) ||
-        (metadata && (transfer == 13 || (!apng && !avif))) ||
+        (metadata && (transfer == 13 || (!apng && !avif && !heif))) ||
         (avif && metadata && metadata->has_mdcv) ||
-        (retain_mastering && (!apng || transfer == 13)) ||
+        (retain_mastering && ((!apng && !heif) || transfer == 13)) ||
         (retain_mastering && metadata && metadata->has_mdcv) ||
         quality < 1 || quality > 100 ||
         !(transfer == 13 || transfer == 16 || transfer == 18) ||
@@ -943,7 +943,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
         return false;
     }
     ImageHdrPngMetadata retained = {0};
-    if (retain_mastering) {
+    if (retain_mastering && apng) {
         if (metadata) {
             retained = *metadata;
         }
@@ -956,6 +956,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
 #endif
 #ifdef IMAGE_CODEC_HEIF_SEQUENCE
     HeifSequenceWriter *heif_writer = NULL;
+    ImageHdrPngMetadata heif_frames[MAX_FRAMES] = {0};
 #endif
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
     avifEncoder *encoder = NULL;
@@ -1021,8 +1022,15 @@ static bool write_sequence(const char *source, const char *target, const char *f
                                 !strcmp(compression, "none") ? 0 : 6,
                                 &total_pixels, &width, &height, metadata);
         } else {
+#ifdef IMAGE_CODEC_HEIF_SEQUENCE
+            if (heif && metadata) {
+                ok = image_codec_hdr_png_metadata_record(input, length, &heif_frames[index]) &&
+                    image_codec_hdr_match_item_metadata(&heif_frames[index], metadata,
+                        transfer, retain_mastering);
+            }
+#endif
             unsigned char *bytes = malloc(length);
-            ok = bytes && fread(bytes, 1, length, input) == length;
+            ok = ok && bytes && fread(bytes, 1, length, input) == length;
             if (ok) {
 #if defined(IMAGE_CODEC_AVIF_SEQUENCE) || defined(IMAGE_CODEC_JXL_SEQUENCE) || \
     defined(IMAGE_CODEC_HEIF_SEQUENCE)
@@ -1116,7 +1124,8 @@ static bool write_sequence(const char *source, const char *target, const char *f
 #endif
 #ifdef IMAGE_CODEC_HEIF_SEQUENCE
     if (ok && heif) {
-        ok = heif_writer && image_heif_sequence_finish(heif_writer, target, count, delays);
+        ok = heif_writer && image_heif_sequence_finish(heif_writer, target, count, delays,
+            metadata ? heif_frames : NULL);
     }
 #endif
     if (ok) {
@@ -1211,6 +1220,23 @@ bool image_sequence_write_avif_hdr(const char *source, const char *target, int d
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "avif", depth, transfer, quality, false,
                           "deflate", false, &metadata, false);
+}
+
+/** Writes explicit or independently retained mastering metadata for each HEIF sample. */
+bool image_sequence_write_heif_hdr(const char *source, const char *target, int depth,
+    int transfer, int quality, const char *display, double minimum, double maximum,
+    int cll, int fall, bool retain_mastering)
+{
+    ImageHdrPngMetadata metadata = {0};
+    if ((transfer != 16 && transfer != 18) || (depth != 10 && depth != 12) ||
+        !image_codec_hdr_metadata_pack(display, minimum, maximum, cll, fall,
+            metadata.mdcv, metadata.clli)) {
+        return false;
+    }
+    metadata.has_mdcv = strcmp(display, "none") != 0;
+    metadata.has_clli = cll != 0;
+    return write_sequence(source, target, "heif", depth, transfer, quality, false,
+        "deflate", false, &metadata, retain_mastering);
 }
 
 /** Assembles HDR APNG retaining exact mastering bytes, never source content-light values. */

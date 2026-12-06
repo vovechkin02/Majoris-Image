@@ -1,7 +1,11 @@
 #include "sequence-codecs.h"
 
+#include "heif-hdr-metadata.h"
+#include "heif-sequence-metadata.h"
+
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 
 #include <libheif/heif.h>
@@ -169,7 +173,7 @@ static heif_track *find_image_track(heif_context *context)
 
 /** Verifies actual decoded samples' precision, geometry, transfer and exact timeline. */
 static bool verify_output(const HeifSequenceWriter *writer, const char *path, unsigned count,
-                          const uint32_t *delays)
+                          const uint32_t *delays, const ImageHdrPngMetadata *frames)
 {
     struct stat status;
     if (stat(path, &status) || status.st_size <= 0 ||
@@ -230,6 +234,27 @@ static bool verify_output(const HeifSequenceWriter *writer, const char *path, un
                 profile && profile->color_primaries == (writer->transfer == 13 ? 1 : 9) &&
                 profile->transfer_characteristics == writer->transfer &&
                 (!writer->has_transparency || heif_image_has_channel(image, heif_channel_Alpha));
+            if (ok && frames) {
+                struct heif_mastering_display_colour_volume volume = {0};
+                struct heif_content_light_level light = {0};
+                uint8_t mastering[24];
+                heif_image_get_mastering_display_colour_volume(image, &volume);
+                heif_image_get_content_light_level(image, &light);
+                bool has_mastering = image_codec_heif_unpack_mastering(&volume, mastering);
+                const ImageHdrPngMetadata *expected = &frames[i];
+                ok = has_mastering == expected->has_mdcv &&
+                    (!has_mastering || !memcmp(mastering, expected->mdcv, sizeof(mastering))) &&
+                    (!expected->has_clli ? !light.max_content_light_level &&
+                        !light.max_pic_average_light_level :
+                        (uint32_t)light.max_content_light_level * 10000 ==
+                            ((uint32_t)expected->clli[0] << 24 |
+                             (uint32_t)expected->clli[1] << 16 |
+                             (uint32_t)expected->clli[2] << 8 | expected->clli[3]) &&
+                        (uint32_t)light.max_pic_average_light_level * 10000 ==
+                            ((uint32_t)expected->clli[4] << 24 |
+                             (uint32_t)expected->clli[5] << 16 |
+                             (uint32_t)expected->clli[6] << 8 | expected->clli[7]));
+            }
             if (profile) {
                 heif_nclx_color_profile_free(profile);
             }
@@ -258,11 +283,12 @@ done:
 
 /** Closes the image sequence and verifies its completed container before publication. */
 bool image_heif_sequence_finish(HeifSequenceWriter *writer, const char *path, unsigned count,
-                                const uint32_t *delays)
+                                const uint32_t *delays, const ImageHdrPngMetadata *frames)
 {
     return heif_track_encode_end_of_sequence(writer->track, writer->encoder).code == heif_error_Ok &&
            heif_context_write_to_file(writer->context, path).code == heif_error_Ok &&
-           verify_output(writer, path, count, delays);
+           (!frames || image_heif_sequence_metadata_write(path, count, frames)) &&
+           verify_output(writer, path, count, delays, frames);
 }
 
 /** Releases the track and context before destroying the encoder and profile. */

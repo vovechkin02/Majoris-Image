@@ -327,6 +327,9 @@ VipsImage *image_codec_jxl_direct_read(const char *path, GError **error)
                 vips_image_set_int(image, "majoris-image-hdr", 1);
                 vips_image_set_int(image, "majoris-image-primaries", primaries);
                 vips_image_set_int(image, "majoris-image-transfer", transfer);
+                if (transfer == 18 && primaries != 2 && info.intensity_target > 0) {
+                    vips_image_set_double(image, "majoris-image-hlg-source-peak", info.intensity_target);
+                }
                 vips_image_set_int(image, "majoris-image-bit-depth", info.bits_per_sample);
                 vips_image_set_string(image, "vips-loader", "jxl-direct-hdr");
             }

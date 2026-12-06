@@ -95,7 +95,7 @@ ICC profiles are supported in source. LUT-only alternate profiles remain
 unsupported. The full build requires a successful bundle and compressed ICC
 API link probe;
 the Debian baseline codec must be upgraded or backported and qualified.
-PNG gain-map support and LUT-based HDR ICC transforms remain outstanding.
+PNG gain-map interoperability remains outside the currently standardized profile.
 PNG and JPEG XL recognize explicit HDR ICC CICP on original RGB integer samples,
 including validated matrix colorants with unspecified primaries. APNG supports
 explicit global mastering and content-light metadata and opt-in source mastering
@@ -145,7 +145,9 @@ Other raster adapters retain their previous budgets.
 JPEG XL additionally accepts independently supplied aligned SDR/HDR linear
 RGBA renditions for signed RGB gain-map authoring with an sRGB, PQ or HLG base.
 This is a source implementation pending full native codec qualification.
-Arbitrary LUT-based HDR ICC and iccMAX transformations are not advertised.
+Explicitly signaled, bounded ICC.1 colorimetric LUTs and ICC.2 standard XYZ
+matrix/CLUT transforms are implemented. Unrestricted iccMAX spectral, calculator
+and custom-connection-condition transforms remain outside the supported contract.
 PNG gain-map interoperability is not advertised because no finalized interoperable
 PNG gain-map representation is available in the reviewed specification.
 
@@ -261,3 +263,21 @@ flattening, preserving original channels, sample types, data/display windows,
 and stored levels. New FLOAT extra-channel samples can also be assembled from independent
 grayscale pages. Deep data and unrestricted typed-plane authoring are not
 part of this normalized image contract.
+
+### Priority 3 HDR interoperability continuation
+
+Explicit HDR PNG gain-map export/import supports the Android/Skia `gmAP` and
+`gdAT` carrier profile, SDR/PQ/HLG bases, scalar/RGB gain samples, and bounded
+resampled map dimensions. The default PNG representation remains direct PQ.
+ICC.1/ICC.2 bounded colorimetric MPE validation includes curve sets, and ICC.2
+adds sampled curves, packed extended/spectral CLUTs and straight-line
+calculators, bounded branching and nested operations, explicit reversible
+D50 connections and bounded same-grid spectral PCS projection. Arbitrary
+environment-dependent ICC.2 workflows are not claimed. Refer to the current verification report for tested
+versus unqualified behavior.
+
+Independent PNG rendition-pair output uses the existing pair API. HEIF HDR
+sequence output supports independently retained mastering descriptions and
+explicit content-light values with native metadata round-trip validation.
+The PNG carrier is an interoperable implementation profile rather than a
+claim of a finalized W3C gain-map extension.

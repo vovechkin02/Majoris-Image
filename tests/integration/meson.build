@@ -55,7 +55,7 @@ test(
 # Reuse the installed-consumer scenario in the build tree as well.
 if uhdr.found()
   gainmap_public = executable(
-    'test-public-gainmap', '../release/test-installed-gainmap.vala', dependencies: core_api,
+    'test-public-gainmap', installed_gainmap_source, dependencies: core_api,
   )
   test(
     'Ultra HDR public gain-map round trip',

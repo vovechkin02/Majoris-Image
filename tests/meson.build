@@ -41,6 +41,7 @@ if get_option('tests')
   fixture_dir = meson.current_source_dir() / 'fixtures'
   fixture_build_dir = meson.current_build_dir()
   installed_viewer_source = files('release/test-installed-viewer.vala')
+  installed_gainmap_source = files('release/test-installed-gainmap.vala')
   test_zlib = dependency('zlib')
 
   # Packaging and installed consumers use the generated large.tiff in this directory.

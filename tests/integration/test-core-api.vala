@@ -248,6 +248,38 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
                     FileUtils.unlink (target.get_path ());
                 }
             }
+            var parity = new ExportOptions ();
+            parity.format = format;
+            parity.metadata = "remove-all";
+            parity.dynamic_range = "sdr";
+            parity.profile = "srgb";
+            parity.bit_depth = 8;
+            parity.width = parity.height = 64;
+            parity.maintain_aspect = false;
+            var target = File.new_for_path (destination.get_path () + ".bc7." + format);
+            try {
+                foreach (var selector in new string[] { "bc7-balanced", "bc7-linear",
+                    "generate-mipmaps-bc7-linear" }) {
+                    parity.compression = selector;
+                    yield encoder.encode_document (selected, target, parity);
+                    var restored = yield registry.open (new ImageSource (target));
+                    assert (!restored.hdr && restored.width == 64 && restored.height == 64);
+                    assert (sample (restored.preview, 0, 0, 0) > 0.85);
+                    if (selector.has_prefix ("generate-mipmaps-")) {
+                        assert (restored.page_count > 1);
+                        var mip = yield restored.open_page (1);
+                        assert (mip.width == 32 && mip.height == 32);
+                    }
+                }
+                parity.compression = format == "ktx2" ? "bc7-linear-zstd" : "bc7-linear";
+                yield encoder.encode_multipage (first, target, 0, 2, parity);
+                var restored = yield registry.open (new ImageSource (target));
+                assert (!restored.hdr && restored.page_count == 2 && !restored.animated);
+                var surface = yield restored.open_page (1);
+                assert (sample (surface.preview, 0, 0, 0) > 0.85);
+            } finally {
+                FileUtils.unlink (target.get_path ());
+            }
         }
         // Each independent collection retains selection order without becoming an animation.
         foreach (var variant in new string[] { "dds", "dds-bc1", "dds-bc2", "dds-bc3",

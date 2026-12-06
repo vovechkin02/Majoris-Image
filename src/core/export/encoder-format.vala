@@ -588,9 +588,13 @@ namespace ImageKit {
             still.dynamic_range = resolved.hdr ? "hdr" : "sdr";
             still.profile = resolved.hdr ? (linear_pages ? "linear-srgb" : "rec2020") :
                 still.retain_page_metadata ? settings.profile : "srgb";
-            still.compression = pages && uses_named_exr_channels (settings) ? "grayscale" :
-                advanced ? texture_compression (settings) :
-                native_pages ? settings.compression : "deflate";
+            if (pages && uses_named_exr_channels (settings)) {
+                still.compression = "grayscale";
+            } else if (advanced) {
+                still.compression = texture_compression (settings);
+            } else {
+                still.compression = native_pages ? settings.compression : "deflate";
+            }
             still.lossless = false;
             // Timing is carried only by IAS1, never by an individual still request.
             // Static HDR metadata describes the final animation, not a staged frame.

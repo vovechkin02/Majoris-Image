@@ -203,10 +203,15 @@ namespace ImageKit {
 
             var sequence_frame = operation == "export-sequence-frame";
             if (sequence_frame) {
+                var format = EncoderFormat.lookup (request.export_options.format);
+                var collection_stage = format.uses_advanced_collection (request.export_options,
+                    request.export_options.output_hdr (false)) ||
+                    format.uses_icon_collection_profile (request.export_options);
                 if (!(request.export_selection in new string[] { "frame", "page" }) ||
                     edge_argument != "0" || (request.export_options.metadata != "remove-all" &&
                         !request.export_options.retain_page_metadata) ||
-                    !(request.export_options.format in new string[] { "png", "tiff", "exr" })) {
+                    (!collection_stage &&
+                        !(request.export_options.format in new string[] { "png", "tiff", "exr" }))) {
                     throw new ImageError.EXPORT ("Invalid sequence frame request");
                 }
                 operation = "export";

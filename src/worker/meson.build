@@ -13,7 +13,6 @@ worker_sources = files(
   'export-engine.vala',
   'fallback-metadata.vala',
   'lossless-jpeg.vala',
-  'lossless-jpeg.c',
   'float-ops.vala',
   'image-inspector.vala',
   'image-processor.vala',
@@ -28,14 +27,18 @@ if get_option('worker_profiling')
   native_vala_flags += ['--define=WORKER_PROFILING']
 endif
 
+lossless_jpeg = static_library('majoris-image-lossless-jpeg', 'lossless-jpeg.c',
+  dependencies: [gio, turbojpeg],
+)
+
 worker = executable(
   'majoris-image-worker',
   'main.vala',
   worker_sources,
   worker_contract,
-  dependencies: [gio, json, gexiv, turbojpeg],
+  dependencies: [gio, json, gexiv],
   # Link the codec archive without passing its C-only packages to valac.
-  link_with: native_bridge,
+  link_with: [native_bridge, lossless_jpeg],
   include_directories: include_directories('../../native', '.'),
   vala_args: native_vala_flags,
   install: true,

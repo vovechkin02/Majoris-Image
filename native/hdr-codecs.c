@@ -453,7 +453,7 @@ done:
         cmsCloseProfile(profile);
     }
     if (ok) {
-        g_autoptr(VipsImage) actual = vips_image_new_from_file(path, NULL);
+        g_autoptr(VipsImage) actual = vips_image_new_from_file(path, "revalidate", TRUE, NULL);
         int actual_transfer = 0;
         TIFF *encoded = TIFFOpen(path, "r");
         uint16_t method = 0;

@@ -112,8 +112,10 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
         var layout = find_format (entries, id).get_object_member ("multipage");
         assert (layout.get_boolean_member ("cube-mip-chain"));
         assert (layout.get_boolean_member ("cube-array"));
-        assert (layout.get_array_member ("layout-compression-options").get_length () ==
-            (id == "ktx2" ? 41 : id == "ktx" ? 38 : 10));
+        var layout_compression = layout.get_array_member ("layout-compression-options");
+        assert (layout_compression.get_length () == (id == "ktx2" ? 42 : id == "ktx" ? 39 : 11));
+        assert (layout_compression.get_string_element (layout_compression.get_length () - 1) ==
+            "bc7-linear");
     }
     assert (find_format (entries, "bmp").get_object_member ("sdr")
         .get_array_member ("compression-options").get_length () == 9);

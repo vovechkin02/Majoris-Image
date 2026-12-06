@@ -27,6 +27,11 @@ bool image_sequence_avif_hdr_available(void);
 bool image_sequence_write_avif_hdr(const char *source, const char *target, int depth,
                                    int transfer, int quality, int cll, int fall);
 
+/** Writes independently retained or measured AVIF visual sample metadata. */
+bool image_sequence_write_avif_frames_hdr(const char *source, const char *target, int depth,
+    int transfer, int quality, const char *display, double minimum, double maximum,
+    int cll, int fall, bool retain_mastering);
+
 /** Writes standard per-sample HEIF HDR mastering and content-light properties. */
 bool image_sequence_write_heif_hdr(const char *source, const char *target, int depth,
     int transfer, int quality, const char *display, double minimum, double maximum,

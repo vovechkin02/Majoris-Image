@@ -52,6 +52,13 @@ if not meson.get_compiler('cpp').links(
 )
   error('The required ICC.2 CMM API is unavailable')
 endif
+# The 1.23.7 sequence decoder attaches the selected sample-entry HDR metadata
+# and drains the decoder correctly when switching sample descriptions.
+heif_minimum = '>=1.19'
+if not get_option('sequence').disabled()
+  heif_minimum = '>=1.23.7'
+endif
+heif = dependency('libheif', version: heif_minimum, required: true)
 native_deps = [
   gio,
   json,
@@ -61,7 +68,7 @@ native_deps = [
   dependency('lcms2'),
   iccdev,
   dependency('libbrotlidec'),
-  dependency('libheif', version: '>=1.19'),
+  heif,
   dependency('libpng'),
   dependency('libxml-2.0'),
   dependency('libcrypto'),
@@ -144,11 +151,11 @@ if not get_option('sequence').disabled()
       return heif_track_get_number_of_repetitions(track);
     }
   ''',
-    dependencies: dependency('libheif'),
+    dependencies: heif,
     name: 'HEIF image-sequence decoding, encoding and loop control',
   )
   if get_option('sequence').enabled() and not heif_sequence
-    error('The full sequence profile requires libheif 1.23-compatible image-sequence APIs')
+    error('The full sequence profile requires libheif 1.23.7 or newer image-sequence APIs')
   endif
 endif
 if avif_sequence.found()
@@ -179,9 +186,29 @@ if heif_sequence
     'heif_decoding_options',
     'output_image_nclx_profile_passthrough',
     prefix: '#include <libheif/heif.h>',
-    dependencies: dependency('libheif'),
+    dependencies: heif,
   )
     native_c_args += '-DIMAGE_CODEC_HEIF_NCLX_PASSTHROUGH=1'
+  endif
+  if meson.can_run_host_binaries()
+    heif_hdr_probe = c_compiler.run(
+      files('../tests/support/heif-static-hdr-probe.c')[0],
+      dependencies: [heif, math, dependency('zlib')],
+      args: native_c_args + [
+        '-D_POSIX_C_SOURCE=200809L',
+        '-I' + meson.current_source_dir(),
+        meson.current_source_dir() / 'heif-sequence-writer.c',
+        meson.current_source_dir() / 'heif-sequence-metadata.c',
+        meson.current_source_dir() / 'heif-hdr-metadata.c',
+        meson.current_source_dir() / 'hdr-metadata.c',
+      ],
+      name: 'HEIF independent sample HDR metadata encode and decode',
+    )
+    if not heif_hdr_probe.compiled() or heif_hdr_probe.returncode() != 0
+      error('The HEIF sequence profile requires a functioning per-sample HDR metadata round trip')
+    endif
+  else
+    message('Cross-build: HEIF independent HDR metadata round trip must pass on the target')
   endif
 endif
 if uhdr.found()

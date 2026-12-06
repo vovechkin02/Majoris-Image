@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include "hdr-image-metadata.h"
+#include "heif-sequence-metadata.h"
 
 #include <math.h>
 
@@ -174,7 +175,12 @@ static VipsImage *load_avif(const char *path, int frame, GError **error)
     }
     if (image) {
         if (src->transferCharacteristics == 16 || src->transferCharacteristics == 18) {
-            image_codec_annotate_content_light(image, src->clli.maxCLL, src->clli.maxPALL);
+            ImageHdrPngMetadata metadata;
+            if (image_heif_sequence_metadata_read(path, decoder->imageCount, frame, &metadata)) {
+                image_codec_annotate_static_metadata(image, &metadata);
+            } else {
+                image_codec_annotate_content_light(image, src->clli.maxCLL, src->clli.maxPALL);
+            }
         }
         int repeats = decoder->repetitionCount;
         int loops = repeats == AVIF_REPETITION_COUNT_INFINITE ? 0

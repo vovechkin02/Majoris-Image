@@ -12,6 +12,7 @@
 
 #include "gain-map.h"
 #include "hdr-icc-matrix.h"
+#include "hdr-icc-transform.h"
 #include "hdr-transfer.h"
 
 #define PNG_GAIN_MAX_BYTES (128u * 1024u * 1024u)
@@ -428,7 +429,31 @@ static bool color_space(const Raster *raster, const Carrier *carrier, ColorSpace
             carrier->color[2] == 0 && carrier->color[3] == 1;
     }
     if (carrier->icc) {
-        return raster->icc && icc_space(raster, space, curves);
+        if (!raster->icc) {
+            return false;
+        }
+        int primaries, transfer;
+        int color = image_hdr_icc_profile_color(raster->icc, raster->icc_size,
+            &primaries, &transfer);
+        if (color < 0) {
+            return false;
+        }
+        if (color == 1 && (transfer == 16 || transfer == 18 || !curves ||
+            image_hdr_icc_profile_lut(raster->icc, raster->icc_size) == 1)) {
+            space->transfer = transfer;
+            space->primaries = primaries;
+            if (primaries != 2) {
+                return true;
+            }
+            ImageHdrIccMatrix matrix;
+            if (!image_codec_icc_linear_matrix(raster->icc, raster->icc_size, transfer == 18,
+                &matrix)) {
+                return false;
+            }
+            memcpy(space->matrix, matrix.rgb, sizeof(space->matrix));
+            return true;
+        }
+        return icc_space(raster, space, curves);
     }
     if (!carrier->srgb && carrier->chromaticities && !chromaticity_space(carrier, space)) {
         return false;
@@ -485,7 +510,16 @@ static bool linearize(const ColorSpace *space, double rgb[3])
         }
     }
     if (space->transfer == 18) {
-        double scale = image_codec_hlg_display_scale(rgb, space->primaries);
+        double scale;
+        if (space->primaries == 2) {
+            double working[3];
+            if (!image_codec_hdr_apply_matrix(space->matrix, rgb, working)) {
+                return false;
+            }
+            scale = image_codec_hlg_display_scale(working, 1);
+        } else {
+            scale = image_codec_hlg_display_scale(rgb, space->primaries);
+        }
         for (unsigned c = 0; c < 3; c++) {
             rgb[c] *= scale;
         }
@@ -500,13 +534,56 @@ static bool to_working(const ColorSpace *space, double rgb[3])
         image_codec_hdr_convert_primaries(rgb, space->primaries, 1, rgb);
 }
 
+/** Converts ICC-coded base pixels once, in bounded CMM batches, before gain arithmetic. */
+static bool decode_icc_base(const Raster *base, ImageHdrIccTransform *transform, float *pixels)
+{
+    enum { BATCH = 128 };
+    float codes[BATCH * 4];
+    size_t total = (size_t)base->width * base->height;
+    for (size_t first = 0; first < total;) {
+        size_t count = total - first < BATCH ? total - first : BATCH;
+        for (size_t i = 0; i < count; i++) {
+            size_t index = first + i;
+            for (unsigned c = 0; c < base->bands; c++) {
+                codes[i * base->bands + c] = (float)sample(base, index % base->width,
+                    index / base->width, c);
+            }
+        }
+        if (!image_hdr_icc_transform_apply(transform, codes, pixels + first * base->bands,
+            count, base->bands, 1, 1)) {
+            return false;
+        }
+        first += count;
+    }
+    return true;
+}
+
 /** Reconstructs the HDR rendition and keeps alpha independent of gain. */
 static bool reconstruct(const Raster *base, const Carrier *base_carrier, const Raster *map,
     const Carrier *map_carrier, const ImageGainMapMetadata *metadata, ImagePngGainMap *result)
 {
     ColorSpace base_space, math_space;
     double inverse[3][3];
-    if (!color_space(base, base_carrier, &base_space, true)) {
+    bool base_space_known = color_space(base, base_carrier, &base_space, true);
+    ImageHdrIccTransform *transform = NULL;
+    if (base_carrier->icc && !base_carrier->cicp) {
+        int lut = image_hdr_icc_profile_lut(base->icc, base->icc_size);
+        if (lut < 0) {
+            return false;
+        }
+        if (lut > 0) {
+            int primaries, transfer;
+            int hdr = image_hdr_icc_signaling(base->icc, base->icc_size, &primaries, &transfer);
+            transform = hdr == 1 ? image_hdr_icc_transform_new(base->icc, base->icc_size,
+                transfer) : hdr == 0 ? image_hdr_icc_transform_new_sdr(base->icc,
+                base->icc_size) : NULL;
+            if (!transform) {
+                return false;
+            }
+        }
+    }
+    if (!base_space_known && (!transform || metadata->use_base_color_space)) {
+        image_hdr_icc_transform_free(transform);
         return false;
     }
     ImageGainMapMetadata parameters = *metadata;
@@ -517,28 +594,42 @@ static bool reconstruct(const Raster *base, const Carrier *base_carrier, const R
     if (!metadata->use_base_color_space) {
         if ((!map->icc && !map_carrier->cicp && !map_carrier->srgb &&
              !map_carrier->chromaticities) ||
-            !color_space(map, map_carrier, &math_space, false) ||
-            (math_space.primaries == 2 && !image_codec_hdr_invert_matrix(math_space.matrix, inverse))) {
+            !color_space(map, map_carrier, &math_space, false)) {
+            image_hdr_icc_transform_free(transform);
             return false;
         }
+    }
+    if ((transform || !metadata->use_base_color_space) && math_space.primaries == 2 &&
+        !image_codec_hdr_invert_matrix(math_space.matrix, inverse)) {
+        image_hdr_icc_transform_free(transform);
+        return false;
     }
     size_t count = (size_t)base->width * base->height * base->bands;
     float *pixels = malloc(count * sizeof(float));
     if (!pixels) {
+        image_hdr_icc_transform_free(transform);
+        return false;
+    }
+    bool converted = transform != NULL;
+    bool valid = !converted || decode_icc_base(base, transform, pixels);
+    image_hdr_icc_transform_free(transform);
+    if (!valid) {
+        free(pixels);
         return false;
     }
     double headroom = fmax(metadata->base_headroom, metadata->alternate_headroom);
     for (uint32_t y = 0; y < base->height; y++) {
         for (uint32_t x = 0; x < base->width; x++) {
             double rgb[3], gain[3], output[3];
+            size_t index = ((size_t)y * base->width + x) * base->bands;
             for (unsigned c = 0; c < 3; c++) {
-                rgb[c] = sample(base, x, y, c);
+                rgb[c] = converted ? pixels[index + c] : sample(base, x, y, c);
                 gain[c] = map_sample(map, x, y, base->width, base->height,
                     map->bands == 1 ? 0 : c);
             }
-            bool ok = linearize(&base_space, rgb);
-            if (ok && !metadata->use_base_color_space) {
-                ok = to_working(&base_space, rgb) && (math_space.primaries == 2 ?
+            bool ok = converted || linearize(&base_space, rgb);
+            if (ok && (converted || !metadata->use_base_color_space)) {
+                ok = (converted || to_working(&base_space, rgb)) && (math_space.primaries == 2 ?
                     image_codec_hdr_apply_matrix(inverse, rgb, rgb) :
                     image_codec_hdr_convert_primaries(rgb, 1, math_space.primaries, rgb));
                 for (unsigned c = 0; c < 3; c++) {
@@ -552,7 +643,6 @@ static bool reconstruct(const Raster *base, const Carrier *base_carrier, const R
                 free(pixels);
                 return false;
             }
-            size_t index = ((size_t)y * base->width + x) * base->bands;
             for (unsigned c = 0; c < 3; c++) {
                 pixels[index + c] = (float)output[c];
             }

@@ -217,7 +217,7 @@ older TurboJPEG or a transcoder-only libktx build. See the
 [verification report](docs/verification/verification-post-codex-priority2-specialist-codecs.md).
 The full build requires libuhdr >= 2.0.2 with HEIF/AVIF container support
 (`UHDR_ENABLE_HEIF=ON` upstream), in addition to the native HEVC/AV1 plugins.
-Glycin 1, libavif >= 1.1, libjxl >= 0.11 and libheif >= 1.23 with the
+Glycin 1, libavif >= 1.1, libjxl >= 0.11 and libheif >= 1.23.7 with the
 image-sequence API are required by their respective full profiles. Use current
 Debian 13 security updates for libheif. See [animation codec scope](docs/animation-codecs.md).
 

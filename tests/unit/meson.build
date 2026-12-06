@@ -45,10 +45,8 @@ test('HDR display and ISO gain-map references', hdr_representations_test, suite:
 
 png_gain_map_test = executable(
   'test-png-gain-map',
-  ['test-png-gain-map.c', '../../native/png-gain-map.c', '../../native/gain-map.c',
-   '../../native/hdr-transfer.c', '../../native/hdr-icc-matrix.c'],
-  include_directories: include_directories('../../native'),
-  dependencies: [math, dependency('libpng'), dependency('zlib')],
+  'test-png-gain-map.c',
+  dependencies: native_api,
 )
 test('PNG ISO gain-map carrier round trips', png_gain_map_test, suite: 'unit')
 
@@ -73,7 +71,8 @@ hdr_icc_transform_test = executable(
   'test-hdr-icc-transform.c',
   dependencies: native_api,
 )
-test('HDR ICC colorimetric LUT and ICC.2 contracts', hdr_icc_transform_test, suite: 'unit')
+test('HDR ICC.1 colorimetric LUT contracts', hdr_icc_transform_test, args: ['icc1'], suite: 'unit')
+test('HDR ICC.2 execution contracts', hdr_icc_transform_test, args: ['icc2'], suite: 'unit')
 
 icc_decode_budget_test = executable(
   'test-icc-decode-budget',

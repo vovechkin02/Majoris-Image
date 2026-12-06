@@ -24,6 +24,14 @@ namespace ImageKit {
                         settings.max_cll_nits, settings.max_fall_nits, settings.retain_hdr_mastering);
                     return;
                 }
+                if (capability.id == "avif" && (settings.retain_hdr_mastering ||
+                    settings.mastering_display != "none" || settings.measures_hdr_light ())) {
+                    ImageNative.write_avif_frames_hdr (source, output + ".avif", settings.bit_depth,
+                        transfer, settings.quality, settings.mastering_display,
+                        settings.mastering_min_nits, settings.mastering_max_nits,
+                        settings.max_cll_nits, settings.max_fall_nits, settings.retain_hdr_mastering);
+                    return;
+                }
                 if (settings.retain_hdr_mastering) {
                     ImageNative.write_apng_retaining_mastering (source, output + "." + capability.id,
                         transfer, settings.compression, settings.max_cll_nits, settings.max_fall_nits);
@@ -532,7 +540,7 @@ namespace ImageKit {
                 var settings = request.export_options;
                 if (settings.retain_page_metadata || settings.retain_hdr_mastering) {
                     var frame_mastering = request.export_selection == "frame" && probe.animated &&
-                        probe.loader in new string[] { "apng-native", "libheif-sequence" };
+                        probe.loader in new string[] { "apng-native", "libheif-sequence", "libavif-sequence" };
                     var item_mastering = request.export_selection == "page" &&
                         probe.loader == "libheif-collection" && !probe.animated &&
                         !probe.timed_sequence && !probe.gain_map && probe.pages > 1;

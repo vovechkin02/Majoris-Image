@@ -231,6 +231,14 @@ namespace ImageKit {
                 throw new ImageError.INVALID_RESPONSE ("Invalid extended HDR capability");
             }
             var supports_extended_hdr = extended_hdr != null && extended_hdr.get_boolean ();
+            var measured_light = object.get_member ("measured-hdr-light");
+            if (measured_light != null && measured_light.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid HDR measurement capability");
+            }
+            var measured_items = object.get_member ("measured-hdr-items");
+            if (measured_items != null && measured_items.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid HDR item measurement capability");
+            }
             var extended_sequence = object.get_member ("extended-sequence-hdr");
             if (extended_sequence != null && extended_sequence.get_value_type () != typeof (bool)) {
                 throw new ImageError.INVALID_RESPONSE ("Invalid extended sequence HDR capability");
@@ -240,6 +248,10 @@ namespace ImageKit {
             var avif_light = object.get_member ("avif-sequence-content-light");
             if (avif_light != null && avif_light.get_value_type () != typeof (bool)) {
                 throw new ImageError.INVALID_RESPONSE ("Invalid AVIF content-light capability");
+            }
+            var avif_frame_hdr = object.get_member ("avif-sequence-frame-hdr");
+            if (avif_frame_hdr != null && avif_frame_hdr.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid AVIF frame HDR capability");
             }
             var apng_static = object.get_member ("apng-static-hdr");
             if (apng_static != null && apng_static.get_value_type () != typeof (bool)) {
@@ -795,13 +807,17 @@ namespace ImageKit {
                     collection.get_boolean_member_with_default ("hdr-available", false);
                 collection.set_boolean_member ("static-hdr-metadata", item_metadata);
                 collection.set_boolean_member ("source-mastering-retention", item_metadata);
+                collection.set_boolean_member ("measured-hdr-light", item_metadata &&
+                    measured_items != null && measured_items.get_boolean ());
                 if (format.kind == EncoderKind.HEIF || format.kind == EncoderKind.AVIF) {
                     collection.set_boolean_member ("extended-hdr-policies", item_metadata);
                 }
-                if (format.kind == EncoderKind.HEIF) {
+                if (format.kind == EncoderKind.HEIF || format.kind == EncoderKind.AVIF) {
                     var sequence = description.get_object_member ("animation");
                     var frame_metadata = supports_source_metadata && supports_extended_sequence &&
-                        heif_sequence_hdr != null && heif_sequence_hdr.get_boolean () &&
+                        (format.kind == EncoderKind.HEIF ?
+                            heif_sequence_hdr != null && heif_sequence_hdr.get_boolean () :
+                            avif_frame_hdr != null && avif_frame_hdr.get_boolean ()) &&
                         sequence.get_boolean_member_with_default ("hdr-available", false);
                     sequence.set_boolean_member ("static-hdr-metadata", frame_metadata);
                     sequence.set_boolean_member ("source-mastering-retention", frame_metadata);
@@ -843,8 +859,12 @@ namespace ImageKit {
             catalog.set_boolean_member ("extended-hdr", supports_extended_hdr);
             catalog.set_boolean_member ("heif-static-hdr", supports_heif_static_hdr);
             catalog.set_boolean_member ("extended-sequence-hdr", supports_extended_sequence);
+            catalog.set_boolean_member ("measured-hdr-light", supports_extended_hdr &&
+                measured_light != null && measured_light.get_boolean ());
             catalog.set_boolean_member ("avif-sequence-content-light", supports_extended_sequence &&
                 avif_light != null && avif_light.get_boolean ());
+            catalog.set_boolean_member ("avif-sequence-frame-hdr", supports_extended_sequence &&
+                supports_source_metadata && avif_frame_hdr != null && avif_frame_hdr.get_boolean ());
             catalog.set_boolean_member ("apng-static-hdr", supports_extended_sequence &&
                 apng_static != null && apng_static.get_boolean ());
             catalog.set_boolean_member ("apng-source-mastering", supports_source_metadata &&
@@ -853,6 +873,10 @@ namespace ImageKit {
             catalog.set_boolean_member ("heif-sequence-static-hdr", supports_source_metadata &&
                 supports_extended_sequence && heif_sequence_hdr != null &&
                 heif_sequence_hdr.get_boolean ());
+            catalog.set_boolean_member ("measured-hdr-items", supports_extended_sequence &&
+                supports_source_metadata && supports_heif_static_hdr &&
+                heif_collection_hdr != null && heif_collection_hdr.get_boolean () &&
+                measured_items != null && measured_items.get_boolean ());
             catalog.set_boolean_member ("heif-collection-static-hdr", supports_source_metadata &&
                 supports_extended_sequence && supports_heif_static_hdr &&
                 heif_collection_hdr != null && heif_collection_hdr.get_boolean ());
@@ -1256,7 +1280,7 @@ namespace ImageKit {
             var heif_items = pages && (capability.kind == EncoderKind.HEIF ||
                 capability.kind == EncoderKind.AVIF);
             var apng_mastering = document.animated && document.decoder in new string[] {
-                "apng-native", "libheif-sequence"
+                "apng-native", "libheif-sequence", "libavif-sequence"
             };
             var item_mastering = heif_items && !document.animated &&
                 document.decoder == "libheif-collection";
@@ -1422,7 +1446,8 @@ namespace ImageKit {
             if (!parity_closure && !advanced_profiles && !final_layout && !specialist && !advanced_texture && !precision_layout && !mipmaps && !bmp_bitfields && !pam_gray && !tiff_extended &&
                 !bc_data && !bc_signed && !ktx2_bc && !bmp_rle && !bc_supercompression &&
                 !icns_indexed &&
-                !settings.uses_extended_gain_map_profile () && !format.is_png_gain_map (settings)) {
+                !settings.measures_hdr_light () && !settings.uses_extended_gain_map_profile () &&
+                !format.is_png_gain_map (settings)) {
                 return;
             }
             var parser = new Json.Parser ();
@@ -1436,7 +1461,8 @@ namespace ImageKit {
                 (linear_gray ? "tiff-linear-gray-layouts" :
                     linear_tiff_layout ? "tiff-linear-sample-layouts" : "tiff-sample-layouts") :
                 (settings.lossless ? "jp2-precision-layouts" : "jp2-lossy-precision-layouts");
-            unowned string capability = format.is_png_gain_map (settings) ? "png-gain-map" :
+            unowned string capability = settings.measures_hdr_light () ? "measured-hdr-light" :
+                format.is_png_gain_map (settings) ? "png-gain-map" :
                 parity_closure ? "priority2-parity-closure" : advanced_profiles ? "priority2-advanced-profiles" :
                 final_layout ? "priority2-final-layouts" :
                 specialist ? "priority2-specialist-layouts" : advanced_texture ? "advanced-still-textures" :
@@ -1485,7 +1511,17 @@ namespace ImageKit {
                 throw new ImageError.CODEC_MISSING ("Update the worker for extended sequence HDR");
             }
             var heif_items = pages && (id == "heif" || id == "avif");
-            if (!pages && id == "heif" && (settings.has_hdr_metadata () ||
+            if (settings.measures_hdr_light () &&
+                !root.get_boolean_member_with_default (pages ? "measured-hdr-items" :
+                    "measured-hdr-light", false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for measured HDR metadata");
+            }
+            if (!pages && id == "avif" && (settings.retain_hdr_mastering ||
+                settings.mastering_display != "none" || settings.measures_hdr_light ())) {
+                if (!root.get_boolean_member_with_default ("avif-sequence-frame-hdr", false)) {
+                    throw new ImageError.CODEC_MISSING ("Update the worker for AVIF frame HDR metadata");
+                }
+            } else if (!pages && id == "heif" && (settings.has_hdr_metadata () ||
                 settings.retain_hdr_mastering)) {
                 if (!root.get_boolean_member_with_default ("heif-sequence-static-hdr", false)) {
                     throw new ImageError.CODEC_MISSING ("Update the worker for HEIF frame HDR metadata");

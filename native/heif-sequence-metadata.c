@@ -217,7 +217,7 @@ static bool sample_offsets(Box stsc, Box stco, Box stsz, unsigned count,
     return sample == count;
 }
 
-/** Writes standard HEVC mastering and light-level sample-entry properties. */
+/** Writes standard ISO-BMFF mastering and light-level sample-entry properties. */
 static bool append_hdr(Buffer *output, const ImageHdrPngMetadata *metadata)
 {
     if (metadata->has_mdcv) {
@@ -248,7 +248,7 @@ static bool descriptions(Box stsd, const ImageHdrPngMetadata *frames, unsigned c
     size_t cursor = 16;
     Box entry;
     if (!next(stsd, &cursor, &entry) || cursor != stsd.size || entry.size < 86 ||
-        (!is_type(entry, "hvc1") && !is_type(entry, "hev1"))) {
+        (!is_type(entry, "hvc1") && !is_type(entry, "hev1") && !is_type(entry, "av01"))) {
         return false;
     }
     size_t position;
@@ -454,4 +454,134 @@ bool image_heif_sequence_metadata_write(const char *path, unsigned count,
     free(data);
     free(replacement.data);
     return fclose(file) == 0 && ok;
+}
+
+/** Parses an explicitly selected visual sample entry without trusting global metadata. */
+static bool read_description(Box entry, ImageHdrPngMetadata *metadata)
+{
+    if (entry.size < 86 || (!is_type(entry, "av01") && !is_type(entry, "hvc1") &&
+        !is_type(entry, "hev1"))) {
+        return false;
+    }
+    size_t cursor = 86;
+    Box child;
+    while (cursor < entry.size) {
+        if (!next(entry, &cursor, &child)) {
+            return false;
+        }
+        if (is_type(child, "mdcv")) {
+            if (metadata->has_mdcv || child.size != 32) {
+                return false;
+            }
+            memcpy(metadata->mdcv, child.data + 16, 4);
+            memcpy(metadata->mdcv + 4, child.data + 8, 8);
+            memcpy(metadata->mdcv + 12, child.data + 20, 12);
+            metadata->has_mdcv = image_codec_hdr_valid_mastering(metadata->mdcv);
+            if (!metadata->has_mdcv) {
+                return false;
+            }
+        } else if (is_type(child, "clli")) {
+            if (metadata->has_clli || child.size != 12) {
+                return false;
+            }
+            uint32_t levels = read32(child.data + 8);
+            write32(metadata->clli, (levels >> 16) * 10000u);
+            write32(metadata->clli + 4, (levels & 65535u) * 10000u);
+            metadata->has_clli = image_codec_hdr_valid_content_light(metadata->clli);
+            if (!metadata->has_clli) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/** Reads the canonical independent sample descriptions emitted by this writer. */
+static bool read_sample_descriptions(Box moov, unsigned count, unsigned index,
+    ImageHdrPngMetadata *metadata)
+{
+    Box track = picture_track(moov);
+    Box stbl = find(find(find(track, "mdia"), "minf"), "stbl");
+    Box stsd = find(stbl, "stsd"), stsc = find(stbl, "stsc"), stsz = find(stbl, "stsz");
+    Box stco = find(stbl, "stco");
+    if (stsd.size < 16 || stsc.size != 16 + 12 * count || stsz.size < 20 ||
+        stco.size != 16 + 4 * count || read32(stsd.data + 8) || read32(stsc.data + 8) ||
+        read32(stsz.data + 8) || read32(stco.data + 8) || read32(stsd.data + 12) != count ||
+        read32(stsc.data + 12) != count || read32(stsz.data + 16) != count ||
+        read32(stco.data + 12) != count || find(stbl, "ctts").data || find(stbl, "co64").data) {
+        return false;
+    }
+    size_t cursor = 16;
+    for (unsigned i = 0; i < count; i++) {
+        const uint8_t *mapping = stsc.data + 16 + 12 * i;
+        Box entry;
+        ImageHdrPngMetadata current = {0};
+        if (read32(mapping) != i + 1 || read32(mapping + 4) != 1 ||
+            read32(mapping + 8) != i + 1 || !next(stsd, &cursor, &entry) ||
+            !read_description(entry, &current)) {
+            return false;
+        }
+        if (i == index) {
+            *metadata = current;
+        }
+    }
+    return cursor == stsd.size;
+}
+
+/** Reads a bounded movie header; rejects noncanonical or fragmented sample mappings. */
+bool image_heif_sequence_metadata_read(const char *path, unsigned count, unsigned index,
+    ImageHdrPngMetadata *metadata)
+{
+    if (!path || !metadata || count < 2 || count > MAX_FRAMES || index >= count) {
+        return false;
+    }
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        return false;
+    }
+    off_t length = fseeko(file, 0, SEEK_END) ? -1 : ftello(file);
+    bool ok = length > 0 && length <= MAX_FILE_BYTES;
+    uint64_t cursor = 0;
+    unsigned boxes = 0;
+    uint8_t *data = NULL;
+    ImageHdrPngMetadata selected = {0};
+    while (ok && cursor < (uint64_t)length) {
+        uint8_t header[16];
+        ok = ++boxes <= MAX_BOXES && (uint64_t)length - cursor >= 8 &&
+            !fseeko(file, (off_t)cursor, SEEK_SET) && fread(header, 1, 8, file) == 8;
+        if (!ok) {
+            break;
+        }
+        uint64_t size = read32(header), head = 8;
+        if (size == 1) {
+            ok = (uint64_t)length - cursor >= 16 && fread(header + 8, 1, 8, file) == 8;
+            if (!ok) {
+                break;
+            }
+            size = read64(header + 8);
+            head = 16;
+        }
+        if (size < head || size > (uint64_t)length - cursor || !memcmp(header + 4, "moof", 4)) {
+            ok = false;
+            break;
+        }
+        if (!memcmp(header + 4, "moov", 4)) {
+            ok = !data && head == 8 && size <= MAX_MOOV_BYTES;
+            if (!ok) {
+                break;
+            }
+            data = malloc((size_t)size);
+            ok = data && !fseeko(file, (off_t)cursor, SEEK_SET) &&
+                fread(data, 1, (size_t)size, file) == size &&
+                read_sample_descriptions((Box){data, (size_t)size}, count, index, &selected);
+        }
+        cursor += size;
+    }
+    ok = ok && data && cursor == (uint64_t)length;
+    free(data);
+    ok = fclose(file) == 0 && ok;
+    if (ok) {
+        *metadata = selected;
+    }
+    return ok;
 }

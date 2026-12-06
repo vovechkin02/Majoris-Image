@@ -50,6 +50,7 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (root.get_boolean_member ("jxl-gain-map-pair") == jxl_gain_maps);
     assert (root.get_boolean_member ("png-gain-map-pair"));
     assert (root.get_boolean_member ("heif-collection-static-hdr"));
+    assert (root.get_boolean_member ("measured-hdr-items"));
     assert (root.get_boolean_member ("bc-data-textures"));
     assert (root.get_boolean_member ("advanced-still-textures"));
     assert (root.get_boolean_member ("advanced-texture-collections"));

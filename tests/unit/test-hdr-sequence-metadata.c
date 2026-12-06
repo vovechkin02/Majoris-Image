@@ -12,14 +12,15 @@
 
 #include "bridge.h"
 #include "hdr-metadata.h"
+#include "heif-sequence-metadata.h"
 #include "sequence-writer.h"
 #ifdef IMAGE_CODEC_JXL_SEQUENCE
 #include "sequence-codecs.h"
 #endif
 
 /** Writes a two-pixel normalized HDR PNG fixture without depending on the host codec. */
-static void write_frame_layout(const char *path, int transfer, const char *display,
-    unsigned width, unsigned height, bool content_light)
+static void write_frame_samples(const char *path, int transfer, const char *display,
+    unsigned width, unsigned height, bool content_light, uint8_t red)
 {
     FILE *file = fopen(path, "wb");
     assert(file);
@@ -46,7 +47,7 @@ static void write_frame_layout(const char *path, int transfer, const char *displ
     }
     uint8_t samples[64 * 8] = {0};
     assert(width <= 64);
-    const uint8_t pixel[] = {0x7f, 0xff, 0x5f, 0xff, 0x3f, 0xff, 0xff, 0xff};
+    const uint8_t pixel[] = {red, 0xff, 0x5f, 0xff, 0x3f, 0xff, 0xff, 0xff};
     memcpy(samples, pixel, sizeof(pixel));
     for (unsigned y = 0; y < height; y++) {
         png_write_row(png, samples);
@@ -54,6 +55,13 @@ static void write_frame_layout(const char *path, int transfer, const char *displ
     png_write_end(png, info);
     png_destroy_write_struct(&png, &info);
     assert(!fclose(file));
+}
+
+/** Writes the original normalized fixture with its fixed reference sample. */
+static void write_frame_layout(const char *path, int transfer, const char *display,
+    unsigned width, unsigned height, bool content_light)
+{
+    write_frame_samples(path, transfer, display, width, height, content_light, 0x7f);
 }
 
 /** Preserves the original two-pixel fixture used by APNG, AVIF and JPEG XL. */
@@ -141,6 +149,11 @@ static void check_sequence(const char *source, const char *stage, const char *ta
     unsigned visited = 0;
     assert(image_codec_visit_apng(target, 0, 2, check_apng_frame_metadata, &visited));
     assert(visited == 2);
+    assert(image_sequence_write_apng_hdr(stage, target, transfer, "deflate", "none",
+        0, 0, -1, -1));
+    assert(image_codec_hdr_png_metadata(target, &actual));
+    assert(actual.has_clli && image_codec_hdr_valid_content_light(actual.clli));
+    assert(!actual.has_mdcv);
     assert(image_sequence_write(stage, target, "png", 16, transfer, 90, false, "deflate"));
     assert(image_codec_hdr_png_metadata(target, &actual));
     assert(!actual.has_mdcv && !actual.has_clli);
@@ -189,6 +202,44 @@ static void check_source_mastering(const char *first, const char *second, const 
 }
 
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
+/** Verifies independent AVIF mastering descriptions and measured frame light. */
+static void check_avif_frames(const char *first, const char *second, const char *stage,
+    const char *target, int transfer)
+{
+    if (!image_sequence_avif_hdr_available()) {
+        return;
+    }
+    write_frame_layout(first, transfer, "display-p3", 64, 64, false);
+    write_frame_samples(second, transfer, "rec2020", 64, 64, false, 0xbf);
+    write_stage(first, second, stage);
+    assert(image_sequence_write_avif_frames_hdr(stage, target, 10, transfer, 90, "none",
+        0, 0, -1, -1, true));
+    const char *sources[] = {first, second};
+    uint8_t first_light[8];
+    for (unsigned i = 0; i < 2; i++) {
+        ImageHdrPngMetadata expected, actual;
+        assert(image_codec_hdr_png_metadata(sources[i], &expected));
+        assert(image_heif_sequence_metadata_read(target, 2, i, &actual));
+        assert(actual.has_mdcv && !memcmp(actual.mdcv, expected.mdcv, 24));
+        assert(actual.has_clli && image_codec_hdr_valid_content_light(actual.clli));
+        if (i == 0) {
+            memcpy(first_light, actual.clli, sizeof(first_light));
+        } else {
+            assert(memcmp(first_light, actual.clli, sizeof(first_light)) < 0);
+        }
+        GError *error = NULL;
+        VipsImage *frame = image_codec_sequence(target, i, TRUE, 2, &error);
+        assert(frame && !error);
+        const void *payload = NULL;
+        size_t size = 0;
+        assert(!vips_image_get_blob(frame, "majoris-image-mastering-payload", &payload, &size));
+        assert(size == 24 && !memcmp(payload, expected.mdcv, size));
+        assert(vips_image_get_typeof(frame, "hdr-max-cll-nits"));
+        g_object_unref(frame);
+    }
+    assert(!unlink(target));
+}
+
 /** Verifies AVIF track metadata for both supported HDR transfers and legacy omission. */
 static void check_avif_sequence(const char *source, const char *stage, const char *target,
                                 int transfer)
@@ -306,6 +357,21 @@ static void check_heif_sequence(const char *first, const char *second, const cha
     assert(image_sequence_write_heif_hdr(stage, target, 12, transfer, 90, "display-p3",
         .005, 1000, 900, 300, false));
     assert(!unlink(target));
+    write_frame_samples(first, transfer, "display-p3", 64, 64, false, 0x7f);
+    write_frame_samples(second, transfer, "rec2020", 64, 64, false, 0xbf);
+    write_stage(first, second, stage);
+    assert(image_sequence_write_heif_hdr(stage, target, 10, transfer, 90, "none",
+        0, 0, -1, -1, true));
+    double measured[2];
+    for (unsigned i = 0; i < 2; i++) {
+        GError *error = NULL;
+        VipsImage *frame = image_codec_sequence(target, i, TRUE, 2, &error);
+        assert(frame && !error);
+        assert(!vips_image_get_double(frame, "hdr-max-cll-nits", &measured[i]));
+        g_object_unref(frame);
+    }
+    assert(measured[1] > measured[0]);
+    assert(!unlink(target));
 }
 #endif
 
@@ -327,6 +393,8 @@ int main(void)
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
     check_avif_sequence(source, stage, target, 16);
     check_avif_sequence(source, stage, target, 18);
+    check_avif_frames(source, second, stage, target, 16);
+    check_avif_frames(source, second, stage, target, 18);
 #endif
 #ifdef IMAGE_CODEC_JXL_SEQUENCE
     check_jxl_sequence(source, stage, target, 13);

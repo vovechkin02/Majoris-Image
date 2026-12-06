@@ -675,9 +675,12 @@ HLG additionally requires Bradford D65 adaptation and uses the derived native
 luminance weights. For explicitly signaled HDR ICC.1 LUT profiles with unspecified
 primaries, the colorimetric PCS and a validated absolute luminance tag supply the
 reference-white scale. ICC.2 uses the required iccDEV CMM for bounded standard
-D50 XYZ matrix and float CLUT pipelines. HLG LUT profiles define their own fixed
-1000-nit display transform and cannot be overridden. Unsupported custom PCS,
-spectral/calculator profiles and implicit transfer inference fail closed. Structured
+D50 XYZ matrix, CLUT and validated calculator pipelines. For HLG LUTs using
+the standard reference-display OOTF, the explicit luminance tag identifies the
+source display; a supported reference-display override re-targets its PCS
+luminance factor without decoding HLG a second time. Bounded custom and
+spectral PCS projection requires explicit viewing data. Unsupported profiles
+and implicit transfer inference fail closed. Structured
 HLG JPEG XL stills and animations honor a supported source intensity target;
 explicit still-source recipe settings override that target.
 
@@ -1934,3 +1937,45 @@ metadata before publication. Source content-light measurements are not copied
 automatically; use explicit output values when they remain valid. The
 implementation is restricted to the library's generated, unfragmented image
 sequence layout, not arbitrary third-party track rewriting.
+
+### Measured HDR content light
+
+Set both `max_cll_nits` and `max_fall_nits` to `-1` to measure the final
+quantized RGB input of a direct PQ/HLG PNG, HEIF or AVIF export. Both fields
+must request measurement together. Zero continues to omit metadata; positive
+values retain the explicit authoring policy. The worker capability
+`measured-hdr-light` guards this additive option semantics. For APNG, measure
+all staged frames and write the maximum peak and maximum frame average in
+the standard global chunks. For HEIF and AVIF animations, measure each
+quantized frame independently. The AVIF visual-sample profile additionally
+requires `avif-sequence-frame-hdr`. Sequence metadata is verified before
+publication. See metadata-preservation.md for measurement and container limits.
+
+
+### Independent collection measurement and extended ICC gain maps
+
+For direct PQ/HLG HEIF and AVIF collections, setting both light-level options
+to `-1` requests independent per-item measurements. The worker must advertise
+`measured-hdr-items`. Each staged item must omit source content-light values;
+its mastering display may be retained under the existing per-item contract.
+Measurements are taken from the same quantized RGB grid supplied to the
+encoder, not from an unedited source or the collection's first image. Black
+items omit content-light properties. The native writer reopens the collection
+and checks the expected item properties before publication.
+
+PNG gain-map decoding supports bounded relative-colorimetric ICC.1 SDR LUTs
+and validated HDR LUT transforms on the base image. The CMM converts base
+samples to the linear working space before the gain map is applied. Gain
+application uses the linear RGB primaries of the explicitly selected base
+or alternate color space (ISO 21496-1); arbitrary LUTs do not by themselves
+define linear RGB primaries. If the selected space has no identifiable RGB
+basis, the request fails instead of guessing a basis. Profiles with only
+perceptual input transforms do not silently substitute a relative transform.
+
+Spectral PCS projection supports a validated three-channel MPE prefix, a
+matrix or CLUT expansion into spectral samples, and a bounded chain of
+rectangular affine spectral matrices, including offsets. The suffix is
+folded into the observer/illuminant projection before CMM execution. The
+validated custom colorimetric PCS path also permits bounded calculators.
+General nonlinear spectral suffixes, material/fluorescent PCS and arbitrary
+application-supplied dynamic calculator environments remain unsupported.

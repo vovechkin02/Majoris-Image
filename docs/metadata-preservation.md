@@ -135,8 +135,8 @@ metadata to a direct HDR APNG export. The worker retains only validated mDCV,
 requires identical payloads across staged frames, and verifies the final
 metadata before publication. Missing or conflicting metadata fails the
 transaction. The caller may supply new content-light measurements but must
-not supply a mastering preset. Per-frame timed metadata and static metadata for other timed sequence
-containers remain unsupported.
+not supply a mastering preset. APNG uses global color and HDR metadata;
+independent HEIF/AVIF sample metadata uses the native visual sample descriptions.
 
 ### HEIF/AVIF independent item HDR metadata
 
@@ -155,10 +155,13 @@ Selected native HDR HEIF/AVIF items can also retain mastering when exported
 individually to direct HDR PNG, HEIF or AVIF using the existing options.
 
 
-AVIF timed-sequence content-light values are explicit output measurements,
-not retained source values. Their native writer and read-back verification are
-behind a dependency qualification gate. See `hdr-build.md` for the observed
-libavif failure. Independent JPEG XL rendition-pair export does not transfer
+AVIF timed-sequence content-light values are explicit or newly measured output
+values, not retained source values. The original global CLLI path is preserved.
+The independent AVIF profile writes one intra-coded picture per visual sample
+description and verifies the selected standardized mdcv/clli boxes separately
+from actual decoded geometry, color and timing. The bounded canonical reader
+exposes those properties for selected frames. The original libavif sequence
+CLLI dependency qualification remains mandatory. Independent JPEG XL rendition-pair export does not transfer
 source metadata.
 
 ### Priority 3 decoded HDR metadata consistency
@@ -175,7 +178,7 @@ interoperable standardized carrier.
 
 ### Selected native HDR frame mastering retention
 
-The native APNG and HEIF frame decoders attach the original validated 24-byte
+The native APNG, HEIF and canonical AVIF frame decoders attach the original validated 24-byte
 mastering-display payload to the decoded frame. For an explicitly selected
 frame, retention reads these exact bytes from the trusted decoded raster before
 rendering; it does not substitute metadata from a different item, frame, or
@@ -186,3 +189,22 @@ copied automatically; explicit output values retain their existing policy.
 Frames lacking valid mastering metadata fail the retention request. Actual
 HEIF/AVIF timed metadata availability is determined by the decoder and must
 be qualified using the patched dependencies.
+
+### Automatic output light measurement
+
+Use `-1` for both light-level options to opt in. Measurements use absolute
+maxRGB and its spatial mean over the quantized full-range Rec.2020 RGB samples
+(PQ absolute luminance or HLG 1000-nit reference-display light), rounded up
+to integer nits. The all-black case omits unknown/zero content-light metadata.
+Alpha is not silently composited; measurement uses the stored RGB channels
+after the requested edit, gamut, peak and transparency policies. For lossy
+HEIF/AVIF these are measurements of the encoder input, not an assertion about
+every reconstructed sample. APNG uses sequence-wide maxima across frame
+measurements, with a bounded additional staging pass (one frame at a time).
+HEIF and AVIF can measure and author each frame or independent collection
+item separately. Independent items use the final staged PQ/HLG RGB codes,
+retain their own mastering metadata when requested, and verify the resulting
+content-light properties on reopening. The `measured-hdr-items` capability
+is required for collection measurement. TIFF and JPEG XL automatic
+measurement are not enabled by this contract. No source content-light values
+are copied automatically.

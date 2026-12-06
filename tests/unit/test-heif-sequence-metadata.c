@@ -33,7 +33,7 @@ static size_t box(uint8_t *data, size_t *cursor, const char *type, size_t size)
 }
 
 /** Builds two samples in one original chunk, plus an unrelated movie child. */
-static size_t fixture(uint8_t *data, bool extended_offsets)
+static size_t fixture(uint8_t *data, bool extended_offsets, bool avif)
 {
     size_t cursor = 0;
     box(data, &cursor, "ftyp", 16);
@@ -49,8 +49,8 @@ static size_t fixture(uint8_t *data, bool extended_offsets)
     size_t stbl = box(data, &cursor, "stbl", 8);
     size_t stsd = box(data, &cursor, "stsd", 16);
     put32(data + stsd + 12, 1);
-    size_t entry = box(data, &cursor, "hvc1", 86);
-    box(data, &cursor, "hvcC", 12);
+    size_t entry = box(data, &cursor, avif ? "av01" : "hvc1", 86);
+    box(data, &cursor, avif ? "av1C" : "hvcC", 12);
     put32(data + entry, (uint32_t)(cursor - entry));
     put32(data + stsd, (uint32_t)(cursor - stsd));
     size_t stsc = box(data, &cursor, "stsc", 28);
@@ -89,10 +89,10 @@ static const uint8_t *find(const uint8_t *data, size_t size, const char *type)
 }
 
 /** Verifies independent sample descriptions, preserved bytes and malformed-table rejection. */
-static void check_metadata(bool extended_offsets)
+static void check_metadata(bool extended_offsets, bool avif)
 {
     uint8_t original[1024] = {0}, output[4096];
-    size_t size = fixture(original, extended_offsets);
+    size_t size = fixture(original, extended_offsets, avif);
     char path[] = "/tmp/imagekit-heif-metadata-XXXXXX";
     int fd = mkstemp(path);
     assert(fd >= 0);
@@ -105,6 +105,16 @@ static void check_metadata(bool extended_offsets)
         frames[1].mdcv, frames[1].clli));
     frames[0].has_mdcv = frames[0].has_clli = frames[1].has_mdcv = true;
     assert(image_heif_sequence_metadata_write(path, 2, frames));
+    for (unsigned i = 0; i < 2; i++) {
+        ImageHdrPngMetadata metadata = {0};
+        assert(image_heif_sequence_metadata_read(path, 2, i, &metadata));
+        assert(metadata.has_mdcv && !memcmp(metadata.mdcv, frames[i].mdcv, 24));
+        assert(metadata.has_clli == frames[i].has_clli);
+        assert(!metadata.has_clli || !memcmp(metadata.clli, frames[i].clli, 8));
+    }
+    ImageHdrPngMetadata invalid = {0};
+    assert(!image_heif_sequence_metadata_read(path, 2, 2, &invalid));
+    assert(!image_heif_sequence_metadata_read(path, 3, 0, &invalid));
     file = fopen(path, "rb");
     assert(file);
     size_t length = fread(output, 1, sizeof(output), file);
@@ -150,7 +160,9 @@ static void check_metadata(bool extended_offsets)
 /** Exercises both ordinary and extended chunk-offset tables. */
 int main(void)
 {
-    check_metadata(false);
-    check_metadata(true);
+    for (unsigned codec = 0; codec < 2; codec++) {
+        check_metadata(false, codec != 0);
+        check_metadata(true, codec != 0);
+    }
     return 0;
 }

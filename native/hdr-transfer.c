@@ -278,6 +278,77 @@ bool image_codec_hdr_codes(const float rgb[3], int transfer, double white_nits,
         image_codec_hdr_codes_policy(rgb, transfer, white_nits, peak_nits, "reject", codes);
 }
 
+/** Measures the actual output codes using the CTA maxRGB light-level definition. */
+bool image_hdr_light_add(ImageHdrLightMeasurement *measurement, const double codes[3],
+                         int transfer)
+{
+    if (!measurement || !codes || (transfer != 16 && transfer != 18) ||
+        measurement->pixels >= 33554432u) {
+        return false;
+    }
+    double light[3];
+    for (unsigned c = 0; c < 3; c++) {
+        if (!isfinite(codes[c]) || codes[c] < 0 || codes[c] > 1) {
+            return false;
+        }
+        light[c] = transfer == 16 ? image_codec_pq_to_linear(codes[c]) :
+            image_codec_hlg_to_linear(codes[c]);
+    }
+    double value = fmax(light[0], fmax(light[1], light[2]));
+    if (transfer == 18) {
+        value *= image_codec_hlg_display_scale(light, 9) * 203.0;
+    }
+    value = fmin(transfer == 16 ? 10000 : 1000, value);
+    if (!isfinite(value) || value < 0) {
+        return false;
+    }
+    measurement->maximum_nits = fmax(measurement->maximum_nits, value);
+    measurement->sum_nits += value;
+    measurement->pixels++;
+    return true;
+}
+
+/** Measures the final quantized RGB codes without using alpha as a color channel. */
+bool image_hdr_light_measure_rgba16(const uint8_t *pixels, size_t count, int depth,
+    int transfer, int *cll, int *fall)
+{
+    if (!pixels || !count || count > 33554432u ||
+        (depth != 10 && depth != 12 && depth != 16) ||
+        (transfer != 16 && transfer != 18) || !cll || !fall) {
+        return false;
+    }
+    ImageHdrLightMeasurement measurement = {0};
+    unsigned maximum = (1u << depth) - 1;
+    for (size_t i = 0; i < count; i++) {
+        double codes[3];
+        const uint8_t *pixel = pixels + i * 8;
+        for (unsigned channel = 0; channel < 3; channel++) {
+            unsigned value = ((unsigned)pixel[channel * 2] << 8) | pixel[channel * 2 + 1];
+            codes[channel] = (((uint64_t)value * maximum + 32767) / 65535) / (double)maximum;
+        }
+        if (!image_hdr_light_add(&measurement, codes, transfer)) {
+            return false;
+        }
+    }
+    return image_hdr_light_finish(&measurement, cll, fall);
+}
+
+/** Rounds upward to avoid understating the measured content-light levels. */
+bool image_hdr_light_finish(const ImageHdrLightMeasurement *measurement, int *cll, int *fall)
+{
+    if (!measurement || !cll || !fall || !measurement->pixels ||
+        !isfinite(measurement->sum_nits) || !isfinite(measurement->maximum_nits) ||
+        measurement->sum_nits < 0 || measurement->maximum_nits < 0 ||
+        measurement->maximum_nits > 10000 ||
+        measurement->sum_nits / measurement->pixels > measurement->maximum_nits + 1e-7) {
+        return false;
+    }
+    *cll = (int)ceil(measurement->maximum_nits);
+    *fall = (int)ceil(fmin(measurement->maximum_nits,
+        measurement->sum_nits / measurement->pixels));
+    return true;
+}
+
 /** Computes one ICC curve entry for PQ or reference-display HLG gray. */
 uint16_t image_codec_hdr_gray_curve_sample(int transfer, unsigned index)
 {

@@ -267,14 +267,9 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
             }
             custom_matrix = image_codec_hdr_icc_matrix(profile, profile_size, transfer, &matrix);
             if (!custom_matrix) {
-                // A colorimetric LUT already includes the transfer and display rendering.
-                // Reconfiguring HLG would apply an unrelated second display transform.
-                if (custom_hlg) {
-                    vips_error("ImageKit", "%s", "HLG LUT fixes its reference display");
-                    goto fail;
-                }
                 hdr_transform = image_hdr_icc_transform_new(profile, profile_size, transfer);
-                if (!hdr_transform) {
+                if (!hdr_transform || (custom_hlg &&
+                    !image_hdr_icc_transform_configure_hlg(hdr_transform, peak_nits, gamma))) {
                     vips_error("ImageKit", "%s", "Unsupported HDR ICC colorimetric transform");
                     goto fail;
                 }

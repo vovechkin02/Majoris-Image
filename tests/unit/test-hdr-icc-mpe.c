@@ -255,12 +255,14 @@ static void check_custom_pcs(void)
 }
 
 /** Projects an explicit sampled spectral PCS and checks independent numerical coefficients. */
-static void check_spectral_pcs(const char *kind, bool matrix)
+static void check_spectral_pcs(const char *kind, bool matrix, bool resample, bool chain)
 {
-    uint8_t profile[724] = {0};
-    unsigned mpe_size = matrix ? 84 : 148;
+    uint8_t profile[1100] = {0};
+    unsigned samples = resample ? 5 : 3;
+    unsigned viewing_size = 60 + 16 * samples;
+    unsigned mpe_size = chain ? 248 : matrix ? 84 : 148;
     unsigned view_offset = 280 + mpe_size;
-    unsigned white_offset = view_offset + 108;
+    unsigned white_offset = view_offset + viewing_size;
     unsigned forward_offset = white_offset + 20;
     unsigned reverse_offset = forward_offset + 84;
     unsigned size = reverse_offset + 84;
@@ -280,7 +282,7 @@ static void check_spectral_pcs(const char *kind, bool matrix)
     tag(profile, 1, "wtpt", 240, 20);
     tag(profile, 2, "lumi", 260, 20);
     tag(profile, 3, "D2B1", 280, mpe_size);
-    tag(profile, 4, "svcn", view_offset, 108);
+    tag(profile, 4, "svcn", view_offset, viewing_size);
     tag(profile, 5, "swpt", white_offset, 20);
     tag(profile, 6, "c2sp", forward_offset, 84);
     tag(profile, 7, "s2cp", reverse_offset, 84);
@@ -295,18 +297,47 @@ static void check_spectral_pcs(const char *kind, bool matrix)
     uint8_t *viewing = profile + view_offset;
     memcpy(viewing, "svcn", 4);
     memcpy(viewing + 12, profile + 104, 6);
-    memcpy(viewing + 64, profile + 104, 6);
+    unsigned illuminant_offset = 28 + 12 * samples;
+    memcpy(viewing + illuminant_offset, profile + 104, 6);
+    viewing[17] = viewing[illuminant_offset + 5] = samples;
     const float observer[] = {.9642f, 1, .8249f};
     const float identity[] = {1, 1, 1};
     memcpy(profile + white_offset, "fl32", 4);
     for (unsigned c = 0; c < 3; c++) {
-        put_float(viewing + 20 + 16 * c, observer[c]);
-        put_float(viewing + 72 + 4 * c, 1);
+        put_float(viewing + 20 + 4 * (c * samples + c * (samples - 1) / 2), observer[c]);
         put_float(profile + white_offset + 8 + 4 * c, 1);
+    }
+    for (unsigned j = 0; j < samples; j++) {
+        put_float(viewing + illuminant_offset + 8 + 4 * j, 1);
     }
     diagonal(profile + forward_offset, identity);
     diagonal(profile + reverse_offset, identity);
-    if (matrix) {
+    if (chain) {
+        uint8_t *mpe = profile + 280;
+        memcpy(mpe, "mpet", 4);
+        put32(mpe + 8, 0x00030003);
+        put32(mpe + 12, 3);
+        put32(mpe + 16, 40);
+        put32(mpe + 20, 60);
+        put32(mpe + 24, 100);
+        put32(mpe + 28, 76);
+        put32(mpe + 32, 176);
+        put32(mpe + 36, 72);
+        memcpy(mpe + 40, "matf", 4);
+        put32(mpe + 48, 0x00030003);
+        memcpy(mpe + 100, "matf", 4);
+        put32(mpe + 108, 0x00030004);
+        memcpy(mpe + 176, "matf", 4);
+        put32(mpe + 184, 0x00040003);
+        for (unsigned c = 0; c < 3; c++) {
+            put_float(mpe + 52 + 16 * c, .5f);
+            put_float(mpe + 112 + 16 * c, 1);
+            put_float(mpe + 188 + 20 * c, 2);
+            put_float(mpe + 188 + 16 * c + 12, 1);
+        }
+        // Fourth spectral sample is an offset of .125, shared into XYZ.
+        put_float(mpe + 172, .125f);
+    } else if (matrix) {
         diagonal(profile + 280, identity);
     } else {
         uint8_t *table = element(profile + 280, mpe_size, "clut");
@@ -320,19 +351,34 @@ static void check_spectral_pcs(const char *kind, bool matrix)
     }
     size_t projected_size;
     uint8_t *projected = image_hdr_icc_pcs_project(profile, size, &projected_size);
-    assert(projected && projected_size == 236 + mpe_size);
+    assert(projected && projected_size == 236 + (chain ? 152 : mpe_size));
     assert(image_hdr_icc_mpe_supported(projected + 236, projected_size - 236, true));
     uint8_t expected[4];
     for (unsigned c = 0; c < 3; c++) {
-        put_float(expected, observer[c]);
-        unsigned offset = matrix ? 12 + 16 * c : 28 + 12 * (4 >> c) + 4 * c;
-        assert(!memcmp(projected + 260 + offset, expected, 4));
+        if (chain) {
+            put_float(expected, 2 * observer[c]);
+            assert(!memcmp(projected + 236 + 92 + 12 + 16 * c, expected, 4));
+            put_float(expected, .125f * observer[c]);
+            assert(!memcmp(projected + 236 + 92 + 48 + 4 * c, expected, 4));
+        } else {
+            put_float(expected, observer[c]);
+            unsigned offset = matrix ? 12 + 16 * c : 28 + 12 * (4 >> c) + 4 * c;
+            assert(!memcmp(projected + 260 + offset, expected, 4));
+        }
     }
     free(projected);
+    if (chain) {
+        put32(profile + 280 + 184, 0x00050003);
+        assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
+        put32(profile + 280 + 184, 0x00040003);
+        put_float(profile + 280 + 188, 129);
+        assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
+        put_float(profile + 280 + 188, 2);
+    }
     put_float(profile + white_offset + 8, 0);
     assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
     put_float(profile + white_offset + 8, 1);
-    viewing[69] = 2;
+    viewing[illuminant_offset + 5] = 2;
     assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
 }
 
@@ -370,9 +416,13 @@ int main(void)
     check_branches();
     check_nested_calculator();
     check_custom_pcs();
-    check_spectral_pcs("rs", true);
-    check_spectral_pcs("ts", false);
-    check_spectral_pcs("es", false);
+    check_spectral_pcs("rs", true, false, false);
+    check_spectral_pcs("rs", true, true, false);
+    check_spectral_pcs("ts", false, false, false);
+    check_spectral_pcs("ts", false, true, false);
+    check_spectral_pcs("es", false, false, false);
+    check_spectral_pcs("es", false, true, false);
+    check_spectral_pcs("rs", true, true, true);
     check_extended_cluts();
     return 0;
 }

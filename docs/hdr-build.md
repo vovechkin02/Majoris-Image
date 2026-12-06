@@ -88,8 +88,11 @@ and qualify the additive Core API through the installed ABI/GIR checks.
 
 The full sequence profile requires a libheif implementation that interprets
 `mdcv` and `clli` in the visual sample description selected for each sample
-(for example, the 1.23.7 implementation or a verified equivalent backport).
-The existing sequence API link check is necessary but not sufficient. The
+(libheif 1.23.7 or later, including a backport packaged with that version
+contract). The 1.23.6 Codex revision compiled but failed both HEIF integration
+tests. Meson now requires the newer dependency and runs the production
+writer/reopening path on two independently tagged samples at configuration.
+Cross builds must run the same verification on the target. The
 mandatory HDR sequence regression must verify distinct per-frame mastering
 values and explicit content-light metadata after reopening the generated
 file. A dependency that ignores per-description metadata cannot qualify.

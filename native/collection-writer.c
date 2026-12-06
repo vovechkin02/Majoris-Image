@@ -436,7 +436,7 @@ bool image_collection_write(const char *source, const char *target, const char *
     bool ok = image_icon_collection_available(format) ?
         image_icon_collection_write(&input, target, format) :
         heif ? image_heif_collection_write(&input, target, !strcmp(format, "avif"),
-        depth, transfer, quality, NULL, false) : (!strcmp(format, "ico") || !strcmp(format, "icns")) ?
+        depth, transfer, quality, NULL, false, false) : (!strcmp(format, "ico") || !strcmp(format, "icns")) ?
         write_icons(&input, target, !strcmp(format, "icns")) :
         write_textures(&input, target, format);
     image_collection_close(&input);
@@ -449,13 +449,15 @@ bool image_collection_write(const char *source, const char *target, const char *
 /** Validates and dispatches the explicit HDR image-item metadata transaction. */
 bool image_collection_write_hdr(const char *source, const char *target, const char *format,
                                 int depth, int transfer, int quality,
-                                const ImageHdrPngMetadata *expected, bool retain_mastering)
+                                const ImageHdrPngMetadata *expected, bool retain_mastering,
+                                bool measure_light)
 {
     if (!format || (strcmp(format, "heif") && strcmp(format, "avif")) ||
         !image_collection_available(format) || (depth != 10 && depth != 12) ||
         (transfer != 16 && transfer != 18) || quality < 1 || quality > 100 || !expected ||
         (retain_mastering && expected->has_mdcv) ||
-        (!retain_mastering && !expected->has_mdcv && !expected->has_clli)) {
+        (measure_light && expected->has_clli) ||
+        (!measure_light && !retain_mastering && !expected->has_mdcv && !expected->has_clli)) {
         return false;
     }
     CollectionInput input;
@@ -463,7 +465,7 @@ bool image_collection_write_hdr(const char *source, const char *target, const ch
         return false;
     }
     bool ok = image_heif_collection_write(&input, target, !strcmp(format, "avif"),
-        depth, transfer, quality, expected, retain_mastering);
+        depth, transfer, quality, expected, retain_mastering, measure_light);
     image_collection_close(&input);
     if (!ok) {
         remove(target);

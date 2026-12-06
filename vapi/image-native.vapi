@@ -287,6 +287,11 @@ namespace ImageNative {
     [CCode (cname = "image_codec_write_avif_hdr")]
     public bool write_avif_hdr (string source, string target, int depth, int transfer,
         int quality, int cll, int fall) throws GLib.Error;
+    /** Writes independent standard AVIF sample-description HDR metadata. */
+    [CCode (cname = "image_codec_write_avif_frames_hdr")]
+    public bool write_avif_frames_hdr (string source, string target, int depth, int transfer,
+        int quality, string display, double minimum, double maximum, int cll, int fall,
+        bool retain_mastering) throws GLib.Error;
     /** Writes independent standard HEIF sample-description HDR metadata. */
     [CCode (cname = "image_codec_write_heif_sequence_hdr")]
     public bool write_heif_sequence_hdr (string source, string target, int depth, int transfer,

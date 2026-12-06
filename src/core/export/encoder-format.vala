@@ -477,7 +477,8 @@ namespace ImageKit {
                 new string[] { "source", "linear-srgb" }) : new string[] { "source", "srgb" };
             var advanced = uses_advanced_collection (options, hdr);
             var geometry = texture_layout_name (options);
-            if (!uses_collection_writer () || options.has_sequence_policy () ||
+            if ((options.measures_hdr_light () && !(items && hdr && is_direct_hdr (options))) ||
+                !uses_collection_writer () || options.has_sequence_policy () ||
                 (kind == EncoderKind.EXR && options.compression == "source-channels") ||
                 generates_mipmaps (options) ||
                 (geometry in new string[] { "mip-chain", "cube-mip-chain", "mip-array",
@@ -552,7 +553,7 @@ namespace ImageKit {
             string[] allowed_profiles = hdr ? (pages && !direct ?
                 new string[] { "source", "linear-srgb" } :
                 new string[] { "source", "rec2020" }) : new string[] { "source", "srgb" };
-            if ((!supports_animation () && !pages) ||
+            if ((options.measures_hdr_light () && (pages || (kind != EncoderKind.HEIF && kind != EncoderKind.AVIF && kind != EncoderKind.PNG))) || (!supports_animation () && !pages) ||
                 (uses_precision_layout (options) && !pages) ||
                 (hdr && !pages && !supports_direct_hdr ()) ||
                 (kind == EncoderKind.HEIF && options.lossless) ||
@@ -560,7 +561,7 @@ namespace ImageKit {
                 !(options.profile in allowed_profiles) ||
                 (options.metadata != "remove-all" && !(pages && options.retain_page_metadata)) ||
                 (options.retain_hdr_mastering && !((kind == EncoderKind.PNG ||
-                    kind == EncoderKind.HEIF) && direct)) ||
+                    kind == EncoderKind.HEIF || kind == EncoderKind.AVIF) && direct)) ||
                 options.width > MAX_ANIMATION_EDGE || options.height > MAX_ANIMATION_EDGE ||
                 (!pages && (int64) options.width * options.height >
                     animation_frame_pixel_limit ()) ||
@@ -568,7 +569,7 @@ namespace ImageKit {
                 (pages && options.has_sequence_policy ()) ||
                 (options.has_hdr_metadata () && !(direct && (kind == EncoderKind.PNG ||
                     kind == EncoderKind.HEIF ||
-                    (kind == EncoderKind.AVIF && options.mastering_display == "none"))))) {
+                    kind == EncoderKind.AVIF)))) {
                 throw new ImageError.EXPORT (
                     "Incompatible sequence range, profile or timing policy");
             }
@@ -600,12 +601,17 @@ namespace ImageKit {
             still.lossless = false;
             // Timing is carried only by IAS1, never by an individual still request.
             // Static HDR metadata describes the final animation, not a staged frame.
-            if ((kind == EncoderKind.PNG || kind == EncoderKind.AVIF) && !pages) {
+            if ((kind == EncoderKind.PNG || (kind == EncoderKind.AVIF &&
+                !settings.retain_hdr_mastering && settings.mastering_display == "none")) && !pages) {
                 still.mastering_display = "none";
                 still.mastering_min_nits = 0;
                 still.mastering_max_nits = 0;
                 still.max_cll_nits = 0;
                 still.max_fall_nits = 0;
+            }
+            if (settings.measures_hdr_light ()) {
+                // The final codec measures its quantized input, not these staged PNGs.
+                still.max_cll_nits = still.max_fall_nits = 0;
             }
             still.sequence_loop_count = -1;
             still.sequence_timing = "exact";
@@ -1623,11 +1629,14 @@ namespace ImageKit {
             root.set_boolean_member ("apng-range", true);
             root.set_boolean_member ("source-metadata", true);
             root.set_boolean_member ("extended-hdr", true);
+            root.set_boolean_member ("measured-hdr-light", true);
+            root.set_boolean_member ("measured-hdr-items", true);
             root.set_boolean_member ("heif-static-hdr", true);
             root.set_boolean_member ("extended-sequence-hdr", true);
             root.set_boolean_member ("apng-static-hdr", true);
             root.set_boolean_member ("avif-sequence-content-light",
                 ImageNative.avif_sequence_hdr_available ());
+            root.set_boolean_member ("avif-sequence-frame-hdr", ImageNative.avif_sequence_hdr_available ());
             root.set_boolean_member ("apng-source-mastering", true);
             root.set_boolean_member ("heif-collection-static-hdr", true);
             root.set_boolean_member ("heif-sequence-static-hdr",

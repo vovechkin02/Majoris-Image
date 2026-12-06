@@ -11,7 +11,7 @@ Build-Depends: debhelper-compat (= 13), meson (>= 1.4), ninja-build, valac, pkgc
  girepository-tools,
  libheif-plugin-libde265, libheif-plugin-dav1d, libheif-plugin-x265, libheif-plugin-aomenc,
  libavif-dev <!pkg.majoris-image.nosequence>,
- libheif-dev (>= 1.23.0) <!pkg.majoris-image.nosequence>,
+ libheif-dev (>= 1.23.7) <!pkg.majoris-image.nosequence>,
  libuhdr-dev (>= 2.0.2) <!pkg.majoris-image.nogainmap>
 Standards-Version: 4.7.0
 Rules-Requires-Root: no

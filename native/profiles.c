@@ -466,6 +466,20 @@ gboolean image_codec_write_avif_hdr(const char *source, const char *target, int 
     return TRUE;
 }
 
+/** Writes and verifies standard per-sample AVIF HDR metadata before publication. */
+gboolean image_codec_write_avif_frames_hdr(const char *source, const char *target, int depth,
+    int transfer, int quality, const char *display, double minimum, double maximum,
+    int cll, int fall, gboolean retain_mastering, GError **error)
+{
+    if (!image_sequence_write_avif_frames_hdr(source, target, depth, transfer, quality, display,
+            minimum, maximum, cll, fall, retain_mastering)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+            "AVIF sequence HDR metadata or container verification failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /** Writes and verifies standard per-sample HEIF HDR metadata before publication. */
 gboolean image_codec_write_heif_sequence_hdr(const char *source, const char *target, int depth,
     int transfer, int quality, const char *display, double minimum, double maximum,
@@ -531,16 +545,17 @@ gboolean image_codec_write_collection_hdr(const char *source, const char *target
     GError **error)
 {
     ImageHdrPngMetadata expected = {0};
-    if (!image_codec_hdr_metadata_pack(display, minimum, maximum, cll, fall,
-        expected.mdcv, expected.clli)) {
+    gboolean measure_light = cll == -1 && fall == -1;
+    if (!image_codec_hdr_metadata_pack(display, minimum, maximum,
+        measure_light ? 0 : cll, measure_light ? 0 : fall, expected.mdcv, expected.clli)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "Invalid collection HDR metadata");
         return FALSE;
     }
     expected.has_mdcv = strcmp(display, "none") != 0;
-    expected.has_clli = cll != 0;
+    expected.has_clli = !measure_light && cll != 0;
     if (!image_collection_write_hdr(source, target, format, depth, transfer, quality,
-        &expected, retain_mastering)) {
+        &expected, retain_mastering, measure_light)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "HDR collection metadata encoding or verification failed");
         return FALSE;

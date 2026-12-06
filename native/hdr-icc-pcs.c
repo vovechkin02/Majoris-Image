@@ -169,48 +169,110 @@ static bool connection(const uint8_t *profile, size_t size, double matrix[3][3])
     return true;
 }
 
-/** Builds an explicit D50 matrix from same-grid observer and relative spectral white data. */
+/** Describes a finite uniformly sampled wavelength range in nanometers. */
+typedef struct {
+    double start_nm;
+    double end_nm;
+    unsigned count;
+} SpectralRange;
+
+/** Reads positive binary16 wavelengths without a platform-specific half type. */
+static double wavelength(unsigned bits)
+{
+    unsigned exponent = (bits >> 10) & 31;
+    if ((bits & 0x8000) || !exponent || exponent == 31) {
+        return NAN;
+    }
+    return ldexp(1.0 + (bits & 1023) / 1024.0, (int)exponent - 15);
+}
+
+/** Validates an ICC spectral range and its bounded sampling count. */
+static bool read_range(const uint8_t *data, SpectralRange *range)
+{
+    range->start_nm = wavelength(u16(data));
+    range->end_nm = wavelength(u16(data + 2));
+    range->count = u16(data + 4);
+    return range->start_nm >= 360 && range->end_nm <= 830 &&
+        range->end_nm > range->start_nm && range->count >= 3 &&
+        range->count <= MAX_SPECTRAL_SAMPLES;
+}
+
+/** Validates a complete sampled observer or illuminant before interpolation. */
+static bool valid_samples(const uint8_t *data, size_t count, double maximum)
+{
+    for (size_t i = 0; i < count; i++) {
+        double value = f32(data + 4 * i);
+        if (!isfinite(value) || value < 0 || value > maximum) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Linearly samples a validated spectrum on its own grid without extrapolation. */
+static double sample_spectrum(const uint8_t *data, SpectralRange range, double nm)
+{
+    double position = (nm - range.start_nm) * (range.count - 1) /
+        (range.end_nm - range.start_nm);
+    if (position >= range.count - 1) {
+        return f32(data + 4 * (range.count - 1));
+    }
+    if (position <= 0) {
+        return f32(data);
+    }
+    unsigned lower = (unsigned)position;
+    double fraction = position - lower;
+    return f32(data + 4 * lower) * (1 - fraction) +
+        f32(data + 4 * (lower + 1)) * fraction;
+}
+
+/** Builds a D50 projection after resampling observer and illuminant onto the PCS grid. */
 static bool spectral_weights(const uint8_t *profile, size_t size, unsigned n,
     const double adapt[3][3], double weights[3][MAX_SPECTRAL_SAMPLES])
 {
     Tag viewing = find_tag(profile, size, "svcn"), white = find_tag(profile, size, "swpt");
     bool emission = !memcmp(profile + 100, "es", 2);
-    if (n < 3 || n > MAX_SPECTRAL_SAMPLES || n != u16(profile + 108) ||
+    SpectralRange pcs, observer_range, illuminant_range;
+    if (!read_range(profile + 104, &pcs) || n != pcs.count ||
         (!emission && memcmp(profile + 100, "rs", 2) && memcmp(profile + 100, "ts", 2)) ||
-        !viewing.data || viewing.size != 60 + 16 * n ||
+        !viewing.data || viewing.size < 108 ||
         memcmp(viewing.data, "svcn\0\0\0\0", 8) ||
-        memcmp(viewing.data + 12, profile + 104, 6) || u16(viewing.data + 18) ||
-        memcmp(viewing.data + 28 + 12 * n, profile + 104, 6) ||
-        u16(viewing.data + 34 + 12 * n) || !white.data || white.size != 8 + 4 * n ||
-        memcmp(white.data, "fl32\0\0\0\0", 8)) {
+        !read_range(viewing.data + 12, &observer_range) || u16(viewing.data + 18) ||
+        !white.data || white.size != 8 + 4 * n || memcmp(white.data, "fl32\0\0\0\0", 8)) {
+        return false;
+    }
+    size_t illuminant_offset = 28 + 12 * observer_range.count;
+    if (illuminant_offset + 8 > viewing.size ||
+        !read_range(viewing.data + illuminant_offset, &illuminant_range) ||
+        u16(viewing.data + illuminant_offset + 6) ||
+        viewing.size != 60 + 12 * observer_range.count + 4 * illuminant_range.count ||
+        observer_range.start_nm > pcs.start_nm || observer_range.end_nm < pcs.end_nm ||
+        illuminant_range.start_nm > pcs.start_nm || illuminant_range.end_nm < pcs.end_nm) {
         return false;
     }
     // A custom observer requires an explicit standard-PCS conversion.
     if (u32(viewing.data + 8) != 1 && !find_tag(profile, size, "c2sp").data) {
         return false;
     }
-    // Identical positive finite wavelength grid within 360–830 nm.
-    unsigned start = u16(profile + 104), end = u16(profile + 106);
-    if (start < 0x5da0 || end > 0x627c || start >= end) {
+    const uint8_t *observer = viewing.data + 20;
+    const uint8_t *illuminant = viewing.data + illuminant_offset + 8;
+    if (!valid_samples(observer, 3 * observer_range.count, 128) ||
+        !valid_samples(illuminant, illuminant_range.count, 1000000)) {
         return false;
     }
-    const uint8_t *observer = viewing.data + 20;
-    const uint8_t *illuminant = viewing.data + 36 + 12 * n;
     double absolute_white[3] = {0}, source_weights[3][MAX_SPECTRAL_SAMPLES];
     for (unsigned j = 0; j < n; j++) {
-        double power = f32(illuminant + 4 * j), relative = f32(white.data + 8 + 4 * j);
-        if (!isfinite(power) || power < 0 || power > 1000000 ||
-            !isfinite(relative) || relative <= 0 || relative > 1000000) {
+        double nm = pcs.start_nm + (pcs.end_nm - pcs.start_nm) * j / (n - 1);
+        double power = sample_spectrum(illuminant, illuminant_range, nm);
+        double relative = f32(white.data + 8 + 4 * j);
+        if (!isfinite(relative) || relative <= 0 || relative > 1000000) {
             return false;
         }
         for (unsigned c = 0; c < 3; c++) {
-            double cmf = f32(observer + 4 * (c * n + j));
-            if (!isfinite(cmf) || cmf < 0 || cmf > 128) {
-                return false;
-            }
+            double cmf = sample_spectrum(observer + 4 * c * observer_range.count,
+                observer_range, nm);
             absolute_white[c] += cmf * power;
-            // Relative spectral coordinates -> absolute -> normalized XYZ.
-            // For emission the absolute white is the illuminant spectrum itself.
+            // Preserve the established equal-grid discrete integration contract.
             source_weights[c][j] = cmf * power / relative;
         }
     }
@@ -232,24 +294,98 @@ static bool spectral_weights(const uint8_t *profile, size_t size, unsigned n,
     return true;
 }
 
-/** Projects a single three-input spectral matrix or CLUT into ordinary XYZ. */
-static uint8_t *spectral_mpe(Tag input, unsigned n,
-    const double weights[3][MAX_SPECTRAL_SAMPLES], size_t *length)
+/** Holds the ordered, nonoverlapping element records of a spectral chain. */
+typedef struct {
+    Tag element[32];
+    unsigned count;
+} SpectralChain;
+
+/** Checks the complete directory and the declared channel continuity. */
+static bool spectral_chain(Tag input, unsigned n, SpectralChain *chain)
 {
     if (!input.data || input.size < 36 || memcmp(input.data, "mpet\0\0\0\0", 8) ||
-        u16(input.data + 8) != 3 || u16(input.data + 10) != n ||
-        u32(input.data + 12) != 1 || u32(input.data + 16) != 24 ||
-        u32(input.data + 20) != input.size - 24) {
-        return NULL;
+        u16(input.data + 8) != 3 || u16(input.data + 10) != n) {
+        return false;
     }
-    const uint8_t *element = input.data + 24;
-    if (u32(element + 4) || u16(element + 8) != 3 || u16(element + 10) != n) {
-        return NULL;
+    unsigned count = u32(input.data + 12);
+    if (!count || count > 32 || count > (input.size - 16) / 8) {
+        return false;
     }
+    unsigned channels = 3;
+    for (unsigned i = 0; i < count; i++) {
+        size_t offset = u32(input.data + 16 + 8 * i);
+        size_t size = u32(input.data + 20 + 8 * i);
+        if (offset % 4 || offset < 16 + 8 * count || offset > input.size ||
+            size < 12 || size > input.size - offset) {
+            return false;
+        }
+        const uint8_t *data = input.data + offset;
+        for (unsigned j = 0; j < i; j++) {
+            Tag previous = chain->element[j];
+            if (data < previous.data + previous.size && previous.data < data + size &&
+                (data != previous.data || size != previous.size)) {
+                return false;
+            }
+        }
+        unsigned output = u16(data + 10);
+        if (u32(data + 4) || u16(data + 8) != channels || !output ||
+            output > MAX_SPECTRAL_SAMPLES) {
+            return false;
+        }
+        chain->element[i] = (Tag){data, size};
+        channels = output;
+    }
+    chain->count = count;
+    return channels == n;
+}
+
+/** Folds a finite rectangular affine spectral matrix into three XYZ weight rows. */
+static bool fold_matrix(Tag matrix, double weights[3][MAX_SPECTRAL_SAMPLES],
+    double bias[3])
+{
+    unsigned inputs = u16(matrix.data + 8), outputs = u16(matrix.data + 10);
+    if (memcmp(matrix.data, "matf", 4) || matrix.size != 12 + 4 * outputs * (inputs + 1)) {
+        return false;
+    }
+    double next[3][MAX_SPECTRAL_SAMPLES] = {{0}};
+    for (unsigned c = 0; c < 3; c++) {
+        for (unsigned row = 0; row < outputs; row++) {
+            double offset = f32(matrix.data + 12 + 4 * (inputs * outputs + row));
+            if (!isfinite(offset) || fabs(offset) > 128) {
+                return false;
+            }
+            bias[c] += weights[c][row] * offset;
+            for (unsigned column = 0; column < inputs; column++) {
+                double value = f32(matrix.data + 12 + 4 * (row * inputs + column));
+                if (!isfinite(value) || fabs(value) > 128) {
+                    return false;
+                }
+                next[c][column] += weights[c][row] * value;
+            }
+        }
+        if (!isfinite(bias[c]) || fabs(bias[c]) > 128) {
+            return false;
+        }
+        for (unsigned column = 0; column < inputs; column++) {
+            if (!isfinite(next[c][column]) || fabs(next[c][column]) > 128) {
+                return false;
+            }
+        }
+    }
+    memcpy(weights, next, sizeof(next));
+    return true;
+}
+
+/** Projects a three-input spectral matrix or CLUT and the folded affine suffix. */
+static uint8_t *project_element(Tag input, const double weights[3][MAX_SPECTRAL_SAMPLES],
+    const double bias[3], size_t *length)
+{
+    const uint8_t *element = input.data;
+    unsigned n = u16(element + 10);
     bool matrix = !memcmp(element, "matf", 4);
     size_t points = 1, header = matrix ? 12 : 28;
     if (!matrix) {
-        if (input.size < 52 || memcmp(element, "clut", 4)) {
+        if (input.size < 28 || memcmp(element, "clut", 4)) {
             return NULL;
         }
         for (unsigned c = 0; c < 3; c++) {
@@ -266,21 +402,20 @@ static uint8_t *spectral_mpe(Tag input, unsigned n,
     } else {
         points = 4;
     }
-    if (input.size != 24 + header + 4 * points * n) {
+    if (u16(element + 8) != 3 || input.size != header + 4 * points * n) {
         return NULL;
     }
-    *length = 24 + header + 12 * points;
+    *length = header + 12 * points;
     uint8_t *result = calloc(1, *length);
     if (!result) {
         return NULL;
     }
-    memcpy(result, input.data, 24 + header);
-    result[11] = result[35] = 3;
-    result[10] = result[34] = 0;
-    put32(result + 20, (uint32_t)(*length - 24));
+    memcpy(result, element, header);
+    result[10] = 0;
+    result[11] = 3;
     for (size_t p = 0; p < points; p++) {
         for (unsigned c = 0; c < 3; c++) {
-            double value = 0;
+            double value = !matrix || p == 3 ? bias[c] : 0;
             for (unsigned j = 0; j < n; j++) {
                 size_t index = matrix && p < 3 ? 3 * j + p : p * n + j;
                 double sample = f32(element + header + 4 * index);
@@ -295,8 +430,65 @@ static uint8_t *spectral_mpe(Tag input, unsigned n,
                 return NULL;
             }
             size_t index = matrix && p < 3 ? 3 * c + p : 3 * p + c;
-            put_float(result + 24 + header + 4 * index, (float)value);
+            put_float(result + header + 4 * index, (float)value);
         }
+    }
+    return result;
+}
+
+/** Preserves a validated three-channel prefix and projects the spectral suffix to XYZ. */
+static uint8_t *spectral_mpe(Tag input, unsigned n,
+    const double weights[3][MAX_SPECTRAL_SAMPLES], size_t *length)
+{
+    SpectralChain chain = {0};
+    if (!spectral_chain(input, n, &chain)) {
+        return NULL;
+    }
+    unsigned first = 0;
+    while (first + 1 < chain.count && u16(chain.element[first].data + 10) == 3) {
+        first++;
+    }
+    double folded[3][MAX_SPECTRAL_SAMPLES], bias[3] = {0};
+    memcpy(folded, weights, sizeof(folded));
+    for (unsigned i = chain.count - 1; i > first; i--) {
+        if (!fold_matrix(chain.element[i], folded, bias)) {
+            return NULL;
+        }
+    }
+    size_t projected_size;
+    uint8_t *projected = project_element(chain.element[first], folded, bias, &projected_size);
+    if (!projected) {
+        return NULL;
+    }
+    size_t bytes = 16 + 8 * (first + 1) + projected_size;
+    for (unsigned i = 0; i < first; i++) {
+        bytes += (chain.element[i].size + 3) & ~(size_t)3;
+        if (bytes > MAX_PROFILE_SIZE - 236) {
+            free(projected);
+            return NULL;
+        }
+    }
+    uint8_t *result = calloc(1, bytes);
+    if (!result) {
+        free(projected);
+        return NULL;
+    }
+    memcpy(result, "mpet\0\0\0\0\0\3\0\3", 12);
+    put32(result + 12, first + 1);
+    size_t cursor = 16 + 8 * (first + 1);
+    for (unsigned i = 0; i <= first; i++) {
+        Tag record = i == first ? (Tag){projected, projected_size} : chain.element[i];
+        put32(result + 16 + 8 * i, (uint32_t)cursor);
+        put32(result + 20 + 8 * i, (uint32_t)record.size);
+        memcpy(result + cursor, record.data, record.size);
+        cursor += (record.size + 3) & ~(size_t)3;
+    }
+    free(projected);
+    *length = bytes;
+    // Validate the complete projected program, including calculator resource bounds.
+    if (!image_hdr_icc_mpe_supported(result, bytes, true)) {
+        free(result);
+        return NULL;
     }
     return result;
 }
@@ -317,7 +509,8 @@ static uint8_t *colorimetric_mpe(Tag input, const double matrix[3][3], size_t *l
         size_t len = u32(input.data + 20 + 8 * i);
         const uint8_t *element = input.data + offset;
         if (memcmp(element, "matf", 4) && memcmp(element, "clut", 4) &&
-            memcmp(element, "xclt", 4) && memcmp(element, "cvst", 4)) {
+            memcmp(element, "xclt", 4) && memcmp(element, "cvst", 4) &&
+            memcmp(element, "calc", 4)) {
             return NULL;
         }
         bytes += (len + 3) & ~(size_t)3;

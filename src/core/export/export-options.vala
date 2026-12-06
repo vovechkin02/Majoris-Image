@@ -39,9 +39,9 @@ namespace ImageKit {
         public double mastering_min_nits { get; set; }
         /** Maximum mastering-display luminance in nits. */
         public double mastering_max_nits { get; set; }
-        /** Caller-supplied maximum content light level in nits, zero when absent. */
+        /** Maximum content light in nits; zero omits it, -1 with MaxFALL measures it. */
         public int max_cll_nits { get; set; }
-        /** Caller-supplied maximum frame-average light level in nits, zero when absent. */
+        /** Maximum frame-average light in nits; zero omits it, -1 with MaxCLL measures it. */
         public int max_fall_nits { get; set; }
         /** Transparency policy: legacy, automatic, preserve, composite, or discard. */
         public string alpha_mode { get; set; default = "legacy"; }
@@ -150,7 +150,12 @@ namespace ImageKit {
                 mastering_max_nits != 0 || max_cll_nits != 0 || max_fall_nits != 0;
         }
 
-        /** Validates metadata ranges without inferring mastering or content measurements. */
+        /** Selects automatic measurement only when both fields request it. */
+        internal bool measures_hdr_light () {
+            return max_cll_nits == -1 && max_fall_nits == -1;
+        }
+
+        /** Validates metadata ranges and the explicit automatic measurement policy. */
         private void validate_hdr_metadata () throws Error {
             if (!(hdr_gamut_policy in new string[] { "reject", "clip", "compress" }) ||
                 !(mastering_display in new string[] { "none", "rec2020", "display-p3", "srgb" }) ||
@@ -159,8 +164,9 @@ namespace ImageKit {
                 (mastering_display == "none" ? mastering_min_nits != 0 || mastering_max_nits != 0 :
                     mastering_max_nits < 1 || mastering_min_nits >= mastering_max_nits ||
                     (mastering_min_nits > 0 && mastering_min_nits < 0.0001)) ||
-                max_cll_nits < 0 || max_cll_nits > 10000 || max_fall_nits < 0 ||
-                max_fall_nits > max_cll_nits || ((max_cll_nits == 0) != (max_fall_nits == 0))) {
+                (!measures_hdr_light () && (max_cll_nits < 0 || max_cll_nits > 10000 ||
+                    max_fall_nits < 0 || max_fall_nits > max_cll_nits ||
+                    ((max_cll_nits == 0) != (max_fall_nits == 0))))) {
                 throw new ImageError.EXPORT ("Invalid HDR gamut or static metadata policy");
             }
         }

@@ -377,10 +377,54 @@ static void check_independent_pairs(void)
     assert(!image_codec_gain_map_author_pair(sdr[0], hdr[0], 8, base, gain, &peak));
 }
 
+/** Checks measured PQ/HLG content light, alpha-independent stored RGB and invalid input. */
+static void check_content_light(void)
+{
+    for (int transfer = 16; transfer <= 18; transfer += 2) {
+        ImageHdrLightMeasurement measurement = {0};
+        double black[3] = {0, 0, 0};
+        double white[3] = {1, 1, 1};
+        assert(image_hdr_light_add(&measurement, black, transfer));
+        assert(image_hdr_light_add(&measurement, white, transfer));
+        int cll, fall;
+        assert(image_hdr_light_finish(&measurement, &cll, &fall));
+        assert(cll == (transfer == 16 ? 10000 : 1000));
+        assert(fall == cll / 2);
+        white[1] = NAN;
+        assert(!image_hdr_light_add(&measurement, white, transfer));
+        assert(measurement.pixels == 2);
+    }
+    const uint8_t rgba[] = {0, 0, 0, 0, 0, 0, 255, 255,
+        0x80, 0x00, 0x80, 0x00, 0x80, 0x00, 0, 0};
+    for (int depth = 10; depth <= 16; depth += depth == 12 ? 4 : 2) {
+        for (int transfer = 16; transfer <= 18; transfer += 2) {
+            int cll, fall;
+            unsigned maximum = (1u << depth) - 1;
+            double code = ((32768u * (uint64_t)maximum + 32767) / 65535) / (double)maximum;
+            double peak = transfer == 16 ? image_codec_pq_to_linear(code) :
+                1000 * pow(image_codec_hlg_to_linear(code), 1.2);
+            assert(image_hdr_light_measure_rgba16(rgba, 2, depth, transfer, &cll, &fall));
+            assert(cll == (int)ceil(peak) && fall == (int)ceil(peak / 2));
+            assert(image_hdr_light_measure_rgba16(rgba, 1, depth, transfer, &cll, &fall));
+            assert(!cll && !fall);
+        }
+    }
+    int invalid_cll, invalid_fall;
+    assert(!image_hdr_light_measure_rgba16(rgba, 0, 10, 16, &invalid_cll, &invalid_fall));
+    assert(!image_hdr_light_measure_rgba16(rgba, 2, 8, 16, &invalid_cll, &invalid_fall));
+    ImageHdrLightMeasurement black_only = {0};
+    const double black[3] = {0, 0, 0};
+    int cll, fall;
+    assert(!image_hdr_light_finish(&black_only, &cll, &fall));
+    assert(image_hdr_light_add(&black_only, black, 16));
+    assert(image_hdr_light_finish(&black_only, &cll, &fall) && !cll && !fall);
+}
+
 /** Runs deterministic standalone HDR reference tests. */
 int main(void)
 {
     check_hlg();
+    check_content_light();
     check_gain_map_math();
     check_gain_map_validation();
     check_bidirectional_gain();

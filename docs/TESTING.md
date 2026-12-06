@@ -1105,3 +1105,18 @@ suite independently exercises 32-bit and 64-bit chunk offsets, distinct
 mastering/content-light fields and unchanged media/timing. The native HDR
 sequence suite and public integration tests must also pass actual libheif
 encode/decode and PNG pair worker round trips in the full profile.
+
+
+### Extended spectral, LUT gain-map and item measurement regressions
+
+The existing HDR representation suite checks quantization-aware light
+measurement for PQ and HLG at 10, 12 and 16 bits. The ICC MPE suite checks a
+three-to-four-to-three spectral chain with offsets and invalid channel
+continuity. The ICC transform suite includes independent PNG gain-map
+carriers with PQ and SDR relative-colorimetric LUTs and rejected ambiguous
+or nonrelative profiles. Its full CMM execution requires the configured
+LittleCMS and iccDEV dependencies. The HEIF HDR metadata suite now includes
+actual two-item HEIF/AVIF PQ/HLG collection encode/decode checks for distinct
+mastering, black-item omission, measured content light and stale metadata
+rejection. Public integration additionally checks per-item AVIF measurement
+and the worker capability catalog. No existing regression target is removed.

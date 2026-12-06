@@ -1,11 +1,18 @@
+#define _POSIX_C_SOURCE 200809L
 #undef NDEBUG
 #include <assert.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
+
+#include <png.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "gain-map.h"
 #include "hdr-icc-transform.h"
+#include "png-gain-map.h"
 #include "hdr-transfer.h"
 
 #define CURVE_ENTRIES 4096u
@@ -114,6 +121,36 @@ static uint8_t *pq_profile(void)
     return profile;
 }
 
+/** Checks HLG reference-display re-targeting without applying its transfer twice. */
+static void check_hlg_lut(void)
+{
+    uint8_t *profile = pq_profile();
+    profile[189] = 18;
+    xyz(profile + 212, 0, 1000, 0);
+    size_t offset = 236 + 52;
+    for (unsigned c = 0; c < 3; c++) {
+        for (unsigned i = 0; i < CURVE_ENTRIES; i++, offset += 2) {
+            double scene = image_codec_hlg_to_linear(i / (double)(CURVE_ENTRIES - 1));
+            put16(profile + offset, (uint16_t)llround(pow(scene, 1.2) * 65535));
+        }
+    }
+    ImageHdrIccTransform *transform = image_hdr_icc_transform_new(profile, PROFILE_BYTES, 18);
+    assert(transform);
+    const float codes[] = {0, 0, 0, .5f, .5f, .5f, 1, 1, 1};
+    float output[9];
+    assert(image_hdr_icc_transform_configure_hlg(transform, 2000, 1.4));
+    assert(image_hdr_icc_transform_apply(transform, codes, output, 3, 3, 1, 1));
+    for (unsigned i = 0; i < 3; i++) {
+        double expected = pow(image_codec_hlg_to_linear(codes[3 * i]), 1.4) * 2000 / 203;
+        for (unsigned c = 0; c < 3; c++) {
+            assert(fabs(output[3 * i + c] - expected) < .015);
+        }
+    }
+    assert(!image_hdr_icc_transform_configure_hlg(transform, 20000, 1.4));
+    image_hdr_icc_transform_free(transform);
+    free(profile);
+}
+
 /** Exercises a real LUT and ensures the transfer is not applied a second time. */
 static void check_pq_lut(void)
 {
@@ -145,6 +182,104 @@ static void check_pq_lut(void)
     memcpy(profile + 168, "A2B0", 4);
     assert(!image_hdr_icc_transform_new(profile, PROFILE_BYTES, 16));
     free(profile);
+}
+
+/** Creates an independent ISO carrier with an ICC-coded base and explicit alternate space. */
+static void write_lut_carrier(const char *path, const uint8_t *profile, bool base_space,
+    bool hdr_base)
+{
+    char *map = NULL;
+    size_t map_size = 0;
+    FILE *stream = open_memstream(&map, &map_size);
+    assert(stream);
+    png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+    assert(png);
+    png_infop info = png_create_info_struct(png);
+    assert(info && !setjmp(png_jmpbuf(png)));
+    png_init_io(png, stream);
+    png_set_IHDR(png, info, 1, 1, 8, PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
+        PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+    png_set_sRGB(png, info, PNG_sRGB_INTENT_RELATIVE);
+    png_write_info(png, info);
+    uint8_t metadata[37];
+    assert(image_codec_gain_map_pack_rendition(4, 2, hdr_base, 1, metadata, sizeof(metadata)));
+    if (!base_space) {
+        metadata[4] &= (uint8_t)~0x40;
+    }
+    png_write_chunk(png, (const png_byte *)"gmAP", metadata, sizeof(metadata));
+    uint8_t gain[] = {255, 255, 255};
+    png_write_row(png, gain);
+    png_write_end(png, info);
+    png_destroy_write_struct(&png, &info);
+    assert(!fclose(stream));
+
+    FILE *file = fopen(path, "wb");
+    assert(file);
+    png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+    assert(png);
+    info = png_create_info_struct(png);
+    assert(info && !setjmp(png_jmpbuf(png)));
+    png_init_io(png, file);
+    png_set_IHDR(png, info, 1, 1, 16, PNG_COLOR_TYPE_RGB_ALPHA, PNG_INTERLACE_NONE,
+        PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+    png_set_iCCP(png, info, "Colorimetric LUT", PNG_COMPRESSION_TYPE_BASE,
+        profile, PROFILE_BYTES);
+    png_write_info(png, info);
+    uint8_t version[4] = {0};
+    png_write_chunk(png, (const png_byte *)"gmAP", version, sizeof(version));
+    png_write_chunk(png, (const png_byte *)"gdAT", (const png_byte *)map, map_size);
+    uint8_t base[] = {0x80, 0, 0x80, 0, 0x80, 0, 0x40, 0};
+    png_write_row(png, base);
+    png_write_end(png, info);
+    png_destroy_write_struct(&png, &info);
+    assert(!fclose(file));
+    free(map);
+}
+
+/** Verifies nonlinear base conversion, explicit math-space selection and alpha preservation. */
+static void check_png_lut(void)
+{
+    char path[] = "/tmp/image-png-icc-XXXXXX";
+    int descriptor = mkstemp(path);
+    assert(descriptor >= 0 && !close(descriptor));
+    uint8_t *profile = pq_profile();
+    ImagePngGainMap result = {0};
+    write_lut_carrier(path, profile, false, true);
+    assert(image_png_gain_map_read(path, &result) == 1);
+    double expected = image_codec_pq_to_linear(32768.0 / 65535) / 203;
+    for (unsigned c = 0; c < 3; c++) {
+        assert(fabs(result.pixels[c] - expected) < .015);
+    }
+    assert(fabs(result.pixels[3] - 16384.0 / 65535) < 1e-6);
+    image_png_gain_map_clear(&result);
+    write_lut_carrier(path, profile, true, true);
+    assert(image_png_gain_map_read(path, &result) == -1 && !result.pixels);
+    // SDR LUT uses an intentionally nonlinear square curve, not an sRGB TRC.
+    profile[189] = 13;
+    xyz(profile + 212, 0, 203, 0);
+    size_t offset = 236 + 52;
+    for (unsigned c = 0; c < 3; c++) {
+        for (unsigned i = 0; i < CURVE_ENTRIES; i++, offset += 2) {
+            double code = i / (double)(CURVE_ENTRIES - 1);
+            put16(profile + offset, (uint16_t)llround(code * code * 65535));
+        }
+    }
+    for (unsigned mode = 0; mode < 2; mode++) {
+        profile[188] = mode == 0 ? 2 : 1;
+        write_lut_carrier(path, profile, mode != 0, false);
+        assert(image_png_gain_map_read(path, &result) == 1);
+        for (unsigned c = 0; c < 3; c++) {
+            assert(fabs(result.pixels[c] - 4 * pow(32768.0 / 65535, 2)) < .002);
+        }
+        assert(fabs(result.pixels[3] - 16384.0 / 65535) < 1e-6);
+        image_png_gain_map_clear(&result);
+    }
+    // Removing the relative-colorimetric declaration must not trigger CICP fallback.
+    memcpy(profile + 168, "A2B0", 4);
+    write_lut_carrier(path, profile, true, false);
+    assert(image_png_gain_map_read(path, &result) == -1 && !result.pixels);
+    free(profile);
+    assert(!unlink(path));
 }
 
 /** Stores one float in the network byte order required by ICC.2 matrix elements. */
@@ -375,9 +510,16 @@ static void check_spectral_mpe(void)
 }
 
 /** Runs the supported CMM and malformed-profile contracts. */
-int main(void)
+int main(int argc, char **argv)
 {
-    check_pq_lut();
+    assert(argc == 2);
+    if (!strcmp(argv[1], "icc1")) {
+        check_pq_lut();
+        check_hlg_lut();
+        check_png_lut();
+        return 0;
+    }
+    assert(!strcmp(argv[1], "icc2"));
     check_iccmax();
     for (unsigned mode = 0; mode < 4; mode++) {
         check_extended_mpe(mode);

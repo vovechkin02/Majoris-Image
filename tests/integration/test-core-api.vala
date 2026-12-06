@@ -333,6 +333,32 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
                         assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
                         assert (details.get_double_member ("hdr-max-cll-nits") == 800);
                     }
+                    collection_options.max_cll_nits = -1;
+                    collection_options.max_fall_nits = -1;
+                    var measured_target = File.new_for_path (target.get_path () + ".measured.avif");
+                    try {
+                        yield encoder.encode_multipage (first, measured_target, 0, 2,
+                            collection_options);
+                        var measured_collection = yield registry.open (
+                            new ImageSource (measured_target));
+                        var measured_page = yield measured_collection.open_page (1);
+                        page_parser.load_from_data (measured_page.metadata.json);
+                        var measured_details = page_parser.get_root ().get_object ()
+                            .get_object_member ("image-details");
+                        assert (measured_details.get_double_member ("hdr-mastering-max-nits") == 1000);
+                        assert (measured_details.get_double_member ("hdr-max-cll-nits") > 0);
+                        assert (measured_details.get_double_member ("hdr-max-fall-nits") > 0);
+                        var measured_peak = measured_details.get_double_member ("hdr-max-cll-nits");
+                        page_parser.load_from_data (measured_collection.metadata.json);
+                        var first_details = page_parser.get_root ().get_object ()
+                            .get_object_member ("image-details");
+                        assert (first_details.get_double_member ("hdr-max-cll-nits") <
+                            measured_peak);
+                    } finally {
+                        FileUtils.unlink (measured_target.get_path ());
+                        collection_options.max_cll_nits = 800;
+                        collection_options.max_fall_nits = 200;
+                    }
                     var retained_options = collection_options;
                     retained_options.mastering_display = "none";
                     retained_options.mastering_min_nits = 0;
@@ -1310,6 +1336,20 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
         var details = parser.get_root ().get_object ().get_object_member ("image-details");
         assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
         assert (details.get_double_member ("hdr-max-cll-nits") == 800);
+        var measured_png = directory.get_child ("measured.png");
+        try {
+            settings.max_cll_nits = settings.max_fall_nits = -1;
+            yield encoder.encode (new ImageSource (hdr_png), measured_png, settings);
+            var measured = yield registry.open (new ImageSource (measured_png));
+            parser.load_from_data (measured.metadata.json);
+            var light = parser.get_root ().get_object ().get_object_member ("image-details");
+            assert (light.get_double_member ("hdr-max-cll-nits") > 0);
+            assert (light.get_double_member ("hdr-max-fall-nits") > 0);
+            assert (light.get_double_member ("hdr-max-fall-nits") <=
+                light.get_double_member ("hdr-max-cll-nits"));
+        } finally {
+            FileUtils.unlink (measured_png.get_path ());
+        }
         settings.mastering_display = "none";
         settings.mastering_min_nits = 0;
         settings.mastering_max_nits = 0;

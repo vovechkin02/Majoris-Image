@@ -42,9 +42,9 @@ The existing HEIF decoder's 16 Mi-pixel per-frame limit remains in force.
 
 The standard Meson build defaults to `-Dsequence=enabled` and fails if libavif
 or the necessary libheif sequence APIs are missing. The Debian build requires
-libheif >= 1.23 and libjxl >= 0.11. The Debian 13 security repository provides
-libheif 1.23.6-2~deb13u1; use the current security update and matching codec
-plugins (https://security-tracker.debian.org/tracker/source-package/libheif).
+libheif >= 1.23.7 and libjxl >= 0.11. Install a current qualified libheif
+package and matching codec plugins; the previous 1.23.6 build failed the
+per-sample HDR metadata tests. Meson runs a real HEIF metadata round trip.
 A reduced diagnostic build may explicitly disable AVIF/HEIF sequences but
 cannot qualify as a complete Majoris build. The separate libuhdr dependency
 remains as described in `hdr-build.md`.

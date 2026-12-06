@@ -54,13 +54,15 @@ bool image_collection_write(const char *source, const char *target, const char *
  */
 bool image_collection_write_hdr(const char *source, const char *target, const char *format,
                                 int depth, int transfer, int quality,
-                                const ImageHdrPngMetadata *expected, bool retain_mastering);
+                                const ImageHdrPngMetadata *expected, bool retain_mastering,
+                                bool measure_light);
 /** Checks availability of the image-item encoder and decoder for the selected codec. */
 bool image_heif_collection_available(bool avif);
 /** Encodes independent HEIF/AVIF items from the shared input stream. */
 bool image_heif_collection_write(CollectionInput *input, const char *target, bool avif,
                                  int depth, int transfer, int quality,
-                                 const ImageHdrPngMetadata *expected, bool retain_mastering);
+                                 const ImageHdrPngMetadata *expected, bool retain_mastering,
+                                bool measure_light);
 /** Recognizes a bounded named-plane OpenEXR collection selector. */
 bool image_exr_channels_available(const char *selector);
 /** Assembles independent grayscale FLOAT records into new named OpenEXR channels. */

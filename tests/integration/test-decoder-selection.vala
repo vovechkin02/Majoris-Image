@@ -288,6 +288,29 @@ private async void verify_extended_animation (DecoderRegistry registry, ImageDoc
                     FileUtils.unlink (retained.get_path ());
                 }
             }
+        } else if (format == "avif" && hdr) {
+            var measured_target = File.new_for_path (Path.build_filename (directory,
+                "measured.avif"));
+            try {
+                options.mastering_display = "rec2020";
+                options.mastering_min_nits = 0.005;
+                options.mastering_max_nits = 1000;
+                options.max_cll_nits = options.max_fall_nits = -1;
+                yield encoder.encode_animation (result, measured_target, 0, 2, options);
+                var measured = yield registry.open (new ImageSource (measured_target));
+                assert (measured.animated && measured.hdr && measured.frame_count == 2);
+                var parser = new Json.Parser ();
+                for (var index = 0; index < 2; index++) {
+                    var frame = yield measured.open_frame (index);
+                    parser.load_from_data (frame.metadata.json);
+                    var details = parser.get_root ().get_object ().get_object_member ("image-details");
+                    assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
+                    assert (details.get_double_member ("hdr-max-cll-nits") > 0);
+                    assert (details.get_double_member ("hdr-max-fall-nits") > 0);
+                }
+            } finally {
+                FileUtils.unlink (measured_target.get_path ());
+            }
         } else if (format == "jxl") {
             assert (result.decoder == "jxl-sequence-native");
         } else if (format == "heif") {

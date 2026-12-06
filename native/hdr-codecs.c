@@ -450,7 +450,40 @@ done:
     return ok;
 }
 
-/** Encodes direct HDR with explicit or source mastering metadata. */
+/** Measures edited export-ready samples using the same quantization as the writer. */
+static gboolean measure_content_light(VipsImage *image, int depth, int transfer,
+    double white_nits, double peak_nits, const char *policy, int *cll, int *fall,
+    GError **error)
+{
+    VipsRegion *region = vips_region_new(image);
+    size_t row_size = (size_t)image->Xsize * image->Bands * 2;
+    guint8 *row = g_try_malloc(row_size);
+    ImageHdrLightMeasurement measurement = {0};
+    unsigned maximum = (1u << depth) - 1;
+    gboolean ok = region && row;
+    for (int y = 0; ok && y < image->Ysize; y++) {
+        ok = encode_row(region, y, row, depth, transfer, white_nits, peak_nits, policy, error);
+        for (int x = 0; ok && x < image->Xsize; x++) {
+            double codes[3];
+            const guint8 *pixel = row + (size_t)x * image->Bands * 2;
+            for (unsigned c = 0; c < 3; c++) {
+                codes[c] = ((unsigned)pixel[c * 2] << 8 | pixel[c * 2 + 1]) /
+                    (double)maximum;
+            }
+            ok = image_hdr_light_add(&measurement, codes, transfer);
+        }
+    }
+    g_clear_object(&region);
+    g_free(row);
+    ok = ok && image_hdr_light_finish(&measurement, cll, fall);
+    if (!ok && (!error || !*error)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Cannot measure HDR export content light");
+    }
+    return ok;
+}
+
+/** Encodes direct HDR with explicit, measured, or source mastering metadata. */
 static gboolean write_hdr_policy(VipsImage *image, const char *path, const char *format,
     int depth, int transfer, double white_nits, double peak_nits, int quality, int compression,
     gboolean lossless, const char *policy, const char *display, double mastering_min,
@@ -467,6 +500,7 @@ static gboolean write_hdr_policy(VipsImage *image, const char *path, const char 
     gboolean tiff = !strcmp(format, "tiff");
     gboolean static_metadata = png || (!jxl && !tiff);
     gboolean has_mastering = strcmp(display, "none") != 0 || mastering_source != NULL || mastering_frame != NULL;
+    gboolean measure_light = max_cll == -1 && max_fall == -1;
     guint8 mdcv[24], clli[8];
     double test_codes[3];
     const float black[3] = {0, 0, 0};
@@ -478,14 +512,20 @@ static gboolean write_hdr_policy(VipsImage *image, const char *path, const char 
         (lossless && !(png || jxl || tiff)) || quality < 1 || quality > 100 ||
         (png && (compression < 0 || compression > 9)) ||
         (tiff && !image_tiff_compression_from_wire(hdr_tiff_layout(compression) ? 6 : compression)) ||
-        !image_codec_hdr_metadata_pack(display, mastering_min, mastering_max, max_cll,
-                                       max_fall, mdcv, clli) ||
+        !image_codec_hdr_metadata_pack(display, mastering_min, mastering_max,
+            measure_light ? 0 : max_cll, measure_light ? 0 : max_fall, mdcv, clli) ||
         (!static_metadata && (has_mastering || max_cll)) ||
         ((mastering_source || mastering_frame) && strcmp(display, "none")) ||
         (mastering_source && mastering_frame) ||
         !image_codec_hdr_codes_policy(black, transfer, white_nits, peak_nits, policy, test_codes)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "Unsupported HDR raster or encoder configuration");
+        return FALSE;
+    }
+    if (measure_light && (!measure_content_light(image, depth, transfer, white_nits,
+            peak_nits, policy, &max_cll, &max_fall, error) ||
+            !image_codec_hdr_metadata_pack(display, mastering_min, mastering_max,
+                max_cll, max_fall, mdcv, clli))) {
         return FALSE;
     }
     if (mastering_frame) {

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "collection-writer.h"
 #include "heif-hdr-metadata.h"
+#include "hdr-transfer.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -139,11 +140,32 @@ static bool verify_items(const char *path, uint32_t count, const ItemInfo *items
     return ok;
 }
 
+/** Measures the quantized item input and prepares the exact static metadata payload. */
+static bool measure_item(const CollectionRaster *raster, int depth, int transfer,
+    ImageHdrPngMetadata *metadata)
+{
+    int cll, fall;
+    uint8_t unused[24];
+    if (raster->depth != 16 || !image_hdr_light_measure_rgba16(raster->pixels,
+        (size_t)raster->width * raster->height, depth, transfer, &cll, &fall) ||
+        !image_codec_hdr_metadata_pack("none", 0, 0, cll, fall, unused, metadata->clli)) {
+        return false;
+    }
+    metadata->has_clli = cll != 0;
+    return true;
+}
+
 /** Encodes untimed HEIF/AVIF items with a shared output profile and independent dimensions. */
 bool image_heif_collection_write(CollectionInput *input, const char *target, bool avif,
                         int depth, int transfer, int quality,
-                        const ImageHdrPngMetadata *expected, bool retain_mastering)
+                        const ImageHdrPngMetadata *expected, bool retain_mastering,
+                        bool measure_light)
 {
+    if (!input || !target || input->count < 2 || input->count > MAX_COLLECTION_IMAGES ||
+        (measure_light && (!expected || expected->has_clli ||
+            (transfer != 16 && transfer != 18)))) {
+        return false;
+    }
     struct heif_context *context = heif_context_alloc();
     struct heif_encoder *encoder = NULL;
     struct heif_color_profile_nclx *profile = heif_nclx_color_profile_alloc();
@@ -178,7 +200,9 @@ bool image_heif_collection_write(CollectionInput *input, const char *target, boo
             }
         }
         ok = ok && data && image_collection_decode_png(data, length, depth == 8 ? 8 : 16,
-            transfer, &raster, &total) && encode_item(context, encoder, profile, options,
+            transfer, &raster, &total) &&
+            (!measure_light || measure_item(&raster, depth, transfer, &items[i].metadata)) &&
+            encode_item(context, encoder, profile, options,
             &raster, depth, &items[i]);
         free(data);
         free(raster.pixels);

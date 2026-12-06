@@ -281,3 +281,16 @@ sequence output supports independently retained mastering descriptions and
 explicit content-light values with native metadata round-trip validation.
 The PNG carrier is an interoperable implementation profile rather than a
 claim of a finalized W3C gain-map extension.
+
+
+### Extended spectral and HDR collection contracts
+
+HDR HEIF/AVIF independent collections support opt-in per-item content-light
+measurement and output-property verification. PNG gain-map reading supports
+bounded SDR and HDR ICC LUT base conversion when the gain application space
+has explicit linear RGB primaries. The ICC spectral projection additionally
+supports rectangular affine suffix chains following a validated matrix or
+CLUT expansion; nonlinear spectral suffixes and material/fluorescent spaces
+remain outside the implemented projection contract. See the current
+verification report for the distinction between implementation and tested
+codec/CMM integration.

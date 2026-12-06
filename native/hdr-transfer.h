@@ -86,6 +86,24 @@ bool image_codec_hdr_hlg_encode_rec2020(const double rgb[3], double codes[3]);
 bool image_codec_hdr_convert_primaries(const double rgb[3], int source, int target,
                                        double output[3]);
 
+/** Accumulates maximum and mean absolute maxRGB over one exported raster. */
+typedef struct {
+    double maximum_nits;
+    double sum_nits;
+    uint64_t pixels;
+} ImageHdrLightMeasurement;
+
+/** Adds a normalized Rec.2020 transfer-coded pixel to the content-light measurement. */
+bool image_hdr_light_add(ImageHdrLightMeasurement *measurement, const double codes[3],
+                         int transfer);
+
+/** Measures a bounded big-endian RGBA16 raster on the final codec sample grid. */
+bool image_hdr_light_measure_rgba16(const uint8_t *pixels, size_t count, int depth,
+    int transfer, int *cll, int *fall);
+
+/** Returns integer-nit ceiling values; completely black content has no known CLLI. */
+bool image_hdr_light_finish(const ImageHdrLightMeasurement *measurement, int *cll, int *fall);
+
 /** Returns the standard gray HDR display-relative transfer table sample. */
 uint16_t image_codec_hdr_gray_curve_sample(int transfer, unsigned index);
 /** Recognizes the bounded grayscale ICC TRC/luminance contract without a CICP tag. */

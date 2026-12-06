@@ -788,6 +788,11 @@ gboolean image_codec_avif_sequence_hdr_available(void);
 gboolean image_codec_write_avif_hdr(const char *source, const char *target, int depth,
     int transfer, int quality, int cll, int fall, GError **error);
 
+/** Writes validated per-sample AVIF mastering and content-light metadata. */
+gboolean image_codec_write_avif_frames_hdr(const char *source, const char *target, int depth,
+    int transfer, int quality, const char *display, double minimum, double maximum,
+    int cll, int fall, gboolean retain_mastering, GError **error);
+
 /** Writes validated per-sample HEIF mastering and content-light metadata. */
 gboolean image_codec_write_heif_sequence_hdr(const char *source, const char *target, int depth,
     int transfer, int quality, const char *display, double minimum, double maximum,

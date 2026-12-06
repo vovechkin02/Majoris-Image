@@ -53,7 +53,8 @@ namespace ImageKit {
                 !ImageNative.collection_available (capability.id)) {
                 throw new ImageError.EXPORT ("Invalid normalized collection settings");
             }
-            var transfer = hdr && capability.kind != EncoderKind.EXR ?
+            var advanced = capability.uses_advanced_collection (settings, hdr);
+            var transfer = hdr && capability.kind != EncoderKind.EXR && !advanced ?
                 capability.representation (settings) == "hlg" ? 18 : 16 : 13;
             if (settings.has_hdr_metadata () || settings.retain_hdr_mastering) {
                 ImageNative.write_collection_hdr (source, output + "." + capability.id,
@@ -72,9 +73,20 @@ namespace ImageKit {
                     "bc4-snorm", "bc5-snorm" }) {
                 collection_id = capability.id + "-" + settings.compression;
             }
-            if (capability.is_texture_layout (settings) ||
-                capability.supercompressed_block (settings) != "") {
+            if (capability.uses_icon_collection_profile (settings) ||
+                capability.uses_basis (settings) || capability.is_texture_layout (settings) ||
+                capability.supercompressed_block (settings) != "" ||
+                capability.texture_outer_compression (settings) != "") {
                 collection_id = capability.id + "-" + settings.compression;
+            }
+            if (collection_id == "ktx2-none-zstd" || collection_id == "ktx2-none-zlib") {
+                collection_id = "ktx2" + capability.texture_outer_compression (settings);
+            }
+            if (capability.uses_named_exr_channels (settings)) {
+                collection_id = "exr-" + settings.compression;
+            }
+            if (advanced) {
+                collection_id = capability.advanced_collection_id (settings);
             }
             ImageNative.write_collection (source, output + "." + capability.id,
                 collection_id, settings.bit_depth, transfer, settings.quality, settings.lossless);
@@ -249,6 +261,17 @@ namespace ImageKit {
                 encoding.validate ();
                 var capability = EncoderFormat.lookup (encoding.format);
                 capability.validate_installed (encoding);
+                if (encoding.format == "exr" && encoding.compression == "source-channels") {
+                    if (operation != "export" || edge != 0 || !request.transform.is_default () ||
+                        request.export_selection == "frame" || options.raw_preview_only ||
+                        options.sdr_presentation || encoding.dynamic_range == "sdr") {
+                        throw new ImageError.EXPORT ("OpenEXR source-channel copy requires unchanged native input");
+                    }
+                    // Resolve only for validation: automatic depth means retain original channel types.
+                    capability.resolve (encoding, true);
+                    ImageNative.exr_copy_part (source, output + ".exr", options.page);
+                    return;
+                }
                 // Perfect JPEG transforms operate on coefficients before pixel decoding.
                 if ((encoding.retain_page_metadata || encoding.retain_hdr_mastering) &&
                     operation != "export") {

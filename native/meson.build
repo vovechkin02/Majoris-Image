@@ -17,6 +17,25 @@ if not meson.get_compiler('cpp').links(
   error('The required ASTC codec API is unavailable')
 endif
 jxl = dependency('libjxl', version: '>=0.11')
+turbojpeg = dependency('libturbojpeg', version: '>=3.1.2', required: true)
+# libktx 4.4 uses the explicit ETC1S/UASTC parameter structure. Fail closed on an incompatible API.
+ktx = c_compiler.find_library('ktx', required: true)
+if not c_compiler.links(
+  '''
+  #include <ktx.h>
+  int main(void) {
+    ktxBasisParams params = {0};
+    params.structSize = sizeof(params);
+    params.uastc = true;
+    params.compressionLevel = KTX_ETC1S_DEFAULT_COMPRESSION_LEVEL;
+    return ktxTexture2_CompressBasisEx(0, &params) + ktxTexture2_DeflateZstd(0, 3);
+  }
+  ''',
+  dependencies: ktx,
+  name: 'Required libktx 4.4 ETC1S/UASTC API',
+)
+  error('The required libktx 4.4 Basis encoder API is unavailable')
+endif
 native_deps = [
   gio,
   json,
@@ -38,6 +57,8 @@ native_deps = [
   dependency('librsvg-2.0', version: '>=2.54'),
   dependency('MagickWand', version: '>=7.1'),
   astcenc,
+  turbojpeg,
+  ktx,
 ]
 uhdr = dependency('libuhdr', version: '>=2.0.2', required: get_option('ultrahdr'))
 ultra_containers = false
@@ -141,6 +162,7 @@ if ultra_containers
   native_c_args += ['-DIMAGE_CODEC_UHDR_CONTAINERS=1']
 endif
 native_sources = files(
+  'advanced-texture.c',
   'apng-reader.c',
   'astc-codec.cpp',
   'bmp-rle.c',
@@ -160,20 +182,24 @@ native_sources = files(
   'heif-collection.c',
   'heif-hdr-metadata.c',
   'icc-decode-budget.c',
+  'icon-collection.c',
   'icon-container.c',
   'icon-jpeg2000.c',
   'icon-legacy.c',
+  'jpeg-precision.c',
   'jp2-codestream.c',
   'jp2-precision.c',
   'jxl.c',
   'jxl-gain-box.c',
   'jxl-gain-map.c',
   'jxl-sequence.c',
+  'ktx-basis.c',
   'live-photo.c',
   'metadata.c',
   'motion-photo.c',
   'pixels.c',
   'portable-codecs.c',
+  'portable-samples.c',
   'profiles.c',
   'raster-codecs.c',
   'raster-variants.c',

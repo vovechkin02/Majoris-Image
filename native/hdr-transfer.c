@@ -268,3 +268,83 @@ bool image_codec_hdr_codes(const float rgb[3], int transfer, double white_nits,
     return (transfer != 18 || peak_nits == 1000) &&
         image_codec_hdr_codes_policy(rgb, transfer, white_nits, peak_nits, "reject", codes);
 }
+
+/** Computes one ICC curve entry for PQ or reference-display HLG gray. */
+uint16_t image_codec_hdr_gray_curve_sample(int transfer, unsigned index)
+{
+    if (index > 4095 || (transfer != 16 && transfer != 18)) {
+        return 0;
+    }
+    double code = index / 4095.0;
+    double relative = transfer == 16 ? image_codec_pq_to_linear(code) / 10000 :
+        pow(image_codec_hlg_to_linear(code), 1.2);
+    return (uint16_t)lround(fmin(1, fmax(0, relative)) * 65535);
+}
+
+/** Reads one unaligned big-endian ICC field. */
+static uint32_t read_icc_number(const uint8_t *data, unsigned size)
+{
+    uint32_t value = 0;
+    for (unsigned index = 0; index < size; index++) {
+        value = value << 8 | data[index];
+    }
+    return value;
+}
+
+/** Recognizes only the exact gray ICC transfer/luminance contract emitted by the writer. */
+int image_codec_hdr_gray_profile(const void *data, size_t size)
+{
+    const uint8_t *profile = data;
+    if (!profile || size < 132 || size > 4U * 1024 * 1024 ||
+        read_icc_number(profile, 4) != size || memcmp(profile + 12, "mntrGRAYXYZ ", 12) ||
+        memcmp(profile + 36, "acsp", 4)) {
+        return 0;
+    }
+    uint32_t count = read_icc_number(profile + 128, 4);
+    if (count > 128 || count > (size - 132) / 12) {
+        return 0;
+    }
+    size_t table_end = 132 + 12 * count;
+    const uint8_t *curve = NULL, *luminance = NULL, *white = NULL;
+    for (unsigned index = 0; index < count; index++) {
+        const uint8_t *entry = profile + 132 + 12 * index;
+        uint32_t offset = read_icc_number(entry + 4, 4);
+        uint32_t length = read_icc_number(entry + 8, 4);
+        if (offset < table_end || offset % 4 || offset > size || length > size - offset ||
+            !memcmp(entry, "cicp", 4) || !memcmp(entry, "A2B", 3) ||
+            !memcmp(entry, "D2B", 3) || !memcmp(entry, "B2A", 3) || !memcmp(entry, "B2D", 3)) {
+            return 0;
+        }
+        if (!memcmp(entry, "kTRC", 4)) {
+            if (curve || length != 12 + 4096 * 2 || memcmp(profile + offset, "curv", 4) ||
+                read_icc_number(profile + offset + 8, 4) != 4096) {
+                return 0;
+            }
+            curve = profile + offset + 12;
+        } else if (!memcmp(entry, "lumi", 4) || !memcmp(entry, "wtpt", 4)) {
+            const uint8_t **field = !memcmp(entry, "lumi", 4) ? &luminance : &white;
+            if (*field || length != 20 || memcmp(profile + offset, "XYZ ", 4)) {
+                return 0;
+            }
+            *field = profile + offset + 8;
+        }
+    }
+    if (!curve || !luminance || !white || read_icc_number(white, 4) < 63185 ||
+        read_icc_number(white, 4) > 63200 || read_icc_number(white + 4, 4) != 65536 ||
+        read_icc_number(white + 8, 4) < 54050 || read_icc_number(white + 8, 4) > 54080) {
+        return 0;
+    }
+    uint32_t peak = read_icc_number(luminance + 4, 4);
+    int transfer = peak == 10000U * 65536 ? 16 : peak == 1000U * 65536 ? 18 : 0;
+    if (!transfer) {
+        return 0;
+    }
+    for (unsigned index = 0; index < 4096; index++) {
+        unsigned value = read_icc_number(curve + 2 * index, 2);
+        unsigned expected = image_codec_hdr_gray_curve_sample(transfer, index);
+        if (value != expected) {
+            return 0;
+        }
+    }
+    return transfer;
+}

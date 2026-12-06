@@ -82,7 +82,8 @@ static void verify_collection(const char *source, const char *target, const char
                               unsigned faces, unsigned levels, unsigned layers, const char *profile)
 {
     char format[48];
-    const char *layout = layers > 1 ? "cube-array" : faces == 6 ?
+    const char *layout = layers > 1 ? (faces == 6 ?
+        (levels > 1 ? "cube-array-mip-chain" : "cube-array") : "mip-array") : faces == 6 ?
         (levels == 1 ? "cubemap" : "cube-mip-chain") : "mip-chain";
     bool compressed = *profile != '\0';
     assert(snprintf(format, sizeof(format), "%s-%s%s%s", family, layout,
@@ -97,7 +98,7 @@ static void verify_collection(const char *source, const char *target, const char
         assert(!fclose(header_file));
         if (!strcmp(family, "dds")) {
             assert(read_number(header + 140) == layers);
-            assert(read_number(header + 136) & 4);
+            assert(!!(read_number(header + 136) & 4) == (faces == 6));
         } else if (!strcmp(family, "ktx")) {
             assert(read_number(header + 48) == layers && read_number(header + 52) == faces);
         } else {
@@ -239,6 +240,8 @@ int main(void)
             verify_collection(source, target, families[family], 1, 4, 1, profiles[profile]);
             verify_collection(source, target, families[family], 6, 3, 1, profiles[profile]);
             verify_collection(source, target, families[family], 6, 1, 2, profiles[profile]);
+            verify_collection(source, target, families[family], 1, 4, 2, profiles[profile]);
+            verify_collection(source, target, families[family], 6, 3, 2, profiles[profile]);
         }
     }
     for (unsigned profile = 1; profile < sizeof(profiles) / sizeof(profiles[0]); profile++) {

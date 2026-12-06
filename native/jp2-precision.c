@@ -1,3 +1,4 @@
+#include <math.h>
 #include <openjpeg.h>
 #include <stdio.h>
 #include <string.h>
@@ -44,23 +45,35 @@ bool image_jp2_write_samples_quality(const char *path, uint32_t width, uint32_t 
         quality < 1 || quality > 100) {
         return false;
     }
-    bool gray = !strcmp(layout, "grayscale") || !strcmp(layout, "grayscale-alpha");
+    bool signed_samples = !strcmp(layout, "signed-rgb") || !strcmp(layout, "signed-gray");
+    bool subsampled = !strcmp(layout, "ycbcr422") || !strcmp(layout, "ycbcr420");
+    bool gray = !strcmp(layout, "grayscale") || !strcmp(layout, "grayscale-alpha") ||
+        !strcmp(layout, "signed-gray");
     bool alpha = !strcmp(layout, "rgba") || !strcmp(layout, "grayscale-alpha");
-    if ((!gray && !alpha && strcmp(layout, "rgb")) || (raw && alpha) ||
+    if ((!gray && !alpha && !signed_samples && !subsampled && strcmp(layout, "rgb")) ||
+        (raw && (alpha || subsampled)) || (subsampled && lossless) ||
         (!lossless && alpha) ||
         !validate_samples(pixels, (size_t)width * height, bands, input_depth, gray, alpha)) {
         return false;
     }
     unsigned channels = (gray ? 1 : 3) + (alpha ? 1 : 0);
+    unsigned chroma_y = !strcmp(layout, "ycbcr420") ? 2 : 1;
     opj_image_cmptparm_t components[4] = {0};
     for (unsigned channel = 0; channel < channels; channel++) {
         components[channel].dx = components[channel].dy = 1;
         components[channel].w = width;
         components[channel].h = height;
         components[channel].prec = depth;
+        components[channel].sgnd = signed_samples;
+        if (subsampled && channel) {
+            components[channel].dx = 2;
+            components[channel].dy = chroma_y;
+            components[channel].w = (width + 1) / 2;
+            components[channel].h = (height + chroma_y - 1) / chroma_y;
+        }
     }
     opj_image_t *image = opj_image_create(channels, components,
-        gray ? OPJ_CLRSPC_GRAY : OPJ_CLRSPC_SRGB);
+        gray ? OPJ_CLRSPC_GRAY : subsampled ? OPJ_CLRSPC_SYCC : OPJ_CLRSPC_SRGB);
     if (!image) {
         return false;
     }
@@ -70,12 +83,42 @@ bool image_jp2_write_samples_quality(const char *path, uint32_t width, uint32_t 
         image->comps[channels - 1].alpha = 1;
     }
     unsigned maximum = (1U << depth) - 1;
-    for (size_t index = 0; index < (size_t)width * height; index++) {
-        for (unsigned channel = 0; channel < channels; channel++) {
-            bool opacity = alpha && channel == channels - 1;
-            unsigned value = opacity && bands == 3 ? 65535 :
-                get_sample(pixels, index * bands + (opacity ? 3 : channel), input_depth);
-            image->comps[channel].data[index] = (int32_t)((value * maximum + 32767U) / 65535U);
+    if (subsampled) {
+        // JP2 enumerated sYCC uses full-range BT.601 luma/chroma coefficients.
+        for (unsigned channel = 0; channel < 3; channel++) {
+            unsigned dx = components[channel].dx, dy = components[channel].dy;
+            for (unsigned y = 0; y < components[channel].h; y++) {
+                for (unsigned x = 0; x < components[channel].w; x++) {
+                    double sum = 0;
+                    unsigned count = 0;
+                    for (unsigned sy = y * dy; sy < height && sy < (y + 1) * dy; sy++) {
+                        for (unsigned sx = x * dx; sx < width && sx < (x + 1) * dx; sx++) {
+                            size_t offset = ((size_t)sy * width + sx) * bands;
+                            double red = get_sample(pixels, offset, input_depth) / 65535.0;
+                            double green = get_sample(pixels, offset + 1, input_depth) / 65535.0;
+                            double blue = get_sample(pixels, offset + 2, input_depth) / 65535.0;
+                            double luma = 0.299 * red + 0.587 * green + 0.114 * blue;
+                            sum += channel == 0 ? luma : channel == 1 ?
+                                (blue - luma) / 1.772 : (red - luma) / 1.402;
+                            count++;
+                        }
+                    }
+                    double value = sum / count * maximum + (channel ? (1U << (depth - 1)) : 0);
+                    image->comps[channel].data[(size_t)y * components[channel].w + x] =
+                        (int32_t)lround(fmin(maximum, fmax(0, value)));
+                }
+            }
+        }
+    } else {
+        for (size_t index = 0; index < (size_t)width * height; index++) {
+            for (unsigned channel = 0; channel < channels; channel++) {
+                bool opacity = alpha && channel == channels - 1;
+                unsigned value = opacity && bands == 3 ? 65535 :
+                    get_sample(pixels, index * bands + (opacity ? 3 : channel), input_depth);
+                int32_t quantized = (int32_t)((value * maximum + 32767U) / 65535U);
+                image->comps[channel].data[index] = quantized -
+                    (signed_samples ? (int32_t)(1U << (depth - 1)) : 0);
+            }
         }
     }
     opj_cparameters_t parameters;
@@ -90,9 +133,14 @@ bool image_jp2_write_samples_quality(const char *path, uint32_t width, uint32_t 
         parameters.tcp_distoratio[0] = 20.0f + 40.0f * (quality - 1) / 99.0f;
         parameters.irreversible = 1;
     }
-    parameters.tcp_mct = !gray;
+    parameters.tcp_mct = !gray && !subsampled && !signed_samples;
     parameters.numresolution = 1;
-    for (unsigned edge = width < height ? width : height;
+    unsigned minimum_edge = width < height ? width : height;
+    if (subsampled) {
+        unsigned cw = components[1].w, ch = components[1].h;
+        minimum_edge = cw < ch ? cw : ch;
+    }
+    for (unsigned edge = minimum_edge;
          edge >= 2 && parameters.numresolution < 6; edge /= 2) {
         parameters.numresolution++;
     }

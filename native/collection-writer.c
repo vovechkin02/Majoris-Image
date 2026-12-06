@@ -1,3 +1,5 @@
+#include "advanced-texture.h"
+#include "ktx-basis.h"
 #include "collection-writer.h"
 #include "texture-codecs.h"
 
@@ -193,9 +195,22 @@ bool image_collection_texture_layout(const char *format, char payload[24], bool 
     if (!family) {
         return false;
     }
-    const char *mode = format + strlen(family) + 1;
+    char base[64];
+    unsigned scheme = image_texture_split_supercompression(format, base);
+    if (!base[0] || (scheme && strcmp(family, "ktx2"))) {
+        return false;
+    }
+    const char *mode = base + strlen(family) + 1;
     const char *suffix;
-    if (!strncmp(mode, "cube-mip-chain", 14)) {
+    if (!strncmp(mode, "cube-array-mip-chain", 20)) {
+        *cube = true;
+        *mip = true;
+        suffix = mode + 20;
+    } else if (!strncmp(mode, "mip-array", 9)) {
+        *cube = false;
+        *mip = true;
+        suffix = mode + 9;
+    } else if (!strncmp(mode, "cube-mip-chain", 14)) {
         *cube = true;
         *mip = true;
         suffix = mode + 14;
@@ -213,6 +228,9 @@ bool image_collection_texture_layout(const char *format, char payload[24], bool 
         suffix = mode + 9;
     } else {
         return false;
+    }
+    if (!strcmp(suffix, "-none")) {
+        suffix = "";
     }
     const char *profiles[] = {"", "-bc1", "-bc2", "-bc3", "-bc4", "-bc5",
         "-bc4-snorm", "-bc5-snorm"};
@@ -239,19 +257,20 @@ static bool write_textures(CollectionInput *input, const char *target, const cha
     char payload[24];
     bool layout = image_collection_texture_layout(format, payload, &cube, &mip);
     bool zstd = false;
-    bool supercompressed = image_texture_supercompressed_bc(format, payload, &zstd);
+    bool supercompressed = !layout && image_texture_supercompressed_bc(format, payload, &zstd);
     const char *codec = layout || supercompressed ? payload : format;
     const char *family = !strncmp(format, "dds", 3) ? "dds" :
         !strncmp(format, "ktx2", 4) ? "ktx2" : "ktx";
     uint32_t faces = cube ? 6 : 1;
     bool cube_array = cube && strstr(format, "-cube-array") != NULL;
-    uint32_t layers = cube_array ? input->count / faces : 1;
+    bool mip_array = mip && (cube_array || strstr(format, "-mip-array") != NULL);
+    uint32_t layers = cube_array && !mip_array ? input->count / faces : 1;
     uint32_t surfaces = layers * faces;
     uint32_t levels = mip ? input->count / faces : 1;
     long offsets[128];
     bool blocks = !strncmp(codec, "dds-bc", 6) || !strncmp(codec, "ktx-bc", 6) ||
         !strncmp(codec, "ktx2-bc", 7);
-    if (layout && (input->count != surfaces * levels || (mip && levels < 2) ||
+    if (layout && !mip_array && (input->count != surfaces * levels || (mip && levels < 2) ||
                    (cube_array && layers < 2))) {
         fclose(file);
         return false;
@@ -268,12 +287,23 @@ static bool write_textures(CollectionInput *input, const char *target, const cha
         if (ok && !i) {
             width = raster.width;
             height = raster.height;
-            ok = layout ? image_texture_write_layered_header(file, codec, width, height,
+            if (mip_array) {
+                levels = 1;
+                uint32_t edge = width > height ? width : height;
+                while (edge > 1) {
+                    edge >>= 1;
+                    levels++;
+                }
+                layers = input->count / (faces * levels);
+                surfaces = layers * faces;
+                ok = levels >= 2 && layers >= 2 && input->count == surfaces * levels;
+            }
+            ok = ok && (layout ? image_texture_write_layered_header(file, codec, width, height,
                 layers, faces, levels, offsets) : zstd ? image_texture_zstd_begin_format(
                 &zstd_writer, file, width, height, input->count, supercompressed ? codec : NULL) :
                 compressed ? image_texture_zlib_begin_format(&writer, file, width, height,
                 input->count, supercompressed ? codec : NULL) : image_texture_write_array_header(file, format, width, height,
-                input->count);
+                input->count));
         }
         if (!ok) {
             free(data);
@@ -308,6 +338,11 @@ static bool write_textures(CollectionInput *input, const char *target, const cha
         ok = image_texture_zlib_finish(&writer, file, ok);
     }
     ok = fclose(file) == 0 && ok;
+    char base[64];
+    unsigned scheme = layout ? image_texture_split_supercompression(format, base) : 0;
+    if (ok && scheme) {
+        ok = image_texture_supercompress_file(target, scheme);
+    }
     // A compressed level is fully inflated and checksum-verified even when only
     // one layer is selected. Avoid repeating that work for every layer.
     for (uint32_t i = compressed ? input->count - 1 : 0; ok && i < input->count; i++) {
@@ -325,6 +360,10 @@ static bool write_textures(CollectionInput *input, const char *target, const cha
 /** Reports collection support independently of animation and still-image modes. */
 bool image_collection_available(const char *format)
 {
+    if (image_advanced_collection_available(format) || image_basis_available(format) ||
+        image_icon_collection_available(format) || image_exr_channels_available(format)) {
+        return true;
+    }
     if (!strcmp(format, "avif") || !strcmp(format, "heif")) {
         return image_heif_collection_available(!strcmp(format, "avif"));
     }
@@ -355,6 +394,18 @@ bool image_collection_available(const char *format)
 bool image_collection_write(const char *source, const char *target, const char *format,
                             int depth, int transfer, int quality, bool lossless)
 {
+    if (image_basis_available(format)) {
+        return !lossless && depth == 8 && transfer == 13 && quality >= 1 && quality <= 100 &&
+            image_basis_collection_write(source, target, format);
+    }
+    if (image_advanced_collection_available(format)) {
+        return quality >= 1 && quality <= 100 &&
+            image_advanced_collection_write(source, target, format, depth, transfer, lossless);
+    }
+    if (image_exr_channels_available(format)) {
+        return depth == 32 && transfer == 13 && lossless && quality >= 1 && quality <= 100 &&
+            image_exr_channels_write(source, target, format);
+    }
     bool heif = !strcmp(format, "heif") || !strcmp(format, "avif");
     bool exr = !strcmp(format, "exr");
     char payload[24];
@@ -382,7 +433,9 @@ bool image_collection_write(const char *source, const char *target, const char *
     if (!image_collection_open(&input, source)) {
         return false;
     }
-    bool ok = heif ? image_heif_collection_write(&input, target, !strcmp(format, "avif"),
+    bool ok = image_icon_collection_available(format) ?
+        image_icon_collection_write(&input, target, format) :
+        heif ? image_heif_collection_write(&input, target, !strcmp(format, "avif"),
         depth, transfer, quality, NULL, false) : (!strcmp(format, "ico") || !strcmp(format, "icns")) ?
         write_icons(&input, target, !strcmp(format, "icns")) :
         write_textures(&input, target, format);

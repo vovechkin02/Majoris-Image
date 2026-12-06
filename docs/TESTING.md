@@ -1033,3 +1033,53 @@ assembly for four explicit TIFF layouts at three precisions, verifying both
 pages' samples, layout tags and ICC byte retention, including odd tile edges.
 The full native `test-imaging` gray TIFF regression separately exercises
 real generated ICC interpretation through the Vips adapter.
+
+The advanced native texture suite tests 15 DDS/KTX/KTX2 profiles, every
+finite binary16 encoding, malformed payloads, and independent two-level,
+two-layer fixtures. The separate HDR ASTC test target requires actual
+astcenc and covers all 14 footprints. Both targets, along with the previous
+12 native parity targets, are mandatory in the release inventory. Public
+worker round trips and catalog checks require the full build.
+
+
+The advanced native suite also covers 4,608 deterministic BPTC blocks across
+all 36 BC6H signed/unsigned and BC7 mode profiles. The checked-in reference
+hashes are generated from an independent Mesa software OpenGL decoder;
+BC6H compares exact binary32 sample bits and BC7 compares decoded bytes.
+The collection matrix checks five sample profiles, three containers and
+seven explicit geometries (105 combinations), including decoded sample checks,
+page selection and invalid geometry/record rejection. The public catalog
+and core API tests cover the added capability flags and staged collection
+paths. They must be run with the full native worker build.
+
+### Specialist-codec qualification
+
+`Specialist JPEG, Basis and OpenEXR layouts` is a mandatory native regression
+registration. It exercises the production predictive JPEG adapter at 8, 12,
+and 16 bits, 12-bit DCT, Basis ETC1S/UASTC/UASTC-Zstandard stills, tiled/gray/
+source-window EXR, exact grayscale PFM and four direct HDR TIFF layout modes.
+The existing advanced texture suite checks all five locally testable advanced
+formats across three containers for generated levels as well as the prior
+BPTC corpus and explicit collections. The legacy texture collection suite now
+includes mipmapped 2D and cube arrays. Catalog tests cover the new public
+selectors and reject invalid predictive combinations. Run the entire configured
+Meson suite, installed consumers, ABI/GIR and package qualification against the
+actual source, rather than treating previous build-closure artifacts as new
+results. Missing new codec dependencies must fail configuration.
+
+The advanced texture suite additionally compares balanced BPTC encoding against
+original fixed-mode encoders in DDS, KTX and KTX2 and verifies big-endian KTX1
+float samples. The expanded ASTC test exercises raw HDR and sRGB and both
+explicit LDR container profiles at every standardized 2D footprint. OpenEXR
+unit cases exercise named integer-channel and overscan preservation and read
+back generated mip/rip levels with the independent OpenEXR API. These latter
+cases require the full required library development environment; consult the
+latest verification report for the locally executed checks.
+
+The parity-closure regression additions cover linear BC7 still, generated
+mip and mipmapped cube-array profiles, explicit mode-4 selection, KTX1
+horizontal orientation and channel mapping, DDS/KTX2 alpha association,
+and KTX2 zero mip-count input. Native OpenEXR and worker integration cases
+exercise new named FLOAT channels, invalid names and mismatched page counts;
+these latter cases require Codex's complete development environment. The
+fixture `named-planes.tiff` is a generated four-page grayscale TIFF.

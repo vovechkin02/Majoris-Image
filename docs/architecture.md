@@ -772,3 +772,19 @@ codec composition, not an additional public pattern hierarchy. Float TIFF
 layouts reuse the existing explicit layout adapter and linear RGB ICC profile
 construction. Installed capability flags are additive and gate new requests
 without changing old worker protocol numbers or default export behavior.
+
+The advanced texture module owns bounded floating-point and BPTC container
+I/O, including binary16 conversion, all-mode BPTC decoding, single-mode
+block authoring, and checked assembly of normalized single-surface records. The raster adapter
+bridges its normalized samples to the existing working color pipeline.
+Explicit KTX2 ASTC HDR profiles delegate block operations to the existing
+astcenc adapter. No new public type hierarchy or worker protocol version
+is needed.
+
+The advanced profile extension shares the existing texture adapter, using the
+same on-disk representation for the fixed and balanced encoder strategies.
+ASTC profiles are selected explicitly at the container adapter boundary.
+OpenEXR source-channel copying is dispatched only on native source exports,
+where it avoids the normalized RGBA boundary; ordinary tiled mip/rip output
+uses the existing raster adapter and tile-based writer. No public type or
+protocol-number changes are needed for these additive selections.

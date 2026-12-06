@@ -35,3 +35,8 @@ The two pages in `multipage.tiff` carry `Creator 1` / `Creator 2` and
 `Description 1` / `Description 2` in their separate TIFF directories for
 page-local metadata selection and export tests. Original 16-bit pixel data
 and dimensions are unchanged.
+
+`named-planes.tiff` is a generated CC0 four-page 4x3 grayscale TIFF for
+named OpenEXR channel assembly. Reproduce using Pillow: create four mode L
+images of size (4, 3) filled with 255, 0, 255 and 128, then save the first
+with `save_all=True` and the other three as `append_images`.

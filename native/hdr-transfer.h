@@ -2,6 +2,8 @@
 #define IMAGE_CODEC_HDR_TRANSFER_H
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 /**
  * image_codec_hdr_codes:
@@ -80,5 +82,10 @@ bool image_codec_hdr_hlg_encode_rec2020(const double rgb[3], double codes[3]);
 /** Converts D65 linear RGB between supported CICP primaries without gamut clipping. */
 bool image_codec_hdr_convert_primaries(const double rgb[3], int source, int target,
                                        double output[3]);
+
+/** Returns the standard gray HDR display-relative transfer table sample. */
+uint16_t image_codec_hdr_gray_curve_sample(int transfer, unsigned index);
+/** Recognizes the bounded grayscale ICC TRC/luminance contract without a CICP tag. */
+int image_codec_hdr_gray_profile(const void *data, size_t size);
 
 #endif

@@ -1,10 +1,12 @@
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
 #include <vector>
+#include <sys/stat.h>
 
 #include <json-glib/json-glib.h>
 #include <lcms2.h>
@@ -13,9 +15,12 @@
 #include <OpenEXR/ImfHeader.h>
 #include <OpenEXR/ImfInputPart.h>
 #include <OpenEXR/ImfMultiPartInputFile.h>
+#include <OpenEXR/ImfMultiPartOutputFile.h>
+#include <OpenEXR/ImfOutputPart.h>
 #include <OpenEXR/ImfPartType.h>
 #include <OpenEXR/ImfStandardAttributes.h>
 #include <OpenEXR/ImfTiledInputPart.h>
+#include <OpenEXR/ImfTiledOutputPart.h>
 
 #include "bridge.h"
 
@@ -336,5 +341,113 @@ VipsImage *image_codec_exr_image(const char *path, int page, GError **error)
         g_clear_object(&image);
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "OpenEXR: %s", exception.what());
         return nullptr;
+    }
+}
+
+/** Copies all original channels and levels of a selected part, omitting descriptive metadata. */
+gboolean image_codec_exr_copy_part(const char *source, const char *target, int page, GError **error)
+{
+    bool output_started = false;
+    try {
+        struct stat status{}, destination{};
+        if (!stat(source, &status) && !stat(target, &destination) &&
+            status.st_dev == destination.st_dev && status.st_ino == destination.st_ino) {
+            throw std::runtime_error("OpenEXR source and target must differ");
+        }
+        if (stat(source, &status) || !S_ISREG(status.st_mode) || status.st_size <= 0 ||
+            status.st_size > 512LL * 1024 * 1024) {
+            throw std::runtime_error("OpenEXR source exceeds the compressed-copy budget");
+        }
+        Exr::MultiPartInputFile input(source, 2);
+        auto views = list_views(input);
+        if (page < 0 || static_cast<size_t>(page) >= views.size()) {
+            throw std::runtime_error("Invalid OpenEXR source view");
+        }
+        int part = views[page].part;
+        const auto &original = input.header(part);
+        const auto &data = original.dataWindow();
+        const auto &display = original.displayWindow();
+        int64_t width = static_cast<int64_t>(data.max.x) - data.min.x + 1;
+        int64_t height = static_cast<int64_t>(data.max.y) - data.min.y + 1;
+        int64_t display_width = static_cast<int64_t>(display.max.x) - display.min.x + 1;
+        int64_t display_height = static_cast<int64_t>(display.max.y) - display.min.y + 1;
+        if (!input.partComplete(part) || (original.hasType() && Exr::isDeepData(original.type())) ||
+            width < 1 || height < 1 || width > 16384 || height > 16384 ||
+            display_width < 1 || display_height < 1 || display_width > 16384 ||
+            display_height > 16384) {
+            throw std::runtime_error("Unsupported or incomplete OpenEXR source part");
+        }
+        unsigned count = 0;
+        for (auto channel = original.channels().begin(); channel != original.channels().end(); ++channel) {
+            if (++count > 64 || channel.channel().xSampling < 1 || channel.channel().ySampling < 1) {
+                throw std::runtime_error("OpenEXR source channel budget exceeded");
+            }
+        }
+        if (!count || static_cast<uint64_t>(width) * height * count > 64ULL * 1024 * 1024) {
+            throw std::runtime_error("OpenEXR source sample budget exceeded");
+        }
+        // Construct a clean header rather than propagating arbitrary source attributes.
+        Exr::Header header(display, data, original.pixelAspectRatio(), original.screenWindowCenter(),
+            original.screenWindowWidth(), original.lineOrder(), original.compression());
+        header.channels() = original.channels();
+        header.setName("Image");
+        header.setType(original.hasTileDescription() ? Exr::TILEDIMAGE : Exr::SCANLINEIMAGE);
+        if (original.hasTileDescription()) {
+            const auto &tiles = original.tileDescription();
+            unsigned multiplier = tiles.mode == Exr::RIPMAP_LEVELS ? 4 :
+                tiles.mode == Exr::MIPMAP_LEVELS ? 2 : 1;
+            if (!tiles.xSize || !tiles.ySize || tiles.xSize > 16384 || tiles.ySize > 16384 ||
+                static_cast<uint64_t>(width) * height * count * multiplier > 64ULL * 1024 * 1024) {
+                throw std::runtime_error("OpenEXR tiled source exceeds the sample budget");
+            }
+            header.setTileDescription(tiles);
+        }
+        // These attributes define interpretation of the original channel samples.
+        for (const char *name : {"chromaticities", "whiteLuminance", "adoptedNeutral"}) {
+            auto attribute = original.find(name);
+            if (attribute != original.end()) {
+                header.insert(name, attribute.attribute());
+            }
+        }
+        {
+            output_started = true;
+            Exr::MultiPartOutputFile output(target, &header, 1, false, 2);
+            if (original.hasTileDescription()) {
+                Exr::TiledInputPart from(input, part);
+                Exr::TiledOutputPart to(output, 0);
+                to.copyPixels(from);
+            } else {
+                Exr::InputPart from(input, part);
+                Exr::OutputPart to(output, 0);
+                to.copyPixels(from);
+            }
+        }
+        Exr::MultiPartInputFile verified(target, 2);
+        if (verified.parts() != 1 || !verified.partComplete(0) ||
+            verified.header(0).dataWindow() != data || verified.header(0).displayWindow() != display) {
+            throw std::runtime_error("OpenEXR copied part verification failed");
+        }
+        const auto &copied_channels = verified.header(0).channels();
+        unsigned copied_count = 0;
+        for (auto channel = copied_channels.begin(); channel != copied_channels.end(); ++channel) {
+            auto expected = original.channels().findChannel(channel.name());
+            const auto &actual = channel.channel();
+            if (!expected || expected->type != actual.type ||
+                expected->xSampling != actual.xSampling || expected->ySampling != actual.ySampling ||
+                expected->pLinear != actual.pLinear) {
+                throw std::runtime_error("OpenEXR copied channel verification failed");
+            }
+            copied_count++;
+        }
+        if (copied_count != count) {
+            throw std::runtime_error("OpenEXR copied channel count mismatch");
+        }
+        return TRUE;
+    } catch (const std::exception &exception) {
+        if (output_started) {
+            remove(target);
+        }
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "OpenEXR source copy: %s", exception.what());
+        return FALSE;
     }
 }

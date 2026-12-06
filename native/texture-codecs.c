@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <zlib.h>
 #include <zstd.h>
 
@@ -160,7 +161,7 @@ static void flip_layer(uint8_t *pixels, uint32_t width, uint32_t height, bool fl
 
 /** Inflates exactly one bounded KTX2 level, retaining only the selected layer. */
 static uint8_t *read_zlib_level(FILE *file, size_t compressed_size, size_t layer_size,
-                                uint32_t layers, unsigned page)
+                                uint32_t layers, unsigned page, bool final_level)
 {
     uint8_t input[32768], output[32768];
     uint8_t *pixels = malloc(layer_size);
@@ -205,7 +206,7 @@ static uint8_t *read_zlib_level(FILE *file, size_t compressed_size, size_t layer
         decoded += count;
     }
     valid = valid && status == Z_STREAM_END && !remaining && !stream.avail_in &&
-        decoded == total_size && fgetc(file) == EOF && !ferror(file);
+        decoded == total_size && (!final_level || fgetc(file) == EOF) && !ferror(file);
     inflateEnd(&stream);
     if (!valid) {
         free(pixels);
@@ -216,7 +217,7 @@ static uint8_t *read_zlib_level(FILE *file, size_t compressed_size, size_t layer
 
 /** Decodes one bounded Zstandard frame, retaining only the requested array layer. */
 static uint8_t *read_zstd_level(FILE *file, size_t compressed_size, size_t layer_size,
-                               uint32_t layers, unsigned page)
+                               uint32_t layers, unsigned page, bool final_level)
 {
     uint8_t input[TEXTURE_STREAM_CHUNK_BYTES], output[TEXTURE_STREAM_CHUNK_BYTES];
     uint8_t *pixels = malloc(layer_size);
@@ -262,13 +263,43 @@ static uint8_t *read_zstd_level(FILE *file, size_t compressed_size, size_t layer
         decoded += target.pos;
     }
     valid = valid && !status && !remaining && source.pos == source.size &&
-        decoded == total_size && fgetc(file) == EOF && !ferror(file);
+        decoded == total_size && (!final_level || fgetc(file) == EOF) && !ferror(file);
     ZSTD_freeDCtx(context);
     if (!valid) {
         free(pixels);
         return NULL;
     }
     return pixels;
+}
+
+/** Separates a bounded explicit selector from its optional outer compression suffix. */
+unsigned image_texture_split_supercompression(const char *selector, char base[64])
+{
+    size_t length = strlen(selector);
+    if (!length || length >= 64) {
+        base[0] = 0;
+        return 0;
+    }
+    unsigned scheme = length > 5 && !strcmp(selector + length - 5, "-zstd") ? 2 :
+        length > 5 && !strcmp(selector + length - 5, "-zlib") ? 3 : 0;
+    size_t size = scheme ? length - 5 : length;
+    memcpy(base, selector, size);
+    base[size] = 0;
+    return scheme;
+}
+
+/** Inflates a validated level boundary while retaining only the selected surface. */
+uint8_t *image_texture_read_compressed_surface(FILE *file, unsigned scheme, size_t encoded,
+    size_t stored, unsigned surfaces, unsigned page)
+{
+    if (!file || !stored || !surfaces || page >= surfaces ||
+        stored > TEXTURE_LEVEL_BYTE_LIMIT / surfaces || !encoded ||
+        (scheme == 2 && encoded > ZSTD_compressBound(stored * surfaces)) ||
+        (scheme == 3 && encoded > compressBound(stored * surfaces))) {
+        return NULL;
+    }
+    return scheme == 2 ? read_zstd_level(file, encoded, stored, surfaces, page, false) :
+        scheme == 3 ? read_zlib_level(file, encoded, stored, surfaces, page, false) : NULL;
 }
 
 /** Returns the BC storage size for a previously validated surface. */
@@ -515,6 +546,8 @@ static uint8_t *read_ktx_layout(FILE *file, bool version2, uint32_t *width,
     uint32_t surface_height = mip_edge(base_height, selected_level);
     long selected_offset = -1;
     bool flip = false;
+    unsigned scheme = 0;
+    size_t selected_length = 0;
     if (version2) {
         uint8_t actual[92], expected[92];
         size_t descriptor_size = sizeof(expected);
@@ -526,11 +559,12 @@ static uint8_t *read_ktx_layout(FILE *file, bool version2, uint32_t *width,
         uint32_t dfd_offset = 80 + levels * 24;
         uint32_t metadata_start = dfd_offset + (uint32_t)descriptor_size;
         uint32_t metadata_length = read_le(header + 60, 4);
-        uint32_t alignment = bc_format ? (uint32_t)bc_block_size(bc_format) : 4;
+        scheme = read_le(header + 44, 4);
+        uint32_t alignment = scheme ? 1 : bc_format ? (uint32_t)bc_block_size(bc_format) : 4;
         uint32_t offsets[TEXTURE_MIP_LIMIT], lengths[TEXTURE_MIP_LIMIT];
         if ((!bc_format && read_le(header + 12, 4) != 43) ||
             read_le(header + 16, 4) != 1 || read_le(header + 28, 4) ||
-            read_le(header + 44, 4) || read_le(header + 48, 4) != dfd_offset ||
+            (scheme != 0 && scheme != 2 && scheme != 3) || read_le(header + 48, 4) != dfd_offset ||
             read_le(header + 52, 4) != descriptor_size ||
             metadata_length > TEXTURE_METADATA_LIMIT ||
             read_le(header + 56, 4) != (metadata_length ? metadata_start : 0) ||
@@ -545,14 +579,18 @@ static uint8_t *read_ktx_layout(FILE *file, bool version2, uint32_t *width,
             size_t length = stored * layers * faces;
             if (fread(index, 1, sizeof(index), file) != sizeof(index) ||
                 read_le(index + 4, 4) || read_le(index + 12, 4) ||
-                read_le(index + 20, 4) || read_le(index + 8, 4) != length ||
+                read_le(index + 20, 4) || !read_le(index + 8, 4) ||
+                (!scheme && read_le(index + 8, 4) != length) ||
+                (scheme == 2 && read_le(index + 8, 4) > ZSTD_compressBound(length)) ||
+                (scheme == 3 && read_le(index + 8, 4) > compressBound(length)) ||
                 read_le(index + 16, 4) != length) {
                 return NULL;
             }
             offsets[level] = read_le(index, 4);
-            lengths[level] = (uint32_t)length;
+            lengths[level] = read_le(index + 8, 4);
             if (level == selected_level) {
-                selected_offset = (long)offsets[level] + (long)(stored * selected_surface);
+                selected_offset = (long)offsets[level] + (scheme ? 0 : (long)(stored * selected_surface));
+                selected_length = lengths[level];
             }
         }
         if (fread(actual, 1, descriptor_size, file) != descriptor_size ||
@@ -603,8 +641,24 @@ static uint8_t *read_ktx_layout(FILE *file, bool version2, uint32_t *width,
     if (selected_offset < 0 || end < 0 || fseek(file, 0, SEEK_END) || ftell(file) != end) {
         return NULL;
     }
-    uint8_t *pixels = read_surface(file, selected_offset, surface_width, surface_height,
-                                   bc_format, flip);
+    uint8_t *pixels = NULL;
+    if (scheme) {
+        size_t stored = dds_layer_size(bc_format ? bc_format : 29, surface_width, surface_height);
+        uint8_t *surface = !fseek(file, selected_offset, SEEK_SET) ?
+            image_texture_read_compressed_surface(file, scheme, selected_length, stored,
+                layers * faces, selected_surface) : NULL;
+        if (surface) {
+            FILE *record = fmemopen(surface, stored, "rb");
+            pixels = record ? read_surface(record, 0, surface_width, surface_height,
+                bc_format, flip) : NULL;
+            if (record) {
+                fclose(record);
+            }
+            free(surface);
+        }
+    } else {
+        pixels = read_surface(file, selected_offset, surface_width, surface_height, bc_format, flip);
+    }
     if (pixels) {
         *width = surface_width;
         *height = surface_height;
@@ -678,8 +732,8 @@ static uint8_t *read_ktx(FILE *file, bool version2, uint32_t *width, uint32_t *h
         }
         if (scheme == 2 || scheme == 3) {
             uint8_t *pixels = scheme == 2 ?
-                read_zstd_level(file, encoded_size, stored, layers, page) :
-                read_zlib_level(file, encoded_size, stored, layers, page);
+                read_zstd_level(file, encoded_size, stored, layers, page, true) :
+                read_zlib_level(file, encoded_size, stored, layers, page, true);
             if (pixels && bc_format) {
                 FILE *blocks = fmemopen(pixels, stored, "rb");
                 uint8_t *rgba = malloc(size);
@@ -2008,4 +2062,141 @@ bool image_texture_write(const char *path, const char *format, uint32_t width,
         remove(path);
     }
     return success;
+}
+
+/** Streams one raw KTX2 level through the selected bounded outer compressor. */
+static bool compress_level(FILE *source, FILE *target, size_t length, unsigned scheme)
+{
+    uint8_t buffer[TEXTURE_STREAM_CHUNK_BYTES];
+    ImageTextureZstdWriter zstd = {0};
+    z_stream zlib = {0};
+    bool valid;
+    if (scheme == 2) {
+        zstd.context = ZSTD_createCCtx();
+        valid = zstd.context &&
+            !ZSTD_isError(ZSTD_CCtx_setParameter(zstd.context, ZSTD_c_checksumFlag, 1)) &&
+            !ZSTD_isError(ZSTD_CCtx_setParameter(zstd.context, ZSTD_c_windowLog,
+                TEXTURE_ZSTD_WINDOW_LOG)) &&
+            !ZSTD_isError(ZSTD_CCtx_setPledgedSrcSize(zstd.context, length));
+    } else {
+        valid = deflateInit(&zlib, Z_DEFAULT_COMPRESSION) == Z_OK;
+    }
+    bool initialized = valid;
+    while (valid && length) {
+        size_t count = length < sizeof(buffer) ? length : sizeof(buffer);
+        valid = fread(buffer, 1, count, source) == count;
+        if (valid && scheme == 2) {
+            valid = write_zstd_chunk(&zstd, target, buffer, count, ZSTD_e_continue);
+        } else if (valid) {
+            zlib.next_in = buffer;
+            zlib.avail_in = (uInt)count;
+            valid = compress_chunk(&zlib, target, Z_NO_FLUSH);
+        }
+        length -= count;
+    }
+    if (valid) {
+        valid = scheme == 2 ? write_zstd_chunk(&zstd, target, NULL, 0, ZSTD_e_end) :
+            compress_chunk(&zlib, target, Z_FINISH);
+    }
+    if (scheme == 2) {
+        ZSTD_freeCCtx(zstd.context);
+    } else if (initialized) {
+        deflateEnd(&zlib);
+    }
+    return valid;
+}
+
+/** Reframes a canonical uncompressed KTX2 output into independently compressed levels. */
+bool image_texture_supercompress_file(const char *path, unsigned scheme)
+{
+    if (!path || (scheme != 2 && scheme != 3)) {
+        return false;
+    }
+    FILE *source = fopen(path, "rb");
+    uint8_t header[80], indices[15][24];
+    bool valid = source && fread(header, 1, sizeof(header), source) == sizeof(header) &&
+        !memcmp(header, ktx2_magic, 12) && read_le(header + 44, 4) == 0 &&
+        !read_le(header + 64, 4) && !read_le(header + 68, 4) &&
+        !read_le(header + 72, 4) && !read_le(header + 76, 4);
+    unsigned levels = valid ? read_le(header + 40, 4) : 0;
+    valid = valid && levels >= 1 && levels <= 15 &&
+        fread(indices, 24, levels, source) == levels;
+    uint32_t metadata_offset = valid ? read_le(header + 56, 4) : 0;
+    uint32_t metadata_size = valid ? read_le(header + 60, 4) : 0;
+    uint32_t dfd_size = valid ? read_le(header + 52, 4) : 0;
+    uint32_t dfd_offset = 80 + 24 * levels;
+    uint64_t prefix = (uint64_t)dfd_offset + dfd_size + metadata_size;
+    valid = valid && read_le(header + 48, 4) == dfd_offset && dfd_size >= 28 &&
+        dfd_size <= 1024 && metadata_size <= TEXTURE_METADATA_LIMIT &&
+        metadata_offset == (metadata_size ? dfd_offset + dfd_size : 0);
+    uint64_t raw_total = 0, previous_end = prefix;
+    for (unsigned index = levels; valid && index > 0; index--) {
+        const uint8_t *entry = indices[index - 1];
+        uint32_t offset = read_le(entry, 4), length = read_le(entry + 8, 4);
+        valid = !read_le(entry + 4, 4) && !read_le(entry + 12, 4) &&
+            !read_le(entry + 20, 4) && read_le(entry + 16, 4) == length && length &&
+            offset >= previous_end && offset - previous_end < 16 &&
+            (raw_total += length) <= TEXTURE_LEVEL_BYTE_LIMIT;
+        previous_end = (uint64_t)offset + length;
+    }
+    valid = valid && !fseek(source, 0, SEEK_END) && ftell(source) == (long)previous_end;
+    size_t path_length = strlen(path);
+    char *temporary = valid && path_length < 4096 ? malloc(path_length + 12) : NULL;
+    FILE *target = NULL;
+    bool created = false;
+    if (temporary) {
+        snprintf(temporary, path_length + 12, "%s.sc-XXXXXX", path);
+        int descriptor = mkstemp(temporary);
+        if (descriptor >= 0) {
+            created = true;
+            target = fdopen(descriptor, "w+b");
+            if (!target) {
+                close(descriptor);
+                unlink(temporary);
+            }
+        }
+    }
+    valid = valid && target && !fseek(source, dfd_offset, SEEK_SET);
+    write_le(header + 44, scheme, 4);
+    if (valid) {
+        valid = fwrite(header, 1, sizeof(header), target) == sizeof(header) &&
+            fwrite(indices, 24, levels, target) == levels;
+    }
+    uint8_t bytes[TEXTURE_STREAM_CHUNK_BYTES];
+    for (uint64_t left = dfd_size + metadata_size; valid && left;) {
+        size_t count = left < sizeof(bytes) ? (size_t)left : sizeof(bytes);
+        valid = fread(bytes, 1, count, source) == count &&
+            fwrite(bytes, 1, count, target) == count;
+        left -= count;
+    }
+    for (unsigned index = levels; valid && index > 0; index--) {
+        uint8_t *entry = indices[index - 1];
+        long position = ftell(target);
+        valid = position >= 0 && !fseek(source, read_le(entry, 4), SEEK_SET) &&
+            compress_level(source, target, read_le(entry + 8, 4), scheme);
+        long end = ftell(target);
+        valid = valid && end > position && (unsigned long)end <= UINT32_MAX;
+        if (valid) {
+            write_le(entry, (uint64_t)position, 8);
+            write_le(entry + 8, (uint64_t)(end - position), 8);
+        }
+    }
+    valid = valid && !fseek(target, 80, SEEK_SET) &&
+        fwrite(indices, 24, levels, target) == levels;
+    if (target) {
+        valid = fclose(target) == 0 && valid;
+    }
+    if (source) {
+        fclose(source);
+    }
+    if (temporary) {
+        if (valid) {
+            valid = rename(temporary, path) == 0;
+        }
+        if (!valid && created) {
+            unlink(temporary);
+        }
+        free(temporary);
+    }
+    return valid;
 }

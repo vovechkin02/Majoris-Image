@@ -8,6 +8,22 @@ from pathlib import Path
 from typing import Any
 
 CORE_TESTS = {
+    "Explicit sample grids, icon collections and HDR gray profiles",
+    "Specialist JPEG, Basis and OpenEXR layouts",
+    "Advanced float and BPTC texture profiles",
+    "HDR ASTC KTX2 texture profiles",
+    "BMP RLE packet round trips",
+    "KTX2 block format and layer boundaries",
+    "BC4 and BC5 still and array round trips",
+    "Texture mip chains, cubemaps and signed data blocks",
+    "Generated texture mip chains",
+    "BMP and PAM sample layouts",
+    "Texture layout collection assembly",
+    "Classic indexed ICNS palette and mask round trips",
+    "JPEG 2000 precision and TIFF sample layouts",
+    "TIFF compression selection and lossless samples",
+    "TIFF explicit collection layouts",
+    "Still-image variant round trips and malformed framing",
     "OpenEXR region decoding",
     "Native image processing references",
     "Thumbnail PNG decoding and validation",

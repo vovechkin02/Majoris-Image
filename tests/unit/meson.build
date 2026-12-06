@@ -96,6 +96,34 @@ bmp_rle_test = executable(
 )
 test('BMP RLE packet round trips', bmp_rle_test, suite: 'unit')
 
+final_layout_test = executable(
+  'test-final-layouts',
+  'test-final-layouts.c',
+  dependencies: native_api,
+)
+test('Explicit sample grids, icon collections and HDR gray profiles', final_layout_test, suite: 'unit')
+
+specialist_codec_test = executable(
+  'test-specialist-codecs',
+  'test-specialist-codecs.c',
+  dependencies: native_api,
+)
+test('Specialist JPEG, Basis and OpenEXR layouts', specialist_codec_test, suite: 'unit')
+
+advanced_texture_test = executable(
+  'test-advanced-texture',
+  'test-advanced-texture.c',
+  dependencies: native_api,
+)
+test('Advanced float and BPTC texture profiles', advanced_texture_test, suite: 'unit')
+
+astc_hdr_texture_test = executable(
+  'test-astc-hdr-texture',
+  'test-astc-hdr-texture.c',
+  dependencies: native_api,
+)
+test('HDR ASTC KTX2 texture profiles', astc_hdr_texture_test, suite: 'unit')
+
 ktx2_block_layout_test = executable(
   'test-ktx2-block-layout',
   'test-ktx2-block-layout.c',

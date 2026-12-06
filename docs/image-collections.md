@@ -159,3 +159,66 @@ the existing IAS1 limits. The assembler requires the exact requested layout
 from each staged record and copies scanlines, planes or fixed 64 x 64 tiles
 using bounded scratch storage. Transfer-coded explicit layouts and page-local
 descriptive metadata retention are not supported by these new selectors.
+
+
+### Advanced floating-point, BPTC and HDR ASTC collections
+
+With `advanced-texture-collections`, use the still profiles documented in
+API-2 for DDS, KTX or KTX2. The default collection geometry is a 2D array.
+Select `cubemap`, `mip-chain`, `cube-mip-chain`, `cube-array`, `mip-array`,
+or `cube-array-mip-chain` instead of `none` for uncompressed linear HDR
+surfaces. For compressed output, append the exact still compression name,
+for example `cube-array-bc6h-sfloat-mode11` or `mip-chain-bc7-mode6`.
+KTX2 also recognizes the explicit HDR ASTC footprints, whose library-backed
+qualification remains outstanding. BC6H requires opaque HDR output; BC7
+uses SDR sRGB. The existing fixed-profile metadata and alpha rules apply.
+Only RGBA32F is lossless with respect to normalized float32 samples.
+
+Supply pages in level-major, layer-major, canonical face order. Cube faces
+must be square. Every surface at a level must have identical dimensions.
+Successive levels halve both edges, down to a minimum of one pixel. For
+`mip-array` and `cube-array-mip-chain`, supply complete mip chains down to
+1 x 1 for at least two layers; this lets the assembler determine the layer
+count from the page count without a new public API. Explicit mip layouts
+forbid export resizing. Single cube and single mip-chain arrangements may
+use the corresponding valid partial chains. The aggregate bound is 128
+surfaces and 128 MiB decoded RGBA32F, with the existing 32 MiB staged-record
+limit. The worker checks the individual encoded surfaces and final container
+and copies blocks or float samples without encoding them again. DDS stores
+surfaces layer/face-major, KTX1 level-major, and KTX2 uses the level index;
+the public page order is the same in all three cases. Automatic advanced
+mipmap generation and advanced supercompression are not included.
+
+### Additional legacy icon and KTX2 level profiles
+
+ICO collections accept `dib`, `indexed1`, `indexed4`, and `indexed8`; ICNS
+collections accept `mono`, `indexed4`, `indexed8`, and `jp2`. Each staged
+still is encoded by the corresponding existing writer. The collection writer
+checks directory fields, payload bounds, masks, and unique entry geometry or
+type before assembling the encoded records. It does not quantize them again.
+The JP2 ICNS path checks the element type and JP2 signature; full image decode
+and external interoperability remain integration tests. ICO allows up to 128
+entries; ICNS allows up to seven entries, subject to format-specific sizes.
+
+KTX2 geometry selectors support an appended `-zlib` or `-zstd` outer compressor
+for the existing uncompressed and supported block payloads. Each level is
+compressed independently; the reader retains only the requested surface during
+stream decompression. Explicit advanced collection staging stays uncompressed
+until final container assembly. Direct PQ/HLG grayscale TIFF pages use the
+same strict gray ICC recognition as their still counterparts.
+
+The advanced profile continuation accepts explicit ASTC LDR sRGB/linear KTX
+and KTX2 payloads and balanced BC6H/BC7 profiles in the existing advanced
+collection ordering. OpenEXR multipart assembly also accepts staged
+multiresolution tiled parts subject to the aggregate sample budget and common
+display-window restrictions. `source-channels` is deliberately a native
+single-part preservation selector, not an RGBA collection operation.
+
+### Named channel assembly
+
+The OpenEXR `channels:<comma-separated-names>` selector assembles independent
+normalized FLOAT grayscale source pages into one new named-channel image.
+See `api-2.md` for the exact range, naming, geometry and sample-budget
+contract. This complements native source-part preservation, rather than
+changing the ordinary multipart export semantics. Linear BC7 also composes
+with the existing advanced array, cube, mip and KTX2 outer-compression paths.

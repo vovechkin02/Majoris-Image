@@ -71,12 +71,12 @@ Inspect individual files for actual capabilities.
 | Radiance HDR / RGBE | Native libvips | Still | Linear HDR output, shared-exponent precision |
 | PNM/PBM/PGM/PPM | Native libvips family | Still | PBM 1-bit; PGM/PPM 8/16-bit; PNM writes PPM |
 | PFM | Native libvips family | Still | Linear 32-bit float HDR |
-| BMP / ICO / QOI / TGA / DDS | Required ImageMagick 7 raster adapter | Still; ICO image selection | 8-bit SDR; DDS optional BC1–BC5; explicit metadata removal |
+| BMP / ICO / QOI / TGA / DDS | Required ImageMagick 7 raster adapter | Still; ICO image selection | 8-bit SDR; DDS BC1–BC5 and advanced still profiles below; explicit metadata removal |
 | PAM / Farbfeld | MagickWand PAM; mapped native Farbfeld | Farbfeld regions | PAM 8/16-bit; Farbfeld scanline RGBA16 |
 | PCX / XBM / XPM / WBMP | Required MagickWand raster adapter | Still | PCX 8-bit RGB; XBM/WBMP 1-bit; XPM palette |
 | PSD / PSB | Required MagickWand raster adapter | Flattened composite | 8/16-bit RGB/RGBA SDR; no editable-layer authoring |
 | ICNS | Native icon directory | Selected PNG, JP2 or legacy icon | Single standard-size icon output, including 48×48 legacy RGB/mask |
-| KTX / KTX2 / ASTC | Native texture containers and required astcenc | Still 2D texture | KTX/KTX2 RGBA8 and BC1–BC5; KTX2 optional zlib/Zstandard; ASTC LDR 4x4 |
+| KTX / KTX2 / ASTC | Native texture containers and required astcenc | Still 2D texture | KTX/KTX2 RGBA8, BC1–BC5 and advanced still profiles below; raw ASTC LDR 4x4 |
 | Other recognized raster inputs | Installed decoders | Per-file | Outside the required read/write baseline |
 
 - **RAW family examples:** DNG, CR2/CR3/CRW, NEF/NRW, ARW/SR2, RAF, RW2,
@@ -203,8 +203,17 @@ and [image/media interoperability](docs/media-interoperability.md).
 GLib/GIO, Gee, JSON-GLib and the dependencies declared in
 [`debian/control`](debian/control) and [`meson.build`](meson.build).
 Typical codec dependencies include libvips, OpenEXR, libjxl, LibRaw, libheif, astcenc 5.2,
-libturbojpeg, libpng, libtiff, libxml2, OpenSSL libcrypto, zlib, libzstd, OpenJPEG 2.5+, gexiv2, librsvg and ImageMagick 7 MagickWand;
+libturbojpeg >= 3.1.2, libktx 4.4.2 (4.x API), libpng, libtiff, libxml2, OpenSSL libcrypto, zlib, libzstd, OpenJPEG 2.5+, gexiv2, librsvg and ImageMagick 7 MagickWand;
 exact requirements are defined by Meson and the Debian build profile.
+The specialist-codec continuation requires the multi-precision TurboJPEG 3.1.2
+API and KTX-Software 4.4.2 with Basis encoding/transcoding and Zstandard enabled.
+These are mandatory, not optional fallbacks. Where Debian 13 does not provide
+these versions, provision the versioned development and runtime packages in the
+Majoris build repository. `libktx-dev` is the Majoris development-package naming
+contract for the upstream KTX-Software library; use a matching runtime package
+and normal Debian shared-library dependency generation. Do not substitute an
+older TurboJPEG or a transcoder-only libktx build. See the
+[verification report](docs/verification/verification-post-codex-priority2-specialist-codecs.md).
 The full build requires libuhdr >= 2.0.2 with HEIF/AVIF container support
 (`UHDR_ENABLE_HEIF=ON` upstream), in addition to the native HEVC/AV1 plugins.
 Glycin 1, libavif >= 1.1, libjxl >= 0.11 and libheif >= 1.23 with the
@@ -774,3 +783,67 @@ See [API format options](docs/api-2.md) and
 [the collection contract](docs/image-collections.md) for capability negotiation
 and the supported representation limits. See the
 [verification report](docs/verification/verification-post-codex-priority2-lossy-jp2-tiff-collections.md).
+
+### Advanced floating-point and BPTC texture profiles
+
+DDS DX10, KTX and KTX2 now have native linear RGBA16F/RGBA32F still
+and collection writers and bounded canonical array/mip readers. Select linear HDR,
+`bit_depth=16` or `32`, and `compression="none"`. For lossy output,
+`bc6h-ufloat-mode11` and `bc6h-sfloat-mode11` select opaque HDR BPTC;
+`bc7-mode6` selects SDR sRGB BPTC. The writers use the named modes; the
+decoders support all 14 BC6H modes (signed and unsigned) and all eight BC7
+modes within the supported container profiles.
+KTX2 also has explicit `astc-hdr-<width>x<height>` selectors for all 14
+standard 2D ASTC footprints (implemented in source; astcenc integration
+qualification outstanding). Raw ASTC remains LDR. See the
+[verification report](docs/verification/verification-post-codex-priority2-advanced-hdr-textures.md)
+for the precise test results and outstanding format limitations.
+
+
+### Full BPTC decoding and advanced texture collections
+
+Advanced DDS, KTX and KTX2 profiles support explicit arrays, cubemaps, mip
+chains, cubemap mip chains, cube arrays, mip arrays and mipmapped cube arrays.
+The assembler validates staged surfaces and copies their exact encoded payloads
+without another quantization or block-encoding step. See the
+[collection contract](docs/image-collections.md) and
+[verification report](docs/verification/verification-post-codex-priority2-bptc-advanced-collections.md).
+
+### Specialist still-image representations
+
+The explicit still and collection options now include JPEG 12-bit DCT,
+predictive 8/12/16-bit JPEG, KTX2 Basis ETC1S and UASTC (including UASTC with
+Zstandard), tiled and neutral-gray OpenEXR, contained source-window OpenEXR,
+RGBA16F/RGBA32F and BPTC generated mipmaps, legacy mipmapped texture arrays,
+PQ/HLG RGB(A) planar/tiled TIFF and grayscale PFM. These selectors are additive;
+existing defaults and the coefficient-preserving JPEG path remain unchanged.
+The complete specialist-library and public-worker qualification must run in the
+Codex build environment. The [format contract](docs/format-scope.md) records
+which representations remain incomplete.
+
+### Additional Priority 2 sample and collection layouts
+
+Explicit JPEG 2000 signed/sYCC components, portable MAXVAL and binary PAM
+layouts, legacy icon collections, PQ/HLG grayscale TIFF, and KTX2 per-level
+supercompression extend the supported profiles. The updated worker capability
+contract and exact selectors are documented in `docs/api-2.md` and
+`docs/image-collections.md`. Full build and integration verification is
+required; see `docs/verification/verification-post-codex-priority2-remaining-layouts.md`.
+
+### Advanced profile continuation
+
+Explicit ASTC sRGB/linear/HDR profiles, balanced BC6H/BC7 encoding,
+big-endian advanced KTX1 input, OpenEXR generated tiled resolution levels and
+native source-channel preservation extend the still-format parity contract.
+See [API details](docs/api-2.md) and the
+[verification report](docs/verification/verification-post-codex-priority2-advanced-profiles.md)
+for selectors, limits and Codex qualification requirements.
+
+### Priority 2 parity closure
+
+The named FLOAT plane collection contract adds new OpenEXR auxiliary-channel
+authoring. Linear BC7 storage, additional BC7 encoder candidates and bounded
+external texture metadata handling extend the existing texture paths.
+See [API details](docs/api-2.md) and the
+[verification report](docs/verification/verification-post-codex-priority2-parity-closure.md)
+for limits and current qualification status.

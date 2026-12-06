@@ -18,6 +18,9 @@ namespace ImageNative {
     public int media_validate_staged_pixels (string path);
     [CCode (cname = "image_codec_exr_image")]
     public Vips.Image exr_image (string path, int page) throws GLib.Error;
+    /** Copies the selected original EXR part with all channels and windows intact. */
+    [CCode (cname = "image_codec_exr_copy_part")]
+    public bool exr_copy_part (string source, string target, int page) throws GLib.Error;
     [CCode (cname = "image_codec_image_details")]
     public string image_details (Vips.Image image);
     [CCode (cname = "image_codec_svg_region")]
@@ -46,6 +49,20 @@ namespace ImageNative {
     public void tag_linear (Vips.Image image);
     [CCode (cname = "image_codec_exr_encode")]
     public bool exr_encode (Vips.Image image, string path, int depth) throws GLib.Error;
+    /** Detects a JPEG frame requiring the multi-precision decoder. */
+    [CCode (cname = "image_codec_jpeg_extended_depth")]
+    public uint jpeg_extended_depth (string path);
+    /** Opens an extended JPEG without reducing its source precision. */
+    [CCode (cname = "image_codec_jpeg_precision_read")]
+    public Vips.Image jpeg_precision_read (string path) throws GLib.Error;
+    /** Encodes a high-precision or predictive JPEG. */
+    [CCode (cname = "image_codec_jpeg_precision_write")]
+    public bool jpeg_precision_write (Vips.Image image, string path, int depth,
+        int quality, bool lossless) throws GLib.Error;
+    /** Writes an explicit OpenEXR sample and storage layout. */
+    [CCode (cname = "image_codec_exr_encode_layout")]
+    public bool exr_encode_layout (Vips.Image image, string path, int depth,
+        string layout) throws GLib.Error;
     [CCode (cname = "image_codec_catalog_json")]
     public string codec_catalog_json ();
     [CCode (cname = "image_codec_ultra_probe")]
@@ -123,6 +140,10 @@ namespace ImageNative {
     /** Decodes a bounded raster with the explicit coder. */
     [CCode (cname = "image_codec_raster_read")]
     public Vips.Image raster_read (string path, string format, int page) throws GLib.Error;
+    /** Writes explicit HDR or restricted BPTC samples through the native texture adapter. */
+    [CCode (cname = "image_codec_advanced_texture_write")]
+    public bool advanced_texture_write (Vips.Image image, string target, string format,
+        int depth, string compression) throws GLib.Error;
     /** Encodes normalized SDR pixels with the explicit coder. */
     [CCode (cname = "image_codec_raster_write")]
     public bool raster_write (Vips.Image image, string path, string format) throws GLib.Error;

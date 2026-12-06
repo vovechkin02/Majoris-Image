@@ -311,6 +311,9 @@ namespace ImageKit {
             var exr = signature.length >= 4 && signature[0] == 0x76 && signature[1] == 0x2f &&
                 signature[2] == 0x31 && signature[3] == 0x01;
             string? raster = raster_format (signature, probe.mime);
+            var extended_jpeg = signature.length >= 2 && signature[0] == 0xff &&
+                signature[1] == 0xd8 && !probe.gain_map &&
+                ImageNative.jpeg_extended_depth (path) > 0;
             if (raster == null && signature.length >= 4 && signature[0] == 0 &&
                 signature[1] == 0 && ImageNative.wbmp_signature (path)) {
                 raster = "wbmp";
@@ -391,6 +394,13 @@ namespace ImageKit {
             if (image == null) {
                 if (raster != null) {
                     image = read_raster (path, raster, page);
+                } else if (extended_jpeg) {
+                    if (page != 0) {
+                        throw new ImageError.CORRUPT ("JPEG has one image");
+                    }
+                    image = ImageNative.jpeg_precision_read (path);
+                    prepared = image;
+                    probe.mime = "image/jpeg";
                 } else if (exr) {
                     image = ImageNative.exr_image (path, page);
                 } else if (page > 0) {
@@ -590,6 +600,9 @@ namespace ImageKit {
             }
             if (probe.gain_map) {
                 return ImageNative.ultra_decode (source, false);
+            }
+            if (probe.loader == "jpeg-precision-native") {
+                return ImageNative.jpeg_precision_read (source);
             }
             if (WorkerLoaderPolicy.uses_native_exr (probe.loader)) {
                 return ImageNative.exr_image (source, options.page);

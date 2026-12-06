@@ -4,6 +4,7 @@
 #include "sequence-codecs.h"
 #include "collection-writer.h"
 #include "hdr-metadata.h"
+#include "hdr-transfer.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -515,6 +516,9 @@ done:
 /** Checks the bounded ICC tag table for exactly one matching full-range RGB CICP tag. */
 static bool tiff_hdr_profile(const unsigned char *profile, uint32_t size, int transfer)
 {
+    if (image_codec_hdr_gray_profile(profile, size) == transfer) {
+        return true;
+    }
     const uint32_t table_offset = 132;
     const uint32_t entry_size = 12;
     if (!profile || size < table_offset || read_be32(profile) != size ||
@@ -923,7 +927,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
     const char *tiff_layout = tiff && tiff_explicit_layout(compression) ? compression : NULL;
     uint16_t tiff_method = tiff ?
         image_tiff_compression_from_name(tiff_layout ? "deflate" : compression) : 0;
-    if ((tiff_layout && (transfer != 13 || retain_metadata)) || (tiff && !tiff_method) || !image_sequence_writer_available(format) ||
+    if ((tiff_layout && retain_metadata) || (tiff && !tiff_method) || !image_sequence_writer_available(format) ||
         (retain_metadata && !tiff) ||
         (metadata && (transfer == 13 || (!apng && !avif))) ||
         (avif && metadata && metadata->has_mdcv) ||

@@ -39,6 +39,10 @@ bool image_collection_decode_png(const unsigned char *data, size_t size, unsigne
 /** Resolves a supported texture layout to its payload codec and geometry. */
 bool image_collection_texture_layout(const char *format, char payload[24], bool *cube,
                                       bool *mip);
+/** Recognizes staged legacy icon collection profiles. */
+bool image_icon_collection_available(const char *format);
+/** Combines validated normalized single-icon records. */
+bool image_icon_collection_write(CollectionInput *input, const char *target, const char *format);
 /** Checks availability of the exact collection codec. */
 bool image_collection_available(const char *format);
 /** Writes and verifies an untimed collection using the private staging transaction. */
@@ -57,6 +61,10 @@ bool image_heif_collection_available(bool avif);
 bool image_heif_collection_write(CollectionInput *input, const char *target, bool avif,
                                  int depth, int transfer, int quality,
                                  const ImageHdrPngMetadata *expected, bool retain_mastering);
+/** Recognizes a bounded named-plane OpenEXR collection selector. */
+bool image_exr_channels_available(const char *selector);
+/** Assembles independent grayscale FLOAT records into new named OpenEXR channels. */
+bool image_exr_channels_write(const char *source, const char *target, const char *selector);
 /** Assembles normalized scanline OpenEXR parts. */
 bool image_exr_collection_write(const char *source, const char *target, int depth);
 #ifdef __cplusplus

@@ -9,6 +9,13 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/** Removes the outer KTX2 compressor suffix from a bounded exact selector. */
+unsigned image_texture_split_supercompression(const char *selector, char base[64]);
+/** Inflates one exact level boundary, returning only the selected surface. */
+uint8_t *image_texture_read_compressed_surface(FILE *file, unsigned scheme, size_t encoded,
+    size_t stored, unsigned surfaces, unsigned page);
+/** Applies a lossless outer stream independently to every canonical KTX2 level. */
+bool image_texture_supercompress_file(const char *path, unsigned scheme);
 /** Resolves the payload codec and compressor of an exact supercompressed BC selector. */
 bool image_texture_supercompressed_bc(const char *format, char payload[24], bool *zstd);
 /** Packs one BC surface into owned bytes for the supercompression stream. */

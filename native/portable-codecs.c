@@ -1,4 +1,6 @@
 #include <math.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "bridge.h"
@@ -8,7 +10,7 @@ gboolean image_codec_portable_available(const char *format)
 {
     gboolean radiance = !strcmp(format, "hdr");
     if (!radiance && strcmp(format, "pbm") && strcmp(format, "pgm") &&
-        strcmp(format, "ppm") && strcmp(format, "pfm")) {
+        strcmp(format, "ppm") && strcmp(format, "pfm") && strcmp(format, "pfm-gray")) {
         return FALSE;
     }
     return vips_type_find("VipsOperation", radiance ? "radload" : "ppmload") &&
@@ -26,6 +28,43 @@ gboolean image_codec_portable_write(VipsImage *image, const char *path, const ch
     }
     g_autoptr(VipsImage) gray = NULL;
     int result = -1;
+    if (!strcmp(format, "pfm-gray")) {
+        // PFM stores bottom-up float rows and a signed endian/scale marker.
+        if (image->Bands != 3 || image->BandFmt != VIPS_FORMAT_FLOAT ||
+            image->Xsize < 1 || image->Ysize < 1 || image->Xsize > 1000000) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid grayscale PFM raster");
+            return FALSE;
+        }
+        FILE *file = fopen(path, "wb");
+        VipsRegion *region = vips_region_new(image);
+        gboolean ok = file && region && fprintf(file, "Pf\n%d %d\n-1.0\n", image->Xsize, image->Ysize) > 0;
+        for (int y = image->Ysize - 1; ok && y >= 0; y--) {
+            VipsRect rect = {0, y, image->Xsize, 1};
+            ok = vips_region_prepare(region, &rect) == 0;
+            if (!ok) {
+                break;
+            }
+            const float *row = (const float *)VIPS_REGION_ADDR(region, 0, y);
+            for (int x = 0; ok && x < image->Xsize; x++) {
+                const float *sample = row + (size_t)x * 3;
+                uint32_t bits;
+                memcpy(&bits, sample, sizeof(bits));
+                bits = GUINT32_TO_LE(bits);
+                ok = isfinite(sample[0]) && sample[0] == sample[1] && sample[1] == sample[2] &&
+                    fwrite(&bits, 1, sizeof(bits), file) == sizeof(bits);
+            }
+        }
+        g_clear_object(&region);
+        if (file) {
+            ok = fclose(file) == 0 && ok;
+        }
+        if (!ok) {
+            remove(path);
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                                "PFM grayscale requires finite neutral RGB samples");
+        }
+        return ok;
+    }
     if (!strcmp(format, "hdr") || !strcmp(format, "pfm")) {
         double minimum, maximum;
         if (image->Bands != 3 || image->BandFmt != VIPS_FORMAT_FLOAT ||

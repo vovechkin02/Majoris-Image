@@ -50,6 +50,22 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (root.get_boolean_member ("jxl-gain-map-pair") == jxl_gain_maps);
     assert (root.get_boolean_member ("heif-collection-static-hdr"));
     assert (root.get_boolean_member ("bc-data-textures"));
+    assert (root.get_boolean_member ("advanced-still-textures"));
+    assert (root.get_boolean_member ("advanced-texture-collections"));
+    assert (root.get_boolean_member ("bptc-all-mode-decode"));
+    foreach (var id in new string[] { "dds", "ktx", "ktx2" }) {
+        var mode = find_format (entries, id).get_object_member ("hdr");
+        assert (mode.get_boolean_member ("available"));
+        assert (mode.get_boolean_member ("advanced-still-textures"));
+        assert (mode.get_string_member ("bptc-decoder-scope") == "bc6h-all-modes");
+        assert (mode.get_int_member ("automatic-bit-depth") == 32);
+        assert (mode.get_boolean_member ("hdr-astc") == (id == "ktx2"));
+        var collection = find_format (entries, id).get_object_member ("multipage");
+        assert (collection.get_boolean_member ("hdr-available"));
+        assert (collection.get_boolean_member ("advanced-texture-collections"));
+        assert (collection.get_boolean_member ("mip-array"));
+        assert (collection.get_boolean_member ("cube-array-mip-chain"));
+    }
     foreach (var id in new string[] { "jpeg", "png", "tiff", "webp", "avif", "heif",
         "jxl", "gif", "jp2", "bmp", "ico", "qoi", "tga", "dds", "pbm", "pgm", "ppm",
         "pam", "pcx", "xbm", "xpm", "icns", "wbmp", "farbfeld", "psd", "psb",
@@ -76,6 +92,8 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (icns.get_array_member ("compression-options").get_length () == 5);
     assert (root.get_boolean_member ("icns-indexed"));
     assert (root.get_boolean_member ("texture-layouts-v2"));
+    assert (root.get_boolean_member ("priority2-parity-closure"));
+    assert (root.get_boolean_member ("priority2-advanced-profiles"));
     assert (root.get_boolean_member ("texture-cube-arrays"));
     assert (root.get_boolean_member ("ktx2-bc-supercompression"));
     assert (find_format (entries, "ktx2").get_object_member ("multipage")
@@ -94,7 +112,8 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
         var layout = find_format (entries, id).get_object_member ("multipage");
         assert (layout.get_boolean_member ("cube-mip-chain"));
         assert (layout.get_boolean_member ("cube-array"));
-        assert (layout.get_array_member ("layout-compression-options").get_length () == 8);
+        assert (layout.get_array_member ("layout-compression-options").get_length () ==
+            (id == "ktx2" ? 41 : id == "ktx" ? 38 : 10));
     }
     assert (find_format (entries, "bmp").get_object_member ("sdr")
         .get_array_member ("compression-options").get_length () == 9);
@@ -148,7 +167,8 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
         assert (collection.get_int_member ("max-pages") == (id == "icns" ? 7 : 128));
         assert (collection.get_boolean_member ("sdr-available") == (id != "exr"));
         assert (collection.get_boolean_member ("hdr-available") ==
-            (id == "exr" || id == "heif" || id == "avif"));
+            (id == "exr" || id == "heif" || id == "avif" ||
+                id == "dds" || id == "ktx" || id == "ktx2"));
         assert (collection.get_boolean_member ("static-hdr-metadata") ==
             (id == "heif" || id == "avif"));
         assert (collection.get_boolean_member ("source-mastering-retention") ==
@@ -171,6 +191,8 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (tiff.get_array_member ("bit-depths").get_int_element (0) == 32);
     assert (tiff.get_string_member ("sample-type") == "float");
     assert (tiff.get_array_member ("profiles").get_string_element (1) == "linear-srgb");
+    assert (find_format (entries, "exr").get_object_member ("multipage")
+        .get_boolean_member ("named-float-channels"));
     foreach (var id in new string[] { "exr", "jxl" }) {
         var mode = find_format (entries, id).get_object_member ("hdr");
         assert (mode.get_boolean_member ("available"));
@@ -342,6 +364,15 @@ int main (string[] args) {
     check_options ("png", true, 8, false);
     check_options ("png", false, 16, false, "lzw");
     check_options ("jpeg", false, 16, false);
+    check_options ("jpeg", false, 12, true);
+    check_options ("jpeg", false, 8, true, "predictive", true);
+    check_options ("jpeg", false, 12, true, "predictive", true);
+    check_options ("jpeg", false, 16, true, "predictive", true);
+    check_options ("jpeg", false, 12, false, "predictive");
+    check_options ("ktx2", false, 8, true, "basis-etc1s");
+    check_options ("ktx2", false, 8, true, "basis-uastc-zstd");
+    check_options ("exr", true, 32, true, "tiled");
+    check_options ("exr", true, 32, true, "tiled-grayscale-alpha");
     check_options ("jpg", false, 8, true);
     check_options ("jpeg", false, 16, true, "deflate", true);
     check_options ("tif", true, 32, true);
@@ -377,6 +408,35 @@ int main (string[] args) {
     check_options ("ico", false, 8, true);
     check_options ("qoi", false, 8, true);
     check_options ("tga", false, 8, true);
+    foreach (var id in new string[] { "dds", "ktx", "ktx2" }) {
+        check_options (id, true, 32, true, "none", true);
+        check_options (id, true, 16, true, "none");
+        check_options (id, true, 16, false, "none", true);
+        check_options (id, true, 16, true, "bc6h-ufloat-mode11");
+        check_options (id, true, 16, true, "bc6h-sfloat-mode11");
+        check_options (id, true, 32, false, "bc6h-sfloat-mode11");
+        check_options (id, false, 8, true, "bc7-balanced");
+        check_options (id, false, 8, true, "bc7-linear");
+        check_options (id, false, 8, false, "bc7-linear", true);
+        check_options (id, false, 8, true, "generate-mipmaps-bc7-linear");
+        check_options (id, false, 8, false, "bc7-balanced", true);
+        check_options (id, true, 16, true, "bc6h-sfloat-balanced");
+        check_options (id, false, 8, true, "bc7-mode6");
+        check_options (id, false, 8, false, "bc7-mode6", true);
+    }
+    check_options ("astc", true, 16, true, "astc-hdr-4x4");
+    check_options ("astc", true, 16, false, "astc-hdr-4x4", true);
+    check_options ("astc", false, 8, true, "astc-srgb-12x12");
+    check_options ("astc", false, 8, false, "astc-linear-4x4");
+    check_options ("ktx", false, 8, true, "astc-linear-5x4");
+    check_options ("ktx2", false, 8, true, "astc-srgb-12x10");
+    check_options ("ktx", true, 16, false, "astc-hdr-4x4");
+    check_options ("exr", true, 32, true, "tiled-mipmaps", true);
+    check_options ("exr", true, 32, true, "tiled-ripmaps", true);
+    check_options ("ktx2", true, 16, true, "astc-hdr-4x4");
+    check_options ("ktx2", true, 16, true, "astc-hdr-12x12");
+    check_options ("dds", true, 16, false, "astc-hdr-4x4");
+    check_options ("ktx2", false, 8, false, "astc-hdr-4x4");
     check_options ("dds", false, 8, true);
     check_options ("dds", false, 8, true, "bc1");
     check_options ("dds", false, 8, true, "bc2");

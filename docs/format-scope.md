@@ -31,9 +31,9 @@ RGBA8 mip chain with `compression="generate-mipmaps"`. The base samples are
 unchanged; lower levels use linear-light, alpha-weighted area filtering.
 Automatic BC1–BC5 mip generation is available with explicit
 `generate-mipmaps-<block>` selectors, including signed data blocks; data
-channels are area averaged without an sRGB transfer curve. Cube arrays and
-supercompressed cube/mip layouts remain unsupported. BC6H, BC7, additional GPU block
-formats and other texture layouts remain incomplete.
+channels are area averaged without an sRGB transfer curve. Single-level cube arrays are supported; mipmapped cube-array authoring and
+supercompressed cube/mip layouts remain unsupported. The advanced still adapter
+adds RGBA16F/RGBA32F and explicit BPTC profiles, as described below.
 TIFF supports PackBits and Zstandard lossless compression when configured,
 including transfer-coded HDR and floating-point pages. Explicit SDR TIFF
 still layouts are grayscale, grayscale-alpha, separate RGB(A) planes and
@@ -144,9 +144,9 @@ PNG gain-map representation is available in the reviewed specification.
 DDS, KTX and KTX2 now include single-level cube-array authoring using uncompressed
 RGBA8 or the existing seven BC1–BC5 profiles. KTX2 regular 2D stills and arrays
 add BC/zlib and BC/Zstandard combinations. The block encoder, not the outer
-stream, determines sample fidelity. These bounded profiles do not include
-BC6H, BC7, Basis Universal, or HDR ASTC. Mipmapped cube arrays and
-supercompressed cube/mip authoring are not included.
+stream, determines sample fidelity. Advanced floating-point and BPTC collections are provided by the separate
+advanced texture path described below. Basis Universal and supercompressed
+cube/mip authoring are not included.
 
 Linear HDR TIFF supports float32 neutral grayscale, grayscale-alpha, RGB/RGBA
 separate-plane and tiled storage with Deflate. These explicit layouts also
@@ -154,3 +154,104 @@ support multipage output at SDR 8/16-bit and linear HDR 32-bit precision.
 Transfer-coded PQ/HLG explicit layouts are not included. Existing default TIFF
 modes remain unchanged. Explicit JPEG 2000 RGB and gray precision profiles
 support reversible or irreversible coding; explicit alpha remains reversible.
+
+### Advanced HDR texture profiles
+
+DDS DX10, KTX and KTX2 support explicit linear RGBA16F/RGBA32F still
+authoring and bounded canonical level/layer/face decoding. The new lossy
+BPTC selectors are `bc6h-ufloat-mode11`, `bc6h-sfloat-mode11` and
+`bc7-mode6`. The decoder supports all standardized BC6H and BC7 block modes; the
+encoder uses the named subset. BC6H is
+opaque; BC7 is SDR sRGB. KTX2 HDR ASTC authoring and decoding use explicit
+ASTC SFLOAT format identifiers and all 14 standardized 2D footprints.
+The ASTC paths require the existing astcenc dependency and remain unqualified
+in this revision. Raw ASTC now recognizes identifiable HDR blocks; unsignaled LDR remains sRGB.
+Advanced authoring includes stills and explicit arrays, cube and mip
+layouts, including mipmapped cube arrays. Automatic advanced mip generation,
+advanced supercompression, broader container profiles and Basis Universal
+remain outstanding.
+
+### Specialist codec continuation
+
+- JPEG: `bit_depth=12` with ordinary lossy compression uses the TurboJPEG
+  multi-precision encoder. `compression="predictive"`, `lossless=true`, and
+  explicit 8/12/16-bit precision select predictive lossless JPEG. Losslessness
+  means exact samples on the chosen integer grid, not exact arbitrary float
+  source values. Extended output is fixed sRGB, opaque, with metadata removed.
+  Native extended JPEG decoding expands the original integer grid into 16-bit
+  normalized samples; existing baseline JPEG and coefficient transforms are
+  unchanged. Arbitrary CMYK and source orientation/metadata interoperability of
+  the new extended reader remain to be qualified.
+- OpenEXR: `tiled`, `grayscale`, `grayscale-alpha`, `tiled-grayscale`,
+  `tiled-grayscale-alpha`, and `tiled-source-window` use linear half or float
+  samples. Neutral grayscale requires exact R=G=B. Tiled output uses 64×64
+  tiles; multipart copies compressed tiles or scanlines. Source-window output
+  requires original EXR window metadata and unchanged geometry; it preserves
+  data windows inside the normalized display canvas, not overscan outside it.
+  Multipart parts must have a matching display window. Arbitrary named channels
+  and multi-resolution EXR tiles are not authored by these selectors.
+- KTX2: `basis-etc1s`, `basis-uastc`, `basis-uastc-zstd` select lossy sRGB
+  RGBA8 Basis output. Prefix these with `cubemap-`, `cube-array-`, `mip-chain-`,
+  `cube-mip-chain-`, `mip-array-`, or `cube-array-mip-chain-` for explicit
+  collections. Regular arrays need no geometry prefix. Mipmapped arrays need a
+  complete level chain in level/layer/face order. Transcoding validates the
+  bounded container and returns straight sRGB RGBA8. Fixed compressor quality
+  defaults are used; arbitrary Basis encoder tuning is not exposed.
+- DDS/KTX/KTX2: generated advanced mip levels use area filtering in linear
+  light, straight-alpha normalization and per-level encoding. BC6H keeps its
+  mode-11 encoder and BC7 mode 6; all-mode decoding is unchanged. Existing
+  128-surface/128 MiB budgets apply. Legacy RGBA8 and BC1–BC5 (including signed)
+  mip arrays now use the same complete-chain collection ordering. KTX2 HDR ASTC
+  generated mips use the existing required astcenc path.
+- TIFF: PQ/HLG 16-bit RGB(A) `planar` and `tiled` still and multipage selectors
+  reuse the lossless Deflate layout writer and authoritative CICP ICC profile.
+  Direct HDR layout authoring has a 16 Mi-pixel bound. PQ/HLG gray layouts are
+  not implemented; existing SDR and linear grayscale paths remain unchanged.
+- PFM: `compression="grayscale"` writes a bottom-up single-channel binary32
+  little-endian `Pf` image with exact finite neutral RGB samples.
+
+All new specialist selectors require the additive `priority2-specialist-layouts`
+worker capability. The complete new revision has not yet been built or tested
+in the target environment. Remaining parity gaps include signed/subsampled
+JPEG 2000 authoring, arbitrary additional EXR channels/overscan, general advanced
+KTX2 supercompression, raw ASTC HDR/linear and configurable LDR profiles,
+additional portable MAXVAL/tuple variants, and legacy ICO/ICNS collection payload
+variants. These are not advertised as completed.
+
+### Additional explicit sample-layout coverage
+
+The current continuation adds centered signed JPEG 2000 component grids,
+boxed subsampled sYCC, explicit portable MAXVAL grids and binary PAM tuples,
+legacy ICO/ICNS collection assembly, direct HDR grayscale TIFF, and outer
+zlib/Zstandard compression for canonical KTX2 mip and cube layouts. The
+new contracts do not imply unrestricted arbitrary-channel authoring or
+support for every legal external metadata arrangement. The advanced profile continuation adds explicit ASTC LDR transfer choices in
+KTX/KTX2, identifiable raw HDR, multiresolution tiled OpenEXR and native
+source-part copying with original channels and windows. Raw linear LDR cannot
+be inferred without out-of-band interpretation. New FLOAT auxiliary channels can be authored from explicit grayscale source
+planes using the named-channel collection contract. See the current
+verification report for test status.
+
+### Advanced profiles and source-preserving OpenEXR
+
+`bc6h-ufloat-balanced` and `bc6h-sfloat-balanced` search direct mode-10
+partitions in addition to mode 11; `bc7-balanced` compares modes 4 and 5 with four channel rotations
+and both mode-4 index selections against mode 6. The selected block minimizes decoded sample
+squared error among evaluated candidates; previous mode-specific selectors are
+unchanged. The advanced KTX1 reader accepts both byte orders, including scalar
+byte swapping and a stored base level with a zero mip count. Other bounded
+container validation rules continue to apply.
+
+Raw ASTC supports explicit sRGB and identifiable HDR output, using all 14
+standard 2D footprints. KTX/KTX2 carry explicit linear and sRGB LDR profiles;
+KTX2 also carries explicit HDR. Raw ASTC does not contain a transfer/profile
+field. HDR output that cannot be distinguished from LDR is rejected rather
+than silently interpreted incorrectly. Raw linear LDR requires external
+profile knowledge and remains outside the raw automatic interpretation.
+
+OpenEXR adds generated `tiled-mipmaps` and `tiled-ripmaps` and an explicit
+`source-channels` operation that copies the selected native part without
+flattening, preserving original channels, sample types, data/display windows,
+and stored levels. New FLOAT extra-channel samples can also be assembled from independent
+grayscale pages. Deep data and unrestricted typed-plane authoring are not
+part of this normalized image contract.

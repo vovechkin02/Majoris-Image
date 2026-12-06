@@ -203,6 +203,9 @@ gboolean image_codec_raster_available(const char *format);
  * Returns: (transfer full): decoded image, or NULL on failure.
  */
 VipsImage *image_codec_raster_read(const char *path, const char *format, int page, GError **error);
+/** Writes explicit HDR or restricted BPTC samples using the native texture adapter. */
+gboolean image_codec_advanced_texture_write(VipsImage *image, const char *path,
+    const char *format, int depth, const char *compression, GError **error);
 /**
  * image_codec_raster_write:
  * @image: Normalized SDR image.
@@ -546,6 +549,16 @@ gboolean image_codec_sync_stream(GOutputStream *stream, GError **error);
  * Returns: TRUE if the requested operation succeeds; FALSE if it fails or is unsupported.
  */
 gboolean image_codec_exr_encode(VipsImage *image, const char *path, int depth, GError **error);
+/** Returns nonbaseline JPEG source precision, or zero for ordinary JPEG. */
+unsigned image_codec_jpeg_extended_depth(const char *path);
+/** Decodes a nonbaseline JPEG into its normalized integer grid. */
+VipsImage *image_codec_jpeg_precision_read(const char *path, GError **error);
+/** Writes explicit high-precision or predictive lossless JPEG. */
+gboolean image_codec_jpeg_precision_write(VipsImage *image, const char *path, int depth,
+                                            int quality, gboolean lossless, GError **error);
+/** Writes explicit tiled or grayscale OpenEXR layouts from normalized pixels. */
+gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int depth,
+                                        const char *layout, GError **error);
 /**
  * image_codec_exr_image:
  * @path: Filesystem path to the source, temporary output or target resource.
@@ -557,6 +570,8 @@ gboolean image_codec_exr_encode(VipsImage *image, const char *path, int depth, G
  * Returns: A newly referenced VipsImage or NULL on error; the caller unrefs it.
  */
 VipsImage *image_codec_exr_image(const char *path, int page, GError **error);
+/** Preserves every original channel, window and resolution level of a selected EXR part. */
+gboolean image_codec_exr_copy_part(const char *source, const char *target, int page, GError **error);
 /**
  * image_codec_hdr_icc_signaling:
  * @data: Original ICC profile bytes.

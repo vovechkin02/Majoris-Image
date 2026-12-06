@@ -80,6 +80,24 @@ namespace ImageKit {
                 encoders.get_node_type () != Json.NodeType.ARRAY) {
                 throw new ImageError.INVALID_RESPONSE ("Unsupported encoder catalog schema");
             }
+            var advanced_textures = object.get_member ("advanced-still-textures");
+            if (advanced_textures != null && advanced_textures.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid advanced texture capability");
+            }
+            var supports_advanced_textures = advanced_textures != null &&
+                advanced_textures.get_boolean ();
+            var bptc_modes = object.get_member ("bptc-all-mode-decode");
+            if (bptc_modes != null && bptc_modes.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid BPTC decoder capability");
+            }
+            var supports_bptc_modes = supports_advanced_textures && bptc_modes != null &&
+                bptc_modes.get_boolean ();
+            var advanced_collections = object.get_member ("advanced-texture-collections");
+            if (advanced_collections != null && advanced_collections.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid advanced texture collection capability");
+            }
+            var supports_advanced_collections = supports_advanced_textures &&
+                advanced_collections != null && advanced_collections.get_boolean ();
             var compressed_ktx = object.get_member ("ktx2-collection-zlib");
             var zstd_ktx = object.get_member ("ktx2-zstd");
             var tiff_packbits = object.get_member ("tiff-packbits");
@@ -91,6 +109,26 @@ namespace ImageKit {
             var cube_arrays = object.get_member ("texture-cube-arrays");
             var bc_supercompression = object.get_member ("ktx2-bc-supercompression");
             var generated_mipmaps = object.get_member ("generated-mipmaps");
+            var parity_closure = object.get_member ("priority2-parity-closure");
+            if (parity_closure != null && parity_closure.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid parity closure capability");
+            }
+            var supports_parity_closure = parity_closure != null && parity_closure.get_boolean ();
+            var advanced_profiles = object.get_member ("priority2-advanced-profiles");
+            if (advanced_profiles != null && advanced_profiles.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid advanced profile capability");
+            }
+            var supports_advanced_profiles = advanced_profiles != null && advanced_profiles.get_boolean ();
+            var specialist_layouts = object.get_member ("priority2-specialist-layouts");
+            if (specialist_layouts != null && specialist_layouts.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid specialist codec capability");
+            }
+            var supports_specialist_layouts = specialist_layouts != null && specialist_layouts.get_boolean ();
+            var final_layouts = object.get_member ("priority2-final-layouts");
+            if (final_layouts != null && final_layouts.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid final layout capability");
+            }
+            var supports_final_layouts = final_layouts != null && final_layouts.get_boolean ();
             var generated_bc_mipmaps = object.get_member ("generated-bc-mipmaps");
             var jp2_precision_layouts = object.get_member ("jp2-precision-layouts");
             var jp2_lossy_layouts = object.get_member ("jp2-lossy-precision-layouts");
@@ -312,7 +350,59 @@ namespace ImageKit {
                     supports_extended_hdr, supports_source_metadata, supports_extended_sequence,
                     supports_heif_static_hdr, supports_jxl_gain_map, supports_jxl_profiles,
                     supports_jxl_hlg);
+                if (format.supports_advanced_textures () && !supports_advanced_textures) {
+                    var hdr_mode = description.get_object_member ("hdr");
+                    hdr_mode.set_boolean_member ("available", false);
+                    hdr_mode.set_boolean_member ("implemented", false);
+                    hdr_mode.set_boolean_member ("required-baseline", false);
+                    hdr_mode.set_boolean_member ("advanced-still-textures", false);
+                    hdr_mode.set_boolean_member ("hdr-astc", false);
+                    hdr_mode.remove_member ("bptc-decoder-scope");
+                    hdr_mode.remove_member ("half-float-quantized");
+                    hdr_mode.remove_member ("bc6h-alpha");
+                    hdr_mode.set_array_member ("bit-depths", new Json.Array ());
+                    hdr_mode.set_array_member ("compression-options", new Json.Array ());
+                    hdr_mode.set_array_member ("profiles", new Json.Array ());
+                    hdr_mode.set_int_member ("automatic-bit-depth", 0);
+                    hdr_mode.set_boolean_member ("continuous-alpha", false);
+                    hdr_mode.set_string_member ("lossless", "unsupported");
+                    hdr_mode.set_string_member ("sample-type", "none");
+                    description.get_object_member ("hdr-representations").remove_member ("linear");
+                    var sdr_mode = description.get_object_member ("sdr");
+                    var original = sdr_mode.get_array_member ("compression-options");
+                    var filtered = new Json.Array ();
+                    for (uint option = 0; option < original.get_length (); option++) {
+                        var token = original.get_string_element (option);
+                        if (token != "bc7-mode6") {
+                            filtered.add_string_element (token);
+                        }
+                    }
+                    sdr_mode.set_array_member ("compression-options", filtered);
+                    sdr_mode.set_boolean_member ("advanced-still-textures", false);
+                    sdr_mode.remove_member ("bptc-decoder-scope");
+                }
+                if (format.supports_advanced_textures () && supports_bptc_modes) {
+                    description.get_object_member ("hdr").set_string_member (
+                        "bptc-decoder-scope", "bc6h-all-modes");
+                    description.get_object_member ("sdr").set_string_member (
+                        "bptc-decoder-scope", "bc7-all-modes");
+                }
                 var collection = description.get_object_member ("multipage");
+                if (format.kind == EncoderKind.EXR) {
+                    collection.set_boolean_member ("named-float-channels", supports_parity_closure &&
+                        collection.get_boolean_member ("available"));
+                }
+                if (format.kind in new EncoderKind[] { EncoderKind.ICO, EncoderKind.ICNS }) {
+                    var icon_profiles = new Json.Array ();
+                    if (supports_final_layouts && collection.get_boolean_member ("available")) {
+                        foreach (var token in format.kind == EncoderKind.ICO ?
+                            new string[] { "dib", "indexed1", "indexed4", "indexed8" } :
+                            new string[] { "mono", "jp2", "indexed4", "indexed8" }) {
+                            icon_profiles.add_string_element (token);
+                        }
+                    }
+                    collection.set_array_member ("legacy-layout-options", icon_profiles);
+                }
                 if (format.kind in new EncoderKind[] { EncoderKind.DDS, EncoderKind.KTX,
                     EncoderKind.KTX2 }) {
                     collection.set_boolean_member ("cubemap", supports_texture_layouts &&
@@ -324,12 +414,54 @@ namespace ImageKit {
                     collection.set_boolean_member ("cube-mip-chain", expanded_layouts);
                     collection.set_boolean_member ("cube-array", expanded_layouts &&
                         supports_cube_arrays);
+                    var advanced_available = supports_advanced_collections &&
+                        collection.get_boolean_member ("available");
+                    collection.set_boolean_member ("advanced-texture-collections", advanced_available);
+                    collection.set_boolean_member ("hdr-available", advanced_available && hdr.get_boolean ());
+                    collection.set_boolean_member ("mip-array", advanced_available);
+                    collection.set_boolean_member ("cube-array-mip-chain", advanced_available);
+                    var hdr_layouts = new Json.Array ();
+                    if (advanced_available) {
+                        foreach (var block in new string[] { "none", "bc6h-ufloat-mode11",
+                            "bc6h-sfloat-mode11" }) {
+                            hdr_layouts.add_string_element (block);
+                        }
+                        if (format.kind == EncoderKind.KTX2) {
+                            foreach (var footprint in new string[] { "4x4", "5x4", "5x5", "6x5",
+                                "6x6", "8x5", "8x6", "8x8", "10x5", "10x6", "10x8", "10x10",
+                                "12x10", "12x12" }) {
+                                hdr_layouts.add_string_element ("astc-hdr-" + footprint);
+                            }
+                        }
+                    }
+                    if (supports_advanced_profiles && advanced_available) {
+                        hdr_layouts.add_string_element ("bc6h-ufloat-balanced");
+                        hdr_layouts.add_string_element ("bc6h-sfloat-balanced");
+                    }
+                    collection.set_array_member ("hdr-layout-compression-options", hdr_layouts);
                     var layout_compression = new Json.Array ();
                     if (expanded_layouts) {
                         foreach (var block in new string[] { "none", "bc1", "bc2", "bc3",
                             "bc4", "bc5", "bc4-snorm", "bc5-snorm" }) {
                             layout_compression.add_string_element (block);
                         }
+                    }
+                    if (advanced_available) {
+                        layout_compression.add_string_element ("bc7-mode6");
+                    }
+                    if (supports_specialist_layouts && format.kind == EncoderKind.KTX2 && expanded_layouts) {
+                        foreach (var block in new string[] { "basis-etc1s", "basis-uastc", "basis-uastc-zstd" }) {
+                            layout_compression.add_string_element (block);
+                        }
+                    }
+                    if (supports_advanced_profiles && advanced_available) {
+                        layout_compression.add_string_element ("bc7-balanced");
+                        foreach (var block in format.astc_sdr_compressions ()) {
+                            layout_compression.add_string_element (block);
+                        }
+                    }
+                    if (supports_parity_closure && advanced_available) {
+                        layout_compression.add_string_element ("bc7-linear");
                     }
                     collection.set_array_member ("layout-compression-options", layout_compression);
                 }
@@ -347,6 +479,9 @@ namespace ImageKit {
                         if (supports_generated_mipmaps) {
                             compression.add_string_element ("generate-mipmaps");
                         }
+                        if (supports_advanced_textures) {
+                            compression.add_string_element ("bc7-mode6");
+                        }
                         mode.set_array_member ("compression-options", compression);
                         mode.remove_member ("block-compression-lossy");
                         mode.remove_member ("bc1-continuous-alpha");
@@ -363,7 +498,8 @@ namespace ImageKit {
                         var filtered = new Json.Array ();
                         for (uint option = 0; option < original.get_length (); option++) {
                             var token = original.get_string_element (option);
-                            if (!token.has_prefix ("bc")) {
+                            if (!token.has_prefix ("bc") ||
+                                (supports_advanced_textures && token == "bc7-mode6")) {
                                 filtered.add_string_element (token);
                             }
                         }
@@ -543,6 +679,100 @@ namespace ImageKit {
                         mode.set_array_member ("compression-options", compression);
                     }
                 }
+                if (format.kind == EncoderKind.KTX2) {
+                    foreach (var range in new string[] { "sdr", "hdr" }) {
+                        description.get_object_member (range).set_boolean_member (
+                            "level-supercompression", supports_final_layouts);
+                    }
+                    description.get_object_member ("multipage").set_boolean_member (
+                        "level-supercompression", supports_final_layouts);
+                }
+                if (!supports_final_layouts) {
+                    foreach (var range in new string[] { "sdr", "hdr" }) {
+                        var mode = description.get_object_member (range);
+                        var original = mode.get_array_member ("compression-options");
+                        var filtered = new Json.Array ();
+                        for (uint option = 0; option < original.get_length (); option++) {
+                            var token = original.get_string_element (option);
+                            if (token.has_prefix ("signed-") || token.has_prefix ("ycbcr") ||
+                                token.contains ("maxval-") || token.has_prefix ("blackandwhite")) {
+                                continue;
+                            }
+                            filtered.add_string_element (token);
+                        }
+                        mode.set_array_member ("compression-options", filtered);
+                    }
+                }
+                if (!supports_specialist_layouts) {
+                    foreach (var range in new string[] { "sdr", "hdr" }) {
+                        var mode = description.get_object_member (range);
+                        var original = mode.get_array_member ("compression-options");
+                        var filtered = new Json.Array ();
+                        for (uint option = 0; option < original.get_length (); option++) {
+                            var token = original.get_string_element (option);
+                            if (token == "predictive" || token.has_prefix ("basis-") ||
+                                token == "generate-mipmaps-bc7-mode6" ||
+                                (range == "hdr" && token.has_prefix ("generate-mipmaps")) ||
+                                (format.kind == EncoderKind.EXR && !(token in
+                                    new string[] { "none", "deflate", "lzw" })) ||
+                                (format.kind == EncoderKind.PFM && token == "grayscale")) {
+                                continue;
+                            }
+                            filtered.add_string_element (token);
+                        }
+                        mode.set_array_member ("compression-options", filtered);
+                    }
+                    if (format.kind == EncoderKind.JPEG) {
+                        var depths = new Json.Array ();
+                        depths.add_int_element (8);
+                        description.get_object_member ("sdr").set_array_member ("bit-depths", depths);
+                    }
+                }
+                if (!supports_parity_closure) {
+                    var mode = description.get_object_member ("sdr");
+                    var original = mode.get_array_member ("compression-options");
+                    var filtered = new Json.Array ();
+                    for (uint option = 0; option < original.get_length (); option++) {
+                        var token = original.get_string_element (option);
+                        if (token != "bc7-linear" && token != "generate-mipmaps-bc7-linear") {
+                            filtered.add_string_element (token);
+                        }
+                    }
+                    mode.set_array_member ("compression-options", filtered);
+                }
+                if (!supports_advanced_profiles) {
+                    foreach (var range in new string[] { "sdr", "hdr" }) {
+                        var mode = description.get_object_member (range);
+                        var original = mode.get_array_member ("compression-options");
+                        var filtered = new Json.Array ();
+                        for (uint option = 0; option < original.get_length (); option++) {
+                            var token = original.get_string_element (option);
+                            if (token.contains ("astc-srgb-") || token.contains ("astc-linear-") ||
+                                token.has_suffix ("-balanced") ||
+                                token in new string[] { "source-channels", "tiled-mipmaps", "tiled-ripmaps" }) {
+                                continue;
+                            }
+                            filtered.add_string_element (token);
+                        }
+                        mode.set_array_member ("compression-options", filtered);
+                    }
+                    if (format.kind == EncoderKind.ASTC) {
+                        var mode = description.get_object_member ("hdr");
+                        mode.set_boolean_member ("available", false);
+                        mode.set_boolean_member ("implemented", false);
+                        mode.set_boolean_member ("required-baseline", false);
+                        mode.set_array_member ("bit-depths", new Json.Array ());
+                        mode.set_array_member ("compression-options", new Json.Array ());
+                        description.get_object_member ("hdr-representations").remove_member ("linear");
+                    } else {
+                        var representations = description.get_object_member ("hdr-representations");
+                        if (representations.has_member ("linear")) {
+                            representations.get_object_member ("linear").set_array_member (
+                                "compression-options", description.get_object_member ("hdr")
+                                    .get_array_member ("compression-options"));
+                        }
+                    }
+                }
                 var item_metadata = (format.kind == EncoderKind.HEIF ||
                     format.kind == EncoderKind.AVIF) && supports_source_metadata &&
                     supports_extended_sequence && supports_heif_static_hdr &&
@@ -563,11 +793,18 @@ namespace ImageKit {
             catalog.set_boolean_member ("bc-data-textures", supports_bc_data);
             catalog.set_boolean_member ("bc-signed-textures", supports_bc_signed);
             catalog.set_boolean_member ("texture-layouts", supports_texture_layouts);
+            catalog.set_boolean_member ("advanced-still-textures", supports_advanced_textures);
+            catalog.set_boolean_member ("bptc-all-mode-decode", supports_bptc_modes);
+            catalog.set_boolean_member ("advanced-texture-collections", supports_advanced_collections);
             catalog.set_boolean_member ("texture-layouts-v2", supports_texture_layouts_v2);
             catalog.set_boolean_member ("texture-cube-arrays", supports_cube_arrays);
             catalog.set_boolean_member ("ktx2-bc-supercompression", supports_bc_supercompression);
             catalog.set_boolean_member ("generated-mipmaps", supports_generated_mipmaps);
             catalog.set_boolean_member ("generated-bc-mipmaps", supports_generated_bc_mipmaps);
+            catalog.set_boolean_member ("priority2-parity-closure", supports_parity_closure);
+            catalog.set_boolean_member ("priority2-advanced-profiles", supports_advanced_profiles);
+            catalog.set_boolean_member ("priority2-specialist-layouts", supports_specialist_layouts);
+            catalog.set_boolean_member ("priority2-final-layouts", supports_final_layouts);
             catalog.set_boolean_member ("jp2-precision-layouts", supports_jp2_precision_layouts);
             catalog.set_boolean_member ("jp2-lossy-precision-layouts", supports_jp2_lossy_layouts);
             catalog.set_boolean_member ("tiff-sample-layouts", supports_tiff_sample_layouts);
@@ -613,6 +850,7 @@ namespace ImageKit {
             // Coefficient transforms must never degrade to pixel re-encoding.
             var capability = EncoderFormat.lookup (settings.format);
             if (recipe.version == 4 || capability.is_coefficient_export (settings) ||
+                (settings.format == "exr" && settings.compression == "source-channels") ||
                 GlycinFallback.installed ().length == 0) {
                 throw original;
             }
@@ -964,11 +1202,18 @@ namespace ImageKit {
             var capability = EncoderFormat.lookup (settings.format);
             if (pages) {
                 capability.validate_collection (settings, document.hdr);
+                if (capability.uses_named_exr_channels (settings) &&
+                    (count != capability.named_exr_channel_count (settings) ||
+                        (transform != null && !transform.is_default ()))) {
+                    throw new ImageError.EXPORT ("Named OpenEXR requires one unedited source page per channel");
+                }
                 var layout = capability.texture_layout_name (settings);
                 if ((layout == "cubemap" && count != 6) ||
                     (layout == "mip-chain" && (count < 2 || count > 15)) ||
                     (layout == "cube-mip-chain" && (count < 12 || count > 90 || count % 6 != 0)) ||
-                    (layout == "cube-array" && (count < 12 || count > 126 || count % 6 != 0))) {
+                    (layout == "cube-array" && (count < 12 || count > 126 || count % 6 != 0)) ||
+                    (layout == "mip-array" && count < 4) ||
+                    (layout == "cube-array-mip-chain" && (count < 24 || count % 6 != 0))) {
                     throw new ImageError.EXPORT ("Invalid texture layout image count");
                 }
             } else {
@@ -989,9 +1234,11 @@ namespace ImageKit {
                 throw new ImageError.EXPORT ("Mastering retention requires native HDR APNG or items");
             }
             var collection = pages && capability.uses_collection_writer ();
-            var linear_pages = pages && (capability.kind == EncoderKind.TIFF ||
-                capability.kind == EncoderKind.EXR) && !capability.is_direct_hdr (settings);
             var resolved = capability.resolve (settings, document.hdr);
+            var linear_pages = pages && (capability.kind == EncoderKind.TIFF ||
+                capability.kind == EncoderKind.EXR ||
+                capability.uses_advanced_collection (settings, resolved.hdr)) &&
+                !capability.is_direct_hdr (settings);
             transform?.validate ();
             var recipe = (transform ?? new RenderOptions ()).copy ();
             var loops = pages ? 0 : settings.sequence_loop_count >= 0 ?
@@ -1110,12 +1357,20 @@ namespace ImageKit {
         /** Rejects negotiated export variants before staging if the worker lacks their implementation. */
         private async void require_export_profile (ExportOptions settings, Cancellable stop)
                                                     throws Error {
-            if (EncoderFormat.lookup (settings.format).is_texture_layout (settings)) {
-                throw new ImageError.EXPORT ("Texture layouts require collection export");
+            if (EncoderFormat.lookup (settings.format).is_texture_layout (settings) ||
+                EncoderFormat.lookup (settings.format).uses_named_exr_channels (settings)) {
+                throw new ImageError.EXPORT ("Texture layouts and named channels require collection export");
             }
             var format = EncoderFormat.lookup (settings.format);
+            var advanced_texture = format.supports_advanced_textures () &&
+                (settings.compression == "bc7-mode6" || settings.output_hdr (false) ||
+                    settings.dynamic_range == "preserve");
             var mipmaps = format.generates_mipmaps (settings);
             var precision_layout = format.uses_precision_layout (settings);
+            var parity_closure = format.needs_parity_closure (settings);
+            var advanced_profiles = format.needs_advanced_profiles (settings);
+            var specialist = format.needs_specialist_layouts (settings);
+            var final_layout = format.needs_final_layouts (settings);
             var bc_supercompression = format.supercompressed_block (settings) != "";
             var bmp_bitfields = settings.format == "bmp" &&
                 settings.compression in new string[] { "rgb555", "bgra" };
@@ -1133,7 +1388,7 @@ namespace ImageKit {
                 settings.compression in new string[] { "rle4", "rle8" };
             var icns_indexed = settings.format == "icns" &&
                 settings.compression in new string[] { "indexed4", "indexed8" };
-            if (!precision_layout && !mipmaps && !bmp_bitfields && !pam_gray && !tiff_extended &&
+            if (!parity_closure && !advanced_profiles && !final_layout && !specialist && !advanced_texture && !precision_layout && !mipmaps && !bmp_bitfields && !pam_gray && !tiff_extended &&
                 !bc_data && !bc_signed && !ktx2_bc && !bmp_rle && !bc_supercompression &&
                 !icns_indexed &&
                 !settings.uses_extended_gain_map_profile ()) {
@@ -1150,7 +1405,10 @@ namespace ImageKit {
                 (linear_gray ? "tiff-linear-gray-layouts" :
                     linear_tiff_layout ? "tiff-linear-sample-layouts" : "tiff-sample-layouts") :
                 (settings.lossless ? "jp2-precision-layouts" : "jp2-lossy-precision-layouts");
-            unowned string capability = bc_supercompression ? "ktx2-bc-supercompression" :
+            unowned string capability = parity_closure ? "priority2-parity-closure" : advanced_profiles ? "priority2-advanced-profiles" :
+                final_layout ? "priority2-final-layouts" :
+                specialist ? "priority2-specialist-layouts" : advanced_texture ? "advanced-still-textures" :
+                bc_supercompression ? "ktx2-bc-supercompression" :
                 precision_layout ? precision_capability : mipmaps ?
                 (settings.compression == "generate-mipmaps" ? "generated-mipmaps" :
                     "generated-bc-mipmaps") : bmp_bitfields ? "bmp-bitfield-variants" :
@@ -1171,6 +1429,22 @@ namespace ImageKit {
             var parser = new Json.Parser ();
             parser.load_from_data (yield installed_encoders (stop));
             var root = parser.get_root ().get_object ();
+            if (pages && EncoderFormat.lookup (id).needs_parity_closure (settings) &&
+                !root.get_boolean_member_with_default ("priority2-parity-closure", false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for named channels and linear BC7");
+            }
+            if (pages && EncoderFormat.lookup (id).needs_final_layouts (settings, true) &&
+                !root.get_boolean_member_with_default ("priority2-final-layouts", false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for final layouts");
+            }
+            if (pages && EncoderFormat.lookup (id).needs_advanced_profiles (settings) &&
+                !root.get_boolean_member_with_default ("priority2-advanced-profiles", false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for advanced profiles");
+            }
+            if (pages && EncoderFormat.lookup (id).needs_specialist_layouts (settings) &&
+                !root.get_boolean_member_with_default ("priority2-specialist-layouts", false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for specialist layouts");
+            }
             if (!root.get_boolean_member_with_default ("incremental-sequence", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for incremental export");
             }
@@ -1202,6 +1476,10 @@ namespace ImageKit {
             if (pages && id == "tiff" && settings.compression in new string[] { "packbits", "zstd" } &&
                 !root.get_boolean_member_with_default ("tiff-" + settings.compression, false)) {
                 throw new ImageError.CODEC_MISSING ("Requested TIFF compression is unavailable");
+            }
+            if (pages && EncoderFormat.lookup (id).uses_advanced_collection (settings, hdr) &&
+                !root.get_boolean_member_with_default ("advanced-texture-collections", false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for advanced texture collections");
             }
             if (pages && EncoderFormat.lookup (id).is_texture_layout (settings) &&
                 !root.get_boolean_member_with_default ("texture-layouts", false)) {

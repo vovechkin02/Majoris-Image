@@ -186,7 +186,8 @@ requires `generated-mipmaps`; it is not a collection selector. Appending a
 BC1–BC5 suffix (including signed BC4/BC5) selects lossy compressed generated
 levels and requires `generated-bc-mipmaps`. Data channels use normalized
 area averaging; color channels retain alpha-weighted linear-light filtering.
-BC6H and BC7 remain outside these modes.
+BC6H and BC7 remain outside these collection and generated-mip modes;
+restricted still profiles are described below.
 PAM `compression="grayscale"` or `"grayscale-alpha"` selects exact neutral
 8/16-bit gray samples, with or without straight alpha (`pam-gray` capability).
 Non-neutral samples fail explicitly; no silent grayscale conversion is used.
@@ -196,7 +197,8 @@ entries respectively; overflow fails rather than quantizing. BMP is opaque; ICO
 accepts binary alpha and normalizes hidden RGB to zero. Indexed ICO is still-only.
 BMP also accepts `rle4` and `rle8` with the same exact opaque palette limits.
 KTX2 requires a matching canonical RGBSDA or BC descriptor and checked level
-alignment and framing. BC-compressed levels are not additionally supercompressed.
+alignment and framing. The existing BC1–BC5 still and regular array profiles can additionally use
+zlib or Zstandard; advanced BPTC profiles do not support supercompression.
 Orientation metadata is checked; vertical flips are normalized.
 Raw ASTC uses the required astcenc 5.2 library for 2D LDR sRGB, emits 4x4
 blocks and rejects HDR/error blocks. Raw ASTC has no transfer or primaries
@@ -1738,3 +1740,137 @@ requires opacity, while gray-alpha preserves straight alpha or synthesizes 1.
 The generated linear D50 gray ICC contract is converted to neutral working RGB
 without clipping finite negative and extended-range samples. General gray ICC
 profiles and transfer-coded PQ/HLG explicit layouts are not newly supported.
+
+### Advanced texture still profiles
+
+The `advanced-still-textures` worker capability gates the following
+explicit profiles for DDS, KTX and KTX2. Existing defaults are unchanged.
+For RGBA16F or RGBA32F choose `dynamic_range="hdr"`,
+`hdr_representation="linear"`, `profile="linear-srgb"`,
+`metadata="remove-all"`, `compression="none"`, and `bit_depth=16` or
+`32`. Only the float32 path is lossless with respect to normalized float32
+samples; the half-float path rounds to nearest-even and rejects overflow.
+Finite negative values and extended-range highlights are retained.
+
+For opaque HDR output, `compression="bc6h-ufloat-mode11"` or
+`"bc6h-sfloat-mode11"` uses 16-bit precision and requires `lossless=false`.
+The unsigned profile rejects negative samples. For SDR sRGB,
+`compression="bc7-mode6"` selects lossy BC7 with continuous alpha.
+The BPTC encoders use the named block modes. The `bptc-all-mode-decode`
+worker capability indicates support for all 14 standardized BC6H modes
+for each signedness, and all eight BC7 modes in the supported sRGB container
+profiles. Reserved block codes fail explicitly.
+
+KTX2 adds `astc-hdr-4x4`, `astc-hdr-5x4`, `astc-hdr-5x5`,
+`astc-hdr-6x5`, `astc-hdr-6x6`, `astc-hdr-8x5`, `astc-hdr-8x6`,
+`astc-hdr-8x8`, `astc-hdr-10x5`, `astc-hdr-10x6`, `astc-hdr-10x8`,
+`astc-hdr-10x10`, `astc-hdr-12x10`, and `astc-hdr-12x12`. These require
+16-bit HDR precision and lossy output; RGB is nonnegative and finite,
+with normalized straight alpha. Raw ASTC HDR is not inferred from
+unsignaled raw blocks. The new ASTC adapter is implemented but has not
+yet been qualified using the required library.
+
+Advanced still writers produce one surface, with an 8 Mi-pixel maximum.
+Native readers check canonical headers, aggregate resource bounds, and
+page selection in level/layer/face order. The `advanced-texture-collections`
+capability adds explicit advanced collection encoding; see the collection
+contract for geometry, ordering and resource limits. Advanced automatic
+mipmap generation and advanced supercompression remain unsupported.
+
+### Explicit component grids and outer level compression
+
+JPEG 2000 accepts `signed-rgb` and `signed-gray` at 8, 10, 12, or 16 bits.
+These selectors center the selected normalized unsigned grid at the signed
+midpoint; they do not reinterpret arbitrary source integers. Boxed JP2 accepts
+lossy `ycbcr422` and `ycbcr420` with full-range sYCC components and averaged
+chroma, including partial edge groups. These profiles require opaque samples.
+
+PGM, PPM, and PAM accept `maxval-N` for canonical decimal N in 1–65535.
+PAM additionally accepts `gray-maxval-N`, `gray-alpha-maxval-N`,
+`blackandwhite`, and `blackandwhite-alpha`. Exact grids are checked when
+lossless output is requested; binary tuples always require exact binary values.
+The normalized raster staging limit is 8 Mi pixels for these explicit grids.
+
+For KTX2, append `-zstd` or `-zlib` to an explicit non-Basis payload selector
+or supported geometry selector, including generated mipmap selectors.
+Examples: `bc7-mode6-zstd`, `generate-mipmaps-zlib`,
+`cube-array-mip-chain-bc6h-sfloat-mode11-zstd`, and `mip-array-bc4-zlib`.
+For uncompressed HDR payloads use `none-zstd` or `none-zlib` with the
+selected 16/32-bit linear representation. Outer compression preserves the
+encoded level bytes; it does not make a lossy block codec lossless. Existing
+Basis selectors retain their own compression semantics.
+
+Direct PQ/HLG TIFF grayscale and grayscale-alpha layouts require neutral
+samples in the normalized working image. The embedded gray ICC profile carries
+a tabulated transfer curve and luminance rather than the RGB-only CICP tag.
+HLG uses the 1000-nit reference display, gamma 1.2. Recognition is intentionally
+limited to the exact supported curve and luminance contract.
+
+The additive worker capability `priority2-final-layouts` gates these modes
+and the legacy icon collection profiles; the protocol version is unchanged.
+
+### Advanced ASTC, BPTC and OpenEXR profiles
+
+The additive `priority2-advanced-profiles` capability gates the following
+selectors. For ASTC (raw), `compression="astc-srgb-<footprint>"` with 8-bit
+SDR or `"astc-hdr-<footprint>"` with 16-bit linear HDR selects one of
+`4x4`, `5x4`, `5x5`, `6x5`, `6x6`, `8x5`, `8x6`, `8x8`, `10x5`, `10x6`,
+`10x8`, `10x10`, `12x10`, `12x12`. Raw HDR requires identifiable HDR blocks.
+Raw unsignaled LDR retains the established sRGB interpretation. KTX/KTX2 also
+accept `astc-linear-<footprint>` for linear storage of SDR samples, converting
+back to sRGB on normalized image decode. The KTX2 HDR selectors are retained.
+All ASTC encoding is lossy. Explicit container ASTC supports the existing
+advanced collection and generated mip selectors; raw ASTC is a single surface.
+
+DDS/KTX/KTX2 `bc6h-ufloat-balanced`, `bc6h-sfloat-balanced` and `bc7-balanced`
+are optional encoder-effort selections, not new on-disk formats. They choose
+between existing valid modes by decoded squared sample error. The earlier
+mode-specific selectors retain their exact behavior. Balanced modes compose
+with existing collection and generated-mip selectors.
+
+For OpenEXR, `tiled-mipmaps` or `tiled-ripmaps` generates a bounded hierarchy
+with 64x64 tiles, round-down dimensions and alpha-aware filtering, at 16-bit
+half or 32-bit float precision. The `source-channels` selector instead requires
+an original native OpenEXR source, HDR or source-preserving range, automatic
+bit depth (`0`), `lossless=true`, `profile="source"`, `metadata="remove-all"`,
+legacy alpha handling, unchanged geometry, no transform and no metadata
+retention options. It copies the selected source part, including all original
+named channels, overscan and stored resolutions, but does not carry arbitrary
+descriptive metadata. This is a source-preservation operation, not a new
+arbitrary-channel authoring or deep-image API. It does not accept staged or
+buffer export.
+
+### Named FLOAT channels and linear BC7
+
+The additive `priority2-parity-closure` capability introduces `bc7-linear`
+for DDS, KTX and KTX2 (including explicit collections, generated mipmaps and
+KTX2 supercompression). Use SDR, 8-bit normalized source precision, `lossless
+= false`, and the existing texture profile policy. The encoder converts sRGB
+color samples to linear storage; the decoder returns normalized color using
+the explicit container transfer information. Alpha is not transfer encoded.
+The existing `bc7-balanced` selector also evaluates mode 4 alongside modes 5
+and 6 without changing the fixed-mode selector.
+
+OpenEXR collection export accepts `compression="channels:R,G,B,depth.Z"`
+(or a Y-based tuple such as `channels:Y,A,depth.Z`). Use one equal-size,
+neutral grayscale source page per name, in order, through `encode_multipage`.
+Use `dynamic_range="hdr"`, `bit_depth=32`, `profile="linear-srgb"`,
+`metadata="remove-all"`, `lossless=true`, default linear HDR interpretation,
+legacy alpha handling, and unchanged geometry. The reference white must be
+203 nits, with no peak override, extra HDR metadata or transform. Names must
+be unique, contain 1–32 ASCII letters, digits, underscores or dots, and
+include R/G/B or Y (not both). Two to sixteen channels are permitted. Source
+pages go through the existing normalized grayscale conversion; the assembler
+preserves their staged FLOAT values, including finite extended-range samples.
+A named A plane must be within [0,1]. The result is one scanline EXR part, not
+one part per channel. The combined budget is 32 Mi samples; dimensions must
+match and be at most 16,383 pixels per axis. The `named-float-channels`
+collection capability advertises this operation. Native source-part copying
+continues to preserve original windows, levels and original sample types;
+new arbitrary UINT/HALF planes and deep data are not authored by this API.
+
+Advanced texture input additionally accepts explicit horizontal orientation,
+RGBA/constant swizzles and premultiplied/opaque alpha declarations within the
+validated container profiles. Unsupported or ambiguous combinations fail
+rather than silently discard information. Existing encoder defaults remain
+unchanged.

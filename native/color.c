@@ -233,7 +233,28 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
             }
             custom_matrix = TRUE;
         }
-        rgb = g_object_ref(image);
+        if (image->Bands == 1 || image->Bands == 2) {
+            g_autoptr(VipsImage) gray = NULL;
+            g_autoptr(VipsImage) alpha = NULL;
+            g_autoptr(VipsImage) neutral = NULL;
+            if (vips_extract_band(image, &gray, 0, NULL)) {
+                goto fail;
+            }
+            VipsImage *channels[] = {gray, gray, gray};
+            if (vips_bandjoin(channels, &neutral, 3, NULL)) {
+                goto fail;
+            }
+            if (image->Bands == 2) {
+                if (vips_extract_band(image, &alpha, 1, NULL) ||
+                    vips_bandjoin2(neutral, alpha, &rgb, NULL)) {
+                    goto fail;
+                }
+            } else {
+                rgb = g_steal_pointer(&neutral);
+            }
+        } else {
+            rgb = g_object_ref(image);
+        }
     } else if (vips_image_get_typeof(image, VIPS_META_ICC_NAME) &&
                (image->BandFmt == VIPS_FORMAT_FLOAT || image->BandFmt == VIPS_FORMAT_DOUBLE) &&
                (image->Bands == 1 || image->Bands == 2) && is_linear_gray_profile(image)) {

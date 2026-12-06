@@ -33,7 +33,7 @@ worker = executable(
   'main.vala',
   worker_sources,
   worker_contract,
-  dependencies: [gio, json, gexiv, c_compiler.find_library('turbojpeg')],
+  dependencies: [gio, json, gexiv, turbojpeg],
   # Link the codec archive without passing its C-only packages to valac.
   link_with: native_bridge,
   include_directories: include_directories('../../native', '.'),

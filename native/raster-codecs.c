@@ -1,4 +1,5 @@
 #include <MagickWand/MagickWand.h>
+#include <math.h>
 #include <lcms2.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -8,6 +9,8 @@
 
 #include <glib/gstdio.h>
 
+#include "advanced-texture.h"
+#include "ktx-basis.h"
 #include "bridge.h"
 #include "farbfeld.h"
 #include "icon-container.h"
@@ -120,6 +123,11 @@ static const char *mipmap_family(const char *format)
         {"ktx2-generate-mipmaps-bc4-snorm", "ktx2-bc4-snorm"},
         {"ktx2-generate-mipmaps-bc5-snorm", "ktx2-bc5-snorm"},
     };
+    char base[64];
+    if (!strncmp(format, "ktx2-", 5)) {
+        image_texture_split_supercompression(format, base);
+        format = base;
+    }
     for (unsigned index = 0; index < G_N_ELEMENTS(modes); index++) {
         if (!strcmp(format, modes[index].selector)) {
             return modes[index].codec;
@@ -133,7 +141,7 @@ static gboolean is_texture(const char *format)
 {
     char payload[24];
     bool zstd;
-    return image_texture_supercompressed_bc(format, payload, &zstd) ||
+    return image_basis_available(format) || image_texture_supercompressed_bc(format, payload, &zstd) ||
         mipmap_family(format) || is_data_texture(format) || !strcmp(format, "ktx") ||
         !strcmp(format, "ktx2") ||
         !strcmp(format, "ktx-bc1") || !strcmp(format, "ktx-bc2") || !strcmp(format, "ktx-bc3") ||
@@ -267,12 +275,129 @@ gboolean image_codec_xbm_signature(const char *path)
         strstr(text, "_width ") && strstr(text, "_height ") && strstr(text, "_bits[");
 }
 
+/** Converts a selected advanced texture without quantizing linear HDR samples. */
+static VipsImage *read_advanced_texture(const char *path, const char *format, int page,
+                                        GError **error)
+{
+    uint32_t width = 0, height = 0, count = 0;
+    ImageAdvancedTextureFormat representation = IMAGE_TEXTURE_UNRECOGNIZED;
+    float *samples = page >= 0 ? image_advanced_texture_read(path, format, (unsigned)page,
+        &width, &height, &count, &representation) : NULL;
+    VipsImage *output = NULL;
+    if (samples) {
+        gboolean sdr = image_advanced_texture_is_sdr(representation);
+        size_t length = (size_t)width * height * 4;
+        g_autoptr(VipsImage) memory = NULL;
+        if (sdr) {
+            // Reuse the allocation: the forward conversion cannot overwrite unread floats.
+            uint8_t *bytes = (uint8_t *)samples;
+            for (size_t index = 0; index < length; index++) {
+                float value = samples[index];
+                if (index % 4 != 3 && image_advanced_texture_is_linear_sdr(representation)) {
+                    value = value <= 0.0031308f ? value * 12.92f :
+                        1.055f * powf(value, 1.0f / 2.4f) - 0.055f;
+                }
+                bytes[index] = (uint8_t)lroundf(fminf(1, fmaxf(0, value)) * 255.0f);
+            }
+            memory = vips_image_new_from_memory_copy(bytes, length, width, height, 4,
+                VIPS_FORMAT_UCHAR);
+        } else {
+            gboolean opaque = representation == IMAGE_TEXTURE_BC6H_UFLOAT ||
+                representation == IMAGE_TEXTURE_BC6H_SFLOAT;
+            unsigned bands = opaque ? 3 : 4;
+            if (opaque) {
+                for (size_t pixel = 0; pixel < (size_t)width * height; pixel++) {
+                    memmove(samples + pixel * 3, samples + pixel * 4, 3 * sizeof(float));
+                }
+            }
+            memory = vips_image_new_from_memory_copy(samples, (size_t)width * height * bands *
+                sizeof(float), width, height, bands, VIPS_FORMAT_FLOAT);
+        }
+        free(samples);
+        if (memory && !vips_copy(memory, &output, "interpretation",
+            sdr ? VIPS_INTERPRETATION_sRGB : VIPS_INTERPRETATION_scRGB, NULL)) {
+            vips_image_set_string(output, "vips-loader", "raster-native");
+            vips_image_set_int(output, "n-pages", count);
+            vips_image_set_int(output, "majoris-image-bit-depth", sdr ? 8 :
+                representation == IMAGE_TEXTURE_RGBA32F ? 32 : 16);
+            vips_image_set_int(output, "majoris-image-hdr", !sdr);
+            if (!sdr) {
+                image_codec_tag_linear(output);
+                vips_image_set_int(output, "majoris-image-working-linear", 1);
+            }
+            return output;
+        }
+        g_clear_object(&output);
+    }
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+        "Invalid advanced texture or unsupported block mode or layout");
+    return NULL;
+}
+
+/** Writes explicit floating-point or BPTC samples from the worker's normalized image. */
+gboolean image_codec_advanced_texture_write(VipsImage *image, const char *path,
+    const char *format, int depth, const char *compression, GError **error)
+{
+    char outer_base[64];
+    unsigned scheme = image_texture_split_supercompression(compression, outer_base);
+    compression = outer_base;
+    gboolean generate = !strcmp(compression, "generate-mipmaps") ||
+        !strncmp(compression, "generate-mipmaps-", 17);
+    const char *selector = generate ? (!strcmp(compression, "generate-mipmaps") ? "none" :
+        compression + 17) : compression;
+    if (scheme && strcmp(format, "ktx2")) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+            "Outer texture compression requires KTX2");
+        return FALSE;
+    }
+    ImageAdvancedTextureFormat representation = image_advanced_texture_selector(format,
+        depth, selector);
+    gboolean sdr = image_advanced_texture_is_sdr(representation);
+    if (representation == IMAGE_TEXTURE_UNRECOGNIZED || image->Xsize <= 0 || image->Ysize <= 0 ||
+        image->Xsize > 16384 || image->Ysize > 16384 ||
+        (guint64)image->Xsize * image->Ysize > 8ULL * 1024 * 1024 ||
+        (image->Bands != 3 && image->Bands != 4) ||
+        image->BandFmt != (sdr ? VIPS_FORMAT_UCHAR : VIPS_FORMAT_FLOAT)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+            "Advanced texture exceeds its normalized raster contract");
+        return FALSE;
+    }
+    size_t length = 0;
+    size_t count = (size_t)image->Xsize * image->Ysize * image->Bands;
+    g_autofree void *raw = vips_image_write_to_memory(image, &length);
+    g_autofree float *normalized = NULL;
+    gboolean valid = raw && length == count * (sdr ? 1 : sizeof(float));
+    if (valid && sdr) {
+        normalized = g_try_new(float, count);
+        valid = normalized != NULL;
+        for (size_t index = 0; valid && index < count; index++) {
+            normalized[index] = ((const uint8_t *)raw)[index] / 255.0f;
+        }
+    }
+    if (valid) {
+        valid = image_advanced_texture_write_levels(path, format, representation,
+            image->Xsize, image->Ysize, image->Bands, sdr ? normalized : raw, generate);
+        if (valid && scheme) {
+            valid = image_texture_supercompress_file(path, scheme);
+            if (!valid) {
+                remove(path);
+            }
+        }
+    }
+    if (!valid) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+            "Cannot encode requested advanced texture representation");
+    }
+    return valid;
+}
+
 /** Converts a selected native texture surface to the standard worker raster. */
 static VipsImage *read_texture(const char *path, const char *format, int page, GError **error)
 {
     uint32_t width = 0, height = 0, count = 0;
-    uint8_t *pixels = page >= 0 ? image_texture_read_page(path, format, (unsigned)page,
-        &width, &height, &count) : NULL;
+    uint8_t *pixels = page >= 0 ? (!strcmp(format, "ktx2") && image_basis_signature(path) ?
+        image_basis_read(path, (unsigned)page, &width, &height, &count) :
+        image_texture_read_page(path, format, (unsigned)page, &width, &height, &count)) : NULL;
     VipsImage *output = NULL;
     if (pixels) {
         g_autoptr(VipsImage) memory = vips_image_new_from_memory_copy(pixels,
@@ -384,6 +509,9 @@ static gboolean write_farbfeld(VipsImage *image, const char *path, GError **erro
 /** Decodes one explicitly identified raster image inside the existing worker sandbox. */
 VipsImage *image_codec_raster_read(const char *path, const char *format, int page, GError **error)
 {
+    if (image_advanced_texture_format(path, format) != IMAGE_TEXTURE_UNRECOGNIZED) {
+        return read_advanced_texture(path, format, page, error);
+    }
     if (!image_codec_raster_available(format)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
                             "Required raster codec is unavailable");
@@ -625,10 +753,16 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
             samples = rgba;
         }
         const char *mipmap = mipmap_family(format);
-        if (mipmap ? image_texture_generate_mipmaps(path, mipmap, image->Xsize, image->Ysize,
-                                                    samples) :
+        if (image_basis_available(format) ? image_basis_write(path, format, image->Xsize,
+                image->Ysize, samples) : mipmap ? image_texture_generate_mipmaps(path, mipmap,
+                image->Xsize, image->Ysize, samples) :
             image_texture_write(path, format, image->Xsize, image->Ysize, samples)) {
-            return TRUE;
+            char base[64];
+            unsigned scheme = mipmap ? image_texture_split_supercompression(format, base) : 0;
+            if (!scheme || image_texture_supercompress_file(path, scheme)) {
+                return TRUE;
+            }
+            remove(path);
         }
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "Cannot encode requested texture layout");

@@ -4,6 +4,7 @@
 #include "hdr-icc-matrix.h"
 #include "heif-hdr-metadata.h"
 #include "tiff-compression.h"
+#include "tiff-layout.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -242,7 +243,7 @@ done:
 }
 
 /** Creates an ICC v4 RGB profile with authoritative full-range CICP signaling. */
-static cmsHPROFILE make_hdr_profile(int transfer)
+static cmsHPROFILE make_hdr_profile(int transfer, gboolean gray)
 {
     cmsCIExyY white = {.3127, .3290, 1};
     cmsCIExyYTRIPLE primaries = {{.708, .292, 1}, {.170, .797, 1}, {.131, .046, 1}};
@@ -253,20 +254,22 @@ static cmsHPROFILE make_hdr_profile(int transfer)
         double code = i / 4095.0;
         double linear = transfer == 16 ? image_codec_pq_to_linear(code) / 10000 :
             image_codec_hlg_to_linear(code);
-        samples[i] = (cmsUInt16Number)lround(CLAMP(linear, 0, 1) * 65535);
+        samples[i] = gray ? image_codec_hdr_gray_curve_sample(transfer, i) :
+            (cmsUInt16Number)lround(CLAMP(linear, 0, 1) * 65535);
     }
     cmsToneCurve *curve = cmsBuildTabulatedToneCurve16(NULL, 4096, samples);
     if (!curve) {
         return NULL;
     }
     cmsToneCurve *curves[] = {curve, curve, curve};
-    cmsHPROFILE profile = cmsCreateRGBProfile(&white, &primaries, curves);
+    cmsHPROFILE profile = gray ? cmsCreateGrayProfile(cmsD50_xyY(), curve) :
+        cmsCreateRGBProfile(&white, &primaries, curves);
     cmsFreeToneCurve(curve);
     if (profile) {
         cmsSetProfileVersion(profile, 4.4);
         const guint8 cicp[] = {'c','i','c','p',0,0,0,0,9,(guint8)transfer,0,1};
         cmsCIEXYZ luminance = {0, transfer == 16 ? 10000 : 1000, 0};
-        if (!cmsWriteRawTag(profile, (cmsTagSignature)0x63696370, cicp, sizeof(cicp)) ||
+        if ((!gray && !cmsWriteRawTag(profile, (cmsTagSignature)0x63696370, cicp, sizeof(cicp))) ||
             !cmsWriteTag(profile, cmsSigLuminanceTag, &luminance)) {
             cmsCloseProfile(profile);
             return NULL;
@@ -319,6 +322,14 @@ static gboolean annotate_hdr_icc(VipsImage *image, gboolean require_16_bit, GErr
     }
     int primaries;
     int transfer;
+    int gray_transfer = require_16_bit && (image->Bands == 1 || image->Bands == 2) ?
+        image_codec_hdr_gray_profile(data, size) : 0;
+    if (gray_transfer && image->BandFmt == VIPS_FORMAT_USHORT) {
+        vips_image_set_int(image, "majoris-image-primaries", 9);
+        vips_image_set_int(image, "majoris-image-transfer", gray_transfer);
+        vips_image_set_int(image, "majoris-image-hdr", 1);
+        return TRUE;
+    }
     int status = image_codec_hdr_icc_signaling(data, size, &primaries, &transfer);
     if (!status) {
         return TRUE;
@@ -342,11 +353,20 @@ gboolean image_codec_annotate_tiff_hdr(VipsImage *image, GError **error)
     return annotate_hdr_icc(image, TRUE, error);
 }
 
+/** Maps additive direct HDR TIFF layout selectors to the existing lossless layout writer. */
+static const char *hdr_tiff_layout(int compression)
+{
+    return compression == 8 ? "planar" : compression == 9 ? "tiled" :
+        compression == 10 ? "grayscale" : compression == 11 ? "grayscale-alpha" : NULL;
+}
+
 /** Writes a single 16-bit TIFF with an embedded HDR ICC profile and straight alpha. */
 static gboolean write_tiff(VipsImage *image, const char *path, int transfer, double white_nits,
                            double peak_nits, int compression, const char *policy, GError **error)
 {
-    cmsHPROFILE profile = make_hdr_profile(transfer);
+    const char *layout = hdr_tiff_layout(compression);
+    gboolean gray = layout && !strncmp(layout, "grayscale", 9);
+    cmsHPROFILE profile = make_hdr_profile(transfer, gray);
     cmsUInt32Number size = 0;
     g_autofree void *icc = NULL;
     g_autofree guint8 *row = g_try_malloc_n(image->Xsize, image->Bands * 2);
@@ -358,6 +378,38 @@ static gboolean write_tiff(VipsImage *image, const char *path, int transfer, dou
     }
     icc = g_try_malloc(size);
     if (!icc || !cmsSaveProfileToMem(profile, icc, &size)) {
+        goto done;
+    }
+    if (layout) {
+        size_t row_size = (size_t)image->Xsize * image->Bands * 2;
+        if ((uint64_t)image->Xsize * image->Ysize > 16ULL * 1024 * 1024) {
+            goto done;
+        }
+        g_autofree uint16_t *samples = g_try_malloc_n(image->Ysize, row_size);
+        if (!samples) {
+            goto done;
+        }
+        for (int y = 0; y < image->Ysize; y++) {
+            if (!encode_row(region, y, row, 16, transfer, white_nits, peak_nits, policy, error)) {
+                goto done;
+            }
+            uint16_t *destination = samples + (size_t)y * image->Xsize * image->Bands;
+            for (size_t i = 0; i < row_size / 2; i++) {
+                destination[i] = ((uint16_t)row[2 * i] << 8) | row[2 * i + 1];
+            }
+            if (gray) {
+                const float *linear = (const float *)VIPS_REGION_ADDR(region, 0, y);
+                for (int x = 0; x < image->Xsize; x++) {
+                    size_t index = (size_t)x * image->Bands;
+                    if (linear[index] != linear[index + 1] || linear[index] != linear[index + 2]) {
+                        goto done;
+                    }
+                    destination[index + 1] = destination[index + 2] = destination[index];
+                }
+            }
+        }
+        ok = image_tiff_write_layout(path, image->Xsize, image->Ysize, image->Bands, 16,
+            samples, layout, icc, size);
         goto done;
     }
     file = TIFFOpen(path, "w");
@@ -406,12 +458,13 @@ done:
         TIFF *encoded = TIFFOpen(path, "r");
         uint16_t method = 0;
         ok = encoded && TIFFGetFieldDefaulted(encoded, TIFFTAG_COMPRESSION, &method) &&
-            method == image_tiff_compression_from_wire(compression);
+            method == image_tiff_compression_from_wire(layout ? 6 : compression);
         if (encoded) {
             TIFFClose(encoded);
         }
         ok = ok && actual && actual->Xsize == image->Xsize && actual->Ysize == image->Ysize &&
-            actual->Bands == image->Bands && image_codec_annotate_tiff_hdr(actual, error) &&
+            actual->Bands == (gray ? (compression == 11 ? 2 : 1) : image->Bands) &&
+            image_codec_annotate_tiff_hdr(actual, error) &&
             !vips_image_get_int(actual, "majoris-image-transfer", &actual_transfer) &&
             actual_transfer == transfer;
     }
@@ -448,7 +501,7 @@ static gboolean write_hdr_policy(VipsImage *image, const char *path, const char 
         ((png || jxl || tiff) ? depth != 16 : (depth != 10 && depth != 12)) ||
         (lossless && !(png || jxl || tiff)) || quality < 1 || quality > 100 ||
         (png && (compression < 0 || compression > 9)) ||
-        (tiff && !image_tiff_compression_from_wire(compression)) ||
+        (tiff && !image_tiff_compression_from_wire(hdr_tiff_layout(compression) ? 6 : compression)) ||
         !image_codec_hdr_metadata_pack(display, mastering_min, mastering_max, max_cll,
                                        max_fall, mdcv, clli) ||
         (!static_metadata && (has_mastering || max_cll)) ||

@@ -220,6 +220,35 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
         }
         // Restore the SDR destination used by the publication/cancellation assertions below.
         yield encoder.encode_multipage (first, destination, 0, 2, settings);
+        // Advanced collections stage each normalized texture surface once.
+        foreach (var format in new string[] { "dds", "ktx", "ktx2" }) {
+            foreach (var depth in new int[] { 8, 16, 32 }) {
+                var target = File.new_for_path (destination.get_path () + ".advanced-" +
+                    depth.to_string () + "." + format);
+                var texture = new ExportOptions ();
+                texture.format = format;
+                texture.metadata = "remove-all";
+                texture.dynamic_range = depth == 8 ? "sdr" : "hdr";
+                texture.hdr_representation = depth == 8 ? "legacy" : "linear";
+                texture.profile = depth == 8 ? "srgb" : "linear-srgb";
+                texture.bit_depth = depth;
+                texture.compression = depth == 8 ? "bc7-mode6" : "none";
+                texture.width = texture.height = 64;
+                texture.maintain_aspect = false;
+                texture.lossless = depth == 32;
+                try {
+                    yield encoder.encode_multipage (first, target, 0, 2, texture);
+                    var restored = yield registry.open (new ImageSource (target));
+                    assert (restored.page_count == 2 && !restored.animated);
+                    assert (restored.hdr == (depth != 8));
+                    var surface = yield restored.open_page (1);
+                    assert (surface.width == 64 && surface.height == 64);
+                    assert (surface.hdr == (depth != 8));
+                } finally {
+                    FileUtils.unlink (target.get_path ());
+                }
+            }
+        }
         // Each independent collection retains selection order without becoming an animation.
         foreach (var variant in new string[] { "dds", "dds-bc1", "dds-bc2", "dds-bc3",
             "ktx", "ktx-bc1", "ktx-bc2", "ktx-bc3", "ktx2", "ktx2-zlib", "ktx2-zstd", "ktx2-bc1", "ktx2-bc2", "ktx2-bc3",
@@ -558,7 +587,51 @@ private async void verify_gain_map_pair (DecoderRegistry registry) throws Error 
     }
 }
 
+/** Assembles independent grayscale pages into a new named-channel EXR. */
+private async void verify_named_exr_export (string directory) throws Error {
+    var registry = new DecoderRegistry ();
+    var input = new ImageSource (File.new_for_path (Path.build_filename (directory,
+        "named-planes.tiff")));
+    var document = yield registry.open (input);
+    assert (document.page_count == 4 && !document.animated);
+    var destination = File.new_for_path (Path.build_filename (Environment.get_tmp_dir (),
+        "imagekit-named-channels.exr"));
+    var options = new ExportOptions ();
+    options.format = "exr";
+    options.compression = "channels:R,G,B,depth.Z";
+    options.profile = "linear-srgb";
+    options.metadata = "remove-all";
+    options.dynamic_range = "hdr";
+    options.bit_depth = 32;
+    options.lossless = true;
+    var encoder = new EncoderRegistry ();
+    try {
+        yield encoder.encode_multipage (document, destination, 0, 4, options);
+        var result = yield registry.open (new ImageSource (destination));
+        assert (result.hdr && result.page_count == 1 && result.width == 4 && result.height == 3);
+        assert (Math.fabs (sample (result.preview, 0, 0, 0) - 1.0) < 0.01);
+        assert (Math.fabs (sample (result.preview, 0, 0, 1)) < 0.01);
+        assert (Math.fabs (sample (result.preview, 0, 0, 2) - 1.0) < 0.01);
+        try {
+            yield encoder.encode_multipage (document, destination, 0, 3, options);
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            // A channel count mismatch must fail before staging or publication.
+        }
+        options.compression = "channels:R,G,B,R";
+        try {
+            options.validate ();
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            // Duplicate channel names are invalid even before opening a source.
+        }
+    } finally {
+        FileUtils.unlink (destination.get_path ());
+    }
+}
+
 async void verify_headless_core_api (string directory, string large_path) throws Error {
+    yield verify_named_exr_export (directory);
     yield verify_failed_stream_ownership ();
     yield verify_selected_page_export (new DecoderRegistry (), directory);
     var recipe = RenderOptions.deserialize ("{\"version\":2,\"nearest-neighbour\":true}");
@@ -1082,6 +1155,29 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
                 }
             } finally {
                 FileUtils.unlink (target.get_path ());
+            }
+        }
+        // Verify public linear HDR texture export and source precision without SDR conversion.
+        foreach (var format in new string[] { "dds", "ktx", "ktx2" }) {
+            foreach (var depth in new int[] { 16, 32 }) {
+                var target = directory.get_child ("linear-texture." + format);
+                try {
+                    settings.format = format;
+                    settings.hdr_representation = "linear";
+                    settings.profile = "linear-srgb";
+                    settings.bit_depth = depth;
+                    settings.compression = "none";
+                    settings.lossless = depth == 32;
+                    yield encoder.encode (source, target, settings);
+                    var restored = yield registry.open (new ImageSource (target));
+                    assert (restored.hdr && restored.has_alpha && restored.bit_depth == depth);
+                    for (int channel = 0; channel < 4; channel++) {
+                        assert (Math.fabs (sample (restored.preview, 16, 8, channel) -
+                            sample (original_hdr.preview, 16, 8, channel)) < 0.005);
+                    }
+                } finally {
+                    FileUtils.unlink (target.get_path ());
+                }
             }
         }
         // Exercise explicit linear HDR TIFF storage through the public worker API.

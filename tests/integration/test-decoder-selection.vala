@@ -463,12 +463,13 @@ private async void verify_overlapping_apng (ImageDocument animation,
         expected_later.preview.bytes) == 0);
 }
 
-/** Confirms texture arrays are advertised as multi-image decoder capabilities. */
+/** Confirms the installed texture and extended JPEG decoder capabilities. */
 private async void verify_texture_catalog (DecoderRegistry registry) throws Error {
     var parser = new Json.Parser ();
     parser.load_from_data (yield registry.installed_codecs ());
     var entries = parser.get_root ().get_array ();
-    foreach (var mime in new string[] { "image/vnd-ms.dds", "image/ktx", "image/ktx2" }) {
+    foreach (var mime in new string[] { "image/vnd-ms.dds", "image/ktx", "image/ktx2",
+        "image/astc" }) {
         var found = false;
         for (uint index = 0; index < entries.get_length (); index++) {
             var entry = entries.get_object_element (index);
@@ -478,14 +479,29 @@ private async void verify_texture_catalog (DecoderRegistry registry) throws Erro
             var types = entry.get_array_member ("mime-types");
             for (uint item = 0; item < types.get_length (); item++) {
                 if (types.get_string_element (item) == mime) {
-                    assert ((entry.get_int_member ("capability-flags") &
-                        (int64) ImageCapabilities.MULTI_IMAGE) != 0);
+                    var flags = entry.get_int_member ("capability-flags");
+                    assert ((flags & (int64) ImageCapabilities.HDR) != 0);
+                    assert ((flags & (int64) ImageCapabilities.HIGH_DEPTH) != 0);
+                    assert (((flags & (int64) ImageCapabilities.MULTI_IMAGE) != 0) ==
+                        (mime != "image/astc"));
                     found = true;
                 }
             }
         }
         assert (found);
     }
+    var jpeg_precision = false;
+    for (uint index = 0; index < entries.get_length (); index++) {
+        var entry = entries.get_object_element (index);
+        if (entry.get_string_member ("operation") == "jpeg-precision-native") {
+            var types = entry.get_array_member ("mime-types");
+            assert (types.get_length () == 1 && types.get_string_element (0) == "image/jpeg");
+            assert ((entry.get_int_member ("capability-flags") &
+                (int64) ImageCapabilities.HIGH_DEPTH) != 0);
+            jpeg_precision = true;
+        }
+    }
+    assert (jpeg_precision);
 }
 
 async void verify_decoder_selection_and_frames (string[] args) throws Error {

@@ -40,3 +40,8 @@ and dimensions are unchanged.
 named OpenEXR channel assembly. Reproduce using Pillow: create four mode L
 images of size (4, 3) filled with 255, 0, 255 and 128, then save the first
 with `save_all=True` and the other three as `append_images`.
+
+`vector.svgz` is the deterministic gzip-compressed form of the existing CC0
+`vector.svg` fixture (Python `gzip.compress` with `mtime=0`). The public
+headless test compares source geometry, preview bytes and region samples for
+both representations.

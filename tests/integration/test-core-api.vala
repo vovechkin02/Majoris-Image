@@ -718,6 +718,16 @@ async void verify_headless_core_api (string directory, string large_path) throws
     var vector = new ImageSource (File.new_for_path (Path.build_filename (directory, "vector.svg")));
     var svg = yield registry.open (vector);
     assert (svg.vector && svg.supports_regions);
+    var compressed_vector = new ImageSource (File.new_for_path (
+        Path.build_filename (directory, "vector.svgz")));
+    var svgz = yield registry.open (compressed_vector);
+    assert (svgz.vector && svgz.supports_regions && svgz.mime_type == "image/svg+xml-compressed");
+    assert (svgz.width == svg.width && svgz.height == svg.height);
+    assert (svgz.preview.bytes.compare (svg.preview.bytes) == 0);
+    var compressed_region = yield svgz.render_region (10, 10, 16, 16, 1);
+    var original_region = yield svg.render_region (10, 10, 16, 16, 1);
+    assert (compressed_region.bytes.compare (original_region.bytes) == 0);
+
 
     var multipart = new ImageSource (File.new_for_path (Path.build_filename (directory, "multipart.exr")));
     var exr = yield registry.open (multipart);

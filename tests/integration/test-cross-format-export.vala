@@ -71,7 +71,18 @@ private async void verify_exports (string jpeg_path) throws Error {
         }
         if (id in new string[] { "bmp", "ico", "qoi", "tga", "dds" }) {
             assert (decoded.decoder == "raster-native");
-            assert (sample_channel (decoded.preview, 0) > 0.9f);
+        }
+        // The generated navigation JPEG is a solid red image. Verify actual decoded
+        // samples for every baseline encoder, not only dimensions and MIME types.
+        if (id == "pbm" || id == "pgm") {
+            assert (Math.fabs (sample_channel (decoded.preview, 0) -
+                sample_channel (decoded.preview, 1)) < 0.01);
+            assert (Math.fabs (sample_channel (decoded.preview, 1) -
+                sample_channel (decoded.preview, 2)) < 0.01);
+        } else {
+            assert (sample_channel (decoded.preview, 0) > 0.65f);
+            assert (sample_channel (decoded.preview, 1) < 0.15f);
+            assert (sample_channel (decoded.preview, 2) < 0.15f);
         }
         FileUtils.unlink (destination.get_path ());
     }

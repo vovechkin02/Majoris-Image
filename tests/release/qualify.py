@@ -8,6 +8,24 @@ from pathlib import Path
 from typing import Any
 
 CORE_TESTS = {
+    "Source declaration documentation",
+    "Performance baseline acceptance policy",
+    "Extended viewer-memory diagnostic policy",
+    "GPU profiling subprocess safety policy",
+    "RAW fixture and physical GPU preflight policy",
+    "Private decoder routing compatibility",
+    "Glycin source precision reconciliation",
+    "HDR display and ISO gain-map references",
+    "HDR ICC matrix colorants and malformed profiles",
+    "ICC decoder allocation budget",
+    "JPEG XL gain-box framing and expansion budget",
+    "PQ and HLG sequence static metadata round trip",
+    "JPEG XL gain-map raster round trip",
+    "HEIF HDR metadata conversion and attachment",
+    "Render recipe copying and compatibility",
+    "Source sniffing stream closure and error precedence",
+    "Lossless JPEG public export",
+    "Specialist JPEG and Basis public round trips",
     "Explicit sample grids, icon collections and HDR gray profiles",
     "Specialist JPEG, Basis and OpenEXR layouts",
     "Advanced float and BPTC texture profiles",
@@ -53,6 +71,8 @@ GTK_TESTS = {
     "GTK viewer readiness and load errors",
 }
 RELEASE_TESTS = {
+    "Ultra HDR public gain-map round trip",
+    "Glycin frame layouts and resampling",
     "Complete 8K tile coverage",
     "GTK lifecycle stress",
     "Real-camera RAW decoding",

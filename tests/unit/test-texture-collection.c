@@ -9,6 +9,7 @@
 #include <png.h>
 
 #include "collection-writer.h"
+#include "ktx-basis.h"
 #include "texture-codecs.h"
 
 /** Writes the big-endian staging record field. */
@@ -21,6 +22,14 @@ static void write_number(FILE *file, uint32_t number)
 /** Returns one distinguishable color within the selected block format's channel contract. */
 static void sample_color(unsigned index, const char *profile, uint8_t color[4])
 {
+    if (!strncmp(profile, "basis-", 6)) {
+        static const uint8_t colors[][4] = {
+            {240, 24, 24, 255}, {24, 240, 24, 255},
+            {24, 24, 240, 255}, {224, 224, 224, 255},
+        };
+        memcpy(color, colors[index % 4], 4);
+        return;
+    }
     bool data = !strncmp(profile, "bc4", 3) || !strncmp(profile, "bc5", 3);
     color[0] = (uint8_t)(index * 31);
     color[1] = !strncmp(profile, "bc4", 3) ? 0 : 50;
@@ -222,6 +231,44 @@ static void verify_supercompression(const char *source, const char *target,
     assert(access(target, F_OK) != 0);
 }
 
+/** Verifies each Basis collection geometry with distinct, independently selected surfaces. */
+static void verify_basis_collection(const char *source, const char *target,
+                                     const char *layout, const char *profile,
+                                     unsigned faces, unsigned levels, unsigned layers)
+{
+    char selector[80];
+    int length = snprintf(selector, sizeof(selector), "ktx2-%s%s", layout, profile);
+    assert(length > 0 && (size_t)length < sizeof(selector));
+    assert(image_collection_available(selector));
+    stage_images(source, faces, levels, layers, profile, false);
+    assert(image_collection_write(source, target, selector, 8, 13, 90, false));
+    assert(image_basis_signature(target));
+    unsigned count = faces * levels * layers;
+    for (unsigned index = 0; index < count; index++) {
+        unsigned level = index / (faces * layers);
+        unsigned w = (faces == 6 ? 7 : 9) >> level;
+        unsigned h = (faces == 6 ? 7 : 5) >> level;
+        uint32_t width, height, pages;
+        uint8_t *pixels = image_basis_read(target, index, &width, &height, &pages);
+        assert(pixels && pages == count && width == (w ? w : 1) && height == (h ? h : 1));
+        uint8_t expected[4];
+        sample_color(index, profile, expected);
+        for (unsigned pixel = 0; pixel < width * height; pixel++) {
+            for (unsigned channel = 0; channel < 3; channel++) {
+                assert(abs((int)pixels[4 * pixel + channel] - expected[channel]) <= 64);
+            }
+            assert(pixels[4 * pixel + 3] == 255);
+        }
+        free(pixels);
+    }
+    uint32_t width, height, pages;
+    assert(!image_basis_read(target, count, &width, &height, &pages));
+    assert(!unlink(target));
+    stage_images(source, faces, levels, layers, profile, true);
+    assert(!image_collection_write(source, target, selector, 8, 13, 90, false));
+    assert(access(target, F_OK) != 0);
+}
+
 /** Runs all supported container, geometry, and block profiles on actual staged PNGs. */
 int main(void)
 {
@@ -247,6 +294,17 @@ int main(void)
     for (unsigned profile = 1; profile < sizeof(profiles) / sizeof(profiles[0]); profile++) {
         verify_supercompression(source, target, profiles[profile], false);
         verify_supercompression(source, target, profiles[profile], true);
+    }
+    const char *basis_profiles[] = {"basis-etc1s", "basis-uastc", "basis-uastc-zstd"};
+    for (unsigned index = 0; index < sizeof(basis_profiles) / sizeof(basis_profiles[0]); index++) {
+        const char *profile = basis_profiles[index];
+        verify_basis_collection(source, target, "", profile, 1, 1, 2);
+        verify_basis_collection(source, target, "cubemap-", profile, 6, 1, 1);
+        verify_basis_collection(source, target, "mip-chain-", profile, 1, 4, 1);
+        verify_basis_collection(source, target, "cube-array-", profile, 6, 1, 2);
+        verify_basis_collection(source, target, "cube-mip-chain-", profile, 6, 3, 1);
+        verify_basis_collection(source, target, "mip-array-", profile, 1, 4, 2);
+        verify_basis_collection(source, target, "cube-array-mip-chain-", profile, 6, 3, 2);
     }
     assert(!image_collection_available("ktx2-bc9-zlib"));
     assert(!image_collection_available("dds-cube-mip-chain-bc9"));

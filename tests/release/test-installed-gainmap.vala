@@ -1,5 +1,6 @@
 using ImageKit;
 
+/** Verifies JPEG gain-map authoring, HDR decoding and the SDR rendition. */
 private async void verify_installed_gainmap_round_trip (ImageSource source, File output) throws Error {
     var options = new ExportOptions ();
     options.format = "uhdr";
@@ -13,6 +14,7 @@ private async void verify_installed_gainmap_round_trip (ImageSource source, File
                    reopened.width, reopened.height);
 }
 
+/** Runs the gain-map consumer scenario in either build-tree or installed tests. */
 int main (string[] args) {
     if (args.length != 3) {
         return 2;

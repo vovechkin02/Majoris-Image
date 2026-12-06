@@ -40,6 +40,37 @@ test(
   env: worker_env,
   timeout: 180,
 )
+specialist_public = executable(
+  'test-specialist-public', 'test-specialist-public.vala', dependencies: core_api,
+)
+test(
+  'Specialist JPEG and Basis public round trips',
+  python,
+  suite: 'integration',
+  args: isolated + [specialist_public, fixture_dir / 'named-planes.tiff'],
+  depends: worker,
+  env: worker_env,
+  timeout: 120,
+)
+# Reuse the installed-consumer scenario in the build tree as well.
+if uhdr.found()
+  gainmap_public = executable(
+    'test-public-gainmap', '../release/test-installed-gainmap.vala', dependencies: core_api,
+  )
+  test(
+    'Ultra HDR public gain-map round trip',
+    python,
+    suite: 'integration',
+    args: isolated + [
+      gainmap_public,
+      fixture_dir / 'avif-hdr-sequence.avif',
+      '@TEST_ROOT@/gainmap.jpg',
+    ],
+    depends: worker,
+    env: worker_env,
+    timeout: 60,
+  )
+endif
 test(
   'Headless Core API',
   python,

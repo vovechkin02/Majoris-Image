@@ -1,5 +1,16 @@
 # Image and media format ownership
 
+## Current qualification status
+
+The December 6, 2026 Codex parity build passed the full 63-target Meson suite,
+including the mandatory specialist libraries, nine real RAW fixtures and Wayland,
+and built and installed all five binary packages. The source TAR in
+`build-parity-8c60706` matches the uploaded qualified baseline. See
+`docs/verification/verification-post-codex-format-coverage.md` for the subsequent
+coverage audit and the new tests that require a fresh run. The continuation
+sections below describe the order in which representations were added; later
+sections supersede earlier restrictions. Actual per-file limits still apply.
+
 ## Required still-image baseline
 
 ImageKit owns ordinary raster reading and writing through its shared decoder,
@@ -31,8 +42,7 @@ RGBA8 mip chain with `compression="generate-mipmaps"`. The base samples are
 unchanged; lower levels use linear-light, alpha-weighted area filtering.
 Automatic BC1–BC5 mip generation is available with explicit
 `generate-mipmaps-<block>` selectors, including signed data blocks; data
-channels are area averaged without an sRGB transfer curve. Single-level cube arrays are supported; mipmapped cube-array authoring and
-supercompressed cube/mip layouts remain unsupported. The advanced still adapter
+channels are area averaged without an sRGB transfer curve. Cube arrays, mipmapped cube arrays, and KTX2 supercompressed cube/mip layouts are supported. The advanced still adapter
 adds RGBA16F/RGBA32F and explicit BPTC profiles, as described below.
 TIFF supports PackBits and Zstandard lossless compression when configured,
 including transfer-coded HDR and floating-point pages. Explicit SDR TIFF
@@ -145,13 +155,12 @@ DDS, KTX and KTX2 now include single-level cube-array authoring using uncompress
 RGBA8 or the existing seven BC1–BC5 profiles. KTX2 regular 2D stills and arrays
 add BC/zlib and BC/Zstandard combinations. The block encoder, not the outer
 stream, determines sample fidelity. Advanced floating-point and BPTC collections are provided by the separate
-advanced texture path described below. Basis Universal and supercompressed
-cube/mip authoring are not included.
+advanced texture path described below. Basis Universal and supercompressed cube/mip authoring are supported by the later specialist paths.
 
 Linear HDR TIFF supports float32 neutral grayscale, grayscale-alpha, RGB/RGBA
 separate-plane and tiled storage with Deflate. These explicit layouts also
 support multipage output at SDR 8/16-bit and linear HDR 32-bit precision.
-Transfer-coded PQ/HLG explicit layouts are not included. Existing default TIFF
+Transfer-coded PQ/HLG explicit layouts are supported by the later layout paths. Existing default TIFF
 modes remain unchanged. Explicit JPEG 2000 RGB and gray precision profiles
 support reversible or irreversible coding; explicit alpha remains reversible.
 
@@ -164,12 +173,9 @@ BPTC selectors are `bc6h-ufloat-mode11`, `bc6h-sfloat-mode11` and
 encoder uses the named subset. BC6H is
 opaque; BC7 is SDR sRGB. KTX2 HDR ASTC authoring and decoding use explicit
 ASTC SFLOAT format identifiers and all 14 standardized 2D footprints.
-The ASTC paths require the existing astcenc dependency and remain unqualified
-in this revision. Raw ASTC now recognizes identifiable HDR blocks; unsignaled LDR remains sRGB.
+The ASTC paths require the existing astcenc dependency; the native ASTC suite passed in the qualified parity baseline. Raw ASTC now recognizes identifiable HDR blocks; unsignaled LDR remains sRGB.
 Advanced authoring includes stills and explicit arrays, cube and mip
-layouts, including mipmapped cube arrays. Automatic advanced mip generation,
-advanced supercompression, broader container profiles and Basis Universal
-remain outstanding.
+layouts, including mipmapped cube arrays. Automatic advanced mip generation, advanced supercompression and Basis Universal are implemented by the later specialist paths.
 
 ### Specialist codec continuation
 
@@ -206,17 +212,17 @@ remain outstanding.
 - TIFF: PQ/HLG 16-bit RGB(A) `planar` and `tiled` still and multipage selectors
   reuse the lossless Deflate layout writer and authoritative CICP ICC profile.
   Direct HDR layout authoring has a 16 Mi-pixel bound. PQ/HLG gray layouts are
-  not implemented; existing SDR and linear grayscale paths remain unchanged.
+  implemented by the later explicit sample-layout continuation; existing SDR and linear grayscale paths remain unchanged.
 - PFM: `compression="grayscale"` writes a bottom-up single-channel binary32
   little-endian `Pf` image with exact finite neutral RGB samples.
 
 All new specialist selectors require the additive `priority2-specialist-layouts`
-worker capability. The complete new revision has not yet been built or tested
-in the target environment. Remaining parity gaps include signed/subsampled
-JPEG 2000 authoring, arbitrary additional EXR channels/overscan, general advanced
-KTX2 supercompression, raw ASTC HDR/linear and configurable LDR profiles,
-additional portable MAXVAL/tuple variants, and legacy ICO/ICNS collection payload
-variants. These are not advertised as completed.
+worker capability. The subsequent sample-layout and advanced-profile
+continuations added signed/subsampled JPEG 2000, EXR source-channel preservation,
+new FLOAT planes, advanced KTX2 supercompression, explicit ASTC profiles,
+portable MAXVAL/tuple variants and legacy icon collections. The complete parity
+baseline passed Codex qualification; the newest coverage-test additions remain
+subject to a fresh build.
 
 ### Additional explicit sample-layout coverage
 

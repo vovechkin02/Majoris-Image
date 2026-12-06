@@ -230,12 +230,23 @@ char *image_codec_catalog_json(void)
                 !strcmp(raster_formats[i].format, "psb")) {
                 flags |= IMAGE_CAPABILITY_HIGH_DEPTH;
             }
+            if (!strcmp(raster_formats[i].format, "dds") ||
+                !strcmp(raster_formats[i].format, "ktx") ||
+                !strcmp(raster_formats[i].format, "ktx2") ||
+                !strcmp(raster_formats[i].format, "astc")) {
+                flags |= IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_HDR;
+            }
             if (!strcmp(raster_formats[i].format, "farbfeld")) {
                 flags |= IMAGE_CAPABILITY_REGION;
             }
             add_decoder_backend(builder, "raster-native", raster_formats[i].mime, flags);
         }
     }
+
+    // The mandatory TurboJPEG precision adapter supports DCT and predictive samples.
+    add_decoder_backend(builder, "jpeg-precision-native", "image/jpeg",
+                        IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_HIGH_DEPTH |
+                            IMAGE_CAPABILITY_THUMBNAIL);
 
     // Native APNG handles bounded independent and composited frames.
     add_decoder_backend(builder, "apng-native", "image/apng",

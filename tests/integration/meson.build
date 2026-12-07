@@ -1,7 +1,7 @@
 decoder_test = executable(
   'test-decoders', 'test-decoder-selection.vala', dependencies: [core_api, gexiv, json],
 )
-headless = executable('test-headless', 'test-core-api.vala', dependencies: [core_api, json])
+headless = executable('test-headless', 'test-core-api.vala', dependencies: [core_api, json, math])
 encoder_catalog_test = executable(
   'test-encoder-catalog',
   'test-encoder-catalog.vala',
@@ -299,8 +299,13 @@ if get_option('gtk')
     env: worker_env,
   )
   installed_viewer = executable('test-public-viewer', installed_viewer_source, dependencies: gtk_api)
+  installed_workflow_source = configure_file(
+    input: '../release/test-installed-workflow.vala',
+    output: 'test-installed-workflow.vala',
+    copy: true,
+  )
   installed_workflow = executable(
-    'test-public-workflow', '../release/test-installed-workflow.vala', dependencies: gtk_api,
+    'test-public-workflow', installed_workflow_source, dependencies: gtk_api,
   )
   test(
     'Consumer HDR crop and selected-frame export',

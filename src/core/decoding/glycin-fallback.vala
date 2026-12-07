@@ -107,6 +107,12 @@ namespace ImageKit {
             bool gray_icc, bool linear_rgb, Cancellable stop,
             out int w, out int h, out int depth) throws Error;
 
+        /** Stages only the selected source rectangle for a full-resolution geometry preview. */
+        [CCode (cname = "image_glycin_stage_crop_async", finish_name = "image_glycin_pixels_finish")]
+        private extern static async Bytes stage_crop (Gly.Frame frame, OutputStream storage,
+            double left, double top, double width, double height, bool gray_icc, bool linear_rgb,
+            Cancellable stop, out int w, out int h, out int depth) throws Error;
+
         /** Tests whether a Glycin loader can read a given MIME type. */
         private static bool has_loader (string mime, string[] loaders) {
             foreach (var loader in loaders) {
@@ -189,7 +195,12 @@ namespace ImageKit {
                                                        RenderOptions? crop = null,
                                                        bool preload = false,
                                                        GlycinFrameCursor? cursor = null,
-                                                       OutputStream? export_storage = null) throws Error {
+                                                       OutputStream? export_storage = null,
+                                                       OutputStream? geometry_storage = null) throws Error {
+            if (request.icc_environment != "" || request.icc_visualization_profile != "") {
+                // The fallback protocol cannot attest application-bound calculator evaluation.
+                throw original;
+            }
 #if HAVE_GLYCIN
             var supported = FEATURES | ImageCapabilities.HIGH_DEPTH | ImageCapabilities.COLOR_MANAGED;
             if (animation != null) {
@@ -317,13 +328,8 @@ namespace ImageKit {
                     }
                 }
                 OperationProfile.record ("glycin-frame-advance", profile_started);
-                if (export_storage == null && request.preview_size == 0 &&
-                    (frame.get_width () > 16384 ||
-                    frame.get_height () > 16384 ||
-                    (uint64) frame.get_width () * frame.get_height () > 16777216)) {
-                    throw new ImageError.MEMORY (
-                        "Full-resolution Glycin export exceeds the pixel budget");
-                }
+                // The converter bounds the actual crop allocation, not the uncropped frame.
+                // A small full-resolution selection can be valid on a much larger source.
                 int width, height, depth;
                 profile_started = OperationProfile.begin ();
                 Bytes bytes;
@@ -342,6 +348,15 @@ namespace ImageKit {
                     }
                     // Internal export callers use the document's geometry and provenance only.
                     // Keep a real, bounded sample instead of materializing another full frame.
+                    int sample_depth;
+                    bytes = yield convert (frame, 1, 0, 0, 1, 1, true, gray_icc,
+                        qoi_transfer == 1, job, out width, out height, out sample_depth);
+                } else if (geometry_storage != null) {
+                    // Preview-only transport. It does not promote an unverified ICC state
+                    // to an exportable source, and never exposes staged pixels to consumers.
+                    yield stage_crop (frame, geometry_storage, view.crop_x, view.crop_y,
+                        view.crop_width, view.crop_height, gray_icc, qoi_transfer == 1,
+                        job, out width, out height, out depth);
                     int sample_depth;
                     bytes = yield convert (frame, 1, 0, 0, 1, 1, true, gray_icc,
                         qoi_transfer == 1, job, out width, out height, out sample_depth);
@@ -400,6 +415,11 @@ namespace ImageKit {
                 metadata.set_member ("colour-probe", new Json.Node.alloc ().init_object (color));
                 metadata.set_string_member ("colour", probe.color_diagnostic);
                 metadata.set_string_member ("colour-provenance", provenance.to_string ());
+                // Glycin 1 does not return the actual frame ICC or a conversion attestation.
+                // The probe records source identity only; never promote it to frame evidence.
+                metadata.set_boolean_member ("decoder-output-colour-verified", verified);
+                metadata.set_string_member ("decoder-output-colour-evidence", verified ?
+                    "explicit-source-format-contract" : "no-frame-colour-attestation");
                 metadata.set_string_member ("decoder-output-colour", verified ? "sRGB (declared)"
                     : qoi_transfer == 1 ? "linear RGB (sRGB primaries assumed)" :
                     tagged ? "ICC-converted output unverified" : "sRGB assumed");
@@ -459,22 +479,57 @@ namespace ImageKit {
 #endif
         }
 
-        /** Renders source pixels with Glycin, preserving cancellation and source checks. */
+        /** Renders the selected original crop before any rotation or mirroring. */
         internal static async PixelBuffer render (ImageSource source, DecodeOptions options,
                                                  RenderOptions transform, Cancellable stop,
-                                                 Error original, uint seconds = 120) throws Error {
-            var document = yield open (source, options, stop, original, seconds, null, transform);
+                                                 Error original, uint seconds = 120,
+                                                 ImageProbe? animation = null) throws Error {
+            transform.validate ();
             var edits = transform.copy ();
-            edits.crop_x = edits.crop_y = 0;
-            edits.crop_width = edits.crop_height = 1;
-            edits.nearest_neighbor = false;
-            if (edits.is_default ()) {
+            var requested = options.copy ();
+            var edge = requested.preview_size;
+            var needs_geometry = edits.turns % 4 != 0 || edits.flip_x ||
+                edits.flip_y || edits.angle != 0;
+            if (!needs_geometry) {
+                var document = yield open (source, requested, stop, original, seconds,
+                    animation, edits);
                 return document.preview;
             }
-
-            options.sdr_presentation = false;
-            return yield new WorkerClient (null, seconds).render_pixels (document.preview, edits,
-                                                                          options.preview_size, options, stop);
+            // Use the bounded, private MIF2 transport so a large crop is not forced into
+            // a full-resolution PixelBuffer. Apply trim before downsampling, in source pixels.
+            var identity = yield source.stamp (stop);
+            FileIOStream storage;
+            var pixels = ImageSource.own_temporary (File.new_tmp (
+                "majoris-image-crop-pixels-XXXXXX", out storage));
+            try {
+                yield open (source, requested, stop, original, seconds, animation, edits,
+                    false, null, null, storage.output_stream);
+                yield storage.close_async (Priority.DEFAULT, stop);
+            } finally {
+                if (!storage.is_closed ()) {
+                    try {
+                        yield storage.close_async (Priority.DEFAULT, null);
+                    } catch (Error error) {
+                        debug ("Cannot close fallback crop storage: %s", error.message);
+                    }
+                }
+            }
+            edits.crop_x = edits.crop_y = 0;
+            edits.crop_width = edits.crop_height = 1;
+            var buffer_options = new DecodeOptions ();
+            buffer_options.source_hdr = 0;
+            var output = yield new WorkerClient (null, seconds).run (pixels.file,
+                "render-media-source", edits, stop, edge, buffer_options);
+            try {
+                var result = yield WorkerClient.read_pixels (output, stop);
+                stop.set_error_if_cancelled ();
+                if (identity != "" && identity != (yield source.stamp (stop))) {
+                    throw new ImageError.SOURCE_CHANGED ("Image changed during Glycin rendering");
+                }
+                return result;
+            } finally {
+                WorkerClient.cleanup (output);
+            }
         }
     }
 }

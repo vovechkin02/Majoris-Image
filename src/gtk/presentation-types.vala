@@ -24,7 +24,7 @@ namespace ImageKit {
         HDR_UNAVAILABLE,
         /** External texture color/output state could not be fully verified. */
         EXTERNAL_UNVERIFIED,
-        /** PQ content submitted to GTK for a compositor-preferred HDR encoding; scanout unverified. */
+        /** HDR content submitted to GTK for a compositor-preferred HDR encoding; scanout unverified. */
         HDR_SUBMITTED
     }
 }

@@ -5,7 +5,9 @@ namespace ImageKit {
          * HDR 5, crop 6, extended sequence 7, extended HDR 8, collections 9,
          * APNG range 10, source metadata 11, HLG source display 12,
          * extended HEIF/AVIF collections 13, gain-map profiles 14,
-         * and HLG-base gain maps 15. */
+         * HLG-base gain maps 15, explicit ICC.2 environments 16, pair primaries 17,
+         * explicit ICC.2 visualization 18, custom pair ICC 19/20, Ultra HDR primaries 21,
+         * and native JPEG XL tone metadata 22. */
         public int version { get; set; default = 1; }
         /** Serialized rendering recipe applied by the worker. */
         public RenderOptions transform { get; set; default = new RenderOptions (); }
@@ -22,6 +24,12 @@ namespace ImageKit {
         // Request-only hint, to skip scanning a floating-point file on each tile.
         /** Internal worker hint indicating how HDR content should be interpreted. */
         public int hdr_hint { get; set; default = -1; }
+
+        /** Explicit CICP RGB primaries for independent PNG/JPEG XL rendition pairs. */
+        public int pair_primaries { get; set; }
+
+        /** Base64-encoded custom ICC profile for PNG or JPEG XL rendition-pair authoring. */
+        public string pair_icc { get; set; default = ""; }
 
         /** Requested frame count for sequence decoding; internal worker hint. */
         public int sequence_frames { get; set; }
@@ -102,6 +110,54 @@ namespace ImageKit {
             } else if (export_options.uses_extended_gain_map_profile ()) {
                 object.set_int_member ("version", 14);
             }
+            var tone_fields = object.get_object_member ("export-options");
+            if (export_options.has_jxl_tone_mapping ()) {
+                object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
+                object.set_int_member ("version", 22);
+                tone_fields.set_double_member ("jxl-min-nits", export_options.jxl_min_nits);
+                tone_fields.set_double_member ("jxl-linear-below", export_options.jxl_linear_below);
+                tone_fields.set_boolean_member ("jxl-relative-to-max-display",
+                    export_options.jxl_relative_to_max_display);
+            } else {
+                tone_fields.remove_member ("jxl-min-nits");
+                tone_fields.remove_member ("jxl-linear-below");
+                tone_fields.remove_member ("jxl-relative-to-max-display");
+            }
+            var decoder_fields = object.get_object_member ("options");
+            if (options.icc_environment != "") {
+                if (options.icc_visualization_profile == "" && !export_options.has_jxl_tone_mapping ()) {
+                    object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
+                    object.set_int_member ("version", 16);
+                }
+                decoder_fields.set_string_member ("icc-environment", options.icc_environment);
+            } else {
+                decoder_fields.remove_member ("icc-environment");
+            }
+            if (options.icc_visualization_profile != "") {
+                if (!export_options.has_jxl_tone_mapping ()) {
+                    object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
+                    object.set_int_member ("version", 18);
+                }
+                decoder_fields.set_string_member ("icc-visualization-profile", options.icc_visualization_profile);
+            } else {
+                decoder_fields.remove_member ("icc-visualization-profile");
+            }
+            if (pair_primaries != 0) {
+                object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
+                object.set_int_member ("version", export_options.hdr_representation ==
+                    "gain-map" ? 21 : 17);
+                object.set_int_member ("pair-primaries", pair_primaries);
+            } else {
+                object.remove_member ("pair-primaries");
+            }
+            if (pair_icc != "") {
+                object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
+                object.set_int_member ("version", export_options.hdr_representation ==
+                    "gain-map-rgb" ? 19 : 20);
+                object.set_string_member ("pair-icc", pair_icc);
+            } else {
+                object.remove_member ("pair-icc");
+            }
             RenderOptions.translate_recipe (object.get_member ("transform"), true);
             return Json.to_string (node, false);
         }
@@ -120,7 +176,124 @@ namespace ImageKit {
             if (node == null || node.get_node_type () != Json.NodeType.OBJECT) {
                 return (WorkerRequest) Json.gobject_from_data (typeof (WorkerRequest), text);
             }
-            RenderOptions.translate_recipe (node.get_object ().get_member ("transform"), false);
+            // Unwrap additive extensions; retain every underlying schema check.
+            var envelope = node.get_object ();
+            var wire_version = envelope.has_member ("version") ? envelope.get_member ("version") : null;
+            var custom_wire = wire_version != null && wire_version.get_value_type () == typeof (int64) ?
+                wire_version.get_int () : 0;
+            var base_version = envelope.has_member ("base-version") ?
+                envelope.get_member ("base-version") : null;
+            var decoder_node = envelope.has_member ("options") ? envelope.get_member ("options") : null;
+            var decoder_fields = decoder_node != null && decoder_node.get_node_type () ==
+                Json.NodeType.OBJECT ? decoder_node.get_object () : null;
+            var environment = decoder_fields != null && decoder_fields.has_member ("icc-environment") ?
+                decoder_fields.get_member ("icc-environment") : null;
+            var primaries = envelope.has_member ("pair-primaries") ?
+                envelope.get_member ("pair-primaries") : null;
+            var visualization = decoder_fields != null && decoder_fields.has_member ("icc-visualization-profile") ?
+                decoder_fields.get_member ("icc-visualization-profile") : null;
+            var pair_profile = envelope.has_member ("pair-icc") ?
+                envelope.get_member ("pair-icc") : null;
+            var tone_node = envelope.has_member ("export-options") ?
+                envelope.get_member ("export-options") : null;
+            var tone_fields = tone_node != null && tone_node.get_node_type () == Json.NodeType.OBJECT ?
+                tone_node.get_object () : null;
+            foreach (var key in new string[] { "jxl-min-nits", "jxl-linear-below",
+                "jxl-relative-to-max-display" }) {
+                var value = tone_fields != null && tone_fields.has_member (key) ?
+                    tone_fields.get_member (key) : null;
+                if (custom_wire == 22 ? value == null || (key == "jxl-relative-to-max-display" ?
+                    value.get_value_type () != typeof (bool) :
+                    value.get_value_type () != typeof (double) &&
+                    value.get_value_type () != typeof (int64)) : value != null) {
+                    throw new ImageError.DECODE ("Invalid or downgraded JPEG XL tone metadata");
+                }
+            }
+            if (custom_wire == 22) {
+                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
+                    base_version.get_int () < 1 || base_version.get_int () > 15 ||
+                    primaries != null || pair_profile != null ||
+                    (environment != null && (environment.get_value_type () != typeof (string) ||
+                        environment.get_string () == "" || environment.get_string ().length > 1024)) ||
+                    (visualization != null && (visualization.get_value_type () != typeof (string) ||
+                        visualization.get_string () == "" || visualization.get_string ().length > 1398104))) {
+                    throw new ImageError.DECODE ("Invalid JPEG XL tone metadata envelope");
+                }
+                envelope.set_int_member ("version", base_version.get_int ());
+                envelope.remove_member ("base-version");
+            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
+                wire_version.get_int () == 21) {
+                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
+                    base_version.get_int () != 5 || environment != null || visualization != null ||
+                    pair_profile != null || primaries == null || primaries.get_value_type () != typeof (int64) ||
+                    (primaries.get_int () != 1 && primaries.get_int () != 9 && primaries.get_int () != 12)) {
+                    throw new ImageError.DECODE ("Invalid Ultra HDR pair primaries envelope");
+                }
+                envelope.set_int_member ("version", base_version.get_int ());
+                envelope.remove_member ("base-version");
+            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
+                wire_version.get_int () == 20) {
+                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
+                    (base_version.get_int () != 14 && base_version.get_int () != 15) ||
+                    environment != null || visualization != null || primaries != null ||
+                    pair_profile == null || pair_profile.get_value_type () != typeof (string) ||
+                    pair_profile.get_string () == "" || pair_profile.get_string ().length > 1398104) {
+                    throw new ImageError.DECODE ("Invalid custom HDR gain-map ICC envelope");
+                }
+                envelope.set_int_member ("version", base_version.get_int ());
+                envelope.remove_member ("base-version");
+            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
+                wire_version.get_int () == 19) {
+                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
+                    base_version.get_int () != 14 || environment != null || visualization != null ||
+                    primaries != null || pair_profile == null || pair_profile.get_value_type () != typeof (string) ||
+                    pair_profile.get_string () == "" || pair_profile.get_string ().length > 1398104) {
+                    throw new ImageError.DECODE ("Invalid custom gain-map ICC envelope");
+                }
+                envelope.set_int_member ("version", base_version.get_int ());
+                envelope.remove_member ("base-version");
+            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
+                wire_version.get_int () == 18) {
+                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
+                    base_version.get_int () < 1 || base_version.get_int () > 15 ||
+                    primaries != null || pair_profile != null || visualization == null ||
+                    visualization.get_value_type () != typeof (string) ||
+                    visualization.get_string () == "" || visualization.get_string ().length > 1398104 ||
+                    (environment != null && (environment.get_value_type () != typeof (string) ||
+                        environment.get_string () == "" || environment.get_string ().length > 1024))) {
+                    throw new ImageError.DECODE ("Invalid ICC visualization envelope");
+                }
+                envelope.set_int_member ("version", base_version.get_int ());
+                envelope.remove_member ("base-version");
+            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
+                wire_version.get_int () == 17) {
+                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
+                    (base_version.get_int () != 14 && base_version.get_int () != 15) ||
+                    environment != null || visualization != null || pair_profile != null ||
+                    primaries == null || primaries.get_value_type () != typeof (int64) ||
+                    (primaries.get_int () != 1 && primaries.get_int () != 9 &&
+                        primaries.get_int () != 12) ||
+                    (base_version.get_int () == 15 && primaries.get_int () != 9)) {
+                    throw new ImageError.DECODE ("Invalid gain-map pair primaries envelope");
+                }
+                envelope.set_int_member ("version", base_version.get_int ());
+                envelope.remove_member ("base-version");
+            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
+                wire_version.get_int () == 16) {
+                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
+                    base_version.get_int () < 1 || base_version.get_int () > 15 ||
+                    primaries != null || visualization != null || pair_profile != null || environment == null ||
+                    environment.get_value_type () != typeof (string) ||
+                    environment.get_string () == "" || environment.get_string ().length > 1024) {
+                    throw new ImageError.DECODE ("Invalid ICC environment envelope");
+                }
+                envelope.set_int_member ("version", base_version.get_int ());
+                envelope.remove_member ("base-version");
+            } else if (base_version != null || environment != null || primaries != null ||
+                visualization != null || pair_profile != null) {
+                throw new ImageError.DECODE ("Extended color policy requires a versioned envelope");
+            }
+            RenderOptions.translate_recipe (envelope.get_member ("transform"), false);
             var request = Json.gobject_deserialize (typeof (WorkerRequest), node) as WorkerRequest;
             if (request == null || request.export_options == null ||
                 !(request.export_selection in new string[] {
@@ -147,6 +320,28 @@ namespace ImageKit {
                 request.sequence_frames < 0 || request.sequence_frames > 10000 ||
                 request.hdr_hint < -1 || request.hdr_hint > 1) {
                 throw new ImageError.DECODE ("Invalid decoder request");
+            }
+            if (custom_wire == 22) {
+                if (!request.export_options.has_jxl_tone_mapping () ||
+                    EncoderFormat.lookup (request.export_options.format).kind != EncoderKind.JXL ||
+                    !(request.export_selection in new string[] { "none", "frame", "page", "sequence" })) {
+                    throw new ImageError.DECODE ("Invalid JPEG XL tone metadata selection");
+                }
+                request.export_options.validate ();
+            }
+            if (custom_wire == 21 &&
+                (!(request.export_options.format in new string[] { "uhdr", "heif", "avif" }) ||
+                    request.export_options.hdr_representation != "gain-map" ||
+                    request.export_selection != "none")) {
+                throw new ImageError.DECODE ("Invalid Ultra HDR rendition carrier");
+            }
+            if (custom_wire == 19 || custom_wire == 20) {
+                var mode = request.export_options.hdr_representation;
+                if (!(request.export_options.format in new string[] { "png", "jxl" }) ||
+                    (custom_wire == 19 ? mode != "gain-map-rgb" :
+                        !(mode in new string[] { "gain-map-hdr-base-rgb", "gain-map-hlg-base-rgb" }))) {
+                    throw new ImageError.DECODE ("Invalid custom ICC rendition transfer");
+                }
             }
             if (request.export_selection != "none") {
                 var root = node.get_object ();
@@ -238,7 +433,9 @@ namespace ImageKit {
                     (request.export_selection == "sequence" &&
                         !request.export_options.retain_page_metadata &&
                         !(request.export_options.retain_hdr_mastering &&
-                          request.export_options.format == "png"))) {
+                          EncoderFormat.lookup (request.export_options.format).kind in
+                              new EncoderKind[] { EncoderKind.PNG, EncoderKind.HEIF,
+                                  EncoderKind.AVIF }))) {
                     throw new ImageError.DECODE ("Invalid source metadata selection");
                 }
             }

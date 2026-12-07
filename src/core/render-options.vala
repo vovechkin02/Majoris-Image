@@ -8,7 +8,7 @@ namespace ImageKit {
         object.remove_member (from);
     }
 
-    /** Versioned non-destructive recipe for rotation, crop and photographic edits. */
+    /** Versioned non-destructive recipe for image geometry and source interpretation. */
     public class RenderOptions : Object {
         /** Version of this request or edit recipe used for compatibility validation. */
         public int version { get; set; default = 2; }
@@ -28,37 +28,37 @@ namespace ImageKit {
         public double hlg_display_peak_nits { get; set; default = 1000; }
         /** HLG source system gamma; zero derives gamma from the configured peak. */
         public double hlg_system_gamma { get; set; default = 1.2; }
-        /** Exposure compensation in stops, restricted to -10..10. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double exposure { get; set; }
-        /** Multiplicative contrast adjustment; 1 is unchanged, permitted range 0..4. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double contrast { get; set; default = 1; }
-        /** Brightness adjustment applied during image rendering. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double brightness { get; set; }
-        /** Highlight-region tonal adjustment from -1 to 1. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double highlights { get; set; }
-        /** Shadow-region tonal adjustment from -1 to 1. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double shadows { get; set; }
-        /** White-point tonal adjustment from -1 to 1. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double whites { get; set; }
-        /** Black-point tonal adjustment from -1 to 1. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double blacks { get; set; }
-        /** Color saturation multiplier; 1 is unchanged, permitted range 0..3. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double saturation { get; set; default = 1; }
-        /** Selective saturation adjustment from -1 to 1. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double vibrance { get; set; }
-        /** Color temperature adjustment from -1 to 1. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double temperature { get; set; }
-        /** Green/magenta color tint adjustment from -1 to 1. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double tint { get; set; }
-        /** Local-contrast adjustment from -1 to 1. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double clarity { get; set; }
-        /** Sharpening strength from 0 to 2. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double sharpness { get; set; }
-        /** Edge-darkening adjustment from -1 to 1. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double vignette { get; set; }
-        /** Named photographic filter; original selects no creative filter. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public string filter { get; set; default = "original"; }
-        /** Blend strength for the selected filter, from 0 to 1. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public double filter_intensity { get; set; default = 1; }
         /** Left edge of the normalized crop rectangle in source-relative coordinates. */
         public double crop_x { get; set; }
@@ -68,15 +68,33 @@ namespace ImageKit {
         public double crop_width { get; set; default = 1; }
         /** Crop rectangle height as a fraction of source height; default 1. */
         public double crop_height { get; set; default = 1; }
-        /** Whether rendering removes chroma to produce grayscale output. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public bool monochrome { get; set; }
-        /** Whether the boolean sharpening option is enabled. */
+        /** Legacy ABI compatibility field; only the neutral default is supported. */
         public bool sharpen { get; set; }
         /**
          * Rejects invalid options, unsupported combinations or out-of-range values. Errors
          * propagate to the caller.
          */
         public void validate () throws Error {
+            validate_geometry ();
+            if (!has_neutral_adjustments ()) {
+                throw new ImageError.UNSUPPORTED (
+                    _("Photographic adjustments are outside the image control scope."));
+            }
+        }
+
+        /** Checks legacy fields without changing their values; non-neutral effects cannot render. */
+        private bool has_neutral_adjustments () {
+            return exposure == 0 && contrast == 1 && brightness == 0 && highlights == 0 &&
+                shadows == 0 && whites == 0 && blacks == 0 && saturation == 1 && vibrance == 0 &&
+                temperature == 0 && tint == 0 && clarity == 0 && sharpness == 0 && vignette == 0 &&
+                (filter == "original" || filter == null) && filter_intensity == 1 &&
+                !monochrome && !sharpen;
+        }
+
+        /** Validates recipe geometry, source interpretation and legacy field ranges. */
+        private void validate_geometry () throws Error {
             double[] adjustments = { highlights, shadows, whites, blacks, vibrance, temperature,
                 tint, clarity, vignette };
             foreach (double value in adjustments) {
@@ -245,8 +263,9 @@ namespace ImageKit {
             result.crop_height = copy_double (crop_height, 1.0);
             result.monochrome = monochrome;
             result.sharpen = sharpen;
+            // Copying preserves legacy values for inspection; rendering still requires validate().
             try {
-                result.validate ();
+                result.validate_geometry ();
             } catch (Error error) {
                 assert_not_reached ();
             }
@@ -259,13 +278,8 @@ namespace ImageKit {
             // The comparison runs on a validated copy after crop and sampling are normalized.
             return version == 2 && turns == 0 && !nearest_neighbor && !flip_x && !flip_y &&
                 angle == 0 && !straighten_crop && hlg_display_peak_nits == 1000 &&
-                hlg_system_gamma == 1.2 && exposure == 0 && contrast == 1 &&
-                brightness == 0 &&
-                highlights == 0 && shadows == 0 && whites == 0 && blacks == 0 &&
-                saturation == 1 && vibrance == 0 && temperature == 0 && tint == 0 &&
-                clarity == 0 && sharpness == 0 && vignette == 0 && filter == "original" &&
-                filter_intensity == 1 && crop_x == 0 && crop_y == 0 &&
-                crop_width == 1 && crop_height == 1 && !monochrome && !sharpen;
+                hlg_system_gamma == 1.2 && filter == "original" && has_neutral_adjustments () &&
+                crop_x == 0 && crop_y == 0 && crop_width == 1 && crop_height == 1;
         }
 #endif
 

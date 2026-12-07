@@ -21,6 +21,7 @@ GTK_PACKAGE = "majoris-image-gtk4-1"
 SYSTEM_PYTHON = "/usr/bin/python3"
 TOOL_TIMEOUT_SECONDS = 60
 GTK_TIMEOUT_SECONDS = 25
+WORKFLOW_TIMEOUT_SECONDS = 180
 STRESS_PREVIEW_TIMEOUT_SECONDS = 120
 STRESS_SELECTION_COUNT = 96
 STRESS_THUMBNAIL_ROUNDS = 12
@@ -67,7 +68,7 @@ def run(
 def check_headless(env: dict[str, str]) -> None:
     """Builds and exercises a Core-only consumer without pulling in GTK dependencies."""
     for package in (CORE_PACKAGE, GTK_PACKAGE):
-        run(env, "pkg-config", "--atleast-version=2.0.0", package)
+        run(env, "pkg-config", "--atleast-version=2.0.1", package)
     core_libdir = Path(
         run(env, "pkg-config", "--variable=libdir", CORE_PACKAGE, capture=True).strip()
     )
@@ -151,6 +152,22 @@ def check_gtk(env: dict[str, str], large: Path) -> None:
     run(env, "xvfb-run", "-a", "./photos", large, exr, export, timeout=90)
     if export.stat().st_size == 0:
         raise RuntimeError(f"Photos produced an empty export: {export}")
+    animation = large.with_name("delta-pq.apng")
+    if not animation.is_file():
+        raise RuntimeError(f"Missing generated HDR animation fixture: {animation}")
+    run(
+        env,
+        "valac",
+        "--pkg",
+        GTK_PACKAGE,
+        RELEASE / "test-installed-workflow.vala",
+        "-o",
+        "workflow",
+    )
+    run(
+        env, "xvfb-run", "-a", "./workflow", png, animation,
+        timeout=WORKFLOW_TIMEOUT_SECONDS,
+    )
 
 
 def check_stress(env: dict[str, str]) -> None:
@@ -273,7 +290,12 @@ def main(argv: list[str] | None = None) -> int:
 
     os.chdir(os.environ["IMAGEKIT_TEST_ROOT"])
     env = os.environ.copy()
-    env.pop("MAJORIS_IMAGE_WORKER", None)
+    # Exercise the installed libraries and typelibs, not a caller's build-tree overrides.
+    for variable in (
+        "MAJORIS_IMAGE_WORKER", "LD_LIBRARY_PATH", "LD_PRELOAD", "GI_TYPELIB_PATH",
+        "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR", "PKG_CONFIG_SYSROOT_DIR",
+    ):
+        env.pop(variable, None)
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     try:

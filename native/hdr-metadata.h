@@ -27,6 +27,13 @@ typedef struct {
     bool has_cicp;
     bool has_mdcv;
     bool has_clli;
+    bool has_srgb;
+    bool has_gamma;
+    bool has_chromaticities;
+    bool has_icc;
+    uint8_t srgb[1];
+    uint8_t gamma[4];
+    uint8_t chromaticities[32];
     uint8_t cicp[4];
     uint8_t mdcv[24];
     uint8_t clli[8];

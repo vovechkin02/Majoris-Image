@@ -14,6 +14,13 @@ namespace Vips {
     public void cache_set_max (int count);
     [CCode (cname = "vips_concurrency_set")]
     public void concurrency_set (int count);
+    /** Native interpolation strategy used by geometric transforms. */
+    [CCode (cname = "VipsInterpolate", type_id = "vips_interpolate_get_type ()")]
+    public class Interpolate : GLib.Object {
+        /** Creates a named native interpolation strategy. */
+        [CCode (cname = "vips_interpolate_new")]
+        public static Interpolate? from_name (string name);
+    }
     [CCode (cname = "VipsImage", type_id = "vips_image_get_type ()")]
     public class Image : GLib.Object {
         [CCode (cname = "vips_image_new_from_file")]

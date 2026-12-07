@@ -194,6 +194,43 @@ static void check_nested_calculator(void)
     assert(!image_hdr_icc_mpe_supported(data, sizeof(data), true));
 }
 
+/** Checks a rectangular nested calculator and the actual sub-element stack effects. */
+static void check_rectangular_calculator(void)
+{
+    uint8_t data[168];
+    uint8_t *calc = element(data, sizeof(data), "calc");
+    put32(calc + 12, 1);
+    put32(calc + 16, 32);
+    put32(calc + 20, 44);
+    put32(calc + 24, 76);
+    put32(calc + 28, 68);
+    memcpy(calc + 32, "func", 4);
+    put32(calc + 40, 4);
+    instruction(calc + 44, 0, "in  ", 2);
+    instruction(calc + 44, 1, "calc", 0);
+    instruction(calc + 44, 2, "pop ", 0);
+    instruction(calc + 44, 3, "out ", 2);
+    uint8_t *child = calc + 76;
+    memcpy(child, "calc", 4);
+    put32(child + 8, 0x00030004);
+    put32(child + 16, 24);
+    put32(child + 20, 44);
+    memcpy(child + 24, "func", 4);
+    put32(child + 32, 4);
+    instruction(child + 36, 0, "in  ", 2);
+    instruction(child + 36, 1, "out ", 2);
+    instruction(child + 36, 2, "in  ", 0);
+    instruction(child + 36, 3, "out ", 0x00030000);
+    assert(image_hdr_icc_mpe_supported(data, sizeof(data), true));
+    instruction(child + 36, 3, "out ", 0x00040000);
+    assert(!image_hdr_icc_mpe_supported(data, sizeof(data), true));
+    instruction(child + 36, 3, "out ", 0x00020000);
+    assert(!image_hdr_icc_mpe_supported(data, sizeof(data), true));
+    instruction(child + 36, 3, "out ", 0x00030000);
+    instruction(calc + 44, 2, "pop ", 1);
+    assert(!image_hdr_icc_mpe_supported(data, sizeof(data), true));
+}
+
 /** Creates an ICC directory record independently of the projection implementation. */
 static void tag(uint8_t *profile, unsigned i, const char *name, unsigned offset,
     unsigned size)
@@ -254,16 +291,90 @@ static void check_custom_pcs(void)
     assert(!image_hdr_icc_pcs_project(profile, sizeof(profile), &size));
 }
 
-/** Projects an explicit sampled spectral PCS and checks independent numerical coefficients. */
-static void check_spectral_pcs(const char *kind, bool matrix, bool resample, bool chain)
+/** Exercises a spectral chain with original non-RGB device widths and no CICP tag. */
+static void check_device_spectral(const uint8_t *profile, size_t size, unsigned inputs,
+    bool sparse)
 {
-    uint8_t profile[1100] = {0};
+    uint8_t fixture[2400] = {0};
+    assert(size < sizeof(fixture));
+    memcpy(fixture, profile, size);
+    memcpy(fixture + 12, "scnrGRAYXYZ ", 12);
+    if (inputs == 4) {
+        memcpy(fixture + 16, "CMYK", 4);
+    } else if (inputs == 3) {
+        memcpy(fixture + 16, "3CLR", 4);
+    } else if (inputs != 1) {
+        memcpy(fixture + 16, "nc\0\0", 4);
+        fixture[19] = (uint8_t)inputs;
+    }
+    // Remove the RGB-only CICP record, preserving all original tag payloads.
+    memmove(fixture + 132, fixture + 144, 7 * 12);
+    put32(fixture + 128, 7);
+    const uint8_t *original = profile + 280;
+    unsigned count = ((unsigned)original[14] << 8) | original[15];
+    unsigned outputs = ((unsigned)original[10] << 8) | original[11];
+    assert(count && count <= 3);
+    size_t prefix_size = 12 + 12 * (inputs + 1);
+    size_t start = (size + 3) & ~(size_t)3;
+    uint8_t *mpe = fixture + start;
+    size_t cursor = 16 + 8 * (count + 1);
+    memcpy(mpe, "mpet", 4);
+    put32(mpe + 8, (inputs << 16) | outputs);
+    put32(mpe + 12, count + 1);
+    put32(mpe + 16, cursor);
+    put32(mpe + 20, prefix_size);
+    memcpy(mpe + cursor, "matf", 4);
+    put32(mpe + cursor + 8, (inputs << 16) | 3);
+    for (unsigned c = 0; c < 3; c++) {
+        put_float(mpe + cursor + 12 + 4 * (inputs * c + (inputs == 1 ? 0 : c)), 1);
+    }
+    cursor += prefix_size;
+    for (unsigned i = 0; i < count; i++) {
+        const uint8_t *entry = original + 16 + 8 * i;
+        size_t offset = ((size_t)entry[2] << 8) | entry[3];
+        size_t length = ((size_t)entry[6] << 8) | entry[7];
+        assert(start + cursor + length <= sizeof(fixture));
+        put32(mpe + 24 + 8 * i, cursor);
+        put32(mpe + 28 + 8 * i, length);
+        memcpy(mpe + cursor, original + offset, length);
+        cursor += (length + 3) & ~(size_t)3;
+    }
+    tag(fixture, 2, "D2B1", start, cursor);
+    put32(fixture, start + cursor);
+    size_t projected_size;
+    uint8_t *projected = image_hdr_icc_pcs_project(fixture, start + cursor, &projected_size);
+    assert(projected && !image_hdr_icc_pcs_requires_projection(projected, projected_size));
+    assert(projected[131] == 3 && !memcmp(projected + 132, "wtpt", 4));
+    const uint8_t *projected_mpe = projected + 212;
+    assert(image_hdr_icc_mpe_supported_device(projected_mpe, projected_size - 212, inputs));
+    assert(image_hdr_icc_mpe_supported(projected_mpe, projected_size - 212, true) ==
+        (inputs == 3));
+    assert(!memcmp(projected + 16, fixture + 16, 4));
+    assert(projected_mpe[15] == count + (sparse || inputs == 3 ? 1 : 2));
+    free(projected);
+    // The declared input width must match the actual prefix.
+    put32(mpe + 8, ((inputs == 1 ? 4u : 1u) << 16) | outputs);
+    assert(!image_hdr_icc_pcs_project(fixture, start + cursor, &projected_size));
+}
+
+/** Projects an explicit sampled spectral PCS and checks independent numerical coefficients. */
+static void check_spectral_pcs(const char *kind, bool matrix, bool resample, unsigned chain)
+{
+    uint8_t profile[1600] = {0};
     unsigned samples = resample ? 5 : 3;
     unsigned viewing_size = 60 + 16 * samples;
-    unsigned mpe_size = chain ? 248 : matrix ? 84 : 148;
+    bool sparse = !strcmp(kind, "sm");
+    bool fluorescence = sparse || !strcmp(kind, "bs");
+    unsigned columns = resample ? 5 : 3;
+    unsigned channels = sparse ? 16 : fluorescence ? 3 * columns : 3;
+    unsigned white_size = 8 + 4 * channels;
+    const unsigned widths[] = {0, 1, 2, 2, 4};
+    unsigned sparse_stride = sparse ? 20 + 4 * widths[chain] : 0;
+    unsigned mpe_size = sparse ? 56 + 8 * sparse_stride : fluorescence ? 36 + 16 * channels :
+        chain == 2 ? 168 : chain ? 248 : matrix ? 84 : 148;
     unsigned view_offset = 280 + mpe_size;
     unsigned white_offset = view_offset + viewing_size;
-    unsigned forward_offset = white_offset + 20;
+    unsigned forward_offset = white_offset + white_size;
     unsigned reverse_offset = forward_offset + 84;
     unsigned size = reverse_offset + 84;
     put32(profile, size);
@@ -274,16 +385,20 @@ static void check_spectral_pcs(const char *kind, bool matrix, bool resample, boo
     put32(profile + 72, 65536);
     put32(profile + 76, 0xd32d);
     memcpy(profile + 100, kind, 2);
-    profile[103] = 3;
+    profile[103] = channels;
     put32(profile + 104, 0x5df06218);
     profile[109] = 3;
+    if (fluorescence) {
+        memcpy(profile + 110, profile + 104, 6);
+        profile[115] = columns;
+    }
     put32(profile + 128, 8);
     tag(profile, 0, "cicp", 228, 12);
     tag(profile, 1, "wtpt", 240, 20);
     tag(profile, 2, "lumi", 260, 20);
     tag(profile, 3, "D2B1", 280, mpe_size);
     tag(profile, 4, "svcn", view_offset, viewing_size);
-    tag(profile, 5, "swpt", white_offset, 20);
+    tag(profile, 5, "swpt", white_offset, white_size);
     tag(profile, 6, "c2sp", forward_offset, 84);
     tag(profile, 7, "s2cp", reverse_offset, 84);
     memcpy(profile + 228, "cicp", 4);
@@ -312,7 +427,88 @@ static void check_spectral_pcs(const char *kind, bool matrix, bool resample, boo
     }
     diagonal(profile + forward_offset, identity);
     diagonal(profile + reverse_offset, identity);
-    if (chain) {
+    if (sparse) {
+        uint8_t *mpe = profile + 280;
+        memcpy(mpe, "mpet", 4);
+        put32(mpe + 8, 0x00030010);
+        put32(mpe + 12, 1);
+        put32(mpe + 16, 24);
+        put32(mpe + 20, mpe_size - 24);
+        uint8_t *element = mpe + 24;
+        memcpy(element, "smet", 4);
+        put32(element + 8, 0x00030010);
+        put32(element + 12, chain << 16);
+        element[16] = element[17] = element[18] = 2;
+        for (unsigned point = 0; point < 8; point++) {
+            uint8_t *record = element + 32 + point * sparse_stride;
+            put32(record, (3u << 16) | columns);
+            put32(record + 4, 1);
+            put32(record + 8, (2u << 16) | 4);
+            put32(record + 12, (columns - 1) / 2);
+            put32(record + 16, columns - 1);
+            // Rows: X from R, Y from G, Z from R and B. Use full-scale
+            // values for exact agreement across all four storage encodings.
+            const unsigned values[] = {point & 4, point & 2, point & 4, point & 1};
+            for (unsigned j = 0; j < 4; j++) {
+                uint8_t *sample = record + 20 + j * widths[chain];
+                if (chain == 1) {
+                    *sample = values[j] ? 255 : 0;
+                } else if (chain == 2) {
+                    sample[0] = sample[1] = values[j] ? 255 : 0;
+                } else if (chain == 3) {
+                    sample[0] = values[j] ? 0x3c : 0;
+                } else {
+                    put_float(sample, values[j] ? 1 : 0);
+                }
+            }
+        }
+    } else if (fluorescence) {
+        uint8_t *mpe = profile + 280;
+        memcpy(mpe, "mpet", 4);
+        put32(mpe + 8, 0x00030000 | channels);
+        put32(mpe + 12, 1);
+        put32(mpe + 16, 24);
+        put32(mpe + 20, mpe_size - 24);
+        uint8_t *element = mpe + 24;
+        memcpy(element, "matf", 4);
+        put32(element + 8, 0x00030000 | channels);
+        for (unsigned c = 0; c < 3; c++) {
+            put_float(element + 12 + 4 * ((columns * c + (columns - 1) * c / 2) * 3 + c), 1);
+        }
+        // Incident red-channel sample also contributes to the last outgoing wavelength.
+        put_float(element + 12 + 4 * (2 * columns * 3), .25f);
+    } else if (chain == 2) {
+        // Retain a nonlinear curve after spectral expansion instead of
+        // folding it incorrectly into the observer's linear matrix.
+        uint8_t *mpe = profile + 280;
+        memcpy(mpe, "mpet", 4);
+        put32(mpe + 8, 0x00030003);
+        put32(mpe + 12, 2);
+        put32(mpe + 16, 32);
+        put32(mpe + 20, 60);
+        put32(mpe + 24, 92);
+        put32(mpe + 28, 76);
+        uint8_t *matrix_element = mpe + 32;
+        memcpy(matrix_element, "matf", 4);
+        put32(matrix_element + 8, 0x00030003);
+        for (unsigned c = 0; c < 3; c++) {
+            put_float(matrix_element + 12 + 16 * c, 1);
+        }
+        uint8_t *curves = mpe + 92;
+        memcpy(curves, "cvst", 4);
+        put32(curves + 8, 0x00030003);
+        for (unsigned c = 0; c < 3; c++) {
+            put32(curves + 12 + 8 * c, 36);
+            put32(curves + 16 + 8 * c, 40);
+        }
+        // Segmented formula type zero: (a * x + b)^g + c.
+        uint8_t *curve = curves + 36;
+        memcpy(curve, "curf", 4);
+        put32(curve + 8, 0x00010000);
+        memcpy(curve + 12, "parf", 4);
+        put_float(curve + 24, 2);
+        put_float(curve + 28, 1);
+    } else if (chain) {
         uint8_t *mpe = profile + 280;
         memcpy(mpe, "mpet", 4);
         put32(mpe + 8, 0x00030003);
@@ -351,11 +547,50 @@ static void check_spectral_pcs(const char *kind, bool matrix, bool resample, boo
     }
     size_t projected_size;
     uint8_t *projected = image_hdr_icc_pcs_project(profile, size, &projected_size);
-    assert(projected && projected_size == 236 + (chain ? 152 : mpe_size));
+    assert(projected && projected_size == 236 + (sparse ? 148 : fluorescence ? 84 : chain == 2 ? 236 :
+        chain ? 152 : mpe_size));
     assert(image_hdr_icc_mpe_supported(projected + 236, projected_size - 236, true));
+    if ((sparse && chain == 4) || (!fluorescence && matrix && !chain) ||
+        (fluorescence && !sparse)) {
+        check_device_spectral(profile, size, 1, sparse);
+        check_device_spectral(profile, size, 3, sparse);
+        check_device_spectral(profile, size, 4, sparse);
+        check_device_spectral(profile, size, 6, sparse);
+        check_device_spectral(profile, size, 32, sparse);
+    }
+    if (sparse) {
+        assert(!memcmp(projected + 260, "clut", 4));
+        uint8_t expected[4];
+        for (unsigned point = 0; point < 8; point++) {
+            const float values[] = {point & 4 ? observer[0] : 0,
+                point & 2 ? observer[1] : 0,
+                ((point & 4 ? 1 : 0) + (point & 1 ? 1 : 0)) * observer[2]};
+            for (unsigned c = 0; c < 3; c++) {
+                put_float(expected, values[c]);
+                assert(!memcmp(projected + 288 + 12 * point + 4 * c, expected, 4));
+            }
+        }
+        free(projected);
+        uint8_t *record = profile + 280 + 56;
+        record[19] = columns;
+        assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
+        record[19] = columns - 1;
+        record[7] = 5;
+        assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
+        record[7] = 1;
+        profile[115] = 2;
+        assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
+        return;
+    }
     uint8_t expected[4];
     for (unsigned c = 0; c < 3; c++) {
-        if (chain) {
+        if (!fluorescence && chain == 2) {
+            // Three elements remain: matrix, nonlinear curves, observer.
+            assert(!memcmp(projected + 236 + 100, "cvst", 4));
+            assert(!memcmp(projected + 236 + 176, "matf", 4));
+            put_float(expected, observer[c]);
+            assert(!memcmp(projected + 236 + 176 + 12 + 16 * c, expected, 4));
+        } else if (!fluorescence && chain) {
             put_float(expected, 2 * observer[c]);
             assert(!memcmp(projected + 236 + 92 + 12 + 16 * c, expected, 4));
             put_float(expected, .125f * observer[c]);
@@ -366,8 +601,23 @@ static void check_spectral_pcs(const char *kind, bool matrix, bool resample, boo
             assert(!memcmp(projected + 260 + offset, expected, 4));
         }
     }
+    if (fluorescence) {
+        put_float(expected, .25f * observer[2]);
+        assert(!memcmp(projected + 260 + 12 + 4 * 6, expected, 4));
+        free(projected);
+        profile[115] = 4;
+        assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
+        profile[115] = columns;
+        put_float(profile + white_offset + 8, -1);
+        assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
+        return;
+    }
     free(projected);
-    if (chain) {
+    if (chain == 2) {
+        put32(profile + 280 + 100, 0x00040003);
+        assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
+        put32(profile + 280 + 100, 0x00030003);
+    } else if (chain) {
         put32(profile + 280 + 184, 0x00050003);
         assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
         put32(profile + 280 + 184, 0x00040003);
@@ -380,6 +630,45 @@ static void check_spectral_pcs(const char *kind, bool matrix, bool resample, boo
     put_float(profile + white_offset + 8, 1);
     viewing[illuminant_offset + 5] = 2;
     assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
+}
+
+/** Verifies rectangular nonlinear CLUT geometry and rejects malformed channel links. */
+static void check_rectangular_clut(void)
+{
+    enum { MATRIX = 40, TABLE = MATRIX + 76, LAST = TABLE + 284, TOTAL = LAST + 72 };
+    uint8_t data[TOTAL] = {0};
+    memcpy(data, "mpet", 4);
+    put32(data + 8, 0x00030003);
+    put32(data + 12, 3);
+    put32(data + 16, MATRIX);
+    put32(data + 20, 76);
+    put32(data + 24, TABLE);
+    put32(data + 28, 284);
+    put32(data + 32, LAST);
+    put32(data + 36, 72);
+    memcpy(data + MATRIX, "matf", 4);
+    put32(data + MATRIX + 8, 0x00030004);
+    memcpy(data + TABLE, "clut", 4);
+    put32(data + TABLE + 8, 0x00040004);
+    memset(data + TABLE + 12, 2, 4);
+    for (unsigned point = 0; point < 16; point++) {
+        for (unsigned c = 0; c < 4; c++) {
+            put_float(data + TABLE + 28 + 4 * (point * 4 + c),
+                (point & (8 >> c)) ? 1 : 0);
+        }
+    }
+    memcpy(data + LAST, "matf", 4);
+    put32(data + LAST + 8, 0x00040003);
+    assert(image_hdr_icc_mpe_supported(data, sizeof(data), true));
+    assert(!image_hdr_icc_mpe_supported(data, sizeof(data), false));
+    data[TABLE + 15] = 255;
+    assert(!image_hdr_icc_mpe_supported(data, sizeof(data), true));
+    data[TABLE + 15] = 2;
+    put32(data + LAST + 8, 0x00030003);
+    assert(!image_hdr_icc_mpe_supported(data, sizeof(data), true));
+    put32(data + LAST + 8, 0x00040003);
+    put32(data + TABLE + 28, 0x7fc00000);
+    assert(!image_hdr_icc_mpe_supported(data, sizeof(data), true));
 }
 
 /** Checks packed CLUT encodings and the standard-condition spectral table envelope. */
@@ -408,6 +697,88 @@ static void check_extended_cluts(void)
     assert(!image_hdr_icc_mpe_supported(spectral, sizeof(spectral), true));
 }
 
+/** Checks every packed rectangular CLUT storage width and interpolation bound. */
+static void check_rectangular_packed_clut(void)
+{
+    const unsigned widths[] = {4, 2, 2, 1};
+    for (unsigned encoding = 0; encoding < 4; encoding++) {
+        unsigned table_size = 32 + 64 * widths[encoding];
+        unsigned last = 116 + table_size;
+        uint8_t data[476] = {0};
+        memcpy(data, "mpet", 4);
+        put32(data + 8, 0x00030003);
+        put32(data + 12, 3);
+        put32(data + 16, 40);
+        put32(data + 20, 76);
+        put32(data + 24, 116);
+        put32(data + 28, table_size);
+        put32(data + 32, last);
+        put32(data + 36, 72);
+        memcpy(data + 40, "matf", 4);
+        put32(data + 48, 0x00030004);
+        memcpy(data + 116, "xclt", 4);
+        put32(data + 124, 0x00040004);
+        put32(data + 128, encoding);
+        memset(data + 132, 2, 4);
+        memcpy(data + last, "matf", 4);
+        put32(data + last + 8, 0x00040003);
+        assert(image_hdr_icc_mpe_supported(data, last + 72, true));
+        data[136] = 2;
+        assert(!image_hdr_icc_mpe_supported(data, last + 72, true));
+        data[136] = 0;
+        put32(data + 28, table_size - 1);
+        assert(!image_hdr_icc_mpe_supported(data, last + 72, true));
+    }
+}
+
+/** Verifies request-local values, undefined flags, rewritten branch sizes and immutability. */
+static void check_environment(void)
+{
+    const char *invalid[] = {"", "6c65766c=nan", "6c65766c=129", "6c65766c=0;",
+        "6c65766c=0;6c65766c=1", "74727565=0", "6e646566=1", "00000000=1",
+        "6c65766c=1e0", "6c65766c=1.0000000001", "6c65766=1"};
+    for (unsigned i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+        assert(!image_hdr_icc_environment_configure(invalid[i]));
+    }
+    uint8_t data[180];
+    uint8_t *calc = element(data, sizeof(data), "calc");
+    put32(calc + 16, 24);
+    put32(calc + 20, 132);
+    memcpy(calc + 24, "func", 4);
+    put32(calc + 32, 15);
+    const char *operations[] = {"env ", "if  ", "else", "pop ", "in  ", "env ",
+        "pop ", "smul", "out ", "pop ", "in  ", "env ", "pop ", "smul", "out "};
+    const uint32_t arguments[] = {0x74727565, 6, 6, 0, 2, 0x6c65766c, 0, 0x00020000,
+        2, 0, 2, 0x61626364, 0, 0x00020000, 2};
+    for (unsigned i = 0; i < 15; i++) {
+        memcpy(calc + 36 + 8 * i, operations[i], 4);
+        put32(calc + 40 + 8 * i, arguments[i]);
+    }
+    assert(!image_hdr_icc_mpe_supported(data, sizeof(data), true));
+    assert(image_hdr_icc_environment_configure("6c65766c=0.5;61626365=-2"));
+    assert(!image_hdr_icc_environment_configure("6c65766c=1"));
+    assert(image_hdr_icc_mpe_supported(data, sizeof(data), true));
+    size_t length = 0;
+    uint8_t *bound = image_hdr_icc_mpe_bind_environment(data, sizeof(data), &length);
+    assert(bound && length == sizeof(data) + 24);
+    assert(image_hdr_icc_mpe_supported(bound, length, true));
+    assert(!memcmp(data + 60, "env ", 4));
+    const uint8_t *ops = bound + 60;
+    const uint8_t seven[] = {0, 0, 0, 7};
+    const uint8_t half[] = {0x3f, 0, 0, 0};
+    const uint8_t one[] = {0x3f, 0x80, 0, 0};
+    const uint8_t zero[] = {0, 0, 0, 0};
+    assert(!memcmp(ops, "data", 4) && !memcmp(ops + 4, one, 4));
+    assert(!memcmp(ops + 12, one, 4));
+    assert(!memcmp(ops + 20, seven, 4) && !memcmp(ops + 28, seven, 4));
+    assert(!memcmp(ops + 52, half, 4) && !memcmp(ops + 60, one, 4));
+    assert(!memcmp(ops + 108, zero, 4) && !memcmp(ops + 116, zero, 4));
+    for (unsigned i = 0; i < 18; i++) {
+        assert(memcmp(ops + 8 * i, "env ", 4));
+    }
+    free(bound);
+}
+
 /** Runs the bounded MPE checks without requiring a CMM installation. */
 int main(void)
 {
@@ -415,6 +786,7 @@ int main(void)
     check_calculator();
     check_branches();
     check_nested_calculator();
+    check_rectangular_calculator();
     check_custom_pcs();
     check_spectral_pcs("rs", true, false, false);
     check_spectral_pcs("rs", true, true, false);
@@ -422,7 +794,17 @@ int main(void)
     check_spectral_pcs("ts", false, true, false);
     check_spectral_pcs("es", false, false, false);
     check_spectral_pcs("es", false, true, false);
-    check_spectral_pcs("rs", true, true, true);
+    check_spectral_pcs("rs", true, true, 1);
+    check_spectral_pcs("rs", true, true, 2);
+    check_spectral_pcs("bs", true, false, 0);
+    check_spectral_pcs("bs", true, true, 0);
+    for (unsigned encoding = 1; encoding <= 4; encoding++) {
+        check_spectral_pcs("sm", false, false, encoding);
+        check_spectral_pcs("sm", false, true, encoding);
+    }
+    check_rectangular_clut();
     check_extended_cluts();
+    check_rectangular_packed_clut();
+    check_environment();
     return 0;
 }

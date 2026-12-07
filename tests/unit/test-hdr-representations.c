@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "gain-map.h"
@@ -377,6 +378,81 @@ static void check_independent_pairs(void)
     assert(!image_codec_gain_map_author_pair(sdr[0], hdr[0], 8, base, gain, &peak));
 }
 
+/** Exercises out-of-sRGB working samples and both gain-map reconstruction endpoints. */
+static void check_wide_pairs(void)
+{
+    const double low[] = {.6, .01, .01}, high[] = {2.4, .04, .04};
+    for (int primaries = 9; primaries <= 12; primaries += 3) {
+        double sdr[3], hdr[3];
+        assert(image_codec_hdr_convert_primaries(low, primaries, 1, sdr));
+        assert(image_codec_hdr_convert_primaries(high, primaries, 1, hdr));
+        assert(sdr[1] < 0 && hdr[1] < 0);
+        for (int transfer = 13; transfer <= 18; transfer += transfer == 13 ? 3 : 2) {
+            uint16_t base[3], gain[3];
+            double peak;
+            assert(!image_codec_gain_map_author_pair(sdr, hdr, transfer, base, gain, &peak));
+            if (primaries == 12 && transfer == 18) {
+                assert(!image_codec_gain_map_author_pair_primaries(sdr, hdr, transfer,
+                    primaries, base, gain, &peak));
+                continue;
+            }
+            assert(image_codec_gain_map_author_pair_primaries(sdr, hdr, transfer,
+                primaries, base, gain, &peak));
+            uint8_t bytes[77];
+            ImageGainMapMetadata metadata;
+            assert(image_codec_gain_map_pack_pair(2, transfer != 13, bytes));
+            assert(image_codec_gain_map_parse(bytes, sizeof(bytes), &metadata));
+            double decoded[3], samples[3], result[3];
+            for (unsigned c = 0; c < 3; c++) {
+                double code = base[c] / 65535.0;
+                samples[c] = gain[c] / 65535.0;
+                decoded[c] = transfer == 13 ? (code <= .04045 ? code / 12.92 :
+                    pow((code + .055) / 1.055, 2.4)) : transfer == 16 ?
+                    image_codec_pq_to_linear(code) / 203 : image_codec_hlg_to_linear(code);
+            }
+            if (transfer == 18) {
+                double scale = image_codec_hlg_display_scale(decoded, 9);
+                for (unsigned c = 0; c < 3; c++) {
+                    decoded[c] *= scale;
+                }
+            }
+            for (unsigned endpoint = 0; endpoint < 2; endpoint++) {
+                assert(image_codec_gain_map_apply(&metadata, decoded, samples, endpoint * 2, result));
+                const double *expected = endpoint ? high : low;
+                for (unsigned c = 0; c < 3; c++) {
+                    assert(fabs(result[c] - expected[c]) < .004);
+                }
+            }
+        }
+    }
+}
+
+/** Checks custom-profile gain ratios against the exact quantized linear base. */
+static void check_custom_pair_ratios(void)
+{
+    const double low[] = {.1, .7, 0}, high[] = {2.2, .08, .5};
+    uint16_t gain[3];
+    double peak;
+    assert(image_codec_gain_map_author_icc_ratios(low, high, gain, &peak));
+    assert(peak == high[0]);
+    uint8_t bytes[77];
+    ImageGainMapMetadata metadata;
+    assert(image_codec_gain_map_pack_pair(2, false, bytes));
+    assert(image_codec_gain_map_parse(bytes, sizeof(bytes), &metadata));
+    double samples[3], result[3];
+    for (unsigned c = 0; c < 3; c++) {
+        samples[c] = gain[c] / 65535.0;
+    }
+    assert(image_codec_gain_map_apply(&metadata, low, samples, 2, result));
+    for (unsigned c = 0; c < 3; c++) {
+        assert(fabs(result[c] - high[c]) < .002);
+    }
+    const double invalid[] = {NAN, 0, 0};
+    const double excessive[] = {1.01, 0, 0};
+    assert(!image_codec_gain_map_author_icc_ratios(invalid, high, gain, &peak));
+    assert(!image_codec_gain_map_author_icc_ratios(excessive, high, gain, &peak));
+}
+
 /** Checks measured PQ/HLG content light, alpha-independent stored RGB and invalid input. */
 static void check_content_light(void)
 {
@@ -409,6 +485,25 @@ static void check_content_light(void)
             assert(!cll && !fall);
         }
     }
+    // Independent neutral-source reference levels, matching the two TIFF pages.
+    const unsigned neutral[] = {64, 192};
+    const int expected_light[] = {11, 108};
+    for (unsigned i = 0; i < 2; i++) {
+        double encoded = neutral[i] / 255.0;
+        float linear = (float)pow((encoded + .055) / 1.055, 2.4);
+        const float rgb[] = {linear, linear, linear};
+        double codes[3];
+        assert(image_codec_hdr_codes(rgb, 16, 203, 10000, codes));
+        uint8_t pixel[8] = {0, 0, 0, 0, 0, 0, 255, 255};
+        for (unsigned c = 0; c < 3; c++) {
+            unsigned value = (unsigned)llround(codes[c] * 65535);
+            pixel[2 * c] = value >> 8;
+            pixel[2 * c + 1] = value;
+        }
+        int cll, fall;
+        assert(image_hdr_light_measure_rgba16(pixel, 1, 10, 16, &cll, &fall));
+        assert(cll == expected_light[i] && fall == expected_light[i]);
+    }
     int invalid_cll, invalid_fall;
     assert(!image_hdr_light_measure_rgba16(rgba, 0, 10, 16, &invalid_cll, &invalid_fall));
     assert(!image_hdr_light_measure_rgba16(rgba, 2, 8, 16, &invalid_cll, &invalid_fall));
@@ -420,11 +515,126 @@ static void check_content_light(void)
     assert(image_hdr_light_finish(&black_only, &cll, &fall) && !cll && !fall);
 }
 
+/** Checks independent opaque Ultra HDR inputs without invoking the external codec. */
+static void check_ultra_pair_samples(void)
+{
+    const float low[] = {0, .25f, 1, 1};
+    float high[] = {4, .125f, 2, 1};
+    uint8_t base[4];
+    float hdr[4];
+    assert(image_codec_gain_map_ultra_samples(low, high, base, hdr));
+    assert(base[0] == 0 && base[1] == 137 && base[2] == 255 && base[3] == 255);
+    for (unsigned c = 0; c < 4; c++) {
+        assert(hdr[c] == high[c]);
+    }
+    high[3] = .5f;
+    assert(!image_codec_gain_map_ultra_samples(low, high, base, hdr));
+    high[3] = 1;
+    high[0] = NAN;
+    assert(!image_codec_gain_map_ultra_samples(low, high, base, hdr));
+    high[0] = 50;
+    assert(!image_codec_gain_map_ultra_samples(low, high, base, hdr));
+    high[0] = -1;
+    assert(!image_codec_gain_map_ultra_samples(low, high, base, hdr));
+    const double native_low[] = {.08, .75, .16};
+    const double native_high[] = {.16, 1.5, .32};
+    for (int primaries = 9; primaries <= 12; primaries += 3) {
+        double working_low[3], working_high[3];
+        assert(image_codec_hdr_convert_primaries(native_low, primaries, 1, working_low));
+        assert(image_codec_hdr_convert_primaries(native_high, primaries, 1, working_high));
+        assert(working_low[0] < 0);
+        float wide_low[] = {working_low[0], working_low[1], working_low[2], 1};
+        float wide_high[] = {working_high[0], working_high[1], working_high[2], 1};
+        assert(!image_codec_gain_map_ultra_samples(wide_low, wide_high, base, hdr));
+        assert(image_codec_gain_map_ultra_samples_primaries(wide_low, wide_high,
+            primaries, base, hdr));
+        for (unsigned c = 0; c < 3; c++) {
+            double expected = 1.055 * pow(native_low[c], 1 / 2.4) - .055;
+            assert(abs((int)base[c] - (int)lround(expected * 255)) <= 1);
+            assert(fabs(hdr[c] - native_high[c]) < 1e-6);
+        }
+        assert(base[3] == 255 && hdr[3] == 1);
+        assert(!image_codec_gain_map_ultra_samples_primaries(wide_low, wide_high, 2, base, hdr));
+        wide_low[3] = .5f;
+        assert(!image_codec_gain_map_ultra_samples_primaries(wide_low, wide_high,
+            primaries, base, hdr));
+    }
+}
+
+/** Checks native JPEG XL metadata ranges and analytical reference-display luminance. */
+static void check_jxl_tone(void)
+{
+    assert(image_codec_jxl_tone_valid(10000, .01, 203, false));
+    assert(image_codec_jxl_tone_valid(1000, 0, .5, true));
+    assert(!image_codec_jxl_tone_valid(1000, 0, 1001, false));
+    assert(!image_codec_jxl_tone_valid(1000, 1001, 0, false));
+    assert(!image_codec_jxl_tone_valid(1000, 0, 1.01, true));
+    assert(!image_codec_jxl_tone_valid(1000, NAN, 0, false));
+    assert(!image_codec_jxl_tone_valid(INFINITY, 0, 0, false));
+    assert(image_codec_jxl_tone_matches(203, 203));
+    assert(image_codec_jxl_tone_matches(.25, .25));
+    assert(!image_codec_jxl_tone_matches(0, .000001));
+    assert(!image_codec_jxl_tone_matches(203, 200));
+    assert(!image_codec_jxl_tone_matches(.25, NAN));
+    double codes[] = {1, 1, 1};
+    assert(fabs(image_codec_hdr_code_luminance(codes, 16) - 10000) < 1e-6);
+    assert(fabs(image_codec_hdr_code_luminance(codes, 18) - 1000) < .001);
+    codes[0] = codes[1] = codes[2] = .5;
+    assert(fabs(image_codec_hdr_code_luminance(codes, 18) -
+        1000 * pow(1.0 / 12, 1.2)) < 1e-6);
+    codes[0] = 1;
+    codes[1] = codes[2] = 0;
+    assert(fabs(image_codec_hdr_code_luminance(codes, 16) - 2627) < 1e-6);
+    codes[0] = NAN;
+    assert(isnan(image_codec_hdr_code_luminance(codes, 16)));
+}
+
+/** Checks pre-copy decoder layout bounds, including wrong geometry and malicious strides. */
+static void check_gain_map_layout(void)
+{
+    size_t row = 0, bytes = 0;
+    assert(image_codec_gain_map_rgba_layout(64, 32, 64, 32, 80, 1, &row, &bytes));
+    assert(row == 320 && bytes == 64 * 32 * 4);
+    assert(image_codec_gain_map_rgba_layout(64, 32, 64, 32, 80, 2, &row, &bytes));
+    assert(row == 640 && bytes == 64 * 32 * 16);
+    assert(!image_codec_gain_map_rgba_layout(64, 32, 32, 64, 80, 2, &row, &bytes));
+    assert(!image_codec_gain_map_rgba_layout(64, 32, 64, 32, 63, 1, &row, &bytes));
+    assert(!image_codec_gain_map_rgba_layout(64, 32, 64, 32, SIZE_MAX, 2, &row, &bytes));
+    assert(!image_codec_gain_map_rgba_layout(64, 32, 64, 32, 67108864, 2, &row, &bytes));
+    assert(!image_codec_gain_map_rgba_layout(8193, 8192, 8193, 8192, 8193, 2, &row, &bytes));
+    assert(!image_codec_gain_map_rgba_layout(64, 32, 64, 32, 64, 4, &row, &bytes));
+    assert(!image_codec_gain_map_rgba_layout(0, 32, 0, 32, 64, 1, &row, &bytes));
+    assert(!image_codec_gain_map_rgba_layout(64, 32, 64, 32, 64, 1, NULL, &bytes));
+}
+
+/** Checks SDR code values against independent transfer reference equations. */
+static void check_sdr_transfer(void)
+{
+    assert(fabs(image_codec_sdr_transfer_decode(.5, 13) - .21404114048223255) < 1e-12);
+    assert(fabs(image_codec_sdr_transfer_decode(.5, 8) - .5) < 1e-12);
+    for (int transfer = 1; transfer <= 15; transfer++) {
+        if (transfer != 1 && transfer != 6 && transfer != 14 && transfer != 15) {
+            continue;
+        }
+        double alpha = transfer == 15 ? 1.0993 : 1.099;
+        assert(fabs(image_codec_sdr_transfer_decode(.04, transfer) - .04 / 4.5) < 1e-12);
+        assert(fabs(image_codec_sdr_transfer_decode(.5, transfer) -
+            pow((.5 + alpha - 1) / alpha, 1 / .45)) < 1e-12);
+        assert(fabs(image_codec_sdr_transfer_decode(1, transfer) - 1) < 1e-12);
+    }
+    assert(isnan(image_codec_sdr_transfer_decode(.5, 2)));
+    assert(isnan(image_codec_sdr_transfer_decode(.5, 16)));
+}
+
 /** Runs deterministic standalone HDR reference tests. */
 int main(void)
 {
+    check_sdr_transfer();
     check_hlg();
+    check_jxl_tone();
+    check_gain_map_layout();
     check_content_light();
+    check_ultra_pair_samples();
     check_gain_map_math();
     check_gain_map_validation();
     check_bidirectional_gain();
@@ -432,6 +642,8 @@ int main(void)
     check_hlg_gain_map_authoring();
     check_primary_conversion();
     check_independent_pairs();
+    check_wide_pairs();
+    check_custom_pair_ratios();
     puts("HLG references, gain-map authoring/reconstruction, and malformed metadata: passed");
     return 0;
 }

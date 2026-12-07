@@ -54,4 +54,12 @@ void image_hdr_prepare_async(GBytes *input, GCancellable *stop, GAsyncReadyCallb
 GBytes *image_hdr_prepare_finish(GAsyncResult *result, GError **error);
 /** Builds a Rec.2100 PQ texture from already transfer-coded samples. */
 GdkTexture *image_texture_new_pq(GBytes *bytes, int width, int height, gsize stride);
+/** Starts conversion to the selected presentation encoding on a background thread. */
+void image_presentation_prepare_async(GBytes *input, int encoding, GCancellable *stop,
+    GAsyncReadyCallback callback, gpointer data);
+/** Returns the immutable converted buffer or an error. */
+GBytes *image_presentation_prepare_finish(GAsyncResult *result, GError **error);
+/** Constructs a color-aware texture using already converted samples. */
+GdkTexture *image_texture_new_presentation(GBytes *bytes, int width, int height, gsize stride,
+    int encoding);
 G_END_DECLS

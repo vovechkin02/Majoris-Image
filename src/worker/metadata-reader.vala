@@ -68,7 +68,8 @@ namespace ImageKit {
             }
             input.close ();
             var image = Vips.Image.from_file (path, null);
-            output.set_boolean_member ("header-read", image != null);
+            output.set_boolean_member ("header-read", image != null ||
+                (color_known && reached_pixels && !have_icc && !have_cicp));
             if (image != null) {
                 int format = image.format ();
                 output.set_int_member ("source-bit-depth", format == 2 ||
@@ -91,8 +92,8 @@ namespace ImageKit {
             if (have_icc && !output.get_boolean_member_with_default ("icc", false)) {
                 output.set_boolean_member ("icc-invalid", true);
             }
-            output.set_boolean_member ("explicit-srgb", color_known && reached_pixels && image != null &&
-                !have_cicp && !output.get_boolean_member_with_default ("icc", false));
+            output.set_boolean_member ("explicit-srgb", color_known && reached_pixels &&
+                !have_cicp && !have_icc && !output.get_boolean_member_with_default ("icc", false));
             output.set_boolean_member ("unverified-transfer", have_cicp || (explicit_transfer && !color_known &&
                 !output.get_boolean_member_with_default ("icc", false)));
             var node = new Json.Node (Json.NodeType.OBJECT);
@@ -206,6 +207,9 @@ namespace ImageKit {
                 if (image != null) {
                     if (prepared == null) {
                         ImageNative.annotate_heif (image, path);
+                        if (probe.mime == "image/jxl") {
+                            ImageNative.annotate_jxl_tone (image, path);
+                        }
                     }
                     output.set_boolean_member ("alpha", image.has_alpha ());
                     var parser = new Json.Parser ();
@@ -214,10 +218,23 @@ namespace ImageKit {
                     var details = new Json.Object ();
                     foreach (var field in image.fields ()) {
                         if (field.has_prefix ("hdr-mastering-") || field == "hdr-max-cll-nits" ||
-                            field == "hdr-max-fall-nits") {
+                            field == "hdr-max-fall-nits" || field == "hdr-jxl-intensity-target-nits" ||
+                            field == "hdr-jxl-minimum-nits" || field == "hdr-jxl-linear-below") {
                             double value;
                             if (image.get_double (field, out value) == 0) {
                                 details.set_double_member (field, value);
+                            }
+                        }
+                        if (field == "hdr-jxl-relative-to-max-display") {
+                            int value;
+                            if (image.get_int (field, out value) == 0) {
+                                details.set_boolean_member (field, value != 0);
+                            }
+                        }
+                        if (field == "majoris-image-linear-white-nits") {
+                            double value;
+                            if (image.get_double (field, out value) == 0) {
+                                details.set_double_member ("hdr-exr-white-luminance-nits", value);
                             }
                         }
                         if (field.has_prefix ("exr") || field == "compression" || field == "xres" ||

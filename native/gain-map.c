@@ -230,60 +230,97 @@ static bool pair_base_codes(const double values[3], int transfer, uint16_t base[
     return true;
 }
 
+/** Authors signed gain against the actual quantized base in either direction. */
+bool image_codec_gain_map_author_quantized_pair(const double sdr[3], const double hdr[3],
+    const double decoded[3], bool hdr_base, uint16_t gain[3], double *peak)
+{
+    if (!sdr || !hdr || !decoded || !gain || !peak) {
+        return false;
+    }
+    uint16_t result[3];
+    double maximum = 0;
+    double limit = GAIN_MAP_PQ_PEAK_NITS / GAIN_MAP_WORKING_WHITE_NITS;
+    for (unsigned c = 0; c < 3; c++) {
+        if (!isfinite(sdr[c]) || sdr[c] < 0 || sdr[c] > 1 ||
+            !isfinite(hdr[c]) || hdr[c] < 0 || hdr[c] > limit ||
+            !isfinite(decoded[c]) || decoded[c] < 0 || decoded[c] > (hdr_base ? limit + .00001 : 1)) {
+            return false;
+        }
+        double numerator = (hdr_base ? decoded[c] : hdr[c]) + GAIN_MAP_PAIR_OFFSET;
+        double denominator = (hdr_base ? sdr[c] : decoded[c]) + GAIN_MAP_PAIR_OFFSET;
+        double ratio = log2(numerator / denominator);
+        if (!isfinite(ratio) || fabs(ratio) > GAIN_MAP_PAIR_RANGE) {
+            return false;
+        }
+        double sample = (ratio + GAIN_MAP_PAIR_RANGE) / (2 * GAIN_MAP_PAIR_RANGE) * UINT16_MAX;
+        result[c] = (uint16_t)(hdr_base ? floor(sample) : ceil(sample));
+        maximum = fmax(maximum, hdr[c]);
+    }
+    memcpy(gain, result, sizeof(result));
+    *peak = maximum;
+    return true;
+}
+
+/** Preserves forward custom-profile ratio authoring for existing callers. */
+bool image_codec_gain_map_author_icc_ratios(const double decoded[3], const double hdr[3],
+    uint16_t gain[3], double *peak)
+{
+    return image_codec_gain_map_author_quantized_pair(decoded, hdr, decoded, false, gain, peak);
+}
+
 /** Authors signed ratios against the quantized base rather than the unencoded input. */
-bool image_codec_gain_map_author_pair(const double sdr[3], const double hdr[3], int transfer,
-                                     uint16_t base[3], uint16_t gain[3], double *peak)
+bool image_codec_gain_map_author_pair_primaries(const double sdr[3], const double hdr[3],
+    int transfer, int primaries, uint16_t base[3], uint16_t gain[3], double *peak)
 {
     if (!sdr || !hdr || !base || !gain || !peak ||
-        (transfer != 13 && transfer != 16 && transfer != 18)) {
+        (transfer != 13 && transfer != 16 && transfer != 18) ||
+        (transfer == 18 && primaries != 9)) {
         return false;
     }
     double low[3], high[3];
-    for (unsigned channel = 0; channel < 3; channel++) {
-        if (!isfinite(sdr[channel]) || sdr[channel] < 0 || sdr[channel] > 1 ||
-            !isfinite(hdr[channel]) || hdr[channel] < 0 ||
-            hdr[channel] > GAIN_MAP_PQ_PEAK_NITS / GAIN_MAP_WORKING_WHITE_NITS) {
-            return false;
-        }
-        low[channel] = sdr[channel];
-        high[channel] = hdr[channel];
-    }
-    if (transfer == 18 && (!image_codec_hdr_convert_primaries(low, 1, 9, low) ||
-                           !image_codec_hdr_convert_primaries(high, 1, 9, high))) {
+    if (!image_codec_hdr_convert_primaries(sdr, 1, primaries, low) ||
+        !image_codec_hdr_convert_primaries(hdr, 1, primaries, high)) {
         return false;
     }
+    double limit = GAIN_MAP_PQ_PEAK_NITS / GAIN_MAP_WORKING_WHITE_NITS;
     for (unsigned channel = 0; channel < 3; channel++) {
-        if (low[channel] < -0.000001 || high[channel] < -0.000001) {
+        if (low[channel] < -0.000001 || low[channel] > 1.000001 ||
+            high[channel] < -0.000001 || high[channel] > limit + .000001) {
             return false;
         }
-        low[channel] = fmax(0, low[channel]);
-        high[channel] = fmax(0, high[channel]);
+        low[channel] = fmin(1, fmax(0, low[channel]));
+        high[channel] = fmin(limit, fmax(0, high[channel]));
     }
     uint16_t base_result[3], gain_result[3];
     double decoded[3];
     if (!pair_base_codes(transfer == 13 ? low : high, transfer, base_result, decoded)) {
         return false;
     }
-    double maximum = 0;
-    for (unsigned channel = 0; channel < 3; channel++) {
-        double numerator = (transfer == 13 ? high[channel] : decoded[channel]) +
-            GAIN_MAP_PAIR_OFFSET;
-        double denominator = (transfer == 13 ? decoded[channel] : low[channel]) +
-            GAIN_MAP_PAIR_OFFSET;
-        double ratio = log2(numerator / denominator);
-        if (!isfinite(ratio) || fabs(ratio) > GAIN_MAP_PAIR_RANGE) {
-            return false;
-        }
-        // Round toward a nonnegative alternate when the intended channel is black.
-        double normalized = (ratio + GAIN_MAP_PAIR_RANGE) / (2 * GAIN_MAP_PAIR_RANGE);
-        double sample = normalized * UINT16_MAX;
-        gain_result[channel] = (uint16_t)(transfer == 13 ? ceil(sample) : floor(sample));
-        maximum = fmax(maximum, high[channel]);
+    if (!image_codec_gain_map_author_quantized_pair(low, high, decoded, transfer != 13,
+            gain_result, peak)) {
+        return false;
     }
     memcpy(base, base_result, sizeof(base_result));
     memcpy(gain, gain_result, sizeof(gain_result));
-    *peak = maximum;
     return true;
+}
+
+/** Preserves the original BT.709 input range and automatic base-primary selection. */
+bool image_codec_gain_map_author_pair(const double sdr[3], const double hdr[3], int transfer,
+                                     uint16_t base[3], uint16_t gain[3], double *peak)
+{
+    if (!sdr || !hdr) {
+        return false;
+    }
+    for (unsigned channel = 0; channel < 3; channel++) {
+        if (!isfinite(sdr[channel]) || sdr[channel] < 0 || sdr[channel] > 1 ||
+            !isfinite(hdr[channel]) || hdr[channel] < 0 ||
+            hdr[channel] > GAIN_MAP_PQ_PEAK_NITS / GAIN_MAP_WORKING_WHITE_NITS) {
+            return false;
+        }
+    }
+    return image_codec_gain_map_author_pair_primaries(sdr, hdr, transfer,
+        transfer == 18 ? 9 : 1, base, gain, peak);
 }
 
 /** Prepares bounded sRGB or PQ samples and scalar or per-channel logarithmic ratios. */
@@ -390,5 +427,68 @@ bool image_codec_gain_map_apply(const ImageGainMapMetadata *metadata, const doub
         result[channel] = fmax(0, value);
     }
     memcpy(alternate, result, sizeof(result));
+    return true;
+}
+
+/** Converts a pair to full-range sRGB8 and BT.709 linear HDR without tone mapping. */
+bool image_codec_gain_map_ultra_samples_primaries(const float sdr[4], const float hdr[4],
+    int primaries, uint8_t base[4], float linear_hdr[4])
+{
+    if (!sdr || !hdr || !base || !linear_hdr || sdr[3] != 1 || hdr[3] != 1 ||
+        (primaries != 1 && primaries != 9 && primaries != 12)) {
+        return false;
+    }
+    const double low_working[] = {sdr[0], sdr[1], sdr[2]};
+    const double high_working[] = {hdr[0], hdr[1], hdr[2]};
+    double low[3], high[3];
+    if (!image_codec_hdr_convert_primaries(low_working, 1, primaries, low) ||
+        !image_codec_hdr_convert_primaries(high_working, 1, primaries, high)) {
+        return false;
+    }
+    for (unsigned channel = 0; channel < 3; channel++) {
+        double epsilon = primaries == 1 ? 0 : 1e-6;
+        if (low[channel] < -epsilon || low[channel] > 1 + epsilon ||
+            high[channel] < -epsilon || high[channel] > 10000.0 / 203 + epsilon) {
+            return false;
+        }
+        double value = fmax(0, fmin(1, low[channel]));
+        double code = value <= .0031308 ? 12.92 * value : 1.055 * pow(value, 1 / 2.4) - .055;
+        base[channel] = (uint8_t)lround(code * 255);
+        linear_hdr[channel] = (float)fmax(0, fmin(10000.0 / 203, high[channel]));
+    }
+    base[3] = 255;
+    linear_hdr[3] = 1;
+    return true;
+}
+
+/** Preserves the original sRGB opaque rendition-pair preparation contract. */
+bool image_codec_gain_map_ultra_samples(const float sdr[4], const float hdr[4],
+    uint8_t base[4], float linear_hdr[4])
+{
+    return image_codec_gain_map_ultra_samples_primaries(sdr, hdr, 1, base, linear_hdr);
+}
+
+/** Checks packed RGBA dimensions, stride and both input and output byte extents. */
+bool image_codec_gain_map_rgba_layout(unsigned width, unsigned height, unsigned decoded_width,
+    unsigned decoded_height, size_t stride_pixels, size_t sample_bytes, size_t *row_bytes,
+    size_t *raster_bytes)
+{
+    const size_t max_pixels = 67108864u;
+    if (!row_bytes || !raster_bytes || !width || !height || width != decoded_width ||
+        height != decoded_height || (uint64_t)width * height > max_pixels ||
+        stride_pixels < width || stride_pixels > max_pixels ||
+        (sample_bytes != 1 && sample_bytes != 2) ||
+        stride_pixels > SIZE_MAX / (4 * sample_bytes)) {
+        return false;
+    }
+    size_t row = stride_pixels * 4 * sample_bytes;
+    size_t packed = (size_t)width * 4 * sample_bytes;
+    if (height - 1 > (SIZE_MAX - packed) / row ||
+        (uint64_t)(height - 1) * stride_pixels + width > max_pixels ||
+        (uint64_t)width * height > SIZE_MAX / (sample_bytes == 2 ? 16 : 4)) {
+        return false;
+    }
+    *row_bytes = row;
+    *raster_bytes = (size_t)width * height * (sample_bytes == 2 ? 16 : 4);
     return true;
 }

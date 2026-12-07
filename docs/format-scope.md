@@ -1,5 +1,9 @@
 # Image and media format ownership
 
+The [product scope](product-scope.md) defines the current feature boundary.
+The format contracts below describe existing conversion capabilities, not a
+roadmap for professional authoring or editing.
+
 ## Current qualification status
 
 The December 6, 2026 Codex parity build passed the full 63-target Meson suite,
@@ -88,18 +92,18 @@ JPEG XL forward SDR-base and backward PQ/HLG-base gain maps have bounded
 native source paths using ISO 21496-1 metadata and libjxl's `jhgm` bundle API.
 The fixed authoring profiles cover SDR-base, PQ HDR-base and Rec.2020 HLG-base
 output with one or three full-resolution gain components. HLG authoring uses
-a 1000-nit reference display and rejects unrepresentable colors. Arbitrary
-supplied rendition pairs and arbitrary gain-map ICC authoring remain outside
-these fixed profiles. Structured alternate RGB primaries and bounded compressed alternate matrix
-ICC profiles are supported in source. LUT-only alternate profiles remain
-unsupported. The full build requires a successful bundle and compressed ICC
+a 1000-nit reference display and rejects unrepresentable colors. Independent supplied rendition pairs are supported within the carrier-specific
+contracts below. Structured alternate RGB primaries and bounded compressed ICC
+profiles with explicit primaries or matrix colorants are supported. Nonlinear
+base ICC LUTs use the bounded CMM path. Alternate profiles without an explicit
+linear RGB basis cannot define a gain application space. The full build requires a successful bundle and compressed ICC
 API link probe;
 the Debian baseline codec must be upgraded or backported and qualified.
-PNG gain-map interoperability remains outside the currently standardized profile.
+PNG supports the bounded Android/Skia carrier profile; this is not a claim of a finalized W3C extension.
 PNG and JPEG XL recognize explicit HDR ICC CICP on original RGB integer samples,
 including validated matrix colorants with unspecified primaries. APNG supports
 explicit global mastering and content-light metadata and opt-in source mastering
-retention; other sequence containers remain outstanding. Compressed JPEG XL gain-map boxes are bounded to 32 MiB.
+retention; HEIF/AVIF also support independent frame HDR metadata and measurement. Compressed JPEG XL gain-map boxes are bounded to 32 MiB.
 
 ## ImageKit responsibility
 
@@ -142,14 +146,15 @@ Other raster adapters retain their previous budgets.
 
 ### Independent HDR rendition pairs
 
-JPEG XL additionally accepts independently supplied aligned SDR/HDR linear
-RGBA renditions for signed RGB gain-map authoring with an sRGB, PQ or HLG base.
+JPEG XL and PNG accept independently supplied aligned SDR/HDR linear RGBA
+renditions for signed RGB gain-map authoring with an sRGB, PQ or HLG base.
+JPEG Ultra HDR, HEIF and AVIF accept opaque pairs with an sRGB base through
+libuhdr. The destination suffix explicitly selects the container.
 This is a source implementation pending full native codec qualification.
 Explicitly signaled, bounded ICC.1 colorimetric LUTs and ICC.2 standard XYZ
 matrix/CLUT transforms are implemented. Unrestricted iccMAX spectral, calculator
 and custom-connection-condition transforms remain outside the supported contract.
-PNG gain-map interoperability is not advertised because no finalized interoperable
-PNG gain-map representation is available in the reviewed specification.
+PNG advertises the bounded Android/Skia carrier profile, not a finalized W3C extension.
 
 ### Cube-array and linear HDR layout continuation
 
@@ -272,11 +277,11 @@ resampled map dimensions. The default PNG representation remains direct PQ.
 ICC.1/ICC.2 bounded colorimetric MPE validation includes curve sets, and ICC.2
 adds sampled curves, packed extended/spectral CLUTs and straight-line
 calculators, bounded branching and nested operations, explicit reversible
-D50 connections and bounded same-grid spectral PCS projection. Arbitrary
-environment-dependent ICC.2 workflows are not claimed. Refer to the current verification report for tested
+D50 connections and bounded spectral PCS projection, with request-local
+calculator values. Refer to the current verification report for tested
 versus unqualified behavior.
 
-Independent PNG rendition-pair output uses the existing pair API. HEIF HDR
+Independent PNG, JPEG XL, JPEG, HEIF and AVIF rendition-pair output uses the existing pair API. HEIF HDR
 sequence output supports independently retained mastering descriptions and
 explicit content-light values with native metadata round-trip validation.
 The PNG carrier is an interoperable implementation profile rather than a
@@ -286,11 +291,46 @@ claim of a finalized W3C gain-map extension.
 ### Extended spectral and HDR collection contracts
 
 HDR HEIF/AVIF independent collections support opt-in per-item content-light
-measurement and output-property verification. PNG gain-map reading supports
+measurement and output-property verification. PNG and JPEG XL gain-map reading supports
 bounded SDR and HDR ICC LUT base conversion when the gain application space
 has explicit linear RGB primaries. The ICC spectral projection additionally
 supports rectangular affine suffix chains following a validated matrix or
-CLUT expansion; nonlinear spectral suffixes and material/fluorescent spaces
-remain outside the implemented projection contract. See the current
+CLUT expansion, as well as bounded nonlinear spectral suffixes using curve
+sets, rectangular matrices, float CLUTs, and bounded channel-changing
+calculators and packed rectangular CLUTs. Dense bispectral reflectance uses
+an explicit Donaldson matrix with same or differing incident/outgoing grids
+and observer/illuminant projection (ICC.2:2023 A.3.22). Terminal compact
+sparse-matrix CLUTs project directly to XYZ, using all four ICC sparse storage
+encodings and bounded sample ranges. Calculator values may be supplied
+explicitly per isolated request; operating-system state is never exposed.
+Explicit RGB, Gray, CMYK and standardized multi-ink material identification/
+visualization links compose named channels, defaults and subset rules before
+bounded CMM evaluation. Non-RGB TIFF supports original 8/16-bit device
+samples, with separate unassociated alpha and explicit visualization
+luminance. Dedicated multi-ink transport preserves up to 32 colorants in
+explicit separated TIFF/BigTIFF strips or tiles, including separate planes.
+The selected ICC signature, not merely the sample count, determines the
+source device space. Other multi-ink carriers and unsupported sparse
+intermediate spectral elements remain outside this contract. See the current
 verification report for the distinction between implementation and tested
 codec/CMM integration.
+
+
+Independent PNG and JPEG XL rendition pairs also support explicit sRGB,
+Display P3 and Rec.2020 linear RGB math spaces for SDR/PQ bases, and Rec.2020
+for HLG. The three conventional D65 gamuts are also selectable for opaque
+SDR-base JPEG Ultra HDR, HEIF and AVIF pairs. These are conventional D65
+primary sets rather than unrestricted
+ICC-profile authoring. The original five-carrier pair API remains compatible.
+
+PNG and JPEG XL independent rendition pairs also support explicitly supplied
+ICC.1 matrix-shaper RGB profiles with custom colorants, monotonic SDR curves,
+and explicitly signaled PQ/HLG bases. Gain ratios use the quantized base
+samples. JPEG XL includes a matching alternate ICC or structured alternate
+color encoding. Supported reversible ICC.1 relative-colorimetric LUT pairs
+with explicit conventional primaries also author SDR/PQ/HLG bases. Arbitrary
+LUTs and custom ICC profiles in other pair carriers remain outside this
+contract.
+OpenEXR normalized still and multipart exports author the standard
+whiteLuminance reference-white attribute. See the API and verification
+report for exact constraints.

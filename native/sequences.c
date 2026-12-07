@@ -118,6 +118,48 @@ static void set_timing(VipsImage *image, const char *loader, int count, int loop
 #endif
 
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
+/** Reads track timing through libavif without allocating decoded YUV or RGB frames. */
+static unsigned read_avif_timing(const char *path, uint64_t *durations, unsigned capacity)
+{
+    avifDecoder *decoder = avifDecoderCreate();
+    if (!decoder) {
+        return 0;
+    }
+    decoder->maxThreads = 2;
+    decoder->imageSizeLimit = PIXEL_LIMIT;
+    decoder->imageDimensionLimit = 16384;
+    decoder->imageCountLimit = SEQUENCE_FRAME_LIMIT;
+    decoder->ignoreExif = AVIF_TRUE;
+    decoder->ignoreXMP = AVIF_TRUE;
+    unsigned count = 0;
+    if (avifDecoderSetSource(decoder, AVIF_DECODER_SOURCE_TRACKS) == AVIF_RESULT_OK &&
+        avifDecoderSetIOFile(decoder, path) == AVIF_RESULT_OK &&
+        avifDecoderParse(decoder) == AVIF_RESULT_OK && decoder->imageCount >= 2 &&
+        (unsigned)decoder->imageCount <= capacity) {
+        count = (unsigned)decoder->imageCount;
+        uint64_t elapsed = 0;
+        for (unsigned i = 0; i < count; i++) {
+            avifImageTiming timing;
+            if (avifDecoderNthImageTiming(decoder, i, &timing) != AVIF_RESULT_OK ||
+                !isfinite(timing.pts) || timing.pts < 0 || timing.pts > 86400000 ||
+                !isfinite(timing.duration) || timing.duration <= 0 || timing.duration > 86400) {
+                count = 0;
+                break;
+            }
+            // Match the decoded manifest's rounding and its continuity tolerance.
+            uint64_t delay = (uint64_t)llround(timing.duration * 1000000);
+            if (!delay || fabs(timing.pts * 1000000 - (double)elapsed) > 1000) {
+                count = 0;
+                break;
+            }
+            durations[i] = delay;
+            elapsed += delay;
+        }
+    }
+    avifDecoderDestroy(decoder);
+    return count;
+}
+
 /** Loads the requested AVIF sequence frame with validated timing. */
 static VipsImage *load_avif(const char *path, int frame, GError **error)
 {
@@ -243,6 +285,61 @@ static heif_track *presentation_track(heif_context *context)
         }
     }
     return chosen;
+}
+
+/** Reads the same selected HEIF image track's declared presentation intervals. */
+static unsigned read_heif_timing(const char *path, uint64_t *durations, unsigned capacity)
+{
+    heif_context *context = heif_context_alloc();
+    if (!context) {
+        return 0;
+    }
+    heif_track *track = NULL;
+    unsigned count = 0;
+    g_autoptr(GArray) frames = g_array_new(FALSE, FALSE, sizeof(PresentationFrame));
+    heif_security_limits limits = *heif_context_get_security_limits(context);
+    limits.max_image_size_pixels = PIXEL_LIMIT;
+    limits.max_color_profile_size = 4 * 1024 * 1024;
+    limits.max_sequence_frames = SEQUENCE_FRAME_LIMIT;
+    if (heif_context_set_security_limits(context, &limits).code != heif_error_Ok ||
+        heif_context_read_from_file(context, path, NULL).code != heif_error_Ok) {
+        goto done;
+    }
+    track = presentation_track(context);
+    if (!track) {
+        goto done;
+    }
+    uint32_t scale = heif_track_get_timescale(track);
+    uint32_t movie_scale = heif_context_get_sequence_timescale(context);
+    uint64_t movie_duration = heif_context_get_sequence_duration(context);
+    gboolean uses_libheif = FALSE;
+    if (!scale || !sequence_read_track_timing(path, heif_track_get_id(track), movie_scale,
+        scale, movie_duration, frames, &uses_libheif) || frames->len < 2 || frames->len > capacity) {
+        goto done;
+    }
+    uint64_t elapsed = 0;
+    for (unsigned i = 0; i < frames->len; i++) {
+        PresentationFrame frame = g_array_index(frames, PresentationFrame, i);
+        double seconds = (double)frame.duration / scale;
+        double start = (double)frame.start / scale;
+        if (seconds <= 0 || seconds > 86400 || start > 86400000 ||
+            fabs(start * 1000000 - (double)elapsed) > 1000) {
+            goto done;
+        }
+        uint64_t delay = (uint64_t)llround(seconds * 1000000);
+        if (!delay) {
+            goto done;
+        }
+        durations[i] = delay;
+        elapsed += delay;
+    }
+    count = frames->len;
+done:
+    if (track) {
+        heif_track_release(track);
+    }
+    heif_context_free(context);
+    return count;
 }
 
 #ifdef IMAGE_CODEC_HEIF_NCLX_PASSTHROUGH
@@ -583,6 +680,32 @@ done:
     return image;
 }
 #endif
+
+/** Exposes exact AVIF timing when the native sequence decoder is installed. */
+unsigned image_codec_avif_timing(const char *path, uint64_t *durations, unsigned capacity)
+{
+#ifdef IMAGE_CODEC_AVIF_SEQUENCE
+    return read_avif_timing(path, durations, capacity);
+#else
+    (void)path;
+    (void)durations;
+    (void)capacity;
+    return 0;
+#endif
+}
+
+/** Exposes the checked HEIF image-track timing without materializing frames. */
+unsigned image_codec_heif_timing(const char *path, uint64_t *durations, unsigned capacity)
+{
+#ifdef IMAGE_CODEC_HEIF_SEQUENCE
+    return read_heif_timing(path, durations, capacity);
+#else
+    (void)path;
+    (void)durations;
+    (void)capacity;
+    return 0;
+#endif
+}
 
 /** Opens the specified HEIF/AVIF animation frame with sequence timing metadata. */
 VipsImage *image_codec_sequence(const char *path, int frame, gboolean avif, int known_count,

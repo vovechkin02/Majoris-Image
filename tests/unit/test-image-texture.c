@@ -1,4 +1,5 @@
 #include "image-texture.h"
+#include "hdr-presentation.h"
 
 #include <math.h>
 #include <string.h>
@@ -147,6 +148,40 @@ static void test_p3_float_texture(void)
     gdk_color_state_unref(p3_state);
 }
 
+/** Verifies that every prepared encoding is tagged without changing its samples. */
+static void test_prepared_color_states(void)
+{
+    const float input[] = {1, 1, 1, .5f};
+    g_autoptr(GBytes) bytes = g_bytes_new_static(input, sizeof input);
+    g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+    for (int encoding = IMAGE_PRESENTATION_LINEAR; encoding <= IMAGE_PRESENTATION_HLG_SDR;
+         encoding++) {
+        ConversionResult result = {loop, NULL, NULL};
+        image_presentation_prepare_async(bytes, encoding, NULL, converted, &result);
+        g_main_loop_run(loop);
+        g_assert_no_error(result.error);
+        g_assert_nonnull(result.bytes);
+        float expected[4];
+        memcpy(expected, g_bytes_get_data(result.bytes, NULL), sizeof expected);
+        g_autoptr(GdkTexture) texture = image_texture_new_presentation(result.bytes, 1, 1,
+            sizeof expected, encoding);
+        g_assert_nonnull(texture);
+        g_autoptr(GdkCicpParams) params = gdk_cicp_params_new();
+        gdk_cicp_params_set_color_primaries(params, encoding == IMAGE_PRESENTATION_P3 ? 12 : 9);
+        gdk_cicp_params_set_transfer_function(params, encoding == IMAGE_PRESENTATION_HLG ||
+            encoding == IMAGE_PRESENTATION_HLG_SDR ? 18 : 8);
+        gdk_cicp_params_set_matrix_coefficients(params, 0);
+        gdk_cicp_params_set_range(params, GDK_CICP_RANGE_FULL);
+        g_autoptr(GError) error = NULL;
+        GdkColorState *state = gdk_cicp_params_build_color_state(params, &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(state);
+        assert_float_rgba_and_color_state(texture, state, expected);
+        gdk_color_state_unref(state);
+        g_bytes_unref(result.bytes);
+    }
+}
+
 static void test_invalid_float_texture_layout(void)
 {
     const float hdr[] = {2.5f, 0.125f, 0.25f, 0.5f};
@@ -164,6 +199,7 @@ int main(int argc, char **argv)
     g_test_add_func("/texture/float-rgba/rec2100-pq", test_pq_float_texture);
     g_test_add_func("/texture/float-rgba/rec2100-linear", test_linear_rec2100_float_texture);
     g_test_add_func("/texture/float-rgba/display-p3", test_p3_float_texture);
+    g_test_add_func("/texture/float-rgba/prepared-color-states", test_prepared_color_states);
     g_test_add_func("/texture/float-rgba/invalid-layout", test_invalid_float_texture_layout);
     return g_test_run();
 }

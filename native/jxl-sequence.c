@@ -1,6 +1,7 @@
 #include "sequence-codecs.h"
 #include "hdr-transfer.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,8 @@ struct JxlSequenceWriter {
     JxlEncoder *encoder;
     JxlEncoderFrameSettings *settings;
     unsigned width, height, depth, transfer, loops;
+    double minimum, threshold;
+    bool relative;
 };
 
 /** Returns the checked byte length of one canonical RGBA canvas. */
@@ -74,7 +77,8 @@ static bool decode_profile(JxlDecoder *decoder, const JxlBasicInfo *info, unsign
 
 /** Decodes the coalesced displayed frames and optionally verifies every expected delay. */
 static int decode_animation(const char *path, unsigned index, ImageSequenceFrame *frame,
-                             unsigned expected_count, const uint32_t *delays)
+                             unsigned expected_count, const uint32_t *delays, unsigned known_count,
+                             uint64_t *timing, unsigned timing_capacity)
 {
     memset(frame, 0, sizeof(*frame));
     FILE *file = fopen(path, "rb");
@@ -104,7 +108,7 @@ static int decode_animation(const char *path, unsigned index, ImageSequenceFrame
     if (input == MAP_FAILED || !decoder ||
         JxlDecoderSetCoalescing(decoder, JXL_TRUE) != JXL_DEC_SUCCESS ||
         JxlDecoderSubscribeEvents(decoder, JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING |
-            JXL_DEC_FRAME | JXL_DEC_FULL_IMAGE) != JXL_DEC_SUCCESS ||
+            JXL_DEC_FRAME | (timing ? 0 : JXL_DEC_FULL_IMAGE)) != JXL_DEC_SUCCESS ||
         JxlDecoderSetInput(decoder, input, length) != JXL_DEC_SUCCESS) {
         goto done;
     }
@@ -118,6 +122,15 @@ static int decode_animation(const char *path, unsigned index, ImageSequenceFrame
             if (!info.have_animation) {
                 result = 0;
                 break;
+            }
+            if (isfinite(info.intensity_target) && info.intensity_target > 0 &&
+                isfinite(info.min_nits) && info.min_nits >= 0 &&
+                info.min_nits <= info.intensity_target && isfinite(info.linear_below) &&
+                info.linear_below >= 0) {
+                frame->jxl_intensity_target = info.intensity_target;
+                frame->jxl_min_nits = info.min_nits;
+                frame->jxl_linear_below = info.linear_below;
+                frame->jxl_relative_to_max_display = info.relative_to_max_display != 0;
             }
             frame->width = info.xsize;
             frame->height = info.ysize;
@@ -160,7 +173,19 @@ static int decode_animation(const char *path, unsigned index, ImageSequenceFrame
                 duration != (uint64_t)delays[count] * 1000)) {
                 break;
             }
-            have_frame = true;
+            if (timing) {
+                if (count >= timing_capacity) {
+                    break;
+                }
+                timing[count++] = duration;
+                ticks += header.duration;
+            } else {
+                have_frame = true;
+            }
+        } else if (event == JXL_DEC_NEED_IMAGE_OUT_BUFFER && timing) {
+            if (JxlDecoderSkipCurrentFrame(decoder) != JXL_DEC_SUCCESS) {
+                break;
+            }
         } else if (event == JXL_DEC_NEED_IMAGE_OUT_BUFFER && have_frame) {
             size_t required;
             if (JxlDecoderImageOutBufferSize(decoder, &format, &required) != JXL_DEC_SUCCESS ||
@@ -184,8 +209,17 @@ static int decode_animation(const char *path, unsigned index, ImageSequenceFrame
             ticks += header.duration;
             count++;
             have_frame = false;
+            if (known_count && frame->pixels) {
+                // The document has already decoded and validated the complete source.
+                // A source-stamped indexed read need not materialize later frames again.
+                if (count <= known_count && (!header.is_last || count == known_count)) {
+                    frame->count = known_count;
+                    result = 1;
+                }
+                break;
+            }
         } else if (event == JXL_DEC_SUCCESS) {
-            if (!have_frame && count >= 2 && frame->pixels &&
+            if (!have_frame && count >= 2 && (timing ? true : frame->pixels != NULL) &&
                 (!expected_count || count == expected_count)) {
                 frame->count = count;
                 result = 1;
@@ -214,15 +248,40 @@ done:
 /** Exposes one fully coalesced frame without treating an unsupported animation as a still. */
 int image_sequence_read_jxl(const char *path, unsigned index, ImageSequenceFrame *frame)
 {
-    return decode_animation(path, index, frame, 0, NULL);
+    return decode_animation(path, index, frame, 0, NULL, 0, NULL, 0);
+}
+
+/** Reopens an indexed frame from a previously validated, unchanged animation. */
+int image_sequence_read_jxl_known(const char *path, unsigned index, unsigned count,
+                                  ImageSequenceFrame *frame)
+{
+    if (count < 2 || count > JXL_SEQUENCE_MAX_FRAMES || index >= count) {
+        return -1;
+    }
+    return decode_animation(path, index, frame, 0, NULL, count, NULL, 0);
+}
+
+/** Collects the displayed frame header durations without a full-canvas output buffer. */
+unsigned image_sequence_jxl_timing(const char *path, uint64_t *durations, unsigned capacity)
+{
+    ImageSequenceFrame frame;
+    if (!durations || capacity < 2) {
+        return 0;
+    }
+    return decode_animation(path, 0, &frame, 0, NULL, 0, durations, capacity) == 1 ?
+        frame.count : 0;
 }
 
 /** Initializes one image-native animation with the normalized staging color contract. */
-JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, unsigned depth,
-                                             unsigned transfer, unsigned loops, int quality,
-                                             bool lossless)
+JxlSequenceWriter *image_jxl_sequence_create_tone(unsigned width, unsigned height, unsigned depth,
+    unsigned transfer, unsigned loops, int quality, bool lossless, double minimum,
+    double threshold, bool relative)
 {
-    if (!canvas_size(width, height, depth) || loops > 65535 || quality < 1 || quality > 100 ||
+    double target = transfer == 16 ? 10000 : transfer == 18 ? 1000 : 203;
+    if (!image_codec_jxl_tone_valid(target, minimum, threshold, relative) ||
+        (minimum > 0 && !lossless) ||
+        (transfer == 13 && (minimum != 0 || threshold != 0 || relative)) ||
+        !canvas_size(width, height, depth) || loops > 65535 || quality < 1 || quality > 100 ||
         (transfer != 13 && transfer != 16 && transfer != 18) || (transfer != 13 && depth != 16)) {
         return NULL;
     }
@@ -235,6 +294,9 @@ JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, un
     writer->depth = depth;
     writer->transfer = transfer;
     writer->loops = loops;
+    writer->minimum = minimum;
+    writer->threshold = threshold;
+    writer->relative = relative;
     writer->encoder = JxlEncoderCreate(NULL);
     if (!writer->encoder) {
         goto fail;
@@ -252,7 +314,10 @@ JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, un
     info.animation.tps_numerator = 1000;
     info.animation.tps_denominator = 1;
     info.animation.num_loops = loops;
-    info.intensity_target = transfer == 16 ? 10000 : transfer == 18 ? 1000 : 203;
+    info.intensity_target = target;
+    info.min_nits = minimum;
+    info.linear_below = threshold;
+    info.relative_to_max_display = relative;
     JxlColorEncoding color;
     JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
     if (transfer != 13) {
@@ -277,10 +342,34 @@ fail:
     return NULL;
 }
 
+/** Creates an animation with the original default tone-mapping metadata. */
+JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, unsigned depth,
+    unsigned transfer, unsigned loops, int quality, bool lossless)
+{
+    return image_jxl_sequence_create_tone(width, height, depth, transfer, loops, quality,
+        lossless, 0, 0, false);
+}
+
 /** Encodes one full replacement frame, without changing its timing or alpha policy. */
 bool image_jxl_sequence_add(JxlSequenceWriter *writer, const unsigned char *pixels,
                             uint32_t delay_ms)
 {
+    if (!writer || !pixels) {
+        return false;
+    }
+    if (writer->minimum > 0) {
+        size_t count = (size_t)writer->width * writer->height;
+        for (size_t i = 0; i < count; i++) {
+            double codes[3];
+            for (unsigned c = 0; c < 3; c++) {
+                const unsigned char *sample = pixels + i * 8 + c * 2;
+                codes[c] = ((unsigned)sample[0] << 8 | sample[1]) / 65535.0;
+            }
+            if (image_codec_hdr_code_luminance(codes, writer->transfer) < writer->minimum) {
+                return false;
+            }
+        }
+    }
     JxlFrameHeader header;
     JxlEncoderInitFrameHeader(&header);
     header.duration = delay_ms;
@@ -318,10 +407,18 @@ bool image_jxl_sequence_finish(JxlSequenceWriter *writer, const char *path, unsi
     ok = fclose(file) == 0 && ok && status == JXL_ENC_SUCCESS;
     if (ok) {
         ImageSequenceFrame actual;
-        ok = decode_animation(path, 0, &actual, count, delays) == 1 &&
+        ok = decode_animation(path, 0, &actual, count, delays, 0, NULL, 0) == 1 &&
             actual.width == writer->width && actual.height == writer->height &&
             actual.depth == writer->depth && actual.transfer == writer->transfer &&
             actual.count == count && actual.loops == writer->loops;
+        if (ok && (writer->minimum != 0 || writer->threshold != 0 || writer->relative)) {
+            ok = image_codec_jxl_tone_matches(writer->transfer == 16 ? 10000 : 1000,
+                    actual.jxl_intensity_target) &&
+                image_codec_jxl_tone_matches(writer->minimum, actual.jxl_min_nits) &&
+                actual.jxl_min_nits <= (float)writer->minimum &&
+                image_codec_jxl_tone_matches(writer->threshold, actual.jxl_linear_below) &&
+                writer->relative == actual.jxl_relative_to_max_display;
+        }
         free(actual.pixels);
     }
     return ok;

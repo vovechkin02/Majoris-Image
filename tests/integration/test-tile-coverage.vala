@@ -309,6 +309,19 @@ private async void verify_tile_cache_coverage_and_cancellation (string path, str
     var base_pq = base_download.download_bytes (out base_stride);
     var tile_pq = tile_download.download_bytes (out tile_stride);
     assert (base_stride == tile_stride && base_pq.compare (tile_pq) == 0);
+    // An encoding-only change invalidates existing tile objects, even when both retain HDR.
+    cache.reset_encoding (hdr, false, PresentationEncoding.LINEAR);
+    var linear_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
+    assert (linear_tiles.size == 1 && linear_tiles[0] != pq_tiles[0]);
+    for (int attempt = 0; attempt < 500 && linear_tiles[0].texture == null; attempt++) {
+        yield delay ();
+    }
+    assert (linear_tiles[0].texture != null);
+    assert (describe_texture (linear_tiles[0].texture, out sdr, out extended_range).contains ("linear Rec."));
+    assert (extended_range && !sdr);
+    cache.reset_encoding (hdr, false, PresentationEncoding.HLG);
+    var hlg_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
+    assert (hlg_tiles.size == 1 && hlg_tiles[0] != linear_tiles[0]);
     cache.reset (hdr, true, false);
     var sdr_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
     assert (sdr_tiles[0] != pq_tiles[0]);

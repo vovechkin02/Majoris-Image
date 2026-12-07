@@ -6,7 +6,7 @@ Build-Depends: debhelper-compat (= 13), meson (>= 1.4), ninja-build, valac, pkgc
  libglib2.0-dev, libgee-0.8-dev, libjson-glib-dev, zlib1g-dev, libzstd-dev, libopenjp2-7-dev,
  libgtk-4-dev (>= 4.16), libwayland-dev (>= 1.23), libwayland-bin,
  wayland-protocols (>= 1.41), libglycin-1-dev, glycin-loaders,
- libvips-dev, libpng-dev, libxml2-dev, libssl-dev, libtiff-dev, libmagickwand-dev, libastcenc-dev (>= 5.2), libturbojpeg0-dev (>= 1:3.1.2), libktx-dev (>= 4.4.2), libktx-dev (<< 5), libraw-dev, liblcms2-dev, libiccproflib-dev (>= 2.3.1), libheif-dev (>= 1.19), libbrotli-dev, libjxl-dev (>= 0.11), libopenexr-dev,
+ libvips-dev, libpng-dev, libxml2-dev, libssl-dev, libtiff-dev (>= 4.5), libmagickwand-dev, libastcenc-dev (>= 5.2), libturbojpeg0-dev (>= 1:3.1.2), libktx-dev (>= 4.4.2), libktx-dev (<< 5), libraw-dev, liblcms2-dev, libiccproflib-dev (>= 2.3.1), libheif-dev (>= 1.19), libbrotli-dev, libjxl-dev (>= 0.11), libopenexr-dev,
  librsvg2-dev, libgexiv2-dev, bubblewrap (>= 0.10.0), xvfb, xauth, libxtst-dev <!nocheck>,
  girepository-tools,
  libheif-plugin-libde265, libheif-plugin-dav1d, libheif-plugin-x265, libheif-plugin-aomenc,

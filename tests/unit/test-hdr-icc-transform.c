@@ -10,8 +10,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bridge.h"
+
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+#include <jxl/encode.h>
+#include <jxl/gain_map.h>
+#endif
+
 #include "gain-map.h"
 #include "hdr-icc-transform.h"
+#include "hdr-icc-pair.h"
+#include "hdr-icc-mpe.h"
 #include "png-gain-map.h"
 #include "hdr-transfer.h"
 
@@ -184,6 +193,50 @@ static void check_pq_lut(void)
     free(profile);
 }
 
+/** Ensures conventional primaries do not bypass an explicitly authored relative HDR LUT. */
+static void check_conventional_lut(void)
+{
+    assert(!VIPS_INIT("test-hdr-icc-conventional-lut"));
+    uint8_t *profile = pq_profile();
+    profile[188] = 1;
+    // An explicitly authored LUT attenuates the PQ light by half.
+    size_t cursor = 236 + 52;
+    for (unsigned c = 0; c < 3; c++) {
+        for (unsigned i = 0; i < CURVE_ENTRIES; i++, cursor += 2) {
+            double code = i / (double)(CURVE_ENTRIES - 1);
+            put16(profile + cursor, (uint16_t)llround(
+                .5 * image_codec_pq_to_linear(code) / 10000 * 65535));
+        }
+    }
+    const uint16_t samples[] = {32768, 32768, 32768, 16384};
+    VipsImage *image = vips_image_new_from_memory(samples, sizeof(samples), 1, 1, 4,
+        VIPS_FORMAT_USHORT);
+    assert(image);
+    image->Type = VIPS_INTERPRETATION_RGB16;
+    vips_image_set_blob_copy(image, VIPS_META_ICC_NAME, profile, PROFILE_BYTES);
+    GError *error = NULL;
+    assert(image_codec_annotate_tiff_hdr(image, &error) && !error);
+    assert(vips_image_get_typeof(image, "majoris-image-icc-lut"));
+    VipsImage *linear = image_codec_to_linear(image, &error);
+    assert(linear && !error);
+    size_t bytes;
+    float *pixels = vips_image_write_to_memory(linear, &bytes);
+    assert(pixels && bytes == sizeof(float) * 4);
+    double expected = .5 * image_codec_pq_to_linear(32768.0 / 65535) / 203;
+    for (unsigned c = 0; c < 3; c++) {
+        assert(fabs(pixels[c] - expected) < .015);
+    }
+    assert(fabs(pixels[3] - 16384.0 / 65535) < 1e-6);
+    g_free(pixels);
+    g_object_unref(linear);
+    g_object_unref(image);
+    memcpy(profile + 168, "A2B0", 4);
+    int primaries, transfer;
+    assert(image_hdr_icc_signaling(profile, PROFILE_BYTES, &primaries, &transfer) == -1);
+    free(profile);
+    vips_shutdown();
+}
+
 /** Creates an independent ISO carrier with an ICC-coded base and explicit alternate space. */
 static void write_lut_carrier(const char *path, const uint8_t *profile, bool base_space,
     bool hdr_base)
@@ -282,6 +335,276 @@ static void check_png_lut(void)
     assert(!unlink(path));
 }
 
+/** Constructs paired relative LUTs independently from the production inverse adapter. */
+static uint8_t *reversible_profile(int transfer, size_t *size)
+{
+    enum { INVERSE_ENTRIES = 16384 };
+    const unsigned inverse_bytes = 52 + 12 + 48 + 6 * INVERSE_ENTRIES;
+    const unsigned inverse_offset = 248 + LUT_BYTES;
+    *size = inverse_offset + inverse_bytes;
+    uint8_t *profile = calloc(1, *size);
+    assert(profile);
+    uint8_t *forward = pq_profile();
+    memcpy(profile, forward, 180);
+    memcpy(profile + 192, forward + 180, PROFILE_BYTES - 180);
+    free(forward);
+    put32(profile, (uint32_t)*size);
+    put32(profile + 128, 5);
+    entry(profile, 0, "cicp", 192, 12);
+    entry(profile, 1, "wtpt", 204, 20);
+    entry(profile, 2, "lumi", 224, 20);
+    entry(profile, 3, "A2B1", 248, LUT_BYTES);
+    entry(profile, 4, "B2A1", inverse_offset, inverse_bytes);
+    profile[200] = 1;
+    profile[201] = (uint8_t)transfer;
+    xyz(profile + 224, 0, transfer == 13 ? 203 : transfer == 16 ? 10000 : 1000, 0);
+    size_t offset = 248 + 52;
+    for (unsigned c = 0; c < 3; c++) {
+        for (unsigned i = 0; i < CURVE_ENTRIES; i++, offset += 2) {
+            double code = i / (double)(CURVE_ENTRIES - 1);
+            double light = transfer == 13 ? code * code : transfer == 16 ?
+                image_codec_pq_to_linear(code) / 10000 :
+                pow(image_codec_hlg_to_linear(code), 1.2);
+            put16(profile + offset, (uint16_t)llround(light * 65535));
+        }
+    }
+    uint8_t *inverse = profile + inverse_offset;
+    memcpy(inverse, "mft2", 4);
+    inverse[8] = inverse[9] = 3;
+    inverse[10] = 2;
+    // The ICC 16-bit XYZ PCS encodes 1.0 as 32768. Its matrix operates on
+    // the encoded PCS coordinates, so include the factor 65535/32768.
+    const double matrix[3][3] = {{.43607, .38506, .14307},
+        {.22249, .71689, .06062}, {.01392, .09708, .71390}};
+    double coefficients[3][3];
+    assert(image_codec_hdr_invert_matrix(matrix, coefficients));
+    for (unsigned row = 0; row < 3; row++) {
+        for (unsigned c = 0; c < 3; c++) {
+            put32(inverse + 12 + 4 * (3 * row + c), (uint32_t)(int32_t)llround(
+                coefficients[row][c] * 65535.0 / 32768 * 65536));
+        }
+    }
+    put16(inverse + 48, 2);
+    put16(inverse + 50, INVERSE_ENTRIES);
+    offset = 52;
+    for (unsigned c = 0; c < 3; c++, offset += 4) {
+        put16(inverse + offset + 2, 65535);
+    }
+    for (unsigned i = 0; i < 8; i++) {
+        for (unsigned c = 0; c < 3; c++, offset += 2) {
+            put16(inverse + offset, i & (4 >> c) ? 65535 : 0);
+        }
+    }
+    for (unsigned c = 0; c < 3; c++) {
+        for (unsigned i = 0; i < INVERSE_ENTRIES; i++, offset += 2) {
+            double light = i / (double)(INVERSE_ENTRIES - 1);
+            double scene = pow(light, 1 / 1.2);
+            double code = transfer == 13 ? sqrt(light) : transfer == 16 ?
+                image_codec_hdr_pq_encode(light * 10000) :
+                scene <= 1.0 / 12 ? sqrt(3 * scene) :
+                    .17883277 * log(12 * scene - .28466892) + .55991073;
+            put16(inverse + offset, (uint16_t)llround(fmin(1, fmax(0, code)) * 65535));
+        }
+    }
+    assert(offset == inverse_bytes);
+    return profile;
+}
+
+/** Verifies paired LUT authoring, inverse failure rejection and actual carrier reconstruction. */
+static void check_reversible_lut(void)
+{
+    char path[] = "/tmp/image-reversible-lut-XXXXXX";
+    int descriptor = mkstemp(path);
+    assert(descriptor >= 0 && !close(descriptor));
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+    assert(VIPS_INIT("test-reversible-lut") == 0);
+#endif
+    for (int transfer = 13; transfer <= 18; transfer += transfer == 13 ? 3 : 2) {
+        size_t size;
+        uint8_t *bytes = reversible_profile(transfer, &size);
+        ImageIccPairProfile profile = {0};
+        assert(image_icc_pair_init_colorimetric(&profile, bytes, size, transfer));
+        const double low[] = {.25, .36, .49}, high[] = {1.5, 2, 2.5};
+        uint16_t codes[3], gain[3];
+        double peak, actual[3];
+        assert(image_icc_pair_author(&profile, low, high, codes, gain, &peak));
+        assert(image_icc_pair_decode(&profile, codes, actual));
+        for (unsigned c = 0; c < 3; c++) {
+            assert(fabs(actual[c] - (transfer == 13 ? low[c] : high[c])) < .003);
+        }
+        image_icc_pair_clear(&profile);
+        const float sdr[] = {.25f, .36f, .49f, .5f};
+        const float hdr[] = {1.5f, 2, 2.5f, .5f};
+        assert(image_png_gain_map_write_pair_icc_transfer(path, 1, 1, 4, sdr, hdr,
+            transfer, bytes, size));
+        ImagePngGainMap image = {0};
+        assert(image_png_gain_map_read(path, &image) == 1);
+        assert(image.base_icc_size == size && image.base_icc &&
+            !memcmp(image.base_icc, bytes, size));
+        for (unsigned c = 0; c < 4; c++) {
+            assert(fabs(image.pixels[c] - hdr[c]) < .015);
+        }
+        image_png_gain_map_clear(&image);
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+        VipsImage *a = vips_image_new_from_memory(sdr, sizeof(sdr), 1, 1, 4, VIPS_FORMAT_FLOAT);
+        VipsImage *b = vips_image_new_from_memory(hdr, sizeof(hdr), 1, 1, 4, VIPS_FORMAT_FLOAT);
+        assert(a && b);
+        a->Type = b->Type = VIPS_INTERPRETATION_scRGB;
+        vips_image_set_int(a, "majoris-image-working-linear", 1);
+        vips_image_set_int(b, "majoris-image-working-linear", 1);
+        GError *error = NULL;
+        assert(image_codec_jxl_gain_map_write_pair_icc(a, b, path, transfer, bytes, size, &error));
+        VipsImage *decoded = image_codec_jxl_gain_map_read(path, &error);
+        assert(decoded && !error);
+        size_t length;
+        float *pixels = vips_image_write_to_memory(decoded, &length);
+        assert(pixels && length == sizeof(hdr));
+        for (unsigned c = 0; c < 4; c++) {
+            assert(fabs(pixels[c] - hdr[c]) < .015);
+        }
+        g_free(pixels);
+        g_object_unref(decoded);
+        g_object_unref(a);
+        g_object_unref(b);
+#endif
+        // An explicit relative inverse is mandatory; perceptual fallback is not allowed.
+        memcpy(bytes + 180, "B2A0", 4);
+        assert(!image_icc_pair_init_colorimetric(&profile, bytes, size, transfer));
+        memcpy(bytes + 180, "B2A1", 4);
+        bytes[200] = 2;
+        assert(!image_icc_pair_init_colorimetric(&profile, bytes, size, transfer));
+        free(bytes);
+    }
+    assert(!unlink(path));
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+    vips_shutdown();
+#endif
+}
+
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+/** Encodes an independent one-pixel base or map with a caller-specified ICC profile. */
+static JxlEncoder *fixture_encoder(const uint16_t *pixels, unsigned channels,
+    const uint8_t *icc, size_t icc_size)
+{
+    JxlEncoder *encoder = JxlEncoderCreate(NULL);
+    assert(encoder);
+    JxlBasicInfo info;
+    JxlEncoderInitBasicInfo(&info);
+    info.xsize = info.ysize = 1;
+    info.bits_per_sample = 16;
+    info.num_color_channels = channels;
+    info.uses_original_profile = JXL_TRUE;
+    assert(JxlEncoderSetBasicInfo(encoder, &info) == JXL_ENC_SUCCESS);
+    if (icc) {
+        assert(JxlEncoderSetICCProfile(encoder, icc, icc_size) == JXL_ENC_SUCCESS);
+        assert(JxlEncoderUseBoxes(encoder) == JXL_ENC_SUCCESS);
+    } else {
+        JxlColorEncoding color;
+        JxlColorEncodingSetToLinearSRGB(&color, JXL_TRUE);
+        assert(JxlEncoderSetColorEncoding(encoder, &color) == JXL_ENC_SUCCESS);
+    }
+    JxlEncoderFrameSettings *settings = JxlEncoderFrameSettingsCreate(encoder, NULL);
+    assert(settings && JxlEncoderSetFrameLossless(settings, JXL_TRUE) == JXL_ENC_SUCCESS);
+    JxlPixelFormat format = {channels, JXL_TYPE_UINT16, JXL_NATIVE_ENDIAN, 0};
+    assert(JxlEncoderAddImageFrame(settings, &format, pixels, channels * sizeof(uint16_t)) ==
+        JXL_ENC_SUCCESS);
+    return encoder;
+}
+
+/** Collects and releases a small independent JPEG XL test encoder. */
+static GByteArray *fixture_bytes(JxlEncoder *encoder)
+{
+    GByteArray *bytes = g_byte_array_new();
+    JxlEncoderCloseInput(encoder);
+    JxlEncoderStatus status;
+    do {
+        uint8_t chunk[4096];
+        uint8_t *next = chunk;
+        size_t available = sizeof(chunk);
+        status = JxlEncoderProcessOutput(encoder, &next, &available);
+        assert(status == JXL_ENC_SUCCESS || status == JXL_ENC_NEED_MORE_OUTPUT);
+        g_byte_array_append(bytes, chunk, sizeof(chunk) - available);
+        assert(bytes->len < 1024 * 1024);
+    } while (status == JXL_ENC_NEED_MORE_OUTPUT);
+    JxlEncoderDestroy(encoder);
+    return bytes;
+}
+
+/** Exercises a LUT-coded JPEG XL base using an independently assembled ISO bundle. */
+static void check_jxl_lut(void)
+{
+    assert(VIPS_INIT("test-hdr-icc-transform") == 0);
+    char path[] = "/tmp/image-jxl-icc-XXXXXX";
+    int descriptor = mkstemp(path);
+    assert(descriptor >= 0 && !close(descriptor));
+    uint8_t *profile = pq_profile();
+    const uint16_t gain[] = {65535};
+    const uint16_t samples[] = {32768, 32768, 32768};
+    GByteArray *map = fixture_bytes(fixture_encoder(gain, 1, NULL, 0));
+    assert(map->len > 2 && map->data[0] == 255 && map->data[1] == 10);
+    for (unsigned mode = 0; mode < 3; mode++) {
+        bool hdr_base = mode == 0;
+        if (mode == 1) {
+            profile[189] = 13;
+            xyz(profile + 212, 0, 203, 0);
+            size_t offset = 236 + 52;
+            for (unsigned c = 0; c < 3; c++) {
+                for (unsigned i = 0; i < CURVE_ENTRIES; i++, offset += 2) {
+                    double code = i / (double)(CURVE_ENTRIES - 1);
+                    put16(profile + offset, (uint16_t)llround(code * code * 65535));
+                }
+            }
+        }
+        uint8_t metadata[37];
+        assert(image_codec_gain_map_pack_rendition(4, 2, hdr_base, 1,
+            metadata, sizeof(metadata)));
+        if (mode != 2) {
+            metadata[4] &= (uint8_t)~0x40;
+        }
+        JxlGainMapBundle bundle = {0};
+        bundle.gain_map_metadata = metadata;
+        bundle.gain_map_metadata_size = sizeof(metadata);
+        bundle.gain_map = map->data;
+        bundle.gain_map_size = map->len;
+        bundle.has_color_encoding = JXL_TRUE;
+        JxlColorEncodingSetToSRGB(&bundle.color_encoding, JXL_FALSE);
+        size_t size, written;
+        assert(JxlGainMapGetBundleSize(&bundle, &size));
+        uint8_t *payload = malloc(size);
+        assert(payload && JxlGainMapWriteBundle(&bundle, payload, size, &written) &&
+            written == size);
+        JxlEncoder *encoder = fixture_encoder(samples, 3, profile, PROFILE_BYTES);
+        assert(JxlEncoderAddBox(encoder, "jhgm", payload, size, JXL_FALSE) == JXL_ENC_SUCCESS);
+        GByteArray *base = fixture_bytes(encoder);
+        assert(g_file_set_contents(path, (const char *)base->data, base->len, NULL));
+        GError *error = NULL;
+        VipsImage *image = image_codec_jxl_gain_map_read(path, &error);
+        if (mode == 2) {
+            assert(!image && error);
+            g_clear_error(&error);
+        } else {
+            assert(image && !error);
+            size_t length;
+            float *result = vips_image_write_to_memory(image, &length);
+            assert(result && length >= 3 * sizeof(float));
+            double expected = hdr_base ? image_codec_pq_to_linear(32768.0 / 65535) / 203 :
+                4 * pow(32768.0 / 65535, 2);
+            for (unsigned c = 0; c < 3; c++) {
+                assert(fabs(result[c] - expected) < .015);
+            }
+            g_free(result);
+            g_object_unref(image);
+        }
+        g_byte_array_unref(base);
+        free(payload);
+    }
+    g_byte_array_unref(map);
+    free(profile);
+    assert(!unlink(path));
+    vips_shutdown();
+}
+#endif
+
 /** Stores one float in the network byte order required by ICC.2 matrix elements. */
 static void put_float(uint8_t *target, float value)
 {
@@ -324,6 +647,17 @@ static void check_iccmax(void)
     }
     assert(output[3] == .5f);
     image_hdr_icc_transform_free(transform);
+    // ICC.2 supports explicit colorimetric A2B1 as well as D2B1. Both must
+    // produce the same numeric result, not a guessed matrix/TRC transform.
+    memcpy(profile + 168, "A2B1", 4);
+    transform = image_hdr_icc_transform_new(profile, sizeof(profile), 16);
+    assert(transform);
+    assert(image_hdr_icc_transform_apply(transform, input, output, 1, 4, 1, 1));
+    for (unsigned c = 0; c < 3; c++) {
+        assert(fabs(output[c] - 10000.0 / 203) < .015);
+    }
+    image_hdr_icc_transform_free(transform);
+    memcpy(profile + 168, "D2B1", 4);
     memcpy(matrix, "calc", 4);
     assert(image_hdr_icc_signaling(profile, sizeof(profile), &primaries, &transfer) == -1);
     assert(!image_hdr_icc_transform_new(profile, sizeof(profile), 16));
@@ -370,7 +704,7 @@ static void check_extended_mpe(unsigned mode)
 {
     uint8_t profile[512] = {0};
     bool calc = mode != 0;
-    unsigned first_size = mode == 0 ? 76 : mode == 1 ? 52 : mode == 2 ? 92 : 120;
+    unsigned first_size = mode == 0 ? 76 : mode == 1 ? 52 : mode == 2 ? 92 : mode == 3 ? 120 : 76;
     unsigned mpe_size = 32 + first_size + 60;
     unsigned profile_size = 236 + mpe_size;
     header(profile, profile_size, 5);
@@ -422,6 +756,18 @@ static void check_extended_mpe(unsigned mode)
         put32(child + 40, 2);
         memcpy(child + 44, "out ", 4);
         put32(child + 48, 2);
+    } else if (mode == 4) {
+        assert(image_hdr_icc_environment_configure("6c65766c=0.5"));
+        put32(element + 16, 24);
+        put32(element + 20, 52);
+        memcpy(element + 24, "func", 4);
+        put32(element + 32, 5);
+        const char *operations[] = {"in  ", "env ", "pop ", "smul", "out "};
+        const uint32_t arguments[] = {2, 0x6c65766c, 0, 0x00020000, 2};
+        for (unsigned i = 0; i < 5; i++) {
+            memcpy(element + 36 + 8 * i, operations[i], 4);
+            put32(element + 40 + 8 * i, arguments[i]);
+        }
     } else if (calc) {
         put32(element + 16, 24);
         put32(element + 20, 28);
@@ -458,8 +804,9 @@ static void check_extended_mpe(unsigned mode)
     float output[8];
     assert(image_hdr_icc_transform_apply(transform, input, output, 2, 4, 1, 1));
     for (unsigned c = 0; c < 3; c++) {
-        assert(fabs(output[c] - .25 * 10000 / 203) < .015);
-        assert(fabs(output[c + 4] - .75 * 10000 / 203) < .015);
+        double gain = mode == 4 ? .5 : 1;
+        assert(fabs(output[c] - .25 * gain * 10000 / 203) < .015);
+        assert(fabs(output[c + 4] - .75 * gain * 10000 / 203) < .015);
     }
     assert(output[3] == .5f && output[7] == 1);
     image_hdr_icc_transform_free(transform);
@@ -509,6 +856,70 @@ static void check_spectral_mpe(void)
     image_hdr_icc_transform_free(transform);
 }
 
+/** Executes a rectangular nonlinear MPE without approximating its intermediate channels. */
+static void check_rectangular_mpe(void)
+{
+    enum { FIRST = 40, CURVES = FIRST + 76, LAST = CURVES + 84,
+        MPE = LAST + 72, PROFILE = 236 + MPE };
+    uint8_t profile[PROFILE] = {0};
+    header(profile, PROFILE, 5);
+    entry(profile, 3, "D2B1", 236, MPE);
+    uint8_t *mpe = profile + 236;
+    memcpy(mpe, "mpet", 4);
+    put32(mpe + 8, 0x00030003);
+    put32(mpe + 12, 3);
+    put32(mpe + 16, FIRST);
+    put32(mpe + 20, 76);
+    put32(mpe + 24, CURVES);
+    put32(mpe + 28, 84);
+    put32(mpe + 32, LAST);
+    put32(mpe + 36, 72);
+    uint8_t *first = mpe + FIRST;
+    memcpy(first, "matf", 4);
+    put32(first + 8, 0x00030004);
+    for (unsigned c = 0; c < 3; c++) {
+        put_float(first + 12 + 16 * c, 1);
+    }
+    // Fourth channel carries a second copy of red.
+    put_float(first + 48, 1);
+    uint8_t *curves = mpe + CURVES;
+    memcpy(curves, "cvst", 4);
+    put32(curves + 8, 0x00040004);
+    for (unsigned c = 0; c < 4; c++) {
+        put32(curves + 12 + 8 * c, 44);
+        put32(curves + 16 + 8 * c, 40);
+    }
+    uint8_t *curve = curves + 44;
+    memcpy(curve, "curf", 4);
+    put32(curve + 8, 0x00010000);
+    memcpy(curve + 12, "parf", 4);
+    put_float(curve + 24, 2);
+    put_float(curve + 28, 1);
+    uint8_t *last = mpe + LAST;
+    memcpy(last, "matf", 4);
+    put32(last + 8, 0x00040003);
+    const float matrix[3][4] = {{0, .38506f, .14307f, .43607f},
+        {0, .71689f, .06062f, .22249f}, {0, .09708f, .71390f, .01392f}};
+    for (unsigned c = 0; c < 3; c++) {
+        for (unsigned j = 0; j < 4; j++) {
+            put_float(last + 12 + 4 * (4 * c + j), matrix[c][j]);
+        }
+    }
+    ImageHdrIccTransform *transform = image_hdr_icc_transform_new(profile, PROFILE, 16);
+    assert(transform);
+    const float input[] = {.25f, .5f, .75f, .5f};
+    float output[4];
+    assert(image_hdr_icc_transform_apply(transform, input, output, 1, 4, 1, 1));
+    for (unsigned c = 0; c < 3; c++) {
+        double expected = input[c] * input[c] * 10000.0 / 203;
+        assert(fabs(output[c] - expected) < .015);
+    }
+    assert(output[3] == .5f);
+    image_hdr_icc_transform_free(transform);
+    put32(curves + 8, 0x00030003);
+    assert(!image_hdr_icc_transform_new(profile, PROFILE, 16));
+}
+
 /** Runs the supported CMM and malformed-profile contracts. */
 int main(int argc, char **argv)
 {
@@ -517,13 +928,31 @@ int main(int argc, char **argv)
         check_pq_lut();
         check_hlg_lut();
         check_png_lut();
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+        check_jxl_lut();
+#endif
         return 0;
     }
-    assert(!strcmp(argv[1], "icc2"));
-    check_iccmax();
-    for (unsigned mode = 0; mode < 4; mode++) {
-        check_extended_mpe(mode);
+    if (!strcmp(argv[1], "icc1-conventional")) {
+        check_conventional_lut();
+    } else if (!strcmp(argv[1], "icc1-inverse")) {
+        check_reversible_lut();
+    } else if (!strcmp(argv[1], "icc2")) {
+        check_iccmax();
+    } else if (!strcmp(argv[1], "icc2-curves")) {
+        check_extended_mpe(0);
+    } else if (!strcmp(argv[1], "icc2-calculator")) {
+        for (unsigned mode = 1; mode < 4; mode++) {
+            check_extended_mpe(mode);
+        }
+    } else if (!strcmp(argv[1], "icc2-environment")) {
+        check_extended_mpe(4);
+    } else if (!strcmp(argv[1], "icc2-spectral")) {
+        check_spectral_mpe();
+    } else if (!strcmp(argv[1], "icc2-rectangular")) {
+        check_rectangular_mpe();
+    } else {
+        assert(0 && "Unknown ICC regression group");
     }
-    check_spectral_mpe();
     return 0;
 }

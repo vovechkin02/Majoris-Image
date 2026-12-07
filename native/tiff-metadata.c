@@ -97,7 +97,8 @@ static bool has_opaque_metadata(TIFF *image, bool allow_gps_removal)
 bool image_tiff_transfer_page_metadata(const char *source, unsigned page, const char *target,
                                        const char *policy)
 {
-    bool retain = !strcmp(policy, "preserve") || !strcmp(policy, "remove-gps");
+    bool compatible = !strcmp(policy, "compatible");
+    bool retain = compatible || !strcmp(policy, "preserve") || !strcmp(policy, "remove-gps");
     if ((!retain && strcmp(policy, "remove-identifying")) || page > 100000 ||
         !strcmp(source, target)) {
         return false;
@@ -106,7 +107,7 @@ bool image_tiff_transfer_page_metadata(const char *source, unsigned page, const 
     TIFF *output = TIFFOpen(target, "r+");
     bool ok = input && output && TIFFSetDirectory(input, (tdir_t)page) &&
         TIFFLastDirectory(output) && !has_opaque_metadata(output, false) &&
-        (!retain || !has_opaque_metadata(input, !strcmp(policy, "remove-gps"))) &&
+        (!retain || compatible || !has_opaque_metadata(input, !strcmp(policy, "remove-gps"))) &&
         image_tiff_copy_descriptive(input, output, retain) && TIFFRewriteDirectory(output);
     if (output) {
         TIFFClose(output);

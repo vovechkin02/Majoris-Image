@@ -297,7 +297,7 @@ namespace ImageKit {
             media_work?.cancel ();
         }
 
-        /** Prepares validated SDR pixels before atomically changing the edit source. */
+        /** Prepares validated presentation pixels before atomically changing the edit source. */
         private async void load_media (MediaFrame? frame, MediaFrameSource? source,
             int edge, Cancellable? cancel) throws Error {
             if (disposed) {
@@ -316,27 +316,40 @@ namespace ImageKit {
             loading_media = true;
             image_view.pause ();
             try {
-                var decoder = new DecoderRegistry ();
-                var recipe = new RenderOptions ();
-                MediaFrame preview;
-                if (frame != null) {
-                    preview = yield decoder.render_media_frame (frame, recipe, edge, true, stop);
-                } else {
-                    assert (source != null);
-                    preview = yield decoder.render_media_source (source, recipe, edge, true, stop);
-                }
-                stop.set_error_if_cancelled ();
-                if (disposed || revision != media_revision ||
-                    generation != image_view.get_document_generation ()) {
-                    throw new IOError.CANCELLED ("Media edit load was superseded");
-                }
                 var width = frame != null ? frame.pixels.width : source.width;
                 var height = frame != null ? frame.pixels.height : source.height;
                 var hdr = frame != null ? frame.hdr : source.hdr;
+                PresentationDecision decision;
+                Gdk.Texture prepared;
+                while (true) {
+                    decision = Presentation.inspect (image_view, image_view.presentation_policy, hdr);
+                    var requested = decision;
+                    try {
+                        prepared = yield Presentation.render_media_texture (frame, source, edge, decision, stop);
+                    } catch (Error error) {
+                        if (decision.encoding == PresentationEncoding.WORKING || stop.is_cancelled ()) {
+                            throw error;
+                        }
+                        decision = Presentation.failed (image_view.presentation_policy, hdr);
+                        prepared = yield Presentation.render_media_texture (frame, source, edge, decision, stop);
+                    }
+                    stop.set_error_if_cancelled ();
+                    if (disposed || revision != media_revision ||
+                        generation != image_view.get_document_generation ()) {
+                        throw new IOError.CANCELLED ("Media edit load was superseded");
+                    }
+                    var latest = Presentation.inspect (image_view, image_view.presentation_policy, hdr);
+                    if (requested.same_pixels (latest)) {
+                        decision = decision.same_pixels (latest) ? latest :
+                            Presentation.failed (image_view.presentation_policy, hdr);
+                        break;
+                    }
+                }
                 // The publication itself advances the viewer generation. Its synchronous
                 // observers clear the previous source; they must not cancel this operation.
                 media_work = null;
-                var published = image_view.set_media_preview (preview.pixels, width, height, hdr);
+                var published = image_view.set_media_preview (prepared, width, height, hdr,
+                    frame, source, edge, decision);
                 if (disposed || revision != media_revision || !image_view.is_current (published)) {
                     throw new IOError.CANCELLED ("Media edit publication was superseded");
                 }
@@ -382,7 +395,7 @@ namespace ImageKit {
 
         /**
          * Returns an independent recipe with crop and orientation replacing those in base_recipe.
-         * Other photographic adjustments are preserved. No pixels are decoded or modified here.
+         * Source interpretation and sampling settings are preserved. No pixels are decoded here.
          */
         public RenderOptions create_recipe (RenderOptions? base_recipe = null) throws Error {
             if (!has_selection) {

@@ -49,6 +49,14 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (root.get_boolean_member ("apng-source-mastering"));
     assert (root.get_boolean_member ("jxl-gain-map-pair") == jxl_gain_maps);
     assert (root.get_boolean_member ("png-gain-map-pair"));
+    assert (root.get_boolean_member ("png-gain-map-pair-primaries"));
+    assert (root.get_boolean_member ("jxl-gain-map-pair-primaries") == jxl_gain_maps);
+    assert (root.get_boolean_member ("uhdr-gain-map-pair") == gain_map);
+    assert (root.get_boolean_member ("heif-gain-map-pair") == containers);
+    assert (root.get_boolean_member ("avif-gain-map-pair") == containers);
+    assert (root.get_boolean_member ("uhdr-gain-map-pair-primaries") == gain_map);
+    assert (root.get_boolean_member ("heif-gain-map-pair-primaries") == containers);
+    assert (root.get_boolean_member ("avif-gain-map-pair-primaries") == containers);
     assert (root.get_boolean_member ("heif-collection-static-hdr"));
     assert (root.get_boolean_member ("measured-hdr-items"));
     assert (root.get_boolean_member ("bc-data-textures"));
@@ -160,6 +168,10 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (multipage.get_boolean_member ("incremental-output"));
     assert (multipage.get_boolean_member ("page-metadata-retention"));
     assert (multipage.get_boolean_member ("direct-hdr-available"));
+    assert (root.get_boolean_member ("tiff-icc-static-hdr"));
+    assert (multipage.get_boolean_member ("static-hdr-metadata"));
+    assert (multipage.get_boolean_member ("source-mastering-retention"));
+    assert (multipage.get_boolean_member ("measured-hdr-light"));
     assert (multipage.get_boolean_member ("extended-hdr-policies"));
     assert (multipage.get_int_member ("max-pages") == 1024);
     foreach (var id in new string[] { "ico", "icns", "heif", "avif", "exr",
@@ -221,7 +233,7 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
             assert (mode.get_boolean_member ("continuous-alpha"));
             assert (mode.get_array_member ("bit-depths").get_int_element (0) ==
                 (id == "png" || id == "jxl" || id == "tiff" ? 16 : 10));
-            var static_metadata = id in new string[] { "png", "heif", "avif" };
+            var static_metadata = id in new string[] { "png", "heif", "avif", "tiff" };
             assert (mode.get_boolean_member ("static-hdr-metadata") == static_metadata);
             assert (mode.get_boolean_member ("source-mastering-retention") == static_metadata);
             assert (mode.get_boolean_member ("lossless-selectable") == (id == "jxl"));

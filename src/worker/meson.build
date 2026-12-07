@@ -9,7 +9,6 @@ native_vala_flags = [
 worker_sources = files(
   'animation-writer.vala',
   'apng-range-writer.vala',
-  'color-adjustments.vala',
   'export-engine.vala',
   'fallback-metadata.vala',
   'lossless-jpeg.vala',
@@ -18,7 +17,6 @@ worker_sources = files(
   'image-processor.vala',
   'loader-policy.vala',
   'metadata-reader.vala',
-  'tone-adjustments.vala',
   'tone-mapper.vala',
   'worker-dispatcher.vala',
 )

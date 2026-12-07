@@ -31,3 +31,39 @@ bool image_hdr_convert_rgba(const void *input, void *output, size_t size,
  * Returns: true for matching coordinates, false otherwise.
  */
 bool image_hdr_matches_bt2020(const int32_t coordinates[8]);
+
+/** Internal texture encoding identifiers shared by the native and Vala adapters. */
+typedef enum {
+    IMAGE_PRESENTATION_WORKING = 0,
+    IMAGE_PRESENTATION_PQ = 1,
+    IMAGE_PRESENTATION_LINEAR = 2,
+    IMAGE_PRESENTATION_HLG = 3,
+    IMAGE_PRESENTATION_P3 = 4,
+    IMAGE_PRESENTATION_BT2020_SDR = 5,
+    IMAGE_PRESENTATION_HLG_SDR = 6
+} ImagePresentationEncoding;
+
+/** Converts bounded packed working pixels into the requested texture encoding. */
+bool image_presentation_convert_rgba(const void *input, void *output, size_t size,
+    ImagePresentationEncoding encoding, ImageHdrCanceled canceled, void *data);
+
+/** Recognizes D65 Display P3 encoding chromaticities. */
+bool image_hdr_matches_p3(const int32_t coordinates[8]);
+
+/** Classifies a complete normalized preferred description; values are not measured output. */
+typedef struct {
+    bool parametric;
+    bool icc;
+    bool primaries_valid;
+    int primaries;
+    int transfer;
+    bool transfer_supported;
+    bool has_luminance;
+    uint32_t minimum_1e4;
+    uint32_t maximum;
+    uint32_t reference;
+    uint32_t target_maximum;
+} ImageOutputDescription;
+
+/** Returns unknown (0), SDR (1), PQ (2), linear HDR (3), HLG (4), P3 (5), or BT.2020 SDR (6). */
+int image_presentation_classify(const ImageOutputDescription *description);

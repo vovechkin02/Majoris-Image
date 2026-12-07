@@ -67,6 +67,14 @@ static cmsHPROFILE make_profile(const char *name)
         cmsHPROFILE srgb = cmsCreate_sRGBProfile();
         curve = cmsDupToneCurve(cmsReadTag(srgb, cmsSigRedTRCTag));
         cmsCloseProfile(srgb);
+    } else if (!strcmp(name, "rec2020-sdr")) {
+        primaries = (cmsCIExyYTRIPLE){{.708, .292, 1}, {.170, .797, 1}, {.131, .046, 1}};
+        // Inverse BT.2020 OETF. LittleCMS type 4 implements the power/linear branches.
+        const double alpha = 1.09929682680944;
+        const double beta = 0.018053968510807;
+        double parameters[] = {1.0 / .45, 1.0 / alpha, (alpha - 1.0) / alpha,
+                               1.0 / 4.5, 4.5 * beta};
+        curve = cmsBuildParametricToneCurve(NULL, 4, parameters);
     } else if (!strcmp(name, "adobe-rgb")) {
         primaries = (cmsCIExyYTRIPLE){{.64, .33, 1}, {.21, .71, 1}, {.15, .06, 1}};
         curve = cmsBuildGamma(NULL, 2.19921875);
@@ -75,6 +83,9 @@ static cmsHPROFILE make_profile(const char *name)
         primaries = (cmsCIExyYTRIPLE){{.7347, .2653, 1}, {.1596, .8404, 1}, {.0366, .0001, 1}};
         curve = cmsBuildGamma(NULL, 1.8);
     } else {
+        return NULL;
+    }
+    if (!curve) {
         return NULL;
     }
     cmsToneCurve *curves[3] = {curve, curve, curve};
@@ -429,6 +440,20 @@ gboolean image_codec_write_sequence_metadata(const char *source, const char *tar
     return TRUE;
 }
 
+/** Encodes direct HDR JPEG XL animation with explicit global tone metadata. */
+gboolean image_codec_write_jxl_sequence_tone(const char *source, const char *target,
+    int depth, int transfer, int quality, gboolean lossless, double minimum,
+    double threshold, gboolean relative, GError **error)
+{
+    if (!image_sequence_write_jxl_tone(source, target, depth, transfer, quality,
+            lossless, minimum, threshold, relative)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "JPEG XL animation tone metadata or container verification failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /** Writes explicit static HDR metadata in the final APNG header. */
 gboolean image_codec_write_apng_hdr(const char *source, const char *target, int transfer,
     const char *compression, const char *display, double minimum, double maximum,
@@ -566,28 +591,42 @@ gboolean image_codec_write_collection_hdr(const char *source, const char *target
 /** Wraps owned big-endian sequence samples in a native Vips image with verified timing. */
 static VipsImage *sequence_raster(ImageSequenceFrame *frame, const char *loader)
 {
-    size_t size = (size_t)frame->width * frame->height * 4 * (frame->depth / 8);
-    if (frame->depth == 16) {
+    size_t size = (size_t)frame->width * frame->height * 4 *
+        (frame->working_linear ? sizeof(float) : frame->depth / 8);
+    if (!frame->working_linear && frame->depth == 16) {
         for (size_t offset = 0; offset < size; offset += 2) {
             guint16 value = ((guint16)frame->pixels[offset] << 8) | frame->pixels[offset + 1];
             memcpy(frame->pixels + offset, &value, sizeof(value));
         }
     }
     VipsImage *image = vips_image_new_from_memory(frame->pixels, size, frame->width, frame->height,
-        4, frame->depth == 16 ? VIPS_FORMAT_USHORT : VIPS_FORMAT_UCHAR);
+        4, frame->working_linear ? VIPS_FORMAT_FLOAT :
+            frame->depth == 16 ? VIPS_FORMAT_USHORT : VIPS_FORMAT_UCHAR);
     if (!image) {
         free(frame->pixels);
         return NULL;
     }
     g_object_set_data_full(G_OBJECT(image), "sequence-pixels", frame->pixels, free);
-    image->Type = frame->depth == 16 ? VIPS_INTERPRETATION_RGB16 : VIPS_INTERPRETATION_sRGB;
+    image->Type = frame->working_linear ? VIPS_INTERPRETATION_scRGB :
+        frame->depth == 16 ? VIPS_INTERPRETATION_RGB16 : VIPS_INTERPRETATION_sRGB;
     vips_image_set_string(image, "vips-loader", loader);
     vips_image_set_int(image, "majoris-image-bit-depth", frame->depth);
-    vips_image_set_int(image, "majoris-image-hdr", frame->transfer != 13);
-    vips_image_set_int(image, "majoris-image-transfer", frame->transfer);
-    vips_image_set_int(image, "majoris-image-primaries", frame->transfer == 13 ? 1 : 9);
+    vips_image_set_int(image, "majoris-image-hdr", frame->working_linear ? frame->source_hdr :
+        frame->transfer == 16 || frame->transfer == 18);
+    if (frame->working_linear) {
+        vips_image_set_int(image, "majoris-image-working-linear", 1);
+    } else {
+        vips_image_set_int(image, "majoris-image-transfer", frame->transfer);
+        vips_image_set_int(image, "majoris-image-primaries", frame->transfer == 13 ? 1 : 9);
+    }
     if (frame->transfer == 18 && frame->hlg_peak_nits > 0) {
         vips_image_set_double(image, "majoris-image-hlg-source-peak", frame->hlg_peak_nits);
+    }
+    if (frame->jxl_intensity_target > 0) {
+        vips_image_set_double(image, "hdr-jxl-intensity-target-nits", frame->jxl_intensity_target);
+        vips_image_set_double(image, "hdr-jxl-minimum-nits", frame->jxl_min_nits);
+        vips_image_set_double(image, "hdr-jxl-linear-below", frame->jxl_linear_below);
+        vips_image_set_int(image, "hdr-jxl-relative-to-max-display", frame->jxl_relative_to_max_display);
     }
     vips_image_set_int(image, "n-pages", frame->count);
     vips_image_set_int(image, "loop", frame->loops);
@@ -609,6 +648,44 @@ int image_codec_probe_apng(const char *source, int *count, int *loops, int *tran
     return status;
 }
 
+/** Retains source color identity separately from already transformed APNG samples. */
+static gboolean annotate_apng_working_source(VipsImage *image, VipsImage *source)
+{
+    if (!source) {
+        return FALSE;
+    }
+    const void *profile = NULL;
+    size_t size = 0;
+    int transfer = 0, primaries = 0;
+    if (vips_image_get_typeof(source, "majoris-image-transfer")) {
+        if (vips_image_get_int(source, "majoris-image-transfer", &transfer) ||
+            vips_image_get_int(source, "majoris-image-primaries", &primaries)) {
+            return FALSE;
+        }
+        vips_image_set_int(image, "majoris-image-source-transfer", transfer);
+        vips_image_set_int(image, "majoris-image-source-primaries", primaries);
+    } else if (vips_image_get_typeof(source, VIPS_META_ICC_NAME)) {
+        if (vips_image_get_blob(source, VIPS_META_ICC_NAME, &profile, &size)) {
+            return FALSE;
+        }
+        vips_image_set_blob_copy(image, "majoris-image-source-icc", profile, size);
+        if (vips_image_get_typeof(source, "majoris-image-synthesized-icc")) {
+            vips_image_set_int(image, "majoris-image-synthesized-icc", 1);
+        }
+    }
+    return TRUE;
+}
+
+/** Opens original APNG source declarations without decoding the preview into working RGB. */
+static VipsImage *apng_color_source(const char *path)
+{
+    g_autoptr(VipsImage) source = vips_image_new_from_file(path, NULL);
+    if (!source || !image_codec_annotate_png_hdr(source, path, NULL)) {
+        return NULL;
+    }
+    return g_steal_pointer(&source);
+}
+
 /** Converts an independent or composited APNG frame without reducing precision. */
 VipsImage *image_codec_read_apng(const char *source, int page)
 {
@@ -618,7 +695,18 @@ VipsImage *image_codec_read_apng(const char *source, int page)
         return NULL;
     }
     VipsImage *image = sequence_raster(&frame, "apng-native");
-    if (image && frame.transfer != 13 && !image_codec_annotate_png_hdr(image, source, NULL)) {
+    if (image && frame.working_linear) {
+        g_autoptr(VipsImage) original = apng_color_source(source);
+        if (!annotate_apng_working_source(image, original)) {
+            g_object_unref(image);
+            return NULL;
+        }
+        ImageHdrPngMetadata metadata;
+        if (frame.source_hdr && image_codec_hdr_png_metadata(source, &metadata)) {
+            image_codec_annotate_static_metadata(image, &metadata);
+        }
+    } else if (image && frame.transfer != 13 &&
+        !image_codec_annotate_png_hdr(image, source, NULL)) {
         g_object_unref(image);
         return NULL;
     }
@@ -630,6 +718,8 @@ typedef struct {
     ImageApngVisitor visitor;
     gpointer context;
     ImageHdrPngMetadata metadata;
+    const char *source;
+    VipsImage *color_source;
 } ApngVisitContext;
 
 /** Gives the Vips graph a private frame copy, never a pointer to a mutable canvas. */
@@ -637,7 +727,8 @@ static bool visit_apng_frame(const ImageSequenceFrame *frame, unsigned index, vo
 {
     ApngVisitContext *visit = context;
     ImageSequenceFrame copy = *frame;
-    size_t size = (size_t)frame->width * frame->height * 4 * (frame->depth / 8);
+    size_t size = (size_t)frame->width * frame->height * 4 *
+        (frame->working_linear ? sizeof(float) : frame->depth / 8);
     copy.pixels = malloc(size);
     if (!copy.pixels) {
         return false;
@@ -647,11 +738,22 @@ static bool visit_apng_frame(const ImageSequenceFrame *frame, unsigned index, vo
     if (!image) {
         return false;
     }
-    if (frame->transfer != 13) {
+    if (frame->working_linear) {
+        if (!visit->color_source) {
+            visit->color_source = apng_color_source(visit->source);
+        }
+        if (!annotate_apng_working_source(image, visit->color_source)) {
+            g_object_unref(image);
+            return false;
+        }
+    }
+    gboolean hdr = frame->working_linear ? frame->source_hdr :
+        frame->transfer == 16 || frame->transfer == 18;
+    if (hdr) {
         image_codec_annotate_static_metadata(image, &visit->metadata);
     }
     gboolean ok = visit->visitor(image, index, frame->count, frame->loops,
-                                 frame->transfer != 13, (gint64)frame->duration_us,
+                                 hdr, (gint64)frame->duration_us,
                                  visit->context);
     g_object_unref(image);
     return ok;
@@ -661,10 +763,12 @@ static bool visit_apng_frame(const ImageSequenceFrame *frame, unsigned index, vo
 gboolean image_codec_visit_apng(const char *source, int first, int count,
                                  ImageApngVisitor visitor, gpointer context)
 {
-    ApngVisitContext visit = {.visitor = visitor, .context = context};
-    return first >= 0 && count > 0 && visitor &&
+    ApngVisitContext visit = {.visitor = visitor, .context = context, .source = source};
+    gboolean ok = first >= 0 && count > 0 && visitor &&
         image_codec_hdr_png_metadata(source, &visit.metadata) && image_sequence_visit_apng(source,
         (unsigned)first, (unsigned)count, visit_apng_frame, &visit);
+    g_clear_object(&visit.color_source);
+    return ok;
 }
 
 /** Returns a coalesced JPEG XL frame, distinguishing stills from invalid animations. */
@@ -672,6 +776,22 @@ VipsImage *image_codec_read_jxl_sequence(const char *source, int page, int *stat
 {
     ImageSequenceFrame frame;
     *status = page < 0 ? -1 : image_sequence_read_jxl(source, (unsigned)page, &frame);
+    if (*status != 1) {
+        return NULL;
+    }
+    VipsImage *image = sequence_raster(&frame, "jxl-sequence-native");
+    if (!image) {
+        *status = -1;
+    }
+    return image;
+}
+
+/** Reuses a verified frame count to stop decoding at the requested JPEG XL frame. */
+VipsImage *image_codec_read_jxl_sequence_known(const char *source, int page, int count, int *status)
+{
+    ImageSequenceFrame frame;
+    *status = page < 0 || count < 2 ? -1 :
+        image_sequence_read_jxl_known(source, (unsigned)page, (unsigned)count, &frame);
     if (*status != 1) {
         return NULL;
     }

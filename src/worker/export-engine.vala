@@ -13,7 +13,7 @@ namespace ImageKit {
         /** Encodes with a trusted original source path only for explicit mastering retention. */
         internal static void write_with_source (Vips.Image input, string target,
             ExportOptions options, bool source_hdr, string? mastering_source, int mastering_page = -1,
-            Vips.Image? mastering_frame = null) throws Error {
+            Vips.Image? mastering_frame = null, string? metadata_donor = null) throws Error {
             Vips.Image image = input;
             var capability = EncoderFormat.lookup (options.format);
             if (options.format == "exr" && options.compression == "source-channels") {
@@ -23,7 +23,7 @@ namespace ImageKit {
                 throw new ImageError.EXPORT ("Texture layouts and named channels require collection export");
             }
             var settings = capability.resolve (options, source_hdr);
-            if (settings.metadata == "remove-gps" || settings.metadata == "remove-identifying" ||
+            if (settings.metadata in new string[] { "remove-gps", "remove-identifying", "compatible" } ||
                 settings.retain_page_metadata ||
                 settings.retain_hdr_mastering != (mastering_source != null || mastering_frame != null)) {
                 throw new ImageError.EXPORT ("Source metadata policy requires the metadata adapter");
@@ -87,6 +87,12 @@ namespace ImageKit {
                     image.remove (field);
                 }
             }
+            // Only the isolated metadata adapter may supply a donor. Do not trust
+            // an identically named field loaded from an original image.
+            image.remove ("imagekit-metadata-donor");
+            if (metadata_donor != null) {
+                image.set_string ("imagekit-metadata-donor", metadata_donor);
+            }
             if (settings.hdr) {
                 if (capability.supports_advanced_textures () || capability.uses_astc_profile (settings)) {
                     ImageNative.advanced_texture_write (image, target, capability.id,
@@ -95,12 +101,21 @@ namespace ImageKit {
                 }
                 if (capability.is_direct_hdr (settings)) {
                     try {
+                        if (settings.has_jxl_tone_mapping ()) {
+                            ImageNative.direct_jxl_write_tone (image, target, settings.bit_depth,
+                                capability.representation (settings) == "hlg" ? 18 : 16,
+                                settings.reference_white_nits, capability.direct_peak (settings),
+                                settings.quality, settings.lossless, settings.hdr_gamut_policy,
+                                settings.jxl_min_nits, settings.jxl_linear_below,
+                                settings.jxl_relative_to_max_display);
+                            return;
+                        }
                         if (mastering_frame != null) {
                             ImageNative.direct_hdr_write_retaining_frame_mastering (image, target,
                                 capability.id, settings.bit_depth,
                                 capability.representation (settings) == "hlg" ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
-                                settings.quality, settings.compression == "none" ? 0 : 6,
+                                settings.quality, tiff_compression_selector (settings.compression, true),
                                 settings.lossless, settings.hdr_gamut_policy, mastering_frame,
                                 settings.max_cll_nits, settings.max_fall_nits);
                             return;
@@ -110,7 +125,7 @@ namespace ImageKit {
                                 capability.id, settings.bit_depth,
                                 capability.representation (settings) == "hlg" ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
-                                settings.quality, settings.compression == "none" ? 0 : 6,
+                                settings.quality, tiff_compression_selector (settings.compression, true),
                                 settings.lossless, settings.hdr_gamut_policy, mastering_source,
                                 mastering_page, settings.max_cll_nits, settings.max_fall_nits);
                             return;
@@ -120,7 +135,7 @@ namespace ImageKit {
                                 capability.id, settings.bit_depth,
                                 capability.representation (settings) == "hlg" ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
-                                settings.quality, settings.compression == "none" ? 0 : 6,
+                                settings.quality, tiff_compression_selector (settings.compression, true),
                                 settings.lossless, settings.hdr_gamut_policy, mastering_source,
                                 settings.max_cll_nits, settings.max_fall_nits);
                             return;
@@ -177,17 +192,16 @@ namespace ImageKit {
                     return;
                 }
                 if (capability.kind == EncoderKind.EXR) {
-                    if (settings.compression in new string[] { "none", "deflate", "lzw" }) {
-                        ImageNative.exr_encode (image, target, settings.bit_depth);
-                    } else {
-                        ImageNative.exr_encode_layout (image, target, settings.bit_depth,
-                            settings.compression);
-                    }
+                    var layout = settings.compression in new string[] { "none", "deflate", "lzw" } ?
+                        "scanline" : settings.compression;
+                    ImageNative.exr_encode_layout_white (image, target, settings.bit_depth,
+                        layout, settings.reference_white_nits);
                     return;
                 }
                 if (capability.kind == EncoderKind.JXL) {
-                    ImageNative.jxl_encode (image, target, settings.bit_depth, settings.quality,
-                        settings.lossless);
+                    ImageNative.jxl_encode_tone (image, target, settings.bit_depth, settings.quality,
+                        settings.lossless, settings.jxl_min_nits, settings.jxl_linear_below,
+                        settings.jxl_relative_to_max_display);
                     return;
                 }
                 if (capability.kind == EncoderKind.TIFF) {
@@ -282,6 +296,9 @@ namespace ImageKit {
                 return;
             }
             if (heif) {
+                if (metadata_donor != null) {
+                    ImageNative.apply_metadata_donor (encoded, metadata_donor);
+                }
                 ImageProcessor.check (encoded.write_to_file (target, "Q", settings.quality,
                     "bitdepth", settings.bit_depth, "lossless", settings.lossless, null));
             } else if (capability.kind == EncoderKind.WEBP || capability.kind == EncoderKind.JXL) {

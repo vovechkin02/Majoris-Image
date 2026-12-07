@@ -1,3 +1,16 @@
+test(
+  'Release qualification evidence policy',
+  python,
+  args: [meson.project_source_root() / 'tests/release/test_qualification_evidence.py'],
+  suite: 'unit',
+)
+test(
+  'Real-world corpus preflight policy',
+  python,
+  args: [meson.project_source_root() / 'tests/release/test_image_corpus.py'],
+  suite: 'unit',
+)
+
 scheduler_source = configure_file(
   input: '../../src/core/execution/job-scheduler.vala',
   output: 'job-scheduler-impl.vala',
@@ -43,20 +56,63 @@ hdr_representations_test = executable(
 )
 test('HDR display and ISO gain-map references', hdr_representations_test, suite: 'unit')
 
+hdr_presentation_test = executable(
+  'test-hdr-presentation',
+  ['test-hdr-presentation.c', '../../src/gtk/hdr-presentation.c', '../../native/hdr-transfer.c'],
+  include_directories: include_directories('../../native', '../../src/gtk'),
+  dependencies: math,
+)
+test('HDR and wide-gamut presentation references', hdr_presentation_test, suite: 'unit')
+
+custom_pair_fixtures = [
+  meson.project_source_root() / 'tests/fixtures/custom-rgb-gamma.icc',
+  meson.project_source_root() / 'tests/fixtures/custom-rgb-pq.icc',
+  meson.project_source_root() / 'tests/fixtures/custom-rgb-hlg.icc',
+]
+hdr_icc_pair_test = executable(
+  'test-hdr-icc-pair',
+  ['test-hdr-icc-pair.c', '../../native/hdr-icc-pair.c', '../../native/hdr-icc-matrix.c',
+   '../../native/hdr-transfer.c', '../../native/gain-map.c'],
+  include_directories: include_directories('../../native'),
+  dependencies: math,
+)
+test('Custom ICC gain-map SDR PQ and HLG endpoints', hdr_icc_pair_test,
+  args: custom_pair_fixtures, suite: 'unit')
+
 png_gain_map_test = executable(
   'test-png-gain-map',
   'test-png-gain-map.c',
   dependencies: native_api,
 )
-test('PNG ISO gain-map carrier round trips', png_gain_map_test, suite: 'unit')
+test('PNG ISO gain-map carrier round trips', png_gain_map_test,
+  args: custom_pair_fixtures, suite: 'unit')
 
 hdr_icc_mpe_test = executable(
   'test-hdr-icc-mpe',
-  ['test-hdr-icc-mpe.c', '../../native/hdr-icc-mpe.c', '../../native/hdr-icc-pcs.c'],
+  ['test-hdr-icc-mpe.c', '../../native/hdr-icc-device.c',
+   '../../native/hdr-icc-mpe.c', '../../native/hdr-icc-pcs.c'],
   include_directories: include_directories('../../native'),
   dependencies: math,
 )
 test('Bounded ICC curve and calculator validation', hdr_icc_mpe_test, suite: 'unit')
+
+hdr_icc_multiplex_test = executable(
+  'test-hdr-icc-multiplex',
+  ['test-hdr-icc-multiplex.c', '../../native/hdr-icc-device.c',
+   '../../native/hdr-icc-multiplex.c',
+   '../../native/hdr-icc-mpe.c', '../../native/hdr-icc-pcs.c', '../../native/material-tiff.c'],
+  include_directories: include_directories('../../native'),
+  dependencies: [math, dependency('libtiff-4', version: '>=4.5')],
+)
+test('ICC.2 material channel composition', hdr_icc_multiplex_test, suite: 'unit')
+
+hdr_icc_multiplex_cmm_test = executable(
+  'test-hdr-icc-multiplex-cmm',
+  'test-hdr-icc-multiplex.c',
+  dependencies: native_api,
+  c_args: native_c_args + ['-DIMAGE_TEST_MCS_CMM=1'],
+)
+test('ICC.2 material visualization execution', hdr_icc_multiplex_cmm_test, suite: 'unit')
 
 hdr_icc_matrix_test = executable(
   'test-hdr-icc-matrix',
@@ -66,13 +122,36 @@ hdr_icc_matrix_test = executable(
 )
 test('HDR ICC matrix colorants and malformed profiles', hdr_icc_matrix_test, suite: 'unit')
 
+hdr_icc_metadata_test = executable(
+  'test-hdr-icc-metadata',
+  'test-hdr-icc-metadata.c',
+  dependencies: native_api,
+)
+test('Registered ICC HDR metadata and independent TIFF pages', hdr_icc_metadata_test,
+  args: [meson.project_source_root() / 'tests/fixtures/rec2020-pq-icc-metadata.icc'],
+  suite: 'unit')
+
 hdr_icc_transform_test = executable(
   'test-hdr-icc-transform',
   'test-hdr-icc-transform.c',
   dependencies: native_api,
+  c_args: native_c_args,
 )
 test('HDR ICC.1 colorimetric LUT contracts', hdr_icc_transform_test, args: ['icc1'], suite: 'unit')
+test('Conventional CICP primaries retain HDR ICC LUT processing', hdr_icc_transform_test,
+  args: ['icc1-conventional'], suite: 'unit')
+test('Reversible ICC.1 LUT gain-map authoring', hdr_icc_transform_test,
+  args: ['icc1-inverse'], suite: 'unit')
 test('HDR ICC.2 execution contracts', hdr_icc_transform_test, args: ['icc2'], suite: 'unit')
+test('HDR ICC.2 curve execution', hdr_icc_transform_test, args: ['icc2-curves'], suite: 'unit')
+test('HDR ICC.2 calculator execution', hdr_icc_transform_test,
+  args: ['icc2-calculator'], suite: 'unit')
+test('HDR ICC.2 calculator environment execution', hdr_icc_transform_test,
+  args: ['icc2-environment'], suite: 'unit')
+test('HDR ICC.2 spectral execution', hdr_icc_transform_test,
+  args: ['icc2-spectral'], suite: 'unit')
+test('HDR ICC.2 rectangular nonlinear execution', hdr_icc_transform_test,
+  args: ['icc2-rectangular'], suite: 'unit')
 
 icc_decode_budget_test = executable(
   'test-icc-decode-budget',
@@ -103,7 +182,9 @@ jxl_gain_map_test = executable(
   dependencies: native_api,
   c_args: native_c_args,
 )
-test('JPEG XL gain-map raster round trip', jxl_gain_map_test, suite: 'unit')
+test('JPEG XL gain-map raster round trip', jxl_gain_map_test,
+  env: ['IMAGE_TEST_FIXTURE_DIR=' + (meson.project_source_root() / 'tests/fixtures')],
+  suite: 'unit')
 
 heif_hdr_metadata_test = executable(
   'test-heif-hdr-metadata',
@@ -350,3 +431,20 @@ export_transfer_test = executable(
   ],
 )
 test('Encoded export transfer validation and publication', export_transfer_test, suite: 'unit')
+
+metadata_carrier_test = executable(
+  'test-metadata-carrier',
+  ['test-metadata-carrier.c', '../../native/metadata-carrier.c', '../../native/metadata-heif.c'],
+  include_directories: include_directories('../../native'),
+  dependencies: [dependency('zlib'), dependency('libheif')],
+  c_args: ['-D_POSIX_C_SOURCE=200809L'],
+)
+test('Descriptive metadata carrier integrity', metadata_carrier_test, suite: 'unit')
+
+apng_timing_test = executable(
+  'test-apng-timing',
+  ['test-apng-timing.c', '../../native/apng-timing.c'],
+  include_directories: include_directories('../../native'),
+  dependencies: test_zlib,
+)
+test('Bounded APNG container timing', apng_timing_test, suite: 'unit')

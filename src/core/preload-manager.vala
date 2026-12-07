@@ -69,21 +69,49 @@ namespace ImageKit {
 
         /** Starts a bounded background open for a likely next image. */
         public async void preload (ImageSource[] neighbors, DecodeOptions? options = null) {
-            clear ();
+            // Retain only overlapping, source-stamped neighbors. Cancel the previous
+            // generation before any IO, and prune before admitting new previews.
+            generation++;
+            pending.cancel ();
+            pending = new Cancellable ();
             var stop = pending;
             uint request_id = generation;
             var request = (options ?? new DecodeOptions ()).copy ();
-            // Capture the generation before IO. A subsequent preload discards this batch.
-            for (int i = 0; i < int.min (neighbors.length, 4); i++) {
+            var count = int.min (neighbors.length, 4);
+            string?[] keys = new string[count];
+            for (var i = 0; i < count; i++) {
+                try {
+                    keys[i] = yield key_for (neighbors[i], request, stop);
+                } catch (IOError.CANCELLED error) {
+                    return;
+                } catch (Error error) {
+                    debug ("Adjacent image unavailable: %s", error.message);
+                }
+                if (request_id != generation) {
+                    return;
+                }
+            }
+            for (var i = entries.size - 1; i >= 0; i--) {
+                var retained = false;
+                foreach (var key in keys) {
+                    if (key != null && entries[i].key == key) {
+                        retained = true;
+                        break;
+                    }
+                }
+                if (!retained) {
+                    bytes -= entries[i].document.preview.bytes.get_size ();
+                    entries.remove_at (i);
+                }
+            }
+            for (var i = 0; i < count; i++) {
                 try {
                     var source = neighbors[i];
-                    var key = yield key_for (source, request, stop);
-                    if (key == null) {
+                    var key = keys[i];
+                    if (key == null || entries.any_match (entry => entry.key == key)) {
                         continue;
                     }
-                    if (entries.any_match (entry => entry.key == key)) {
-                        continue;
-                    }
+                    stop.set_error_if_cancelled ();
                     var document = yield registry.open_internal (source, request, stop, true);
                     var after = yield key_for (source, request, stop);
                     if (request_id != generation) {

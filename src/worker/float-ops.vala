@@ -75,14 +75,6 @@ namespace ImageKit {
             return result;
         }
 
-        /** Squares sample values for image-math processing. */
-        internal Vips.Image power_two (Vips.Image image) throws Error {
-            Vips.Image result;
-            ImageProcessor.check (Vips.math (scale_offset (image, Math.log (2)), out result,
-                Vips.MathOperation.EXP, null));
-            return result;
-        }
-
         /** Computes the per-sample minimum for float image operands. */
         internal Vips.Image minimum (Vips.Image a, Vips.Image b) throws Error {
             return scale_offset (subtract (add (a, b), absolute (subtract (a, b))), 0.5);

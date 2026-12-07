@@ -625,8 +625,8 @@ per-view feedback association bound protocol resource lifetime. The existing
 view, animation controller and tile cache compose the same asynchronous texture
 adapter, keeping the conversion policy in one location. Generation checks and
 cache identity prevent publishing an obsolete pixel representation. A bounded
-SDR still-preview cache permits fast downgrade. PQ preparation reuses the
-existing native HDR transfer functions; no new worker operation or serialized
+SDR still-preview cache permits fast downgrade. PQ, linear, HLG and
+wide-gamut SDR preparation reuse native transfer and gamut conversion functions; no new worker operation or serialized
 protocol is introduced. `HDR_SUBMITTED` is an additive status, not verified
 scanout. See `docs/hdr-presentation.md` for the profile and remaining limits.
 
@@ -641,8 +641,8 @@ uses `ImageDocument.render_edit()` and original selected-source verification.
 `MediaEdit` is a separate Memento for validated in-memory/file-backed media
 transports. `ImageCropView` coordinates asynchronous preview publication and
 source generations; it neither owns a video decoder nor treats a scaled
-presentation texture as a source. Media preview uses SDR deliberately; the
-retained source can still export HDR.
+presentation texture as a source. Media preview uses the shared presentation
+policy and retains the original source for monitor changes and HDR export.
 
 `FrameTimeline` retains a resumable verified prefix of frame boundaries;
 `FrameFilmstrip` rebinds reusable GTK slots with a bounded LRU texture cache.
@@ -788,3 +788,46 @@ OpenEXR source-channel copying is dispatched only on native source exports,
 where it avoids the normalized RGBA boundary; ordinary tiled mip/rip output
 uses the existing raster adapter and tile-based writer. No public type or
 protocol-number changes are needed for these additive selections.
+
+### Original-resolution geometry previews
+
+The worker resolves normalized crops against the oriented source raster, then
+applies quarter-turns, mirroring, linear-light straightening and optional centered
+trim before preview resizing. The Glycin geometry adapter stages the original
+selected rectangle using the private MIF2 transport; the worker consumes that
+rectangle without cropping it again. This is a preview-only use of staging and
+does not attest the source ICC conversion for strict fidelity exports. The SVG
+region renderer uses the same integer crop rectangle and retains scalable region
+rendering for orthogonal geometry.
+
+
+### Source-stamped navigation and bounded timing (Priority 7)
+
+The existing DecoderRegistry Facade and isolated worker remain the only native
+image decoding routes. The additive `frame-timing` and `frame-timing-heif`
+operations use the original request schema and emit a bounded JSON duration
+array. The Core validates the count, duration types, exact integer range and
+selected-frame timing, and checks the source before and after reading. The
+FrameTimeline indexes a prefix of the returned table; unsupported routes keep
+the earlier per-frame scan. Timing-only inspection does not validate compressed
+pixel streams. APNG checks chunk framing, CRCs, geometry and ordering with fixed
+scratch storage. AVIF uses track timing, HEIF uses the selected track and the
+existing edit-list validator, and JPEG XL consumes frame timing events without
+retaining a pixel canvas. GIF and WebP use native loader header delays.
+
+An ImageDocument owns a source-stamped LRU keyed by index and exact preview edge
+(16 entries, 64 MiB of preview data); cached children do not own nested caches.
+Only a native bundled-worker route is eligible. A successful verified JPEG XL
+open can pass its existing frame-count hint through the same request schema so
+subsequent selected-frame decodes stop after the target canvas. The initial
+open and encoder verification still traverse the complete sequence. The
+AnimationController independently retains at most eight successfully prepared
+textures within 32 MiB, including the charged source preview. It checks the
+actual returned source object and output encoding before reuse, and clears the
+cache on source or presentation replacement. The PreloadManager retains only
+unchanged neighbors with matching source stamps and decode settings, prunes
+before admitting misses, and keeps its existing four-neighbor/64 MiB limits.
+
+No persistent native worker session or unbounded frame retention is introduced.
+Large first-pass native sequences may still repeat prefix decoding and remain
+subject to the existing pixel, memory, work, timeout and file-size limits.

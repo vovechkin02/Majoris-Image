@@ -160,6 +160,14 @@ static GBytes *convert_pixels(GlyFrame *frame, int edge, double left, double top
         return NULL;
     }
 
+    if (!isfinite(left) || !isfinite(top) || !isfinite(region_width) ||
+        !isfinite(region_height) || left < 0 || top < 0 || region_width <= 0 ||
+        region_height <= 0 || left + region_width > 1.000001 ||
+        top + region_height > 1.000001) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Invalid Glycin crop geometry");
+        return NULL;
+    }
     int x0 = MIN((int)w - 1, (int)floor(left * w + 1e-7));
     int y0 = MIN((int)h - 1, (int)floor(top * h + 1e-7));
     int crop_w = MAX(1, MIN((int)w - x0, (int)floor(region_width * w + 1e-7)));
@@ -171,7 +179,7 @@ static GBytes *convert_pixels(GlyFrame *frame, int edge, double left, double top
     if (storage && g_cancellable_set_error_if_cancelled(stop, error)) {
         return NULL;
     }
-    // The disk transport is export-only and does not change preview memory limits.
+    // The private disk transport does not change in-memory preview limits.
     guint64 pixel_limit = storage ? 67108863 : 16777216;
     if (*width > 16384 || *height > 16384 || (guint64)*width * *height > pixel_limit ||
         (storage && edge != 0)) {
@@ -367,6 +375,16 @@ void image_glycin_stage_async(GlyFrame *frame, GOutputStream *storage, gboolean 
                              GAsyncReadyCallback callback, gpointer data)
 {
     start_conversion(frame, 0, 0, 0, 1, 1, TRUE, gray_icc, linear_rgb,
+                     storage, stop, callback, data);
+}
+
+/** Stages an original-resolution crop for geometry preview without a full memory copy. */
+void image_glycin_stage_crop_async(GlyFrame *frame, GOutputStream *storage, double left,
+                                  double top, double width, double height, gboolean gray_icc,
+                                  gboolean linear_rgb, GCancellable *stop,
+                                  GAsyncReadyCallback callback, gpointer data)
+{
+    start_conversion(frame, 0, left, top, width, height, TRUE, gray_icc, linear_rgb,
                      storage, stop, callback, data);
 }
 

@@ -23,6 +23,10 @@ namespace ImageKit {
         public string tone_mode { get; set; default = "automatic"; }
         /** Whether decoding should target an SDR presentation. */
         public bool sdr_presentation { get; set; }
+        /** Explicit ICC.2 calculator values, as hexadecimal signature=decimal pairs. */
+        public string icc_environment { get; set; default = ""; }
+        /** Base64-encoded ICC.2 visualization profile for a supported material identification source. */
+        public string icc_visualization_profile { get; set; default = ""; }
         /** Requested frame count for sequence decoding; internal worker hint. */
         internal int sequence_frames { get; set; }
         /** Internal hint describing HDR state of the source; -1 means unknown. */
@@ -40,6 +44,8 @@ namespace ImageKit {
             copy.raw_quality = raw_quality;
             copy.camera_white_balance = camera_white_balance;
             copy.tone_mode = tone_mode;
+            copy.icc_environment = icc_environment;
+            copy.icc_visualization_profile = icc_visualization_profile;
             copy.sdr_presentation = sdr_presentation;
             copy.source_hdr = source_hdr;
             copy.sequence_frames = sequence_frames;

@@ -12,6 +12,7 @@
 
 #include "gain-map.h"
 #include "hdr-icc-matrix.h"
+#include "hdr-icc-pair.h"
 #include "hdr-icc-transform.h"
 #include "hdr-transfer.h"
 
@@ -75,13 +76,6 @@ static uint32_t read32(const uint8_t *p)
 static unsigned read16(const uint8_t *p)
 {
     return ((unsigned)p[0] << 8) | p[1];
-}
-
-/** Reads a signed fixed-point ICC parameter. */
-static double fixed(const uint8_t *p)
-{
-    uint32_t value = read32(p);
-    return (value > INT32_MAX ? (double)value - 4294967296.0 : value) / 65536.0;
 }
 
 /** Detects carrier markers without allocating ordinary PNG payloads. */
@@ -265,67 +259,6 @@ static bool decode(const uint8_t *bytes, size_t size, Raster *raster, bool map)
     return true;
 }
 
-/** Validates a standard ICC curve and evaluates its normalized input. */
-static bool curve_value(const uint8_t *curve, size_t size, double x, double *value)
-{
-    if (size < 12 || memcmp(curve + 4, "\0\0\0\0", 4)) {
-        return false;
-    }
-    if (!memcmp(curve, "curv", 4)) {
-        unsigned count = read32(curve + 8);
-        if (count > 65536 || size != 12 + 2u * count) {
-            return false;
-        }
-        if (!count) {
-            *value = x;
-        } else if (count == 1) {
-            double gamma = read16(curve + 12) / 256.0;
-            if (gamma < .0625 || gamma > 16) {
-                return false;
-            }
-            *value = pow(x, gamma);
-        } else {
-            double position = x * (count - 1);
-            unsigned low = (unsigned)position;
-            unsigned high = low + (low + 1 < count);
-            *value = (read16(curve + 12 + 2 * low) * (1 - (position - low)) +
-                read16(curve + 12 + 2 * high) * (position - low)) / 65535.0;
-        }
-    } else if (!memcmp(curve, "para", 4)) {
-        unsigned type = read16(curve + 8);
-        const unsigned counts[] = {1, 3, 4, 5, 7};
-        if (type > 4 || curve[10] || curve[11] || size != 12 + 4 * counts[type]) {
-            return false;
-        }
-        double p[7] = {0};
-        for (unsigned i = 0; i < counts[type]; i++) {
-            p[i] = fixed(curve + 12 + 4 * i);
-            if (fabs(p[i]) > 16) {
-                return false;
-            }
-        }
-        if (p[0] < .0625 || p[0] > 16 || (type && p[1] <= 0)) {
-            return false;
-        }
-        if (!type) {
-            *value = pow(x, p[0]);
-        } else if (type < 3) {
-            *value = x >= -p[2] / p[1] ? pow(fmax(0, p[1] * x + p[2]), p[0]) : 0;
-            if (type == 2) {
-                *value += p[3];
-            }
-        } else {
-            *value = x >= p[4] ? pow(fmax(0, p[1] * x + p[2]), p[0]) : p[3] * x;
-            if (type == 4) {
-                *value += x >= p[4] ? p[5] : p[6];
-            }
-        }
-    } else {
-        return false;
-    }
-    return isfinite(*value) && *value >= -1e-6 && *value <= 1.00001;
-}
-
 /** Extracts matrix-shaper colorants and validates each complete monotonic TRC. */
 static bool icc_space(const Raster *raster, ColorSpace *space, bool curves)
 {
@@ -362,7 +295,7 @@ static bool icc_space(const Raster *raster, ColorSpace *space, bool curves)
         double previous = -1;
         for (unsigned i = 0; i <= 4096; i++) {
             double value;
-            if (!curve_value(space->curve[c], space->curve_size[c], i / 4096.0, &value) ||
+            if (!image_icc_curve_value(space->curve[c], space->curve_size[c], i / 4096.0, &value) ||
                 value < previous - 1e-7) {
                 return false;
             }
@@ -424,7 +357,8 @@ static bool color_space(const Raster *raster, const Carrier *carrier, ColorSpace
         space->primaries = carrier->color[0];
         space->transfer = carrier->color[1];
         return (space->primaries == 1 || space->primaries == 9 || space->primaries == 12) &&
-            (space->transfer == 1 || space->transfer == 8 || space->transfer == 13 ||
+            (space->transfer == 1 || space->transfer == 6 || space->transfer == 8 ||
+             space->transfer == 13 || space->transfer == 14 || space->transfer == 15 ||
              space->transfer == 16 || space->transfer == 18) &&
             carrier->color[2] == 0 && carrier->color[3] == 1;
     }
@@ -494,19 +428,20 @@ static bool linearize(const ColorSpace *space, double rgb[3])
     for (unsigned c = 0; c < 3; c++) {
         double code = rgb[c];
         if (space->curve[c]) {
-            if (!curve_value(space->curve[c], space->curve_size[c], code, rgb + c)) {
+            if (!image_icc_curve_value(space->curve[c], space->curve_size[c], code, rgb + c)) {
                 return false;
             }
         } else if (space->gamma) {
             rgb[c] = pow(code, space->gamma);
-        } else if (space->transfer == 13) {
-            rgb[c] = code <= .04045 ? code / 12.92 : pow((code + .055) / 1.055, 2.4);
-        } else if (space->transfer == 1) {
-            rgb[c] = code < .081 ? code / 4.5 : pow((code + .099) / 1.099, 1 / .45);
         } else if (space->transfer == 16) {
             rgb[c] = image_codec_pq_to_linear(code) / 203;
         } else if (space->transfer == 18) {
             rgb[c] = image_codec_hlg_to_linear(code);
+        } else {
+            rgb[c] = image_codec_sdr_transfer_decode(code, space->transfer);
+        }
+        if (!isfinite(rgb[c])) {
+            return false;
         }
     }
     if (space->transfer == 18) {
@@ -695,6 +630,16 @@ int image_png_gain_map_read(const char *path, ImagePngGainMap *result)
         decode(bytes, (size_t)length, &base, false) &&
         decode(outer.map, outer.map_size, &map, true) &&
         reconstruct(&base, &outer, &map, &inner, &metadata, result);
+    if (ok) {
+        result->base_icc = base.icc;
+        result->base_icc_size = base.icc_size;
+        base.icc = NULL;
+        if (!metadata.use_base_color_space) {
+            result->math_icc = map.icc;
+            result->math_icc_size = map.icc_size;
+            map.icc = NULL;
+        }
+    }
     clear_raster(&base);
     clear_raster(&map);
     free(bytes);
@@ -703,8 +648,8 @@ int image_png_gain_map_read(const char *path, ImagePngGainMap *result)
 
 /** Writes a single raster with the requested carrier chunks, using network-order samples. */
 static bool encode(FILE *file, uint32_t width, uint32_t height, unsigned bands,
-    const uint8_t *pixels, int transfer, const uint8_t *metadata, size_t metadata_size,
-    const uint8_t *map, size_t map_size)
+    const uint8_t *pixels, int transfer, int primaries, const uint8_t *metadata, size_t metadata_size,
+    const uint8_t *map, size_t map_size, const uint8_t *icc, size_t icc_size)
 {
     png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
     png_infop info = png ? png_create_info_struct(png) : NULL;
@@ -720,12 +665,15 @@ static bool encode(FILE *file, uint32_t width, uint32_t height, unsigned bands,
     png_set_IHDR(png, info, width, height, 16, bands == 1 ? PNG_COLOR_TYPE_GRAY :
         bands == 3 ? PNG_COLOR_TYPE_RGB : PNG_COLOR_TYPE_RGB_ALPHA, PNG_INTERLACE_NONE,
         PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
-    if (transfer == 13) {
+    if (icc) {
+        png_set_iCCP(png, info, "RGB color profile", PNG_COMPRESSION_TYPE_BASE, icc,
+            (png_uint_32)icc_size);
+    } else if (transfer == 13 && primaries == 1) {
         png_set_sRGB(png, info, PNG_sRGB_INTENT_RELATIVE);
     }
     png_write_info(png, info);
-    if (transfer == 16 || transfer == 18) {
-        uint8_t cicp[] = {transfer == 18 ? 9 : 1, (uint8_t)transfer, 0, 1};
+    if (!icc && transfer && (transfer != 13 || primaries != 1)) {
+        uint8_t cicp[] = {(uint8_t)primaries, (uint8_t)transfer, 0, 1};
         png_write_chunk(png, (const png_byte *)"cICP", cicp, 4);
     }
     if (metadata) {
@@ -752,14 +700,15 @@ static void store(uint8_t *target, uint16_t value)
 /** Publishes the encoded base and map and verifies the result through the reader. */
 static bool write_carrier(const char *path, uint32_t width, uint32_t height,
     unsigned bands, unsigned channels, const uint8_t *base, const uint8_t *gain,
-    int transfer, const uint8_t *metadata, size_t metadata_size)
+    int transfer, int primaries, const uint8_t *metadata, size_t metadata_size,
+    const uint8_t *icc, size_t icc_size)
 {
     bool ok = true;
     char *map_bytes = NULL;
     size_t map_size = 0;
     FILE *stream = ok ? open_memstream(&map_bytes, &map_size) : NULL;
     if (stream) {
-        ok = encode(stream, width, height, channels, gain, 0, metadata, metadata_size, NULL, 0);
+        ok = encode(stream, width, height, channels, gain, 0, 1, metadata, metadata_size, NULL, 0, NULL, 0);
         ok = fclose(stream) == 0 && ok && map_size <= PNG_GAIN_MAX_BYTES;
     } else {
         ok = false;
@@ -767,8 +716,8 @@ static bool write_carrier(const char *path, uint32_t width, uint32_t height,
     FILE *file = ok ? fopen(path, "wb") : NULL;
     if (file) {
         const uint8_t version[4] = {0};
-        ok = encode(file, width, height, bands, base, transfer, version, sizeof(version),
-            (const uint8_t *)map_bytes, map_size);
+        ok = encode(file, width, height, bands, base, transfer, primaries, version, sizeof(version),
+            (const uint8_t *)map_bytes, map_size, icc, icc_size);
         ok = fclose(file) == 0 && ok;
     } else {
         ok = false;
@@ -832,15 +781,15 @@ bool image_png_gain_map_write(const char *path, uint32_t width, uint32_t height,
     ok = ok && image_codec_gain_map_pack_rendition(headroom, 6, transfer != 13, channels,
         metadata, metadata_size);
     ok = ok && write_carrier(path, width, height, bands, channels, base, gain,
-        transfer, metadata, metadata_size);
+        transfer, transfer == 18 ? 9 : 1, metadata, metadata_size, NULL, 0);
     free(gain);
     free(base);
     return ok;
 }
 
 /** Writes independently supplied, aligned SDR and HDR renditions as an RGB gain map. */
-bool image_png_gain_map_write_pair(const char *path, uint32_t width, uint32_t height,
-    unsigned bands, const float *sdr, const float *hdr, int transfer)
+bool image_png_gain_map_write_pair_primaries(const char *path, uint32_t width, uint32_t height,
+    unsigned bands, const float *sdr, const float *hdr, int transfer, int primaries)
 {
     if (!path || !sdr || !hdr || !width || !height || width > PNG_GAIN_MAX_EDGE ||
         height > PNG_GAIN_MAX_EDGE || (uint64_t)width * height > PNG_GAIN_MAX_PIXELS ||
@@ -859,7 +808,9 @@ bool image_png_gain_map_write_pair(const char *path, uint32_t width, uint32_t he
             low[c] = sdr[i * bands + c];
             high[c] = hdr[i * bands + c];
         }
-        ok = image_codec_gain_map_author_pair(low, high, transfer, codes, map, &maximum);
+        ok = primaries ? image_codec_gain_map_author_pair_primaries(low, high, transfer,
+            primaries, codes, map, &maximum) :
+            image_codec_gain_map_author_pair(low, high, transfer, codes, map, &maximum);
         if (!ok) {
             break;
         }
@@ -880,11 +831,76 @@ bool image_png_gain_map_write_pair(const char *path, uint32_t width, uint32_t he
     uint8_t metadata[77];
     double headroom = fmax(1.0 / 65536, log2(peak));
     ok = ok && image_codec_gain_map_pack_pair(headroom, transfer != 13, metadata) &&
-        write_carrier(path, width, height, bands, 3, base, gain, transfer, metadata,
-            sizeof(metadata));
+        write_carrier(path, width, height, bands, 3, base, gain, transfer,
+            primaries ? primaries : transfer == 18 ? 9 : 1, metadata,
+            sizeof(metadata), NULL, 0);
     free(base);
     free(gain);
     return ok;
+}
+
+/** Authors independent PNG renditions in an explicit custom matrix-shaper profile. */
+bool image_png_gain_map_write_pair_icc_transfer(const char *path, uint32_t width, uint32_t height,
+    unsigned bands, const float *sdr, const float *hdr, int transfer,
+    const uint8_t *profile, size_t profile_size)
+{
+    ImageIccPairProfile space = {0};
+    if (!path || !sdr || !hdr || !width || !height || width > PNG_GAIN_MAX_EDGE ||
+        height > PNG_GAIN_MAX_EDGE || (uint64_t)width * height > PNG_GAIN_MAX_PIXELS ||
+        (bands != 3 && bands != 4) || !image_icc_pair_init_colorimetric(&space, profile, profile_size, transfer)) {
+        return false;
+    }
+    size_t count = (size_t)width * height;
+    uint8_t *base = malloc(count * bands * 2), *gain = malloc(count * 6);
+    bool ok = base && gain;
+    double peak = 1;
+    for (size_t i = 0; ok && i < count; i++) {
+        const double low[] = {sdr[i * bands], sdr[i * bands + 1], sdr[i * bands + 2]};
+        const double high[] = {hdr[i * bands], hdr[i * bands + 1], hdr[i * bands + 2]};
+        uint16_t codes[3], map[3];
+        double maximum;
+        ok = image_icc_pair_author(&space, low, high, codes, map, &maximum);
+        if (!ok) {
+            break;
+        }
+        peak = fmax(peak, maximum);
+        for (unsigned c = 0; c < 3; c++) {
+            store(base + 2 * (i * bands + c), codes[c]);
+            store(gain + 2 * (i * 3 + c), map[c]);
+        }
+        if (bands == 4) {
+            double alpha = sdr[i * bands + 3];
+            if (!isfinite(alpha) || alpha < 0 || alpha > 1 || alpha != hdr[i * bands + 3]) {
+                ok = false;
+                break;
+            }
+            store(base + 2 * (i * bands + 3), (uint16_t)lround(alpha * UINT16_MAX));
+        }
+    }
+    uint8_t metadata[77];
+    ok = ok && image_codec_gain_map_pack_pair(fmax(1.0 / 65536, log2(peak)), transfer != 13, metadata) &&
+        write_carrier(path, width, height, bands, 3, base, gain, transfer, 2, metadata,
+            sizeof(metadata), profile, profile_size);
+    free(gain);
+    free(base);
+    image_icc_pair_clear(&space);
+    return ok;
+}
+
+/** Preserves the original custom SDR ICC authoring API. */
+bool image_png_gain_map_write_pair_icc(const char *path, uint32_t width, uint32_t height,
+    unsigned bands, const float *sdr, const float *hdr, const uint8_t *profile, size_t profile_size)
+{
+    return image_png_gain_map_write_pair_icc_transfer(path, width, height, bands, sdr, hdr, 13,
+        profile, profile_size);
+}
+
+/** Preserves the original independent rendition-pair API. */
+bool image_png_gain_map_write_pair(const char *path, uint32_t width, uint32_t height,
+    unsigned bands, const float *sdr, const float *hdr, int transfer)
+{
+    return image_png_gain_map_write_pair_primaries(path, width, height, bands, sdr, hdr,
+        transfer, 0);
 }
 
 /** Releases a decoded raster and clears all associated facts. */
@@ -892,6 +908,8 @@ void image_png_gain_map_clear(ImagePngGainMap *result)
 {
     if (result) {
         free(result->pixels);
+        free(result->base_icc);
+        free(result->math_icc);
         memset(result, 0, sizeof(*result));
     }
 }

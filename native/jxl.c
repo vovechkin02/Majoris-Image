@@ -5,15 +5,85 @@
 #include <jxl/encode.h>
 #include <jxl/decode.h>
 #include "hdr-transfer.h"
+#include "hdr-icc-transform.h"
 
 #include "bridge.h"
 
-/** Encodes a JPEG XL image using the requested bit depth, quality and lossless policy. */
-gboolean image_codec_jxl_encode(VipsImage *image, const char *path, int depth, int quality,
-                                gboolean lossless, GError **error)
+/** Reads the bounded JPEG XL basic header without decoding the raster. */
+static gboolean read_basic_info(const char *path, JxlBasicInfo *info)
 {
+    g_autoptr(GMappedFile) input = g_mapped_file_new(path, FALSE, NULL);
+    if (!input || g_mapped_file_get_length(input) > 268435456) {
+        return FALSE;
+    }
+    JxlDecoder *decoder = JxlDecoderCreate(NULL);
+    if (!decoder) {
+        return FALSE;
+    }
+    gboolean ok = JxlDecoderSubscribeEvents(decoder, JXL_DEC_BASIC_INFO) == JXL_DEC_SUCCESS &&
+        JxlDecoderSetInput(decoder, (const uint8_t *)g_mapped_file_get_contents(input),
+            g_mapped_file_get_length(input)) == JXL_DEC_SUCCESS;
+    if (ok) {
+        JxlDecoderCloseInput(decoder);
+        ok = JxlDecoderProcessInput(decoder) == JXL_DEC_BASIC_INFO &&
+            JxlDecoderGetBasicInfo(decoder, info) == JXL_DEC_SUCCESS;
+    }
+    JxlDecoderDestroy(decoder);
+    return ok;
+}
+
+/** Verifies explicitly authored tone metadata using the actual encoded basic header. */
+static gboolean verify_tone(const char *path, const JxlBasicInfo *expected)
+{
+    JxlBasicInfo actual = {0};
+    return read_basic_info(path, &actual) && actual.xsize == expected->xsize &&
+        actual.ysize == expected->ysize && actual.bits_per_sample == expected->bits_per_sample &&
+        actual.exponent_bits_per_sample == expected->exponent_bits_per_sample &&
+        image_codec_jxl_tone_matches(expected->intensity_target, actual.intensity_target) &&
+        image_codec_jxl_tone_matches(expected->min_nits, actual.min_nits) &&
+        actual.min_nits <= expected->min_nits &&
+        image_codec_jxl_tone_matches(expected->linear_below, actual.linear_below) &&
+        expected->relative_to_max_display == actual.relative_to_max_display;
+}
+
+/** Attaches native luminance metadata to a decoded still without asserting its color state. */
+gboolean image_codec_annotate_jxl_tone(VipsImage *image, const char *path)
+{
+    JxlBasicInfo info = {0};
+    if (!image || !path || !read_basic_info(path, &info) || info.have_animation ||
+        info.xsize != (unsigned)image->Xsize || info.ysize != (unsigned)image->Ysize ||
+        !isfinite(info.intensity_target) || info.intensity_target <= 0 ||
+        !isfinite(info.min_nits) || info.min_nits < 0 || info.min_nits > info.intensity_target ||
+        !isfinite(info.linear_below) || info.linear_below < 0) {
+        return FALSE;
+    }
+    vips_image_set_double(image, "hdr-jxl-intensity-target-nits", info.intensity_target);
+    vips_image_set_double(image, "hdr-jxl-minimum-nits", info.min_nits);
+    vips_image_set_double(image, "hdr-jxl-linear-below", info.linear_below);
+    vips_image_set_int(image, "hdr-jxl-relative-to-max-display", info.relative_to_max_display);
+    return TRUE;
+}
+
+/** Encodes floating-point JPEG XL with optional native tone-mapping metadata. */
+gboolean image_codec_jxl_encode_tone(VipsImage *image, const char *path, int depth, int quality,
+    gboolean lossless, double minimum, double threshold, gboolean relative, GError **error)
+{
+    if (!image || !path) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Missing floating-point JPEG XL encoder argument");
+        return FALSE;
+    }
     VipsImage *linear = image_codec_to_linear(image, error);
     if (!linear) {
+        return FALSE;
+    }
+    if (!path || (depth != 16 && depth != 32) || quality < 1 || quality > 100 ||
+        linear->BandFmt != VIPS_FORMAT_FLOAT || (linear->Bands != 3 && linear->Bands != 4) ||
+        linear->Xsize < 1 || linear->Ysize < 1 ||
+        (guint64)linear->Xsize * linear->Ysize > 33554432) {
+        g_object_unref(linear);
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Invalid floating-point JPEG XL raster or settings");
         return FALSE;
     }
     JxlEncoder *encoder = JxlEncoderCreate(NULL);
@@ -52,6 +122,22 @@ gboolean image_codec_jxl_encode(VipsImage *image, const char *path, int depth, i
     }
     info.uses_original_profile = JXL_TRUE;
     info.intensity_target = 203 * peak;
+    if ((minimum > 0 && (!lossless || depth != 32)) ||
+        !image_codec_jxl_tone_valid(info.intensity_target, minimum, threshold, relative)) {
+        goto fail;
+    }
+    if (minimum > 0) {
+        for (size_t i = 0; i < size / sizeof(float); i += linear->Bands) {
+            double light = 203 * (.2126 * samples[i] + .7152 * samples[i + 1] +
+                .0722 * samples[i + 2]);
+            if (light < minimum) {
+                goto fail;
+            }
+        }
+    }
+    info.min_nits = minimum;
+    info.linear_below = threshold;
+    info.relative_to_max_display = relative;
     if (JxlEncoderSetBasicInfo(encoder, &info) != JXL_ENC_SUCCESS) {
         goto fail;
     }
@@ -102,6 +188,11 @@ done:
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
                             "JPEG XL output could not be closed");
     }
+    if (ok && (minimum != 0 || threshold != 0 || relative) && !verify_tone(path, &info)) {
+        ok = FALSE;
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "JPEG XL tone-mapping metadata changed during encoding");
+    }
     if (encoder) {
         JxlEncoderDestroy(encoder);
     }
@@ -110,11 +201,30 @@ done:
     return ok;
 }
 
-/** Encodes transfer-coded integer JPEG XL with its original color encoding. */
-gboolean image_codec_jxl_direct_encode(VipsImage *image, const char *path, int transfer,
-                                       double white_nits, double peak_nits, int quality,
-                                       gboolean lossless, const char *policy, GError **error)
+/** Preserves the original floating-point encoder and its default metadata. */
+gboolean image_codec_jxl_encode(VipsImage *image, const char *path, int depth, int quality,
+                                gboolean lossless, GError **error)
 {
+    return image_codec_jxl_encode_tone(image, path, depth, quality, lossless, 0, 0, FALSE, error);
+}
+
+/** Encodes transfer-coded JPEG XL with optional native tone-mapping metadata. */
+gboolean image_codec_jxl_direct_encode_tone(VipsImage *image, const char *path, int transfer,
+    double white_nits, double peak_nits, int quality, gboolean lossless, const char *policy,
+    double minimum, double threshold, gboolean relative, GError **error)
+{
+    double target = transfer == 16 ? 10000 : 1000;
+    if (!image || !path || !policy || (transfer != 16 && transfer != 18) ||
+        quality < 1 || quality > 100 || image->BandFmt != VIPS_FORMAT_FLOAT ||
+        (image->Bands != 3 && image->Bands != 4) || image->Xsize < 1 || image->Ysize < 1 ||
+        image->Xsize > 32768 || image->Ysize > 32768 ||
+        (guint64)image->Xsize * image->Ysize > 33554432 ||
+        (minimum > 0 && !lossless) ||
+        !image_codec_jxl_tone_valid(target, minimum, threshold, relative)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Invalid direct JPEG XL raster or tone-mapping metadata");
+        return FALSE;
+    }
     JxlEncoder *encoder = JxlEncoderCreate(NULL);
     VipsRegion *region = vips_region_new(image);
     size_t count = (size_t)image->Xsize * image->Ysize * image->Bands;
@@ -139,7 +249,12 @@ gboolean image_codec_jxl_direct_encode(VipsImage *image, const char *path, int t
                 goto done;
             }
             for (int c = 0; c < 3; c++) {
-                *out++ = (guint16)lround(codes[c] * 65535);
+                guint16 code = (guint16)lround(codes[c] * 65535);
+                *out++ = code;
+                codes[c] = code / 65535.0;
+            }
+            if (minimum > 0 && image_codec_hdr_code_luminance(codes, transfer) < minimum) {
+                goto done;
             }
             if (image->Bands == 4) {
                 *out++ = (guint16)lround(CLAMP(pixel[3], 0, 1) * 65535);
@@ -155,7 +270,10 @@ gboolean image_codec_jxl_direct_encode(VipsImage *image, const char *path, int t
     info.num_extra_channels = image->Bands == 4 ? 1 : 0;
     info.alpha_bits = image->Bands == 4 ? 16 : 0;
     info.uses_original_profile = JXL_TRUE;
-    info.intensity_target = transfer == 16 ? 10000 : 1000;
+    info.intensity_target = target;
+    info.min_nits = minimum;
+    info.linear_below = threshold;
+    info.relative_to_max_display = relative;
     JxlColorEncoding color;
     JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
     color.primaries = JXL_PRIMARIES_2100;
@@ -196,6 +314,9 @@ done:
     if (file && fclose(file)) {
         ok = FALSE;
     }
+    if (ok && (minimum != 0 || threshold != 0 || relative)) {
+        ok = verify_tone(path, &info);
+    }
     if (encoder) {
         JxlEncoderDestroy(encoder);
     }
@@ -206,6 +327,15 @@ done:
                             "Direct HDR JPEG XL encoding failed");
     }
     return ok;
+}
+
+/** Preserves the original direct encoder and its transfer-defined defaults. */
+gboolean image_codec_jxl_direct_encode(VipsImage *image, const char *path, int transfer,
+    double white_nits, double peak_nits, int quality, gboolean lossless, const char *policy,
+    GError **error)
+{
+    return image_codec_jxl_direct_encode_tone(image, path, transfer, white_nits, peak_nits,
+        quality, lossless, policy, 0, 0, FALSE, error);
 }
 
 /** Reads a still JPEG XL carrying an original PQ or HLG RGB color encoding. */
@@ -283,7 +413,11 @@ VipsImage *image_codec_jxl_direct_read(const char *path, GError **error)
                 if (signaling < 0) {
                     break;
                 }
-                if (primaries == 2) {
+                int lut = image_hdr_icc_profile_lut(profile, profile_size);
+                if (lut < 0) {
+                    break;
+                }
+                if (primaries == 2 || lut == 1) {
                     source_icc = g_steal_pointer(&profile);
                     source_icc_size = profile_size;
                 }
@@ -323,12 +457,24 @@ VipsImage *image_codec_jxl_direct_read(const char *path, GError **error)
                 if (source_icc) {
                     vips_image_set_blob_copy(image, VIPS_META_ICC_NAME, source_icc,
                                              source_icc_size);
+                    if (primaries != 2) {
+                        vips_image_set_int(image, "majoris-image-icc-lut", 1);
+                    }
                 }
                 vips_image_set_int(image, "majoris-image-hdr", 1);
                 vips_image_set_int(image, "majoris-image-primaries", primaries);
                 vips_image_set_int(image, "majoris-image-transfer", transfer);
                 if (transfer == 18 && primaries != 2 && info.intensity_target > 0) {
                     vips_image_set_double(image, "majoris-image-hlg-source-peak", info.intensity_target);
+                }
+                if (isfinite(info.intensity_target) && info.intensity_target > 0 &&
+                    isfinite(info.min_nits) && info.min_nits >= 0 &&
+                    info.min_nits <= info.intensity_target && isfinite(info.linear_below) &&
+                    info.linear_below >= 0) {
+                    vips_image_set_double(image, "hdr-jxl-intensity-target-nits", info.intensity_target);
+                    vips_image_set_double(image, "hdr-jxl-minimum-nits", info.min_nits);
+                    vips_image_set_double(image, "hdr-jxl-linear-below", info.linear_below);
+                    vips_image_set_int(image, "hdr-jxl-relative-to-max-display", info.relative_to_max_display);
                 }
                 vips_image_set_int(image, "majoris-image-bit-depth", info.bits_per_sample);
                 vips_image_set_string(image, "vips-loader", "jxl-direct-hdr");

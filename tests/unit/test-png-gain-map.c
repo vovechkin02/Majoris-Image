@@ -11,6 +11,8 @@
 
 #include "png-gain-map.h"
 #include "gain-map.h"
+#include "hdr-transfer.h"
+#include "hdr-icc-matrix.h"
 
 /** Generates an independent 8-bit PNG map carrier using the documented chunk layout. */
 static void write_fixture(const char *path, bool invalid)
@@ -59,12 +61,50 @@ static void write_fixture(const char *path, bool invalid)
     free(map);
 }
 
-/** Checks all base transfers and scalar/RGB maps, plus a distinct external-style fixture. */
-int main(void)
+/** Checks an independently generated custom RGB profile and its authored HDR endpoint. */
+static void check_custom_profile(const char *path, const char *profile_path, int transfer)
 {
+    FILE *file = fopen(profile_path, "rb");
+    assert(file);
+    uint8_t bytes[65536];
+    size_t size = fread(bytes, 1, sizeof(bytes), file);
+    assert(size > 132 && size < sizeof(bytes) && !ferror(file) && !fclose(file));
+    ImageHdrIccMatrix matrix;
+    assert(image_codec_icc_linear_matrix(bytes, size, false, &matrix));
+    const double low[] = {.65, .03, .02}, high[] = {2.6, .12, .08};
+    double work_low[3], work_high[3];
+    assert(image_codec_hdr_apply_matrix(matrix.rgb, low, work_low));
+    assert(image_codec_hdr_apply_matrix(matrix.rgb, high, work_high));
+    float sdr[4], hdr[4];
+    for (unsigned c = 0; c < 3; c++) {
+        sdr[c] = (float)work_low[c];
+        hdr[c] = (float)work_high[c];
+    }
+    sdr[3] = hdr[3] = .5f;
+    assert(image_png_gain_map_write_pair_icc_transfer(path, 1, 1, 4, sdr, hdr, transfer, bytes, size));
+    ImagePngGainMap result = {0};
+    assert(image_png_gain_map_read(path, &result) == 1);
+    assert(result.width == 1 && result.height == 1 && result.bands == 4);
+    assert(result.base_icc_size == size && result.base_icc &&
+        !memcmp(result.base_icc, bytes, size));
+    for (unsigned c = 0; c < 4; c++) {
+        assert(fabs(result.pixels[c] - hdr[c]) < .01);
+    }
+    image_png_gain_map_clear(&result);
+    assert(!image_png_gain_map_write_pair_icc_transfer(path, 1, 1, 4, hdr, sdr, transfer, bytes, size));
+    assert(!image_png_gain_map_write_pair_icc_transfer(path, 1, 1, 4, sdr, hdr, transfer, bytes, size - 1));
+}
+
+/** Checks all base transfers and scalar/RGB maps, plus a distinct external-style fixture. */
+int main(int argc, char **argv)
+{
+    assert(argc == 4);
     char path[] = "/tmp/image-png-gain-XXXXXX";
     int descriptor = mkstemp(path);
     assert(descriptor >= 0 && !close(descriptor));
+    check_custom_profile(path, argv[1], 13);
+    check_custom_profile(path, argv[2], 16);
+    check_custom_profile(path, argv[3], 18);
     const float original[] = {0.5f, 1.25f, 2.0f, .5f, 0.125f, .25f, .5f, 1};
     const int transfers[] = {13, 16, 18};
     ImagePngGainMap result = {0};
@@ -88,6 +128,27 @@ int main(void)
             assert(fabs(result.pixels[i] - high[i]) < .01);
         }
         image_png_gain_map_clear(&result);
+    }
+    const double wide_low[] = {.6, .01, .01}, wide_high[] = {2.4, .04, .04};
+    for (int primaries = 9; primaries <= 12; primaries += 3) {
+        double working_low[3], working_high[3];
+        assert(image_codec_hdr_convert_primaries(wide_low, primaries, 1, working_low));
+        assert(image_codec_hdr_convert_primaries(wide_high, primaries, 1, working_high));
+        float wide_sdr[4], wide_hdr[4];
+        for (unsigned c = 0; c < 3; c++) {
+            wide_sdr[c] = (float)working_low[c];
+            wide_hdr[c] = (float)working_high[c];
+        }
+        wide_sdr[3] = wide_hdr[3] = .5f;
+        for (unsigned mode = 0; mode < (primaries == 9 ? 3u : 2u); mode++) {
+            assert(image_png_gain_map_write_pair_primaries(path, 1, 1, 4,
+                wide_sdr, wide_hdr, transfers[mode], primaries));
+            assert(image_png_gain_map_read(path, &result) == 1);
+            for (unsigned c = 0; c < 4; c++) {
+                assert(fabs(result.pixels[c] - wide_hdr[c]) < .01);
+            }
+            image_png_gain_map_clear(&result);
+        }
     }
     assert(!image_png_gain_map_write_pair(path, 2, 1, 4, high, low, 13));
     float mismatched[] = {1, 1, 1, 0};

@@ -28,19 +28,50 @@ for runtime verification in this implementation environment.
 
 ## Descriptive and privacy metadata
 
-Native explicit `remove-gps` and `remove-identifying` still exports use the
-same bounded source tag adapter as fallback export, with supported SDR JPEG,
-PNG, TIFF and WebP destinations. The original metadata is read before writing
-and the fresh encoded image receives only approved tags. Structural fields,
-old orientation/dimensions, thumbnails and offsets are not copied. Read-back
-compares retained values, rejects unexpected nonstructural EXIF/IPTC/XMP tags
-for privacy policies, and checks geometry, sample layout, orientation and ICC
-identity. `remove-identifying` retains only allowlisted capture settings;
-`remove-gps` drops structured GPS but does not scrub arbitrary free text.
-Unsupported privacy modes and unknown retention requests fail explicitly.
-Legacy native `preserve` outside the new explicit page/HDR policies retains
-its existing codec-specific behavior. This is not a comprehensive sanitization
-of every private ancillary field or embedded ICC description.
+Native `remove-gps`, `remove-identifying` and fidelity `compatible` still
+exports use the same bounded source tag adapter as fallback export. Supported
+SDR destinations include JPEG, PNG, TIFF, WebP, JPEG XL, HEIF and AVIF.
+Supported HDR destinations include PNG, TIFF, JPEG XL, direct HDR HEIF/AVIF,
+and Ultra HDR JPEG. The adapter separates descriptive source tags from the
+pixel encoder. Output orientation, dimensions, thumbnails, offsets and color
+signaling are never copied from the source tag list. Native PNG and JPEG XL
+writers attach filtered descriptive payloads without rewriting original
+encoded chunks or codestreams. HEIF/AVIF uses verified EXIF/XMP item metadata;
+Ultra HDR JPEG uses the native EXIF API so its gain map is not rewritten.
+Ordinary JPEG, TIFF and WebP metadata edits verify both retained tags and
+unchanged decoded sample hashes, geometry, layout, orientation and ICC bytes.
+
+`remove-identifying` retains only allowlisted capture settings; `remove-gps`
+drops structured GPS but does not scrub arbitrary free text. Both explicit
+privacy modes remain strict about unsupported retention. The compatible policy
+permits dropping unsupported or unreadable descriptive fields; it does not
+permit silently relabeling colors. Legacy `preserve` retains its existing
+codec-specific behavior outside explicit page/HDR policies. This is not a
+comprehensive sanitization of every private ancillary field or embedded ICC
+profile description.
+
+## Compatible conversion metadata
+
+`ExportOptions.for_conversion()` selects `compatible` for the supported still
+paths above, including HDR. Recognized EXIF capture and descriptive fields,
+XMP and IPTC values are transferred when the destination supports those
+families. JPEG XL and HEIF/AVIF adapters retain EXIF and XMP, not arbitrary
+IPTC blocks. Ultra HDR JPEG retains EXIF; its gain-map XMP remains owned by
+the codec. Unknown private tags, stale geometry and opaque maker notes are
+omitted rather than blindly transferred. Explicit privacy requests reject
+unsupported retained families. Standard uncompressed JPEG XL EXIF/XML boxes
+and native HEIF/AVIF item metadata are read through bounded metadata-only PNG
+surrogates, independent of the source pixel decoder. Compressed JPEG XL
+metadata boxes fall back to the installed metadata reader.
+
+For selected TIFF pages, compatible exports read the selected directory's
+bounded descriptive fields; TIFF-to-TIFF collections retain these on the
+corresponding pages. HEIF/AVIF still selection reads the native primary-first
+item index rather than borrowing the primary item's tags. Other independent
+page carriers must not inherit another item's descriptions. Verified source
+mastering payloads are retained automatically on supported direct HDR outputs;
+old MaxCLL/MaxFALL values are not copied after pixel conversion or cropping.
+Existing explicit measurement policies remain available.
 
 ## Selected TIFF pages
 
@@ -49,6 +80,7 @@ page or `encode_multipage()`, and one of the following policies:
 
 | Policy | Page-local behavior |
 | --- | --- |
+| compatible | Transfer supported page-local descriptive fields; omit opaque metadata |
 | preserve | Transfer supported descriptive fields; reject opaque metadata |
 | remove-gps | Transfer the same fields, omitting direct GPS IFD; reject opaque EXIF/XMP/IPTC/private fields |
 | remove-identifying | Drop all supported descriptive fields and opaque source metadata |
@@ -81,9 +113,10 @@ yield encoder.encode_multipage (document, destination, 0, 2, settings);
 ## Source HDR mastering-display metadata
 
 For still export, `retain_hdr_mastering=true` requires an original native HDR still PNG,
-HEIF, HEIC, or AVIF source with validated mastering-display metadata and
-PQ/HLG signaling. Direct HDR still output in any of those containers uses
-`metadata="remove-all"`. The independent mastering preset must be `none`.
+TIFF, HEIF, HEIC, or AVIF source (or a supported selected native frame or page)
+with validated mastering-display metadata and PQ/HLG signaling. Direct HDR
+still output in any of those containers uses
+`metadata="remove-all"` or the supported compatible/explicit privacy adapter. The independent mastering preset must be `none`.
 The worker retains the mastering-display chromaticities and luminance in
 integer units (1/50000 for coordinates and 1/10000 nit for luminance).
 PNG uses RGB ordering; the HEIF adapter uses the conventional HEVC GBR
@@ -94,8 +127,9 @@ requested metadata fails the transaction rather than silently omitting it.
 The original content-light measurements are not copied: edits can invalidate
 them. Explicit new integer-nit MaxCLL/MaxFALL values may be supplied.
 Missing or invalid mastering metadata fails rather than fabricating it.
-This policy does not cover auxiliary images, sequences, arbitrary ICC HDR
-profiles, or gain-map exports.
+This still-export policy does not cover auxiliary images, arbitrary ICC HDR
+profiles, or gain-map exports. The separate sequence and page policies below
+describe supported native frame and page retention.
 
 ```vala
 var settings = new ImageKit.ExportOptions ();
@@ -111,6 +145,8 @@ Both flags are copied in snapshots and use worker protocol 11 for stills and
 protocol 13 for extended HEIF/AVIF collections. Older workers
 fail closed. Catalog flag `source-metadata` identifies the compatible worker;
 TIFF multipage and direct PNG modes expose their retention-specific facts.
+The `tiff-icc-static-hdr` worker fact enables registered TIFF ICC HDR metadata
+authoring and retention.
 The `heif-static-hdr` worker fact enables the new HEIF/AVIF authoring and
 retention paths; older workers do not advertise them.
 
@@ -118,7 +154,7 @@ retention paths; older workers do not advertise them.
 
 Full native build and installed ABI/GIR verification, verified ICC fallback
 for arbitrary Glycin-only input, arbitrary ICC/HDR profile handling, general
-per-frame metadata, arbitrary descriptive per-item HEIF/AVIF and EXR metadata,
+per-frame metadata, descriptive metadata on full HEIF/AVIF and EXR collection output,
 other HDR container static/dynamic metadata, maker notes and arbitrary private metadata remain
 outstanding. Except for the documented HDR and TIFF retention policies,
 animation and collection writers continue to require metadata removal. Native ICC and full privacy-path integration are not
@@ -161,8 +197,7 @@ The independent AVIF profile writes one intra-coded picture per visual sample
 description and verifies the selected standardized mdcv/clli boxes separately
 from actual decoded geometry, color and timing. The bounded canonical reader
 exposes those properties for selected frames. The original libavif sequence
-CLLI dependency qualification remains mandatory. Independent JPEG XL rendition-pair export does not transfer
-source metadata.
+CLLI dependency qualification remains mandatory. Independent rendition-pair export across the five carriers does not transfer source metadata.
 
 ### Priority 3 decoded HDR metadata consistency
 
@@ -205,6 +240,79 @@ HEIF and AVIF can measure and author each frame or independent collection
 item separately. Independent items use the final staged PQ/HLG RGB codes,
 retain their own mastering metadata when requested, and verify the resulting
 content-light properties on reopening. The `measured-hdr-items` capability
-is required for collection measurement. TIFF and JPEG XL automatic
-measurement are not enabled by this contract. No source content-light values
+is required for collection measurement. TIFF stills and pages also measure their final quantized samples and store
+registered ICC dictionary CLL values. JPEG XL automatic CTA content-light
+measurement is not enabled by this contract. No source content-light values
 are copied automatically.
+
+
+### HDR luminance fields and container boundaries
+
+Content-light measurements are authored only in containers with the supported
+standardized fields (PNG/APNG, TIFF ICC dictionaries, and HEIF/AVIF stills,
+frames and items). JPEG XL
+uses the codec intensity target as a display-luminance contract; it must not
+be relabeled as MaxCLL or MaxFALL. OpenEXR preserves its linear whiteLuminance
+contract, which is likewise not content-light metadata. TIFF uses the ICC.1
+v4.4 metadata tag with the registered MDCV and CLL names, not private TIFF tags.
+Each final directory carries its own profile; the assembler preserves its
+metadata and verifies the profile fingerprint. The ICC registry expresses MDCV
+by recognized H.273 primaries and luminance. Arbitrary chromaticities cannot
+be retained in that representation without approximation and are rejected.
+Decoded optional ICC dictionaries with malformed entries or unknown bases
+are not reported as validated mastering/content-light data. Explicit static
+metadata does not restore opaque source metadata removed by privacy policy.
+
+JPEG XL stills and native JPEG XL sequences expose their intensity target,
+minimum nits, linear-below and relative-to-maximum-display flag in
+`image-details` under `hdr-jxl-*`. The still header inspection also covers
+floating-point images decoded by libvips; it reports source metadata only
+and never attests the decoded ICC state. OpenEXR explicit white luminance is exposed
+as `hdr-exr-white-luminance-nits`. These fields retain their native meaning;
+reading them is not a claim of cross-container metadata authoring.
+HDR JPEG XL still and animation export supports explicit native minimum
+nits and linear-below/relative-display controls through worker protocol 22.
+The existing intensity target remains transfer-defined for PQ/HLG and
+source-derived for floating-point output. Positive minimums require lossless
+output (32-bit FLOAT for linear stills) and are checked against the normalized
+input luminance; the authored fields are checked on reopening. A source
+minimum is not automatically retained across edits.
+Normalized OpenEXR export additionally accepts an explicit 1–10000 nit
+reference white and verifies preservation during multipart assembly.
+Source-channel copying retains original metadata rather than recalibrating.
+
+Color metadata includes a bounded embedded/source ICC SHA-256 digest and
+byte count. ICC.2 profiles accepted by the bounded HDR contract are identified
+separately from profiles opened by LittleCMS; neither fact alone attests the
+actual output pixels. Glycin 1 fallback reports `decoder-output-colour-verified`
+and `decoder-output-colour-evidence` independently of source ICC identity.
+ICC-tagged unverified output remains ineligible for strict color-managed
+fallback or source-profile-preserving export. The Glycin 1 frame API does not
+provide general ICC conversion attestation, so that restriction is deliberate.
+
+### Gain-map ICC identity
+
+Gain-map decoding reports bounded embedded profile identities separately from
+working-image color state. `gainmap-base-icc-sha256` and
+`gainmap-base-icc-bytes` identify the embedded base profile when available.
+The corresponding `gainmap-alternate-icc-*` fields identify an explicitly
+embedded alternate math-space profile in PNG or an alternate rendition ICC
+in JPEG XL. The Ultra HDR path records the base ICC exposed by libuhdr.
+These identities are provenance, not assertions that reconstructed working
+pixels use those encoded profiles. They are not attached as export source
+ICC bytes. An absent profile identity does not imply sRGB attestation.
+
+
+### Material device provenance and HDR LUT selection
+
+Validated Gray, CMYK and multi-ink ICC.2 material identification inputs report
+`source-icc-validation: bounded-material-contract`, `material-device-channels`,
+`material-device-signature` (eight hexadecimal digits), and
+`material-reference-nits` separately from the working RGB state. The
+reference is the explicitly supplied visualization luminance, not a CICP
+transfer function or a content-light measurement. The original source profile
+identity remains distinct from the composed private transformation. RGB HDR
+ICC profiles that declare conventional CICP primaries and contain an input LUT
+must use the supported relative-colorimetric transform when the embedded ICC
+is authoritative. Unsupported input LUTs are rejected instead of silently
+substituting a conventional-primary transfer calculation.

@@ -44,7 +44,7 @@ if not meson.get_compiler('cpp').links(
   #include <IccCmm.h>
   int main() {
     CIccCmm cmm(icSigRgbData, icSigXYZData, true);
-    return cmm.GetSourceSamples();
+    return cmm.GetSourceSamples() + cmm.HasXformsOfType(icXformTypeMpe);
   }
   ''',
   dependencies: iccdev,
@@ -72,7 +72,7 @@ native_deps = [
   dependency('libpng'),
   dependency('libxml-2.0'),
   dependency('libcrypto'),
-  dependency('libtiff-4'),
+  dependency('libtiff-4', version: '>=4.5'),
   dependency('libopenjp2', version: '>=2.5'),
   dependency('zlib'),
   dependency('libzstd', version: '>=1.4'),
@@ -220,6 +220,7 @@ endif
 native_sources = files(
   'advanced-texture.c',
   'apng-reader.c',
+  'apng-timing.c',
   'astc-codec.cpp',
   'bmp-rle.c',
   'bridge.c',
@@ -232,8 +233,12 @@ native_sources = files(
   'farbfeld.c',
   'gain-map.c',
   'hdr-codecs.c',
+  'hdr-icc-device.c',
   'hdr-icc-matrix.c',
+  'hdr-icc-metadata.c',
+  'hdr-icc-pair.c',
   'hdr-icc-mpe.c',
+  'hdr-icc-multiplex.c',
   'hdr-icc-pcs.c',
   'hdr-icc-transform.c',
   'hdr-metadata.c',
@@ -256,7 +261,10 @@ native_sources = files(
   'jxl-sequence.c',
   'ktx-basis.c',
   'live-photo.c',
+  'material-tiff.c',
   'metadata.c',
+  'metadata-carrier.c',
+  'metadata-heif.c',
   'motion-photo.c',
   'pixels.c',
   'png-gain-map-adapter.c',

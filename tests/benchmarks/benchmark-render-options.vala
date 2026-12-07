@@ -2,17 +2,16 @@ using ImageKit;
 
 private int copy_recipes (int repetitions) {
     var recipe = new RenderOptions () {
-        exposure = 1.5,
-        contrast = 1.25,
-        highlights = -0.25,
-        filter = "warm",
+        turns = 1,
+        flip_x = true,
+        angle = 2.5,
         crop_width = 0.75,
         nearest_neighbor = true
     };
     int copies = 0;
     for (int i = 0; i < repetitions; i++) {
         var result = recipe.copy ();
-        if (result.filter == recipe.filter && result.crop_width == recipe.crop_width) {
+        if (result.turns == recipe.turns && result.crop_width == recipe.crop_width) {
             copies++;
         }
     }

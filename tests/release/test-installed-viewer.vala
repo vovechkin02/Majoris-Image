@@ -1,5 +1,6 @@
 using ImageKit;
 
+/** Exercises successful, superseded and unsupported public viewer requests. */
 private async void verify_installed_viewer (ImageView view, File fixture, File corrupt) throws Error {
     yield view.load_file (fixture);
     assert (view.state == ViewState.READY && view.document.source.file.equal (fixture));
@@ -7,6 +8,20 @@ private async void verify_installed_viewer (ImageView view, File fixture, File c
     assert (view.presentation_status == PresentationStatus.SDR);
     var region = yield view.document.render_region (2, 3, 5, 4, 5);
     assert (region.width == 5 && region.height == 4 && region.bytes.get_size () == 80u * 4u);
+    // A consumer may clear the preview synchronously from its READY notification.
+    var handler = view.notify["state"].connect (() => {
+        if (view.state == ViewState.READY) {
+            view.clear ();
+        }
+    });
+    try {
+        yield view.load_file (fixture);
+        assert_not_reached ();
+    } catch (IOError.CANCELLED error) {
+        assert (view.state == ViewState.EMPTY && view.document == null);
+    } finally {
+        view.disconnect (handler);
+    }
     try {
         yield view.load_file (corrupt);
         assert_not_reached ();
@@ -15,6 +30,7 @@ private async void verify_installed_viewer (ImageView view, File fixture, File c
     }
 }
 
+/** Runs the installed viewer with a bounded main-loop watchdog. */
 int main (string[] args) {
     if (args.length != 3 || !Gtk.init_check ()) {
         return 2;

@@ -33,4 +33,10 @@ gboolean sequence_verify_track_timing(const char *path, uint32_t track_id, uint3
                                       uint32_t track_scale, uint64_t movie_duration, GArray *frames,
                                       gboolean *uses_libheif);
 
+/** Reads the declared presentation intervals without decoding the track's raster samples. */
+G_GNUC_INTERNAL
+gboolean sequence_read_track_timing(const char *path, uint32_t track_id, uint32_t movie_scale,
+                                    uint32_t track_scale, uint64_t movie_duration, GArray *frames,
+                                    gboolean *uses_libheif);
+
 #endif

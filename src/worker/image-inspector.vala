@@ -367,7 +367,9 @@ namespace ImageKit {
                     return probe;
                 }
                 int status;
-                var frame = ImageNative.read_jxl_sequence (path, page, out status);
+                var frame = sequence_frames > 1 ?
+                    ImageNative.read_jxl_sequence_known (path, page, sequence_frames, out status) :
+                    ImageNative.read_jxl_sequence (path, page, out status);
                 if (status < 0) {
                     throw new ImageError.CORRUPT (
                         "Unsupported or invalid JPEG XL animation");
@@ -407,7 +409,19 @@ namespace ImageKit {
                 "image/heif", "image/heic", "image/avif" }) {
                 collection = ImageNative.heif_collection_read (path, page);
             }
-            Vips.Image? image = collection ?? direct_jxl;
+            Vips.Image? material_tiff = null;
+            var tiff = signature.length >= 4 && (read_be32 (signature, 0) == 0x49492a00 ||
+                read_be32 (signature, 0) == 0x4d4d002a ||
+                read_be32 (signature, 0) == 0x49492b00 ||
+                read_be32 (signature, 0) == 0x4d4d002b);
+            if (tiff && !probe.raw) {
+                material_tiff = ImageNative.material_tiff_read (path, page);
+                if (material_tiff != null) {
+                    probe.mime = "image/tiff";
+                    prepared = material_tiff;
+                }
+            }
+            Vips.Image? image = collection ?? direct_jxl ?? material_tiff;
             if (image == null) {
                 if (raster != null) {
                     image = read_raster (path, raster, page);
@@ -431,6 +445,9 @@ namespace ImageKit {
             }
             if (direct_jxl != null) {
                 prepared = direct_jxl;
+                probe.mime = "image/jxl";
+            } else if (jxl) {
+                // Source signature identifies this carrier independently of libvips MIME guesses.
                 probe.mime = "image/jxl";
             }
             if (raster == null && (image == null || probe.mime == "application/octet-stream") &&
@@ -560,7 +577,7 @@ namespace ImageKit {
                 probe.mime = signature.length >= 2 && signature[0] == 0x1f &&
                     signature[1] == 0x8b ? "image/svg+xml-compressed" : "image/svg+xml";
             }
-            probe.region = !probe.gain_map &&
+            probe.region = !probe.gain_map && material_tiff == null &&
                 (probe.vector || probe.loader.contains ("tiff") || probe.loader.contains ("openslide") ||
                  raster == "farbfeld" || exr);
             unowned string labels = "";
@@ -625,6 +642,13 @@ namespace ImageKit {
             if (probe.gain_map) {
                 return ImageNative.ultra_decode (source, false);
             }
+            if (probe.loader == "tiff-material-native") {
+                var material = ImageNative.material_tiff_read (source, options.page);
+                if (material == null) {
+                    throw new ImageError.CORRUPT ("Original material TIFF raster disappeared");
+                }
+                return material;
+            }
             if (probe.loader == "jpeg-precision-native") {
                 return ImageNative.jpeg_precision_read (source);
             }
@@ -638,6 +662,9 @@ namespace ImageKit {
             }
             if (WorkerLoaderPolicy.needs_heif_annotation (probe.loader)) {
                 ImageNative.annotate_heif (image, source);
+            }
+            if (probe.loader.contains ("tiffload")) {
+                ImageNative.annotate_tiff_hdr (image);
             }
             if (probe.raw && !options.raw_preview_only) {
                 image.set_int ("majoris-image-transfer", 8);

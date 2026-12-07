@@ -14,7 +14,11 @@ typedef struct ImageIccMaxTransform ImageIccMaxTransform;
 /** Creates a standard RGB to D50 XYZ ICC.2 colorimetric transform. */
 ImageIccMaxTransform *image_iccmax_transform_new(const void *data, size_t size);
 
-/** Applies the transform to packed RGB triples and returns unencoded XYZ triples. */
+/** Creates a private material device transform with explicitly declared channel count. */
+ImageIccMaxTransform *image_iccmax_transform_new_device(const void *data, size_t size,
+    unsigned inputs);
+
+/** Applies the transform to packed device samples and returns unencoded XYZ triples. */
 bool image_iccmax_transform_apply(ImageIccMaxTransform *transform, const float *source,
     float *target, size_t count);
 

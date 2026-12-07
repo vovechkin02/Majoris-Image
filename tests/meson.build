@@ -61,6 +61,7 @@ if get_option('tests')
       'navigation.jpg',
     ],
     command: [fixture_maker, '@OUTPUT@'],
+    build_by_default: true,
   )
   large_tiff_fixture = fixtures[0]
   animated_gif_fixture = fixtures[1]
@@ -108,12 +109,16 @@ if get_option('tests')
       'delta-pq.apng',
       'delta-hlg.apng',
       'navigation.apng',
+      'sdr-cicp.png',
+      'gamma.png',
     ],
     command: [python, '@INPUT@', profiled_png_fixture, '@OUTPUT@'],
+    build_by_default: true,
   )
   fallback_qoi_fixture = extra_formats[0]
   partial_apng_fixture = extra_formats[1]
   wide_apng_fixture = extra_formats[26]
+  hdr_delta_apng_fixture = extra_formats[31]
 
 
   # Long APNGs exercise cursor scaling; the larger composited source tests

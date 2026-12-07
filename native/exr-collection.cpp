@@ -87,6 +87,10 @@ bool validate_header(const Exr::Header &header, int depth, uint64_t &total)
         width > 16383 || height > 16383 || (uint64_t)width * height > 33554432 - total) {
         return false;
     }
+    const auto *white = header.findTypedAttribute<Exr::FloatAttribute>("whiteLuminance");
+    if (white && (!std::isfinite(white->value()) || white->value() < 1 || white->value() > 10000)) {
+        return false;
+    }
     auto type = depth == 16 ? Exr::HALF : Exr::FLOAT;
     const auto &channels = header.channels();
     bool gray = channels.findChannel("Y") != nullptr;
@@ -169,7 +173,10 @@ bool image_exr_collection_write(const char *source, const char *target, int dept
         }
         total = 0;
         for (int i = 0; i < actual.parts(); i++) {
-            if (!actual.partComplete(i) || !validate_header(actual.header(i), depth, total) ||
+            const auto *expected = headers[i].findTypedAttribute<Exr::FloatAttribute>("whiteLuminance");
+            const auto *white = actual.header(i).findTypedAttribute<Exr::FloatAttribute>("whiteLuminance");
+            if ((expected == nullptr) != (white == nullptr) ||
+                (expected && expected->value() != white->value()) || !actual.partComplete(i) || !validate_header(actual.header(i), depth, total) ||
                 actual.header(i).name() != headers[i].name() ||
                 actual.header(i).dataWindow() != headers[i].dataWindow()) {
                 return false;

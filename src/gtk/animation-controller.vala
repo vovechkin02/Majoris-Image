@@ -28,6 +28,10 @@ namespace ImageKit {
         private AnimationFrame? prefetched;
         private bool advance_due;
         private bool manual_advance;
+        private const int64 TEXTURE_CACHE_BYTES = 32 * 1024 * 1024;
+        private const int TEXTURE_CACHE_ENTRIES = 8;
+        private Gee.ArrayList<AnimationFrame> prepared = new Gee.ArrayList<AnimationFrame> ();
+        private int64 prepared_bytes;
 
         /** Attaches playback state and callbacks to its owning image view. */
         internal AnimationController (ImageView view) {
@@ -40,11 +44,13 @@ namespace ImageKit {
             cancel_frame_work ();
             frame_pending = advance_due = manual_advance = false;
             prefetched = null;
+            clear_prepared ();
             frames_presented = 0;
         }
 
         /** Stops callbacks and releases frame state before the owning view is destroyed. */
         internal void detach () {
+            clear_prepared ();
             view = null;
         }
 
@@ -64,6 +70,7 @@ namespace ImageKit {
         /** Suspends animation while the active display presentation is being changed. */
         internal void hold_for_presentation () {
             prefetched = null;
+            clear_prepared ();
             stop_timer ();
         }
 
@@ -96,11 +103,57 @@ namespace ImageKit {
             return view != null && view.is_current (request);
         }
 
+        /** Charges both the retained source preview and a conservative float RGBA texture. */
+        private int64 prepared_charge (AnimationFrame frame) {
+            return (int64) frame.source.preview.bytes.get_size () +
+                (int64) frame.texture.get_width () * frame.texture.get_height () * 16;
+        }
+
+        /** Drops display-specific frames when the document or presentation changes. */
+        private void clear_prepared () {
+            prepared.clear ();
+            prepared_bytes = 0;
+        }
+
+        /** Finds a prepared texture only for the exact returned source and output encoding. */
+        private AnimationFrame? find_prepared (ImageDocument source, PresentationDecision decision) {
+            for (var i = 0; i < prepared.size; i++) {
+                var frame = prepared[i];
+                if (frame.source == source && frame.decision.same_pixels (decision)) {
+                    prepared.remove_at (i);
+                    prepared.add (frame);
+                    frame.requested_decision = decision;
+                    frame.decision = decision;
+                    return frame;
+                }
+            }
+            return null;
+        }
+
+        /** Retains only successfully presented textures, with independent strict cache bounds. */
+        private void remember_prepared (AnimationFrame frame) {
+            if (frame.source == null || !frame.requested_decision.same_pixels (frame.decision) ||
+                prepared.contains (frame)) {
+                return;
+            }
+            var charge = prepared_charge (frame);
+            if (charge > TEXTURE_CACHE_BYTES) {
+                return;
+            }
+            while (prepared.size >= TEXTURE_CACHE_ENTRIES ||
+                   charge > TEXTURE_CACHE_BYTES - prepared_bytes) {
+                prepared_bytes -= prepared_charge (prepared.remove_at (0));
+            }
+            prepared.add (frame);
+            prepared_bytes += charge;
+        }
+
         /** Makes a decoded frame current only when generation and lifecycle still match. */
         private void publish_frame (AnimationFrame frame, int index, int64 count) {
             frames_presented = count;
             frame_delay_us = frame.duration_us;
             view?.show_animation_frame (frame, index);
+            remember_prepared (frame);
         }
 
         /** Begins timed frame advancement when the image can play. */
@@ -249,16 +302,16 @@ namespace ImageKit {
             }
             var loaded = prefetched;
             prefetched = null;
-            if (loaded.source != null && loaded.source.hdr &&
+            if (loaded.source != null &&
                 !loaded.requested_decision.same_pixels (
-                    Presentation.inspect (view, view.presentation_policy, true))) {
+                    Presentation.inspect (view, view.presentation_policy, loaded.source.hdr))) {
                 prefetch.begin ();
                 return;
             }
             if (loaded.source != null) {
                 var latest = Presentation.inspect (view, view.presentation_policy, loaded.source.hdr);
                 loaded.decision = loaded.decision.same_pixels (latest) ? latest :
-                    Presentation.failed_hdr (view.presentation_policy);
+                    Presentation.failed (view.presentation_policy, loaded.source.hdr);
             }
             advance_due = manual_advance = false;
             publish_frame (loaded, next_frame_index (), frames_presented + 1);
@@ -275,14 +328,19 @@ namespace ImageKit {
                 }
                 var decision = Presentation.inspect (view, view.presentation_policy, frame.hdr);
                 var requested = decision;
+                stop.set_error_if_cancelled ();
+                var cached = find_prepared (frame, decision);
+                if (cached != null) {
+                    return cached;
+                }
                 Gdk.Texture texture;
                 try {
                     texture = yield Presentation.render_texture (frame, decision, stop);
                 } catch (Error error) {
-                    if (!decision.hdr_texture || stop.is_cancelled () || view == null) {
+                    if (decision.encoding == PresentationEncoding.WORKING || stop.is_cancelled () || view == null) {
                         throw error;
                     }
-                    decision = Presentation.failed_hdr (view.presentation_policy);
+                    decision = Presentation.failed (view.presentation_policy, frame.hdr);
                     texture = yield Presentation.render_texture (frame, decision, stop);
                 }
                 stop.set_error_if_cancelled ();
@@ -297,7 +355,7 @@ namespace ImageKit {
                 result.source = frame;
                 result.requested_decision = latest;
                 result.decision = decision.same_pixels (latest) ? latest :
-                    Presentation.failed_hdr (view.presentation_policy);
+                    Presentation.failed (view.presentation_policy, frame.hdr);
                 return result;
             }
         }

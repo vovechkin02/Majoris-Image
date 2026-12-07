@@ -8,6 +8,7 @@ namespace ImageKit {
         // Keep microseconds exactly representable by the GTK double-valued adjustment.
         private const int64 MAX_DURATION_US = 9007199254740991L;
         private int64[] boundaries;
+        private bool timing_unavailable;
         /** Number of consecutive frames with validated timing. */
         internal int indexed_count { get; private set; }
         /** True when the complete source timeline has been indexed. */
@@ -34,15 +35,40 @@ namespace ImageKit {
                 throw new IOError.INVALID_ARGUMENT ("Timing index does not match the source");
             }
             var end = indexed_count + int.min (limit, source.frame_count - indexed_count);
+            int64[]? container_durations = null;
+            if (!timing_unavailable) {
+                try {
+                    container_durations = yield source.read_frame_durations (stop);
+                    stop.set_error_if_cancelled ();
+                } catch (ImageError.UNSUPPORTED error) {
+                    // Not every native/custom decoder exposes an exact header timeline.
+                    timing_unavailable = true;
+                } catch (ImageError.CODEC_MISSING error) {
+                    // Retain the established per-frame route on reduced installations.
+                    timing_unavailable = true;
+                } catch (ImageError.DECODE error) {
+                    if (error.message != "Unknown decoder operation") {
+                        throw error;
+                    }
+                    timing_unavailable = true;
+                }
+            }
             while (indexed_count < end) {
                 stop.set_error_if_cancelled ();
                 var index = indexed_count;
-                var frame = yield source.open_preview_index (index, 1, stop);
+                int64 delay_us;
+                int64 timestamp_us = 0;
+                if (container_durations != null) {
+                    delay_us = container_durations[index];
+                } else {
+                    var frame = yield source.open_preview_index (index, 1, stop);
+                    delay_us = frame.frame_duration_us;
+                    timestamp_us = frame.frame_timestamp_us;
+                }
                 stop.set_error_if_cancelled ();
-                var delay_us = frame.frame_duration_us;
                 if (delay_us <= 0 || delay_us > MAX_DURATION_US - boundaries[index] ||
-                    (frame.frame_timestamp_us > 0 &&
-                    Math.fabs ((double) frame.frame_timestamp_us - boundaries[index]) > 1000)) {
+                    (timestamp_us > 0 &&
+                    Math.fabs ((double) timestamp_us - boundaries[index]) > 1000)) {
                     throw new IOError.INVALID_DATA ("Frame timing is missing or discontinuous");
                 }
                 boundaries[index + 1] = boundaries[index] + delay_us;

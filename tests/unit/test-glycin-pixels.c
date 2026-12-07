@@ -17,6 +17,11 @@ void image_glycin_stage_async(GlyFrame *frame, GOutputStream *storage, gboolean 
                              gboolean linear_rgb, GCancellable *stop,
                              GAsyncReadyCallback callback, gpointer data);
 
+void image_glycin_stage_crop_async(GlyFrame *frame, GOutputStream *storage, double left,
+                                  double top, double width, double height, gboolean gray_icc,
+                                  gboolean linear_rgb, GCancellable *stop,
+                                  GAsyncReadyCallback callback, gpointer data);
+
 typedef struct {
     GlyMemoryFormat format;
     int depth;
@@ -518,6 +523,45 @@ static void test_full_resolution(void)
     g_bytes_unref(data.bytes);
 }
 
+/** Verifies that file-backed crop staging preserves the exact selected samples. */
+static void test_staged_crop(void)
+{
+    g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+    g_autoptr(GObject) frame = g_object_new(G_TYPE_OBJECT, NULL);
+    FrameData data;
+    make_frame(&data, &layouts[9], 17, 13);
+    g_object_set_data(frame, "frame-data", &data);
+    Result direct = {.loop = loop};
+    image_glycin_pixels_profile_async((GlyFrame *)frame, 0, 0.13, 0.07, 0.71, 0.81,
+                                      TRUE, FALSE, FALSE, NULL, complete, &direct);
+    wait_for_conversion(&direct);
+    g_assert_no_error(direct.error);
+    g_autoptr(GOutputStream) output = g_memory_output_stream_new_resizable();
+    Result staged = {.loop = loop};
+    image_glycin_stage_crop_async((GlyFrame *)frame, output, 0.13, 0.07, 0.71, 0.81,
+                                  FALSE, FALSE, NULL, complete, &staged);
+    wait_for_conversion(&staged);
+    g_assert_no_error(staged.error);
+    GMemoryOutputStream *memory = G_MEMORY_OUTPUT_STREAM(output);
+    const guint8 *payload = g_memory_output_stream_get_data(memory);
+    const guint8 header[] = {'M', 'I', 'F', '2', 0, 0, 0, 12, 0, 0, 0, 10};
+    g_assert_cmpmem(payload, 12, header, 12);
+    gsize bytes = g_bytes_get_size(direct.bytes);
+    g_assert_cmpuint(g_memory_output_stream_get_data_size(memory), ==, bytes + 12);
+    g_assert_cmpmem(payload + 12, bytes, g_bytes_get_data(direct.bytes, NULL), bytes);
+    g_bytes_unref(staged.bytes);
+    g_bytes_unref(direct.bytes);
+    Result rejected = {.loop = loop};
+    image_glycin_stage_crop_async((GlyFrame *)frame, output, NAN, 0, 1, 1,
+                                  FALSE, FALSE, NULL, complete, &rejected);
+    wait_for_conversion(&rejected);
+    g_assert_error(rejected.error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+    g_assert_null(rejected.bytes);
+    g_clear_error(&rejected.error);
+    g_assert_cmpuint(g_memory_output_stream_get_data_size(memory), ==, bytes + 12);
+    g_bytes_unref(data.bytes);
+}
+
 static void test_errors(void)
 {
     g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
@@ -714,6 +758,7 @@ int main(int argc, char **argv)
     g_test_add_func("/glycin/layouts-and-transfer", test_layouts);
     g_test_add_func("/glycin/resampling-and-alpha", test_resampling);
     g_test_add_func("/glycin/full-resolution-export", test_full_resolution);
+    g_test_add_func("/glycin/staged-crop", test_staged_crop);
     g_test_add_func("/glycin/staged-large-frame", test_staged_large_frame);
     g_test_add_func("/glycin/errors-and-cancellation", test_errors);
     return g_test_run();

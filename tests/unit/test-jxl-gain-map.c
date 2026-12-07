@@ -15,6 +15,7 @@
 #include <lcms2.h>
 
 #include "gain-map.h"
+#include "hdr-icc-matrix.h"
 #include "hdr-transfer.h"
 #include "jxl-gain-box.h"
 #endif
@@ -212,6 +213,103 @@ static void check_extended_profiles(void)
     g_assert_cmpint(g_unlink(path), ==, 0);
 }
 
+/** Checks actual custom ICC carrier encoding, retained base profile and HDR reconstruction. */
+static void check_custom_renditions(void)
+{
+    const char *directory = g_getenv("IMAGE_TEST_FIXTURE_DIR");
+    g_assert_nonnull(directory);
+    const char *names[] = {"custom-rgb-gamma.icc", "custom-rgb-pq.icc", "custom-rgb-hlg.icc"};
+    const int transfers[] = {13, 16, 18};
+    for (unsigned mode = 0; mode < G_N_ELEMENTS(transfers); mode++) {
+        g_autofree char *profile_path = g_build_filename(directory, names[mode], NULL);
+        g_autofree char *profile = NULL;
+        gsize profile_size = 0;
+        g_autoptr(GError) error = NULL;
+        g_assert_true(g_file_get_contents(profile_path, &profile, &profile_size, &error));
+        g_assert_no_error(error);
+        ImageHdrIccMatrix matrix;
+        g_assert_true(image_codec_icc_linear_matrix((const uint8_t *)profile, profile_size,
+            transfers[mode] == 18, &matrix));
+        const double low[] = {.65, .03, .02}, high[] = {2.6, .12, .08};
+        double work_low[3], work_high[3];
+        g_assert_true(image_codec_hdr_apply_matrix(matrix.rgb, low, work_low));
+        g_assert_true(image_codec_hdr_apply_matrix(matrix.rgb, high, work_high));
+        float sdr[] = {work_low[0], work_low[1], work_low[2], .5f};
+        float hdr[] = {work_high[0], work_high[1], work_high[2], .5f};
+        g_autoptr(VipsImage) low_image = vips_image_new_from_memory_copy(sdr, sizeof(sdr),
+            1, 1, 4, VIPS_FORMAT_FLOAT);
+        g_autoptr(VipsImage) high_image = vips_image_new_from_memory_copy(hdr, sizeof(hdr),
+            1, 1, 4, VIPS_FORMAT_FLOAT);
+        g_assert_nonnull(low_image);
+        g_assert_nonnull(high_image);
+        low_image->Type = high_image->Type = VIPS_INTERPRETATION_scRGB;
+        vips_image_set_int(low_image, "majoris-image-working-linear", 1);
+        vips_image_set_int(high_image, "majoris-image-working-linear", 1);
+        g_autofree char *path = NULL;
+        int descriptor = g_file_open_tmp("imagekit-jxl-custom-XXXXXX", &path, &error);
+        g_assert_no_error(error);
+        g_assert_cmpint(descriptor, >=, 0);
+        close(descriptor);
+        g_assert_true(image_codec_jxl_gain_map_write_pair_icc(low_image, high_image, path,
+            transfers[mode], (const uint8_t *)profile, profile_size, &error));
+        g_assert_no_error(error);
+        g_autoptr(VipsImage) decoded = image_codec_jxl_gain_map_read(path, &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(decoded);
+        size_t size;
+        g_autofree float *actual = vips_image_write_to_memory(decoded, &size);
+        g_assert_cmpuint(size, ==, sizeof(hdr));
+        for (unsigned c = 0; c < 4; c++) {
+            g_assert_cmpfloat(fabs(actual[c] - hdr[c]), <, .01);
+        }
+        g_autofree char *data = NULL;
+        gsize data_size = 0;
+        g_assert_true(g_file_get_contents(path, &data, &data_size, &error));
+        g_assert_no_error(error);
+        const uint8_t *payload = NULL;
+        size_t payload_size = 0, consumed = 0;
+        uint8_t *owned = NULL;
+        g_assert_cmpint(image_codec_jxl_gain_box((const uint8_t *)data, data_size, &payload,
+            &payload_size, &owned), ==, 1);
+        JxlGainMapBundle bundle = {0};
+        g_assert_true(JxlGainMapReadBundle(&bundle, payload, payload_size, &consumed));
+        g_assert_cmpuint(consumed, ==, payload_size);
+        g_assert_false(bundle.has_color_encoding);
+        g_assert_cmpuint(bundle.alt_icc_size, >, 0);
+        uint8_t *alternate = NULL;
+        size_t alternate_size = 0;
+        g_assert_true(JxlICCProfileDecode(NULL, bundle.alt_icc, bundle.alt_icc_size,
+            &alternate, &alternate_size));
+        ImageHdrIccMatrix other;
+        g_assert_true(image_codec_icc_linear_matrix(alternate, alternate_size, false, &other));
+        for (unsigned row = 0; row < 3; row++) {
+            for (unsigned c = 0; c < 3; c++) {
+                g_assert_cmpfloat(fabs(other.rgb[row][c] - matrix.rgb[row][c]), <, .0001);
+            }
+        }
+        free(alternate);
+        free(owned);
+        JxlDecoder *decoder = JxlDecoderCreate(NULL);
+        g_assert_nonnull(decoder);
+        g_assert_cmpint(JxlDecoderSubscribeEvents(decoder, JXL_DEC_COLOR_ENCODING), ==,
+            JXL_DEC_SUCCESS);
+        g_assert_cmpint(JxlDecoderSetInput(decoder, (const uint8_t *)data, data_size), ==,
+            JXL_DEC_SUCCESS);
+        JxlDecoderCloseInput(decoder);
+        g_assert_cmpint(JxlDecoderProcessInput(decoder), ==, JXL_DEC_COLOR_ENCODING);
+        size_t retained_size;
+        g_assert_cmpint(JxlDecoderGetICCProfileSize(decoder, JXL_COLOR_PROFILE_TARGET_ORIGINAL,
+            &retained_size), ==, JXL_DEC_SUCCESS);
+        g_assert_cmpuint(retained_size, ==, profile_size);
+        g_autofree uint8_t *retained = g_malloc(retained_size);
+        g_assert_cmpint(JxlDecoderGetColorAsICCProfile(decoder, JXL_COLOR_PROFILE_TARGET_ORIGINAL,
+            retained, retained_size), ==, JXL_DEC_SUCCESS);
+        g_assert_true(!memcmp(retained, profile, retained_size));
+        JxlDecoderDestroy(decoder);
+        g_assert_cmpint(g_unlink(path), ==, 0);
+    }
+}
+
 /** Builds a custom RGB matrix profile, optionally with explicit PQ CICP. */
 static uint8_t *make_alternate_icc(size_t *compressed_size, gboolean hdr)
 {
@@ -385,6 +483,7 @@ int main(int argc, char **argv)
     g_test_add_func("/jxl-gain-map/alternate-icc", check_alternate_icc);
     g_test_add_func("/jxl-gain-map/extended-profiles", check_extended_profiles);
     g_test_add_func("/jxl-gain-map/independent-renditions", check_independent_renditions);
+    g_test_add_func("/jxl-gain-map/custom-renditions", check_custom_renditions);
 #endif
     int status = g_test_run();
     vips_shutdown();

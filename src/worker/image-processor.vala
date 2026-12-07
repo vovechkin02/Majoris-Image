@@ -39,16 +39,8 @@ namespace ImageKit {
             Vips.Image next;
             check (Vips.autorot (image, out next, null));
             image = next;
-            int x = int.min (image.width () - 1,
-                (int) Math.floor (recipe.crop_x * image.width () + 1e-7));
-            int y = int.min (image.height () - 1,
-                (int) Math.floor (recipe.crop_y * image.height () + 1e-7));
-            int w = int.max (1,
-                int.min ((int) Math.floor (recipe.crop_width * image.width () + 1e-7),
-                    image.width () - x));
-            int h = int.max (1,
-                int.min ((int) Math.floor (recipe.crop_height * image.height () + 1e-7),
-                    image.height () - y));
+            int x, y, w, h;
+            resolve_crop (recipe, image.width (), image.height (), out x, out y, out w, out h);
             check (Vips.crop (image, out next, x, y, w, h, null));
             image = next;
             if (recipe.turns % 4 != 0) {
@@ -63,14 +55,11 @@ namespace ImageKit {
                 check (Vips.flip (image, out next, 1, null));
                 image = next;
             }
-            if (recipe.angle != 0 && recipe.straighten_crop) {
-                image = straighten (image, recipe.angle);
-            } else {
-                if (recipe.angle != 0) {
-                    check (Vips.similarity (image, out next, "angle", recipe.angle, null));
-                    image = next;
-                }
-                image = ImageNative.to_linear (image);
+            // Geometric interpolation must operate on linear, straight-alpha samples.
+            // libvips affine (used by similarity) handles alpha premultiplication itself.
+            image = ImageNative.to_linear (image);
+            if (recipe.angle != 0) {
+                image = rotate_linear (image, recipe);
             }
             if (preview > 0 && (image.width () > preview || image.height () > preview)) {
                 double factor = double.min (
@@ -91,38 +80,55 @@ namespace ImageKit {
                     image = next;
                 }
             }
-            image = ToneAdjustments.apply (image, recipe);
-            image = ColorAdjustments.apply (image, recipe);
             check (Vips.copy (image, out next, "interpretation", 28, null));
             next.set_int ("majoris-image-working-linear", 1);
             return next;
         }
 
-        /** Rotates linear premultiplied samples, trims the safe interior, and restores alpha. */
-        private static Vips.Image straighten (Vips.Image input, double angle) throws Error {
-            int width, height;
-            RenderOptions.straightened_size (input.width (), input.height (), angle,
-                out width, out height);
-            var image = ImageNative.to_linear (input);
-            var alpha = image.has_alpha ();
-            Vips.Image next;
-            if (alpha) {
-                check (Vips.premultiply (image, out next, "max_alpha", 1.0, null));
-                image = next;
+        /** Resolves normalized crop coordinates using the original raster's pixel edges. */
+        internal static void resolve_crop (RenderOptions recipe, int image_width, int image_height,
+            out int x, out int y, out int width, out int height) {
+            x = int.min (image_width - 1,
+                (int) Math.floor (recipe.crop_x * image_width + 1e-7));
+            y = int.min (image_height - 1,
+                (int) Math.floor (recipe.crop_y * image_height + 1e-7));
+            width = int.max (1, int.min (image_width - x,
+                (int) Math.floor (recipe.crop_width * image_width + 1e-7)));
+            height = int.max (1, int.min (image_height - y,
+                (int) Math.floor (recipe.crop_height * image_height + 1e-7)));
+        }
+
+        /** Rotates linear samples once, with optional safe centered trimming. */
+        private static Vips.Image rotate_linear (Vips.Image input, RenderOptions recipe)
+            throws Error {
+            int width = 0, height = 0;
+            if (recipe.straighten_crop) {
+                RenderOptions.straightened_size (input.width (), input.height (), recipe.angle,
+                    out width, out height);
             }
-            check (Vips.similarity (image, out next, "angle", angle, null));
-            image = next;
-            if (width > image.width () || height > image.height ()) {
+            Vips.Image rotated;
+            if (recipe.nearest_neighbor) {
+                var interpolator = Vips.Interpolate.from_name ("nearest");
+                if (interpolator == null) {
+                    throw new ImageError.UNSUPPORTED ("Nearest-neighbor rotation is unavailable");
+                }
+                check (Vips.similarity (input, out rotated, "angle", recipe.angle,
+                    "interpolate", interpolator, null));
+            } else {
+                check (Vips.similarity (input, out rotated, "angle", recipe.angle, null));
+            }
+            // Do not premultiply manually: similarity delegates to affine, which already
+            // premultiplies and unpremultiplies alpha. Doing it twice darkens mixed edges.
+            if (!recipe.straighten_crop) {
+                return rotated;
+            }
+            if (width > rotated.width () || height > rotated.height ()) {
                 throw new ImageError.INVALID_RECIPE ("Straightening output cannot contain crop");
             }
-            check (Vips.crop (image, out next, (image.width () - width) / 2,
-                (image.height () - height) / 2, width, height, null));
-            image = next;
-            if (alpha) {
-                check (Vips.unpremultiply (image, out next, "max_alpha", 1.0, null));
-                image = next;
-            }
-            return image;
+            Vips.Image trimmed;
+            check (Vips.crop (rotated, out trimmed, (rotated.width () - width) / 2,
+                (rotated.height () - height) / 2, width, height, null));
+            return trimmed;
         }
 
         /** Prepares image samples for codec-specific output. Errors propagate to the caller. */

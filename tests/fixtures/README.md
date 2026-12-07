@@ -45,3 +45,28 @@ with `save_all=True` and the other three as `append_images`.
 `vector.svg` fixture (Python `gzip.compress` with `mtime=0`). The public
 headless test compares source geometry, preview bytes and region samples for
 both representations.
+
+`hdr-light-pages.tiff` is a generated CC0 two-page neutral RGB TIFF for
+independent HDR collection light-level regression. Reproduce with Pillow by
+creating two mode RGB images of size (64, 64) filled with (64, 64, 64) and
+(192, 192, 192), then saving the first with `save_all=True`, the second as
+`append_images`, and `compression="tiff_deflate"`. The public test computes
+its expected light levels independently using the sRGB and ST 2084 equations.
+
+
+`custom-rgb-gamma.icc`: independent 600-byte ICC.1 v4 display matrix profile
+created with the LittleCMS `cmsCreateRGBProfile` API. D65 white (0.3127,
+0.3290), custom RGB primaries (0.67, 0.32), (0.27, 0.65), (0.15, 0.06),
+and channel gamma values 1.8, 2.2, 2.4. Creation timestamp normalized to
+2026-01-01 UTC; profile ID remains unspecified. This synthetic fixture is not
+an external production profile. It verifies custom bases independently of
+the gain-map writer's own profile handling.
+
+
+`custom-rgb-pq.icc` and `custom-rgb-hlg.icc`: independent 25,220-byte ICC.1
+v4.4 fixtures created from `custom-rgb-gamma.icc` with LittleCMS. Replace
+each TRC with 4,096 uniformly spaced 16-bit samples of the normalized
+ST 2084 EOTF (PQ) or inverse BT.2100 OETF (HLG). Set full-range RGB custom
+CICP (2, 16/18, 0, 1), `lumi` Y to 10000/1000 respectively, and compute
+the profile ID using LittleCMS. Preserve the original D65 custom colorants.
+These are generated reference fixtures, not external production images.

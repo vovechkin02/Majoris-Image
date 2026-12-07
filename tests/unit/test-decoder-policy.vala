@@ -19,8 +19,22 @@ private void verify_loader_routing () {
     verify_worker_route ("");
 }
 
+/** Restricts timing and early-stop hints to known native decoder contracts. */
+private void verify_timing_routing () {
+    assert (DecoderRoute.frame_timing_operation ("apng-native", "image/apng") == "frame-timing");
+    assert (DecoderRoute.frame_timing_operation ("libheif-sequence", "image/heif") == "frame-timing-heif");
+    assert (DecoderRoute.frame_timing_operation ("jxl-sequence-native", "image/jxl") == "frame-timing");
+    assert (DecoderRoute.frame_timing_operation ("libavif-sequence", "image/avif") == "frame-timing");
+    assert (DecoderRoute.frame_timing_operation ("Glycin", "image/apng") == null);
+    assert (DecoderRoute.frame_timing_operation ("custom-worker", "image/jxl") == null);
+    assert (DecoderRoute.uses_known_frame_count ("jxl-sequence-native"));
+    assert (DecoderRoute.uses_known_frame_count ("libheif-sequence"));
+    assert (!DecoderRoute.uses_known_frame_count ("Glycin"));
+}
+
 int main (string[] args) {
     Test.init (ref args);
     Test.add_func ("/decoder-policy/loader-routing", verify_loader_routing);
+    Test.add_func ("/decoder-policy/timing-routing", verify_timing_routing);
     return Test.run ();
 }

@@ -158,9 +158,9 @@ void write_level(Exr::TiledOutputFile &output, VipsRegion *region, Samples &samp
 }
 }
 
-/** Writes explicit scanline, tiled, grayscale and contained source-window OpenEXR layouts. */
-gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int depth,
-                                        const char *layout, GError **error)
+/** Writes normalized OpenEXR layouts with an explicitly calibrated reference white. */
+gboolean image_codec_exr_encode_layout_white(VipsImage *image, const char *path, int depth,
+    const char *layout, double white_nits, GError **error)
 {
     bool mipmaps = !strcmp(layout, "tiled-mipmaps");
     bool ripmaps = !strcmp(layout, "tiled-ripmaps");
@@ -169,7 +169,8 @@ gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int d
     bool gray = !strcmp(layout, "grayscale") || !strcmp(layout, "grayscale-alpha") ||
         !strcmp(layout, "tiled-grayscale") || !strcmp(layout, "tiled-grayscale-alpha");
     bool window = !strcmp(layout, "tiled-source-window");
-    if ((depth != 16 && depth != 32) || (!tiled && !gray && strcmp(layout, "scanline"))) {
+    if (!std::isfinite(white_nits) || white_nits < 1 || white_nits > 10000 ||
+        (depth != 16 && depth != 32) || (!tiled && !gray && strcmp(layout, "scanline"))) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid OpenEXR layout");
         return FALSE;
     }
@@ -207,7 +208,7 @@ gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int d
             header.channels().insert(names[c], Exr::Channel(depth == 16 ? Exr::HALF : Exr::FLOAT));
         }
         header.insert("chromaticities", Exr::ChromaticitiesAttribute(Exr::Chromaticities()));
-        header.insert("whiteLuminance", Exr::FloatAttribute(203.0f));
+        header.insert("whiteLuminance", Exr::FloatAttribute(static_cast<float>(white_nits)));
         if (tiled) {
             const int tile = 64;
             Exr::LevelMode mode = mipmaps ? Exr::MIPMAP_LEVELS :
@@ -256,6 +257,13 @@ gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int d
     g_clear_object(&region);
     g_object_unref(linear);
     return result;
+}
+
+/** Preserves the default reference-white contract for existing callers. */
+gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int depth,
+    const char *layout, GError **error)
+{
+    return image_codec_exr_encode_layout_white(image, path, depth, layout, 203, error);
 }
 
 /** Preserves the existing scanline encoder entry point and default behavior. */

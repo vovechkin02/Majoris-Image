@@ -119,11 +119,11 @@ private async void verify_crop_export (Gtk.Box parent, File source, File animati
         assert (crop.get_crop (out x, out y, out width, out height));
         assert (x == 3 && y == 4 && width == 10 && height == 6);
         var base_recipe = new RenderOptions ();
-        base_recipe.exposure = 0.5;
+        base_recipe.nearest_neighbor = true;
         crop.set_straightening (2.5);
         var edited = crop.create_recipe (base_recipe);
         assert (edited.turns == 1 && edited.flip_x && !edited.flip_y);
-        assert (edited.angle == 2.5 && edited.exposure == 0.5 && base_recipe.angle == 0);
+        assert (edited.angle == 2.5 && edited.nearest_neighbor && base_recipe.angle == 0);
         crop.set_straightening (0);
         try {
             crop.set_crop (23, 0, 2, 1);
@@ -214,12 +214,22 @@ private async void verify_media_crop (ImageCropView crop, File source, File dire
     var bytes = new uint8[32];
     Memory.copy (bytes, samples, 32);
     var media = new MediaFrame (new PixelBuffer (2, 1, new Bytes (bytes)), true, 42000, 33000);
+    var view = crop.image_view;
+    var previous_policy = view.presentation_policy;
+    view.presentation_policy = PresentationPolicy.SDR;
     crop.set_auto_trim (false);
     yield crop.load_media_frame (media, 1);
-    var view = crop.image_view;
     assert (view.image_width == 2 && view.image_height == 1 && crop.has_selection);
     assert (view.presentation_status == PresentationStatus.SDR_TONE_MAPPED);
     crop.set_crop (1, 0, 1, 1);
+    view.presentation_policy = PresentationPolicy.HDR_PREFERRED;
+    yield wait_for ("media HDR preference", () =>
+        view.presentation_status == PresentationStatus.HDR_SUBMITTED ||
+        view.presentation_status == PresentationStatus.HDR_UNAVAILABLE);
+    assert (crop.has_selection && view.image_width == 2 && view.image_height == 1);
+    view.presentation_policy = PresentationPolicy.SDR;
+    yield wait_for ("media SDR restoration", () =>
+        view.presentation_status == PresentationStatus.SDR_TONE_MAPPED);
     var edit = crop.capture_media_edit ();
     assert (edit.frame == media && edit.timestamp_us == 42000);
     var memory_preview = yield edit.render_preview (32);
@@ -233,6 +243,7 @@ private async void verify_media_crop (ImageCropView crop, File source, File dire
     assert (file_edit.frame_source == file_frame && file_edit.frame == null);
     var file_preview = yield file_edit.render_preview (32);
     assert (file_preview.pixels.bytes.compare (memory_preview.pixels.bytes) == 0);
+    view.presentation_policy = previous_policy;
     yield view.load_file (source);
     try {
         crop.capture_media_edit ();
@@ -670,9 +681,10 @@ async void verify_view_lifecycle_and_navigation (ImageView view, ImageView other
         assert (view.presentation_status == (hdr_animation ?
             PresentationStatus.SDR_TONE_MAPPED : PresentationStatus.SDR));
         if (animation.has_suffix (".apng")) {
-            assert (view.document.decoder == "Glycin");
             if (animation.has_suffix ("wide.apng")) {
-                assert (view.document.color_diagnostic.contains ("ICC"));
+                assert (view.document.decoder == "apng-native" && view.document.color_managed);
+            } else {
+                assert (view.document.decoder == "Glycin");
             }
             yield view.seek_frame (1);
             assert (view.frame_duration_ms == 170);

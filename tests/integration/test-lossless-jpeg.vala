@@ -61,6 +61,68 @@ async void check (File fixtures) throws Error {
         assert (metadata.try_get_orientation () == GExiv2.Orientation.NORMAL);
     }
 
+    // The ordinary conversion policy retains recognized descriptive metadata and
+    // does not copy stale geometry/orientation after a crop.
+    var tagged = directory.get_child ("fidelity-tagged.jpg");
+    yield source.copy_async (tagged, 0, Priority.DEFAULT, null, null);
+    var tagged_metadata = new GExiv2.Metadata ();
+    tagged_metadata.open_path (tagged.get_path ());
+    assert (tagged_metadata.try_set_tag_string ("Exif.Image.Artist", "ImageKit regression"));
+    assert (tagged_metadata.try_set_tag_string ("Exif.Photo.DateTimeOriginal", "2026:01:01 12:00:00"));
+    assert (tagged_metadata.save_file (tagged.get_path ()));
+    var converted_file = directory.get_child ("fidelity-tagged.png");
+    var crop = new RenderOptions ();
+    crop.crop_width = 0.5;
+    yield encoder.encode (new ImageSource (tagged), converted_file,
+        ExportOptions.for_conversion ("png"), crop);
+    var converted = yield registry.open (new ImageSource (converted_file));
+    assert (!converted.hdr && converted.width == 16 && converted.height == 16 &&
+        converted.bit_depth == 16);
+    tagged_metadata.open_path (converted_file.get_path ());
+    assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
+    assert (tagged_metadata.try_get_tag_string ("Exif.Photo.DateTimeOriginal") ==
+        "2026:01:01 12:00:00");
+    // A direct HDR container must preserve descriptive tags independently of CICP.
+    var hdr_file = directory.get_child ("fidelity-tagged-hdr.png");
+    var hdr_crop = directory.get_child ("fidelity-tagged-hdr-crop.png");
+    var hdr_jxl = directory.get_child ("fidelity-tagged-hdr.jxl");
+    var hdr_roundtrip = directory.get_child ("fidelity-tagged-hdr-roundtrip.png");
+    var private_file = directory.get_child ("fidelity-private.png");
+    var hdr_settings = new ExportOptions ();
+    hdr_settings.format = "png";
+    hdr_settings.dynamic_range = "hdr";
+    hdr_settings.hdr_representation = "pq";
+    hdr_settings.profile = "rec2020";
+    hdr_settings.bit_depth = 16;
+    hdr_settings.metadata = "compatible";
+    yield encoder.encode (new ImageSource (tagged), hdr_file, hdr_settings);
+    var hdr_document = yield registry.open (new ImageSource (hdr_file));
+    assert (hdr_document.hdr && hdr_document.width == 32 && hdr_document.height == 16);
+    yield encoder.encode_document (hdr_document, hdr_crop, ExportOptions.for_conversion ("png"), crop);
+    var hdr_cropped = yield registry.open (new ImageSource (hdr_crop));
+    assert (hdr_cropped.hdr && hdr_cropped.width == 16 && hdr_cropped.height == 16);
+    tagged_metadata.open_path (hdr_crop.get_path ());
+    assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
+    assert (tagged_metadata.try_get_tag_string ("Exif.Photo.DateTimeOriginal") ==
+        "2026:01:01 12:00:00");
+    yield encoder.encode_document (hdr_cropped, hdr_jxl, ExportOptions.for_conversion ("jxl"));
+    var jxl_document = yield registry.open (new ImageSource (hdr_jxl));
+    assert (jxl_document.hdr);
+    yield encoder.encode_document (jxl_document, hdr_roundtrip, ExportOptions.for_conversion ("png"));
+    tagged_metadata.open_path (hdr_roundtrip.get_path ());
+    assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
+    var privacy = ExportOptions.for_conversion ("png");
+    privacy.metadata = "remove-identifying";
+    yield encoder.encode_document (hdr_document, private_file, privacy, crop);
+    var private_document = yield registry.open (new ImageSource (private_file));
+    assert (private_document.hdr && private_document.width == 16);
+    tagged_metadata.open_path (private_file.get_path ());
+    assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == null);
+    foreach (var file in new File[] { tagged, converted_file, hdr_file, hdr_crop,
+        hdr_jxl, hdr_roundtrip, private_file }) {
+        FileUtils.unlink (file.get_path ());
+    }
+
     transform.exposure = 1;
     try {
         yield encoder.encode (new ImageSource (source), directory.get_child ("invalid.jpg"),
@@ -69,8 +131,22 @@ async void check (File fixtures) throws Error {
     } catch (ImageError.UNSUPPORTED error) {
         // The unsupported edit must be rejected.
     }
-    transform.exposure = 0;
     options.lossless = false;
+    // Ordinary export and preview must reject the same removed creative operation.
+    var rejected = directory.get_child ("removed-effect.jpg");
+    try {
+        yield encoder.encode (new ImageSource (source), rejected, options, transform);
+        assert_not_reached ();
+    } catch (ImageError.UNSUPPORTED error) {
+        assert (!rejected.query_exists ());
+    }
+    try {
+        yield registry.render (new ImageSource (source), transform, 512);
+        assert_not_reached ();
+    } catch (ImageError.UNSUPPORTED error) {
+        // No preview may silently omit an explicitly requested effect.
+    }
+    transform.exposure = 0;
     options.width = 239;
     options.height = 159;
     var odd = directory.get_child ("odd.jpg");

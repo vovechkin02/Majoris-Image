@@ -96,3 +96,21 @@ Cross builds must run the same verification on the target. The
 mandatory HDR sequence regression must verify distinct per-frame mastering
 values and explicit content-light metadata after reopening the generated
 file. A dependency that ignores per-description metadata cannot qualify.
+
+
+The application-bound ICC.2 environment uses a private rewritten MPE and
+must pass the additional CMM execution target. It does not require a new
+iccDEV environment callback API or a process-environment exception. Installed
+ABI/GIR qualification must include the additive `DecodeOptions.icc_environment`
+property and `EncoderRegistry.encode_gain_map_pair_with_primaries` method.
+Worker protocol versions 1–15 and the original pair method remain intact;
+new explicitly selected policies require envelopes 16 or 17.
+
+### Original multi-ink TIFF transport
+
+The native material TIFF reader requires libtiff 4.5 or newer for its bounded
+open options. Debian 13 provides a compatible version. It validates original
+ink and alpha declarations and retains native device samples until the
+validated ICC.2 material visualization is applied. The standalone material
+regression exercises actual libtiff raster reads; the mandatory material CMM
+regression additionally requires iccDEV and libvips.

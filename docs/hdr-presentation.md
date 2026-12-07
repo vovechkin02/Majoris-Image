@@ -1,90 +1,104 @@
-# HDR presentation
+# HDR and wide-gamut presentation
 
-ImageKit's working representation is straight-alpha float32 linear sRGB,
-with 203 nits represented by a neutral value of 1.0. The GTK adapter can
-submit genuine Rec.2100 PQ content without applying the SDR tone mapper.
-This is distinct from verified physical HDR display output.
+ImageKit stores straight-alpha float32 linear sRGB, with 203 nits represented
+by neutral 1.0 for HDR. GTK presentation converts retained working samples to
+a matching GDK color state, independently of image export and crop coordinates.
 
 ## Configuration and status
 
-The supported HDR submission path requires GTK 4.18 or later, a realized
-non-Cairo Wayland renderer, and the Wayland color-management-v1 protocol.
-Start the host with color management enabled, for example:
+The supported color-aware submission path requires GTK 4.18 or later, a
+realized non-Cairo Wayland renderer and color-management-v1. Start the host
+with color management explicitly enabled:
 
 ```sh
 GDK_BACKEND=wayland GDK_DEBUG=color-mgmt ./your-application
 ```
 
-The library does not change process environment or GTK configuration. It
-conservatively requires the explicit `color-mgmt` flag, even on newer GTK
-versions. A disabling flag takes precedence. GTK 4.16, X11, unavailable or
-incomplete protocol feedback, incompatible color preferences and Cairo use
-the existing color-managed SDR path. Setting an environment flag alone does
-not establish HDR support.
+ImageKit does not mutate the host environment. A disabling flag wins. GTK
+4.16, X11, Cairo, incomplete feedback and unsupported descriptions use the
+existing color-managed SDR fallback. A flag alone does not establish HDR.
 
-| Source and policy | Completed presentation status |
+| Source and policy | Completed status |
 | --- | --- |
-| SDR document | `SDR` |
+| SDR source, including wide-gamut SDR | `SDR` |
 | HDR with explicit SDR policy | `SDR_TONE_MAPPED` |
-| HDR with automatic policy and no supported PQ preference | `SDR_TONE_MAPPED` |
-| HDR preferred, but PQ submission unavailable | `HDR_UNAVAILABLE` |
-| HDR with automatic or HDR-preferred policy and compatible PQ feedback | `HDR_SUBMITTED` |
-| Independently verified end-to-end HDR output | `NATIVE_HDR` (reserved) |
+| HDR automatic, no supported HDR preference | `SDR_TONE_MAPPED` |
+| HDR preferred, but submission unavailable | `HDR_UNAVAILABLE` |
+| HDR automatic or preferred, compatible HDR feedback | `HDR_SUBMITTED` |
+| Independently verified physical HDR output | `NATIVE_HDR` (reserved) |
 
-A submitted PQ texture is not proof of the display's active HDR mode,
-actual luminance, compositor blending precision or scanout. External textures
-passed to `set_texture()` keep their original color state and the existing
-unverified external-texture status; they are not converted by this path.
+`HDR_SUBMITTED` is not a claim about scanout, actual luminance, physical
+monitor gamut or compositor blending. External textures retain their own
+color states. No independent display verification is inferred from a
+monitor model, EDID or protocol luminance hints.
 
 ## Negotiation and conversion
 
-The GTK adapter shares a read-only registry and color-manager binding per
-GDK Wayland connection. Each mapped view observes preferred image descriptions
-for its GTK-owned surface. It requires completed parametric feedback with
-PQ support and Rec.2020/D65 encoding chromaticities, consistent named primaries
-if present, and no ICC-only description. Other preferred encodings (including
-HLG or linear HDR preferences) are conservatively rejected. The preferred
-encoding is not a measurement of the monitor's target gamut or peak luminance.
-No surface color-management object is installed by ImageKit, no surface commit
-is issued, and no blocking Wayland round trip is performed. GTK retains ownership
-of presentation and connection dispatch.
+A read-only shared connection registry and per-surface subscription observe
+parametric preferred descriptions asynchronously. ImageKit never creates a
+surface color-management object, changes GTK's preferred rendering intent,
+commits a surface or performs a blocking Wayland roundtrip. GTK owns rendering
+and connection dispatch. Required manager capabilities, supported transfer,
+encoding primaries, named/coordinate consistency and luminance declarations
+are checked before an encoding is selected.
 
-The native adapter uses the existing HDR transfer implementation to convert
-linear sRGB into Rec.2020 and PQ at a 10,000-nit encoding ceiling. A compress
-policy maps out-of-gamut or excessive samples instead of mislabeling them.
-Straight alpha is preserved. Nonfinite samples, invalid alpha, inconsistent
-byte lengths and buffers exceeding the existing 16 Mi-pixel limit are rejected.
-Conversion uses immutable input bytes and a cancellable background GTask;
-GDK texture construction occurs after conversion on the GTK context.
+| Preferred description | Prepared texture |
+| --- | --- |
+| BT.2020 PQ with fixed 203-nit reference and 10,000-nit transfer range | Rec.2100 PQ |
+| BT.2020 extended-linear, reference-relative and advertised target headroom | Rec.2100 linear |
+| BT.2020 HLG with fixed 203-nit white and 1,000-nit reference display | Rec.2100 HLG |
+| Display P3 SDR | Linear Display P3 for SDR source pixels |
+| BT.2020 SDR | Bounded linear BT.2020 for SDR source pixels |
+| Unsupported, ICC-only or inconsistent description | Working-space SDR fallback |
 
-Document previews, animated frames and high-resolution tiles share this
-adapter. Tile cache identity includes both tone mapping and HDR texture state.
-On feedback or policy changes, obsolete work is canceled and generation-checked;
-old PQ textures are not drawn after loss of the required preference. A bounded
-32 MiB same-document SDR still preview can be retained to make downgrade
-immediate. Animation prefetch is invalidated when the pixel policy changes.
-A failed PQ conversion falls back to SDR when possible, otherwise removes the
-stale presentation. Unmapping releases surface subscriptions; display close and
-protocol removal invalidate the associated feedback. The library does not use
-monitor model names or EDID guesses as evidence of HDR.
+The native converter reuses the shared primary conversion and HDR transfer
+functions. PQ uses its absolute transfer; HLG inverts the reference-display
+OOTF before OETF encoding. Extended-linear values retain reference-white
+units. SDR wide-gamut colors are converted before range/gamut compression;
+SDR carried on HLG remains bounded at reference white. Straight alpha is
+unchanged. Nonfinite samples, invalid alpha, byte lengths and buffers beyond
+the existing 16 Mi-pixel budget are rejected. Cancellable GTask conversion
+uses immutable bytes; GDK texture construction occurs on the GTK context.
+
+Reference luminance hints are not measured output. GTK's public color-state
+interface cannot represent arbitrary custom output luminances; unsupported
+custom encodings fall back rather than relabeling samples. The compositor
+owns monitor-specific final color-volume mapping and white adaptation; there
+is no second monitor peak-luminance tone mapper in ImageKit. The existing
+worker's SDR tone mapper remains the conservative fallback for HDR on SDR
+outputs (including wide-gamut SDR output); preserving the larger SDR target
+gamut during HDR tone mapping itself is not yet implemented. HLG submission
+requires successful construction of its GDK CICP state; the compositor/GTK
+HLG rendering path must be qualified separately.
+
+## Source lifetime and transitions
+
+Document previews, animated frames, high-resolution tiles and bounded media
+crop previews share the presentation Strategy. Tile identity includes tone
+mapping and the exact texture encoding. Changed preference, monitor, policy
+or mapping invalidates incompatible textures, cancels pending work and checks
+its generation before publication. Stale encoded previews are not drawn;
+a bounded 32 MiB same-document SDR still preview can make downgrade immediate.
+Animation prefetch is invalidated and resumes under the new policy. Media
+preview conversion uses the original memory or file-backed transport; crop
+coordinates, timing and HDR still export remain independent of the display
+texture. Unmapping and display close release/invalidate subscriptions.
 
 ## Build and qualification
 
-GTK builds require `gtk4-wayland`, Wayland client 1.23 or later,
-wayland-protocols 1.41 or later and `wayland-scanner`. The client header and
-private protocol code are generated from the installed standard XML at build
-time. Core-only builds do not acquire these GTK-specific dependencies.
-
-Run the existing native presentation policy, texture, tile coverage and view
-lifecycle tests in a full Debian 13 toolchain. Enable `-Dwayland_tests=true`
-for the existing Wayland lifecycle test; use `IMAGEKIT_REQUIRE_HDR_SUBMISSION=1`
-on a compatible HDR compositor session to require the PQ branch. Test monitor
-transfers, unmapping, renderer fallback, rapid mode changes, animation and tile
-consistency. Measure known luminance patches and inspect the active compositor
-and monitor modes independently. The supplied implementation does not claim
-hardware qualification or a verified `NATIVE_HDR` state.
+GTK builds require the existing GTK Wayland, Wayland client 1.23+,
+wayland-protocols 1.41+ and wayland-scanner dependencies. Core-only builds do
+not acquire new dependencies. Run native presentation references, policy,
+GDK texture readback, tile and viewer lifecycle tests in the normal toolchain.
+Use `-Dwayland_tests=true` and `IMAGEKIT_REQUIRE_HDR_SUBMISSION=1` with a
+compatible compositor. Exercise PQ, HLG and linear preferences separately,
+SDR and HDR monitor changes, rapid mode switches, crop, animation and tiles.
+For physical qualification measure neutral patches (203, 400 and 1,000 nits
+where supported), color patches, alpha blending and SDR white on each target;
+verify active compositor and monitor modes independently. The supplied
+implementation does not claim physical qualification.
 
 References:
 - GTK 4.18 release notes: https://gitlab.gnome.org/GNOME/gtk/-/blob/4.18.1/NEWS
-- Wayland color management protocol: https://wayland.app/protocols/color-management-v1
-- GDK PQ state: https://docs.gtk.org/gdk4/ctor.ColorState.get_rec2100_pq.html
+- Wayland protocol: https://wayland.app/protocols/color-management-v1
+- GDK color states: https://docs.gtk.org/gdk4/struct.ColorState.html

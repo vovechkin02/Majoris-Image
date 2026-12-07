@@ -203,6 +203,19 @@ def write_color_fixtures(bad_icc: Path, srgb: Path, cicp: Path) -> None:
         )
 
 
+def write_sdr_color_fixtures(cicp: Path, gamma: Path) -> None:
+    """Writes explicit wide-gamut and non-sRGB transfer PNG samples."""
+    for target, declaration, samples in (
+        (cicp, chunk(b"cICP", bytes((12, 13, 0, 1))), [255, 0, 0, 128]),
+        (gamma, chunk(b"gAMA", struct.pack(">I", 50000)), [128, 128, 128, 128]),
+    ):
+        target.write_bytes(
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+            + declaration + chunk(b"IDAT", rgba(samples)) + chunk(b"IEND")
+        )
+
+
 def write_srgb16_png(path: Path, color_type: int, width: int, height: int) -> None:
     """Writes a 16-bit sRGB PNG to exercise high-depth decoding."""
     color = (32768, 16384, 4096) if color_type in (2, 6) else (32768,)
@@ -354,7 +367,7 @@ def main() -> int:
     """Creates the deterministic image-format fixture catalog used by tests."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profiled", type=Path)
-    parser.add_argument("outputs", nargs=34, type=Path)
+    parser.add_argument("outputs", nargs=36, type=Path)
     args = parser.parse_args()
     profiled, qoi, apng, *formats = args.profiled, *args.outputs
     oriented = formats[:8]
@@ -383,6 +396,8 @@ def main() -> int:
         delta_pq,
         delta_hlg,
         navigation_animation,
+        sdr_cicp,
+        gamma_png,
     ) = formats[8:]
 
     write_partial_fixtures(qoi, apng)
@@ -402,6 +417,7 @@ def main() -> int:
     write_hdr_delta_animation(delta_pq, 16)
     write_hdr_delta_animation(delta_hlg, 18)
     write_navigation_animation(navigation_animation)
+    write_sdr_color_fixtures(sdr_cicp, gamma_png)
     return 0
 
 

@@ -40,6 +40,18 @@ test(
   env: worker_env,
   timeout: 180,
 )
+crop_geometry_test = executable(
+  'test-crop-geometry', 'test-crop-geometry.vala', dependencies: core_api,
+)
+test(
+  'Original-resolution crop and geometry fidelity',
+  python,
+  suite: 'integration',
+  args: isolated + [crop_geometry_test, extra_formats[2]],
+  depends: [worker, extra_formats],
+  env: worker_env,
+  timeout: 180,
+)
 specialist_public = executable(
   'test-specialist-public', 'test-specialist-public.vala', dependencies: core_api,
 )
@@ -119,6 +131,23 @@ test(
   env: worker_env,
   timeout: 30,
 )
+if get_option('image_corpus') != ''
+  external_image_test = executable(
+    'test-external-image', 'test-external-image.vala', dependencies: core_api,
+  )
+  test(
+    'Real-world still-image fidelity',
+    python,
+    suite: 'interoperability',
+    args: [
+      meson.project_source_root() / 'tests/release/verify_image_corpus.py',
+      get_option('image_corpus'), external_image_test,
+    ],
+    depends: worker,
+    env: worker_env,
+    timeout: 1800,
+  )
+endif
 if get_option('raw_fixtures') != ''
   raw_samples = executable(
     'test-raw-samples',
@@ -183,9 +212,15 @@ if get_option('gtk')
     output: 'presentation-texture-impl.vala',
     copy: true,
   )
+  tile_policy_source = configure_file(
+    input: '../../src/gtk/presentation.vala',
+    output: 'tile-presentation-policy-impl.vala',
+    copy: true,
+  )
   tile_test = executable(
     'test-tile-coverage',
-    ['test-tile-coverage.vala', tile_source, tile_texture_source],
+    ['test-tile-coverage.vala', tile_source, tile_texture_source, tile_policy_source],
+    vala_args: ['--define=PRESENTATION_POLICY_ONLY'],
     dependencies: [gtk_api, gee, math],
     include_directories: include_directories('../../src/gtk'),
   )
@@ -264,6 +299,20 @@ if get_option('gtk')
     env: worker_env,
   )
   installed_viewer = executable('test-public-viewer', installed_viewer_source, dependencies: gtk_api)
+  installed_workflow = executable(
+    'test-public-workflow', '../release/test-installed-workflow.vala', dependencies: gtk_api,
+  )
+  test(
+    'Consumer HDR crop and selected-frame export',
+    python,
+    suite: 'integration',
+    args: isolated + display + [
+      installed_workflow, fixture_dir / 'rgb16.png', hdr_delta_apng_fixture,
+    ],
+    depends: [worker, extra_formats],
+    env: worker_env,
+    timeout: 180,
+  )
   test(
     'GTK viewer readiness and load errors',
     python,

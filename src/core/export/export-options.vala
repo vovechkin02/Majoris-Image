@@ -15,7 +15,7 @@ namespace ImageKit {
         public int height { get; set; }
         /** Output color-profile policy or target profile identifier. */
         public string profile { get; set; default = "source"; }
-        /** Metadata retention/removal policy, such as preserve or remove-all. */
+        /** Metadata retention/removal policy, including bounded compatible descriptive metadata. */
         public string metadata { get; set; default = "preserve"; }
         /** Retain approved page-local TIFF metadata instead of container-wide tags. */
         public bool retain_page_metadata { get; set; }
@@ -23,7 +23,7 @@ namespace ImageKit {
         public bool retain_hdr_mastering { get; set; }
         /** Legacy HDR switch, used only when dynamic_range is "legacy". */
         public bool hdr { get; set; }
-        /** Output range: legacy, preserve (source classification), sdr, or hdr. */
+        /** Output range: legacy, preserve, sdr, hdr, fidelity, or fidelity-sdr. */
         public string dynamic_range { get; set; default = "legacy"; }
         /** HDR representation, including JPEG XL scalar and RGB gain-map profiles. */
         public string hdr_representation { get; set; default = "legacy"; }
@@ -31,6 +31,12 @@ namespace ImageKit {
         public double reference_white_nits { get; set; default = 203; }
         /** Maximum permitted direct-HDR channel luminance; zero selects the transfer default. */
         public double peak_luminance_nits { get; set; }
+        /** Native JPEG XL lower luminance bound, in nits (zero is always valid). */
+        public double jxl_min_nits { get; set; }
+        /** Native JPEG XL linear tone-mapping threshold, in nits or a relative fraction. */
+        public double jxl_linear_below { get; set; }
+        /** Interprets the JPEG XL threshold relative to the maximum display intensity. */
+        public bool jxl_relative_to_max_display { get; set; }
         /** Direct HDR gamut and highlight policy: reject, clip, or compress. */
         public string hdr_gamut_policy { get; set; default = "reject"; }
         /** Mastering-display primaries preset (D65), or none to omit static metadata. */
@@ -65,6 +71,32 @@ namespace ImageKit {
         public string sequence_timing { get; set; default = "exact"; }
         /** Positive constant frame duration in milliseconds; zero for nonconstant timing. */
         public int sequence_duration_ms { get; set; }
+        /**
+         * Creates ordinary image-conversion settings without changing the ABI 2 defaults.
+         * Preserves source range and continuous alpha, selects destination precision, and
+         * retains descriptive metadata on compatible paths. Set fidelity-sdr to explicitly
+         * permit tone mapping, or composite with a chosen background for opaque formats.
+         */
+        public static ExportOptions for_conversion (string format) {
+            var settings = new ExportOptions ();
+            settings.format = format.down ();
+            if (settings.format == "apng") {
+                settings.format = "png";
+            }
+            settings.dynamic_range = "fidelity";
+            settings.bit_depth = 0;
+            settings.alpha_mode = "preserve";
+            settings.metadata = "compatible";
+            settings.lossless = settings.format in new string[] { "png", "apng", "tiff", "tif",
+                "webp", "jxl", "jp2", "j2k", "exr", "pfm" };
+            return settings;
+        }
+
+        /** Identifies Core-only policies that must be negotiated before worker serialization. */
+        internal bool uses_conversion_policy () {
+            return dynamic_range == "fidelity" || dynamic_range == "fidelity-sdr";
+        }
+
         /** Copies the current options so an asynchronous export uses one consistent request. */
         internal ExportOptions snapshot () {
             var copy = new ExportOptions ();
@@ -83,6 +115,9 @@ namespace ImageKit {
             copy.hdr_representation = hdr_representation;
             copy.reference_white_nits = reference_white_nits;
             copy.peak_luminance_nits = peak_luminance_nits;
+            copy.jxl_min_nits = jxl_min_nits;
+            copy.jxl_linear_below = jxl_linear_below;
+            copy.jxl_relative_to_max_display = jxl_relative_to_max_display;
             copy.hdr_gamut_policy = hdr_gamut_policy;
             copy.mastering_display = mastering_display;
             copy.mastering_min_nits = mastering_min_nits;
@@ -113,12 +148,13 @@ namespace ImageKit {
             }) || !scale.is_finite () || scale <= 0 || scale > 8 || width < 0 || height < 0) {
                 throw new ImageError.EXPORT (_("Invalid export options."));
             }
-            if (!(dynamic_range in new string[] { "legacy", "preserve", "sdr", "hdr" }) ||
+            if (!(dynamic_range in new string[] { "legacy", "preserve", "sdr", "hdr",
+                "fidelity", "fidelity-sdr" }) ||
                 !(alpha_mode in new string[] {
                     "legacy", "automatic", "preserve", "composite", "discard"
                 }) || !(tone_mode in new string[] { "automatic", "highlights", "bright" }) ||
                 !(metadata in new string[] {
-                    "preserve", "remove-all", "remove-gps", "remove-identifying"
+                    "preserve", "remove-all", "remove-gps", "remove-identifying", "compatible"
                 }) || !valid_background (background_red) ||
                 !valid_background (background_green) || !valid_background (background_blue)) {
                 throw new ImageError.EXPORT (_("Invalid export policy."));
@@ -135,13 +171,36 @@ namespace ImageKit {
             if (retain_page_metadata && (metadata == "remove-all" ||
                 !(format.down () in new string[] { "tif", "tiff" })) ||
                 retain_hdr_mastering && (!(format.down () in new string[] {
-                    "png", "heif", "heic", "avif" }) ||
+                    "png", "heif", "heic", "avif", "tiff", "tif" }) ||
                     mastering_display != "none" || retain_page_metadata)) {
                 throw new ImageError.EXPORT ("Incompatible source metadata retention policy");
             }
+            if (!jxl_min_nits.is_finite () || jxl_min_nits < 0 || jxl_min_nits > 10000 ||
+                !jxl_linear_below.is_finite () || jxl_linear_below < 0 ||
+                jxl_linear_below > (jxl_relative_to_max_display ? 1 : 10000)) {
+                throw new ImageError.EXPORT ("Invalid JPEG XL tone-mapping metadata");
+            }
             validate_hdr_metadata ();
             validate_sequence_policy ();
-            EncoderFormat.lookup (format).validate (this);
+            var capability = EncoderFormat.lookup (format);
+            if (uses_conversion_policy ()) {
+#if CORE_WORKER_CLIENT
+                // Actual source-dependent checks happen in the registry before dispatch.
+                if (hdr || alpha_mode == "legacy") {
+                    throw new ImageError.EXPORT ("Fidelity conversion requires an explicit alpha policy and no legacy HDR switch");
+                }
+                capability.validate_conversion (this);
+#else
+                throw new ImageError.EXPORT ("Unresolved Core conversion policy");
+#endif
+            } else {
+                capability.validate (this);
+            }
+        }
+
+        /** Identifies explicitly requested native JPEG XL tone-mapping metadata. */
+        internal bool has_jxl_tone_mapping () {
+            return jxl_min_nits != 0 || jxl_linear_below != 0 || jxl_relative_to_max_display;
         }
 
         /** Identifies static HDR metadata explicitly supplied by the caller. */
@@ -199,7 +258,8 @@ namespace ImageKit {
         /** Marks policies that an older worker would silently ignore or misinterpret. */
         internal bool requires_policy_protocol () {
             return dynamic_range != "legacy" || alpha_mode != "legacy" || bit_depth == 0 ||
-                profile == "linear-srgb" || profile == "rec2020";
+                profile == "linear-srgb" || profile == "rec2020" || profile == "rec2020-sdr" ||
+                metadata == "compatible";
         }
 
         /** Identifies HLG-base gain maps that require worker protocol 15. */

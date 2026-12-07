@@ -3,6 +3,28 @@
 #include <math.h>
 #include <string.h>
 
+/** Decodes a normalized SDR transfer value without changing its RGB primaries. */
+double image_codec_sdr_transfer_decode(double value, int transfer)
+{
+    switch (transfer) {
+    case 0: // Untagged samples already converted to working linear light.
+    case 8:
+        return value;
+    case 13:
+        return value <= .04045 ? value / 12.92 : pow((value + .055) / 1.055, 2.4);
+    case 1:
+    case 6:
+    case 14:
+    case 15: {
+        double alpha = transfer == 15 ? 1.0993 : 1.099;
+        double beta = transfer == 15 ? .0181 : .018;
+        return value < 4.5 * beta ? value / 4.5 : pow((value + alpha - 1) / alpha, 1 / .45);
+    }
+    default:
+        return NAN;
+    }
+}
+
 /** Encodes absolute luminance using SMPTE ST 2084. */
 double image_codec_hdr_pq_encode(double nits)
 {
@@ -427,4 +449,42 @@ int image_codec_hdr_gray_profile(const void *data, size_t size)
         }
     }
     return transfer;
+}
+
+/** Validates metadata without changing the transfer-defined intensity target. */
+bool image_codec_jxl_tone_valid(double target, double minimum, double threshold,
+                                bool relative)
+{
+    return isfinite(target) && target > 0 && isfinite(minimum) && minimum >= 0 &&
+        minimum <= target && minimum <= 10000 && isfinite(threshold) && threshold >= 0 &&
+        threshold <= (relative ? 1 : fmin(target, 10000));
+}
+
+/** Allows bounded rounding of serialized JPEG XL floating-point fields. */
+bool image_codec_jxl_tone_matches(double expected, double actual)
+{
+    if (!isfinite(expected) || !isfinite(actual)) {
+        return false;
+    }
+    if (expected == 0) {
+        return actual == 0;
+    }
+    return actual > 0 && fabs(expected - actual) <= fabs(expected) / 512 + 0.00000006;
+}
+
+/** Converts quantized Rec.2020 RGB to the reference display's luminance in nits. */
+double image_codec_hdr_code_luminance(const double codes[3], int transfer)
+{
+    if (!codes || (transfer != 16 && transfer != 18)) {
+        return NAN;
+    }
+    double light[3];
+    for (unsigned c = 0; c < 3; c++) {
+        if (!isfinite(codes[c]) || codes[c] < 0 || codes[c] > 1) {
+            return NAN;
+        }
+        light[c] = transfer == 16 ? image_codec_pq_to_linear(codes[c]) :
+            image_codec_hlg_to_linear(codes[c]);
+    }
+    return transfer == 16 ? luminance(light) : 1000 * pow(luminance(light), 1.2);
 }

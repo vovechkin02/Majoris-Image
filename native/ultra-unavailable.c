@@ -27,3 +27,23 @@ gboolean image_codec_ultra_encode(VipsImage *image, const char *path, int format
     g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Ultra HDR codec unavailable");
     return FALSE;
 }
+
+/** Rejects independent pairs when the Ultra HDR dependency is unavailable. */
+gboolean image_codec_ultra_encode_pair_primaries(VipsImage *sdr, VipsImage *hdr, const char *path,
+    int format, int primaries, GError **error)
+{
+    (void)sdr;
+    (void)hdr;
+    (void)path;
+    (void)format;
+    (void)primaries;
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Ultra HDR codec unavailable");
+    return FALSE;
+}
+
+/** Preserves the original opaque sRGB rendition-pair entry point. */
+gboolean image_codec_ultra_encode_pair(VipsImage *sdr, VipsImage *hdr, const char *path,
+    int format, GError **error)
+{
+    return image_codec_ultra_encode_pair_primaries(sdr, hdr, path, format, 1, error);
+}

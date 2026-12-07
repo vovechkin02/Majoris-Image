@@ -15,7 +15,17 @@ namespace ImageKit {
             }
             var transfer = hdr && capability.is_direct_hdr (settings) ?
                 capability.representation (settings) == "hlg" ? 18 : 16 : 13;
+            if (capability.kind == EncoderKind.TIFF && (settings.has_hdr_metadata () ||
+                settings.retain_hdr_mastering)) {
+                throw new ImageError.EXPORT ("TIFF HDR metadata must be authored in each staged page");
+            }
             try {
+                if (settings.has_jxl_tone_mapping ()) {
+                    ImageNative.write_jxl_sequence_tone (source, output + ".jxl", settings.bit_depth,
+                        transfer, settings.quality, settings.lossless, settings.jxl_min_nits,
+                        settings.jxl_linear_below, settings.jxl_relative_to_max_display);
+                    return;
+                }
                 if (capability.id == "heif" && (settings.has_hdr_metadata () ||
                     settings.retain_hdr_mastering)) {
                     ImageNative.write_heif_sequence_hdr (source, output + ".heif", settings.bit_depth,
@@ -161,14 +171,49 @@ namespace ImageKit {
             FileUtils.get_contents (request_path, out json);
             var request = WorkerRequest.deserialize (json);
             var options = request.options;
+            if (request.export_options.has_jxl_tone_mapping () &&
+                !(operation in new string[] { "export", "export-buffer", "export-staged",
+                    "export-media-frame", "export-media-source", "export-animation" })) {
+                throw new ImageError.EXPORT ("JPEG XL tone metadata requires an export operation");
+            }
+            if (options.icc_environment != "") {
+                if (!(operation in new string[] { "decode", "tile", "export",
+                    "export-sequence-frame", "probe" }) ||
+                    !ImageNative.configure_icc_environment (options.icc_environment)) {
+                    throw new ImageError.COLOR_PROFILE ("Invalid or unsupported ICC environment request");
+                }
+            }
+            if (options.icc_visualization_profile != "") {
+                var profile = Base64.decode (options.icc_visualization_profile);
+                if (!(operation in new string[] { "decode", "tile", "export",
+                    "export-sequence-frame", "probe" }) ||
+                    Base64.encode (profile) != options.icc_visualization_profile ||
+                    !ImageNative.configure_icc_visualization (profile)) {
+                    throw new ImageError.COLOR_PROFILE ("Invalid or unsupported ICC visualization request");
+                }
+            }
+            if (request.pair_icc != "" &&
+                !(operation in new string[] { "export-png-pair", "export-jxl-pair" })) {
+                throw new ImageError.EXPORT ("Custom ICC requires a PNG or JPEG XL rendition pair");
+            }
+            if (request.pair_primaries != 0 &&
+                !(operation in new string[] { "export-png-pair", "export-jxl-pair", "export-ultra-pair" })) {
+                throw new ImageError.EXPORT ("Explicit primaries require a rendition pair");
+            }
             if ((request.version == 14 || request.version == 15) &&
                 !(operation in new string[] { "export", "export-buffer", "export-staged",
-                    "export-media-frame", "export-media-source", "export-jxl-pair", "export-png-pair" })) {
+                    "export-media-frame", "export-media-source", "export-jxl-pair", "export-png-pair", "export-ultra-pair" })) {
                 throw new ImageError.DECODE ("Gain-map profiles require a still export");
             }
-            if (operation == "export-jxl-pair" || operation == "export-png-pair") {
-                write_gain_map_pair (source, output, request, edge_argument,
-                    operation == "export-png-pair" ? "png" : "jxl");
+            if (operation == "export-jxl-pair" || operation == "export-png-pair" ||
+                operation == "export-ultra-pair") {
+                var format = operation == "export-png-pair" ? "png" :
+                    operation == "export-jxl-pair" ? "jxl" : request.export_options.format;
+                if (operation == "export-ultra-pair" &&
+                    !(format in new string[] { "uhdr", "heif", "avif" })) {
+                    throw new ImageError.EXPORT ("Invalid Ultra HDR rendition pair carrier");
+                }
+                write_gain_map_pair (source, output, request, edge_argument, format);
                 return;
             }
             if (request.transform.version == 4 && operation != "decode" && operation != "export") {
@@ -181,6 +226,19 @@ namespace ImageKit {
                     throw new ImageError.DECODE ("Invalid motion discovery request");
                 }
                 inspect_motion (operation, source, output);
+                return;
+            }
+            if (operation == "frame-timing" || operation == "frame-timing-heif") {
+                if (request.version != 1 || edge_argument != "0" ||
+                    request.export_selection != "none" || options.page != 0 ||
+                    request.sequence_frames != 0 || !request.transform.is_default ()) {
+                    throw new ImageError.DECODE ("Invalid frame timing request");
+                }
+                var timing = ImageNative.frame_timing (source, operation == "frame-timing-heif");
+                if (timing == null) {
+                    throw new ImageError.UNSUPPORTED ("No container-only frame timing available");
+                }
+                FileUtils.set_contents (output, timing);
                 return;
             }
             if (operation == "export-apng-range") {
@@ -283,6 +341,10 @@ namespace ImageKit {
                 encoding.validate ();
                 var capability = EncoderFormat.lookup (encoding.format);
                 capability.validate_installed (encoding);
+                if (options.icc_visualization_profile != "" &&
+                    (encoding.compression == "source-channels" || capability.is_coefficient_export (encoding))) {
+                    throw new ImageError.COLOR_PROFILE ("ICC visualization requires pixel conversion");
+                }
                 if (encoding.format == "exr" && encoding.compression == "source-channels") {
                     if (operation != "export" || edge != 0 || !request.transform.is_default () ||
                         request.export_selection == "frame" || options.raw_preview_only ||
@@ -347,9 +409,20 @@ namespace ImageKit {
                     var encoding = settings.snapshot ();
                     encoding.metadata = "remove-all";
                     request.export_options = encoding;
-                    write_export (image, output, request, request.hdr_hint == 1);
-                    var suffix = encoding.format == "uhdr" ? "jpg" : encoding.format;
-                    metadata.write (output + "." + suffix, settings);
+                    string? donor = null;
+                    try {
+                        if (settings.format in new string[] { "png", "jxl", "heif", "avif", "uhdr" }) {
+                            donor = metadata.prepare_donor (output, settings);
+                        }
+                        write_export (image, output, request, request.hdr_hint == 1,
+                            null, -1, null, donor);
+                        var suffix = encoding.format == "uhdr" ? "jpg" : encoding.format;
+                        metadata.write (output + "." + suffix, settings, donor);
+                    } finally {
+                        if (donor != null) {
+                            FileUtils.unlink (donor);
+                        }
+                    }
                 } else {
                     write_export (image, output, request, request.hdr_hint == 1);
                 }
@@ -362,6 +435,10 @@ namespace ImageKit {
                     options.page, out prepared, request.sequence_frames);
             } catch (Error error) {
                 throw classify_source_error (operation, error);
+            }
+            if (options.icc_visualization_profile != "" &&
+                (prepared == null || prepared.type_of ("majoris-image-icc-multiplex") == Type.INVALID)) {
+                throw new ImageError.COLOR_PROFILE ("Source has no supported material identification profile");
             }
             if (operation == "probe") {
                 MetadataReader.update_probe_metadata (source, options, request.hdr_hint, probe, prepared);
@@ -419,8 +496,11 @@ namespace ImageKit {
                                                 string format) throws Error {
             var settings = request.export_options;
             var mode = settings.hdr_representation;
+            var ultra = format in new string[] { "uhdr", "heif", "avif" };
             if (edge != "0" || request.export_selection != "none" ||
-                !(request.version in new int[] { 14, 15 }) || request.options.page != 0 ||
+                (ultra ? request.version != 5 : !(request.version in new int[] { 14, 15 })) ||
+                (request.pair_icc != "" && (ultra || request.pair_primaries != 0)) ||
+                request.options.page != 0 ||
                 request.sequence_frames != 0 || request.hdr_hint != -1 ||
                 !request.transform.is_default () || settings.format != format ||
                 !settings.hdr || settings.dynamic_range != "legacy" ||
@@ -431,8 +511,8 @@ namespace ImageKit {
                 settings.hdr_gamut_policy != "reject" || settings.bit_depth != 0 ||
                 settings.width != 0 || settings.height != 0 || settings.scale != 1 ||
                 settings.alpha_mode != "legacy" ||
-                !(mode in new string[] { "gain-map-rgb", "gain-map-hdr-base-rgb",
-                    "gain-map-hlg-base-rgb" }) ||
+                (ultra ? mode != "gain-map" : !(mode in new string[] { "gain-map-rgb",
+                    "gain-map-hdr-base-rgb", "gain-map-hlg-base-rgb" })) ||
                 ImageNative.media_validate_pixels (source) != 1 ||
                 ImageNative.media_validate_pixels ("/alternate-source") != 1) {
                 throw new ImageError.EXPORT ("Invalid gain-map rendition pair request");
@@ -442,10 +522,28 @@ namespace ImageKit {
             var high = ImageNative.read_pixels ("/alternate-source");
             int transfer = mode == "gain-map-rgb" ? 13 : mode == "gain-map-hdr-base-rgb" ? 16 : 18;
             try {
-                if (format == "png") {
-                    ImageNative.png_gain_map_write_pair (low, high, output + ".png", transfer);
+                if (request.pair_icc != "") {
+                    var profile = Base64.decode (request.pair_icc);
+                    if (Base64.encode (profile) != request.pair_icc) {
+                        throw new ImageError.COLOR_PROFILE ("Invalid custom ICC profile encoding");
+                    }
+                    if (format == "png") {
+                        ImageNative.png_gain_map_write_pair_icc_transfer (low, high, output + ".png",
+                            transfer, profile);
+                    } else {
+                        ImageNative.jxl_gain_map_write_pair_icc (low, high, output + ".jxl",
+                            transfer, profile);
+                    }
+                } else if (format == "png") {
+                    ImageNative.png_gain_map_write_pair_primaries (low, high, output + ".png",
+                        transfer, request.pair_primaries);
+                } else if (format == "jxl") {
+                    ImageNative.jxl_gain_map_write_pair_primaries (low, high, output + ".jxl",
+                        transfer, request.pair_primaries);
                 } else {
-                    ImageNative.jxl_gain_map_write_pair (low, high, output + ".jxl", transfer);
+                    var container = format == "uhdr" ? 0 : format == "heif" ? 1 : 2;
+                    ImageNative.ultra_encode_pair_primaries (low, high, output + "." + format,
+                        container, request.pair_primaries == 0 ? 1 : request.pair_primaries);
                 }
             } catch (Error error) {
                 throw new ImageError.EXPORT ("Gain-map rendition pair: %s", error.message);
@@ -463,7 +561,8 @@ namespace ImageKit {
         /** Encodes either native-decoded or transported full-resolution working pixels. */
         private void write_export (Vips.Image image, string output, WorkerRequest request,
                                    bool hdr, string? mastering_source = null,
-                                   int mastering_page = -1, Vips.Image? mastering_frame = null) throws Error {
+                                   int mastering_page = -1, Vips.Image? mastering_frame = null,
+                                   string? metadata_donor = null) throws Error {
             var extension = request.export_options.format == "uhdr" ? "jpg"
                 : request.export_options.format;
             if (request.export_selection != "none") {
@@ -474,7 +573,8 @@ namespace ImageKit {
                 }
             }
             ExportEngine.write_with_source (image, output + "." + extension,
-                request.export_options, hdr, mastering_source, mastering_page, mastering_frame);
+                request.export_options, hdr, mastering_source, mastering_page, mastering_frame,
+                metadata_donor);
         }
 
         /** Produces a bounded worker pixel-buffer representation. */
@@ -528,62 +628,104 @@ namespace ImageKit {
             if (operation == "decode") {
                 MetadataReader.update_probe_metadata (source, options, request.hdr_hint, probe, prepared);
             }
-            if (probe.vector && edge > 0) {
+            if (probe.vector && edge > 0 && request.transform.angle == 0) {
+                // Resolve the same integer source rectangle as raster export. Arbitrary
+                // rotation must run at original dimensions before safe trim and downsampling.
                 var crop = request.transform;
-                input = ImageNative.svg_region (source, crop.crop_x, crop.crop_y, crop.crop_width,
-                                                crop.crop_height, probe.width, probe.height, edge);
+                int x, y, width, height;
+                ImageProcessor.resolve_crop (crop, probe.width, probe.height,
+                    out x, out y, out width, out height);
+                input = ImageNative.svg_region (source, (double) x / probe.width,
+                    (double) y / probe.height, (double) width / probe.width,
+                    (double) height / probe.height, probe.width, probe.height, edge);
                 request.transform.crop_x = request.transform.crop_y = 0;
                 request.transform.crop_width = request.transform.crop_height = 1;
             }
             var image = ImageProcessor.render_image (input, request.transform, edge);
             if (operation == "export") {
                 var settings = request.export_options;
-                if (settings.retain_page_metadata || settings.retain_hdr_mastering) {
+                var descriptive = settings.metadata in new string[] { "remove-gps",
+                    "remove-identifying", "compatible" } && !settings.retain_page_metadata;
+                var capability = EncoderFormat.lookup (settings.format);
+                // Automatically retain verified mastering data on compatible direct HDR
+                // destinations. Old content-light measurements do not describe edited pixels.
+                var automatic_mastering = settings.metadata == "compatible" && settings.hdr &&
+                    probe.hdr && capability.is_direct_hdr (settings) &&
+                    settings.format in new string[] { "png", "tiff", "heif", "avif" } &&
+                    settings.mastering_display == "none" && !settings.retain_page_metadata &&
+                    !settings.retain_hdr_mastering && ImageNative.has_mastering_payload (input);
+                if (settings.retain_page_metadata || settings.retain_hdr_mastering ||
+                    descriptive || automatic_mastering) {
                     var frame_mastering = request.export_selection == "frame" && probe.animated &&
                         probe.loader in new string[] { "apng-native", "libheif-sequence", "libavif-sequence" };
+                    var tiff_mastering = probe.mime == "image/tiff" && !probe.animated &&
+                        !probe.timed_sequence;
+                    var decoded_mastering = frame_mastering || tiff_mastering || automatic_mastering;
                     var item_mastering = request.export_selection == "page" &&
                         probe.loader == "libheif-collection" && !probe.animated &&
                         !probe.timed_sequence && !probe.gain_map && probe.pages > 1;
                     if (settings.retain_page_metadata &&
                         (probe.mime != "image/tiff" || probe.animated) ||
                         settings.retain_hdr_mastering &&
-                        (!probe.hdr || (!frame_mastering && !item_mastering &&
+                        (!probe.hdr || (!decoded_mastering && !item_mastering &&
                          (!(probe.mime in new string[] { "image/png", "image/heif", "image/heic",
                             "image/avif" }) || probe.timed_sequence || probe.animated ||
                             probe.pages > 1)))) {
                         throw new ImageError.EXPORT ("Source cannot supply the requested metadata");
                     }
+                    FallbackMetadata? metadata = null;
+                    string? donor = null;
+                    if (descriptive) {
+                        if (!probe.animated && !probe.timed_sequence &&
+                            probe.mime in new string[] { "image/heif", "image/heic", "image/avif" }) {
+                            metadata = FallbackMetadata.read_heif_item (source, options.page, output,
+                                settings.metadata);
+                        } else if (!probe.animated && probe.pages > 1) {
+                            if (probe.mime == "image/tiff" && settings.metadata == "compatible") {
+                                metadata = FallbackMetadata.read_tiff_page (source, options.page,
+                                    settings.metadata);
+                            } else if (settings.metadata != "compatible") {
+                                throw new ImageError.EXPORT ("Select page-local TIFF metadata explicitly");
+                            }
+                            // Other independent page carriers must not inherit primary-item tags.
+                        } else if (probe.mime == "image/jxl") {
+                            metadata = FallbackMetadata.read_jxl (source, output, settings.metadata);
+                        } else {
+                            metadata = FallbackMetadata.read (source, settings.metadata);
+                        }
+                        if (metadata != null && settings.format in new string[] {
+                            "png", "jxl", "heif", "avif", "uhdr" }) {
+                            donor = metadata.prepare_donor (output, settings);
+                        }
+                    }
                     var encoding = settings.snapshot ();
                     encoding.metadata = "remove-all";
                     encoding.retain_page_metadata = false;
+                    encoding.retain_hdr_mastering = settings.retain_hdr_mastering || automatic_mastering;
                     request.export_options = encoding;
-                    write_export (image, output, request, probe.hdr,
-                        settings.retain_hdr_mastering && !frame_mastering ? source : null,
-                        settings.retain_hdr_mastering && item_mastering ? options.page : -1,
-                        settings.retain_hdr_mastering && frame_mastering ? input : null);
-                    var target = output + "." + encoding.format;
-                    if (settings.retain_page_metadata) {
-                        var before = ImageNative.metadata_color_identity (target);
-                        ImageNative.transfer_tiff_metadata (source, options.page, target,
-                            settings.metadata);
-                        if (before != ImageNative.metadata_color_identity (target)) {
-                            throw new ImageError.EXPORT ("TIFF metadata changed output color or geometry");
+                    try {
+                        write_export (image, output, request, probe.hdr,
+                            encoding.retain_hdr_mastering && !decoded_mastering ? source : null,
+                            encoding.retain_hdr_mastering && item_mastering ? options.page : -1,
+                            encoding.retain_hdr_mastering && decoded_mastering ? input : null,
+                            donor);
+                        var target = output + "." + (encoding.format == "uhdr" ? "jpg" : encoding.format);
+                        if (settings.retain_page_metadata) {
+                            var before = ImageNative.metadata_color_identity (target);
+                            ImageNative.transfer_tiff_metadata (source, options.page, target,
+                                settings.metadata);
+                            if (before != ImageNative.metadata_color_identity (target)) {
+                                throw new ImageError.EXPORT ("TIFF metadata changed output color or geometry");
+                            }
+                        } else if (metadata != null) {
+                            metadata.write (target, settings, donor);
                         }
+                    } finally {
+                        if (donor != null) {
+                            FileUtils.unlink (donor);
+                        }
+                        request.export_options = settings;
                     }
-                    request.export_options = settings;
-                } else if (settings.metadata == "remove-gps" ||
-                    settings.metadata == "remove-identifying") {
-                    if (!probe.animated && probe.pages > 1) {
-                        throw new ImageError.EXPORT ("Select page-local TIFF metadata explicitly");
-                    }
-                    var metadata = FallbackMetadata.read (source, settings.metadata);
-                    var encoding = settings.snapshot ();
-                    encoding.metadata = "remove-all";
-                    request.export_options = encoding;
-                    write_export (image, output, request, probe.hdr);
-                    var suffix = encoding.format == "uhdr" ? "jpg" : encoding.format;
-                    metadata.write (output + "." + suffix, settings);
-                    request.export_options = settings;
                 } else {
                     write_export (image, output, request, probe.hdr);
                 }

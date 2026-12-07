@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -237,6 +238,81 @@ static void write_field(FILE *file, uint32_t number)
     g_assert_cmpuint(fwrite(bytes, 1, sizeof(bytes), file), ==, sizeof(bytes));
 }
 
+/** Checks standard reference-white calibration in still and multipart output. */
+static void test_exr_reference_white()
+{
+    GError *error = nullptr;
+    g_autofree char *dir = g_dir_make_tmp("imagekit-exr-white-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *path = g_build_filename(dir, "white.exr", nullptr);
+    g_autofree char *staging = g_build_filename(dir, "parts.ias", nullptr);
+    g_autofree char *target = g_build_filename(dir, "parts.exr", nullptr);
+    float pixels[] = {2.0f, .25f, -.1f, .5f};
+    VipsImage *source = vips_image_new_from_memory_copy(pixels, sizeof(pixels),
+        1, 1, 4, VIPS_FORMAT_FLOAT);
+    g_assert_nonnull(source);
+    source->Type = VIPS_INTERPRETATION_scRGB;
+    vips_image_set_int(source, "majoris-image-working-linear", 1);
+    FILE *stream = fopen(staging, "wb");
+    g_assert_nonnull(stream);
+    write_field(stream, 0x49415331);
+    write_field(stream, 2);
+    write_field(stream, 0);
+    for (int i = 0; i < 2; i++) {
+        double white = i ? 400 : 100;
+        g_assert_true(image_codec_exr_encode_layout_white(source, path, 32,
+            i ? "tiled" : "scanline", white, &error));
+        g_assert_no_error(error);
+        {
+            Imf::MultiPartInputFile file(path);
+            auto *attribute = file.header(0).findTypedAttribute<Imf::FloatAttribute>("whiteLuminance");
+            g_assert_nonnull(attribute);
+            g_assert_cmpfloat(attribute->value(), ==, white);
+        }
+        VipsImage *decoded = image_codec_exr_image(path, 0, &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(decoded);
+        VipsImage *linear = image_codec_to_linear(decoded, &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(linear);
+        g_assert_cmpfloat_with_epsilon(sample_pixel_channel(linear, 0, 0, 0),
+            pixels[0] * white / 203, .002);
+        g_assert_cmpfloat(sample_pixel_channel(linear, 0, 0, 3), ==, pixels[3]);
+        g_object_unref(linear);
+        g_object_unref(decoded);
+        g_autofree gchar *data = nullptr;
+        gsize length = 0;
+        g_assert_true(g_file_get_contents(path, &data, &length, &error));
+        g_assert_no_error(error);
+        write_field(stream, 0);
+        write_field(stream, static_cast<uint32_t>(length));
+        g_assert_cmpuint(fwrite(data, 1, length, stream), ==, length);
+        g_unlink(path);
+    }
+    g_assert_cmpint(fclose(stream), ==, 0);
+    g_assert_true(image_collection_write(staging, target, "exr", 32, 13, 90, true));
+    {
+        Imf::MultiPartInputFile file(target);
+        g_assert_cmpint(file.parts(), ==, 2);
+        for (int i = 0; i < 2; i++) {
+            auto *attribute = file.header(i).findTypedAttribute<Imf::FloatAttribute>("whiteLuminance");
+            g_assert_nonnull(attribute);
+            g_assert_cmpfloat(attribute->value(), ==, i ? 400 : 100);
+        }
+    }
+    for (double invalid : {0.0, 10001.0, std::nan("")}) {
+        g_assert_false(image_codec_exr_encode_layout_white(source, path, 32, "scanline",
+            invalid, &error));
+        g_assert_nonnull(error);
+        g_clear_error(&error);
+        g_assert_false(g_file_test(path, G_FILE_TEST_EXISTS));
+    }
+    g_object_unref(source);
+    g_unlink(target);
+    g_unlink(staging);
+    g_rmdir(dir);
+}
+
 /** Stages independent grayscale FLOAT planes and checks new auxiliary sample authoring. */
 static void test_exr_named_channels()
 {
@@ -326,5 +402,6 @@ int main(int argc, char **argv)
     g_test_add_func("/exr/export/source-channels", test_exr_source_channels);
     g_test_add_func("/exr/export/resolution-levels", test_exr_resolution_levels);
     g_test_add_func("/exr/export/named-channels", test_exr_named_channels);
+    g_test_add_func("/exr/export/reference-white", test_exr_reference_white);
     return g_test_run();
 }

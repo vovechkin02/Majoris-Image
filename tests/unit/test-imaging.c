@@ -315,8 +315,8 @@ static void profile_reference(void)
 {
     GError *error = NULL;
     VipsImage *input = constant_image(.18, FALSE);
-    const char *profiles[] = {"srgb", "display-p3", "adobe-rgb", "prophoto"};
-    for (int p = 0; p < 4; p++) {
+    const char *profiles[] = {"srgb", "display-p3", "adobe-rgb", "prophoto", "rec2020-sdr"};
+    for (size_t p = 0; p < G_N_ELEMENTS(profiles); p++) {
         VipsImage *encoded = image_codec_convert_profile(input, profiles[p], 16, &error);
         g_assert_no_error(error);
         g_assert_nonnull(encoded);
@@ -488,6 +488,56 @@ static void hdr_jxl_roundtrip(void)
     g_rmdir(dir);
     g_free(path);
     g_free(dir);
+}
+
+/** Verifies native JPEG XL tone metadata and rejection of an inaccurate lower bound. */
+static void jxl_tone_metadata(void)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree char *dir = g_dir_make_tmp("imagekit-jxl-tone-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *path = g_build_filename(dir, "tone.jxl", NULL);
+    g_autoptr(VipsImage) input = constant_image(2, FALSE);
+    vips_image_set_int(input, "majoris-image-working-linear", 1);
+    const int transfers[] = {8, 16, 18};
+    for (unsigned i = 0; i < G_N_ELEMENTS(transfers); i++) {
+        int transfer = transfers[i];
+        gboolean relative = transfer == 18;
+        double threshold = relative ? .25 : 100;
+        gboolean written = transfer == 8 ?
+            image_codec_jxl_encode_tone(input, path, 32, 100, TRUE, 1, threshold,
+                relative, &error) :
+            image_codec_direct_jxl_write_tone(input, path, 16, transfer, 203,
+                transfer == 16 ? 10000 : 1000, 100, TRUE, "reject", 1, threshold,
+                relative, &error);
+        g_assert_no_error(error);
+        g_assert_true(written);
+        g_autofree char *bytes = NULL;
+        gsize size = 0;
+        g_assert_true(g_file_get_contents(path, &bytes, &size, &error));
+        g_assert_no_error(error);
+        JxlDecoder *decoder = JxlDecoderCreate(NULL);
+        g_assert_nonnull(decoder);
+        g_assert_cmpint(JxlDecoderSubscribeEvents(decoder, JXL_DEC_BASIC_INFO), ==,
+            JXL_DEC_SUCCESS);
+        g_assert_cmpint(JxlDecoderSetInput(decoder, (const uint8_t *)bytes, size), ==,
+            JXL_DEC_SUCCESS);
+        JxlDecoderCloseInput(decoder);
+        g_assert_cmpint(JxlDecoderProcessInput(decoder), ==, JXL_DEC_BASIC_INFO);
+        JxlBasicInfo info;
+        g_assert_cmpint(JxlDecoderGetBasicInfo(decoder, &info), ==, JXL_DEC_SUCCESS);
+        g_assert_cmpfloat_with_epsilon(info.min_nits, 1, .002);
+        g_assert_cmpfloat_with_epsilon(info.linear_below, threshold, .002);
+        g_assert_cmpint(info.relative_to_max_display, ==, relative);
+        JxlDecoderDestroy(decoder);
+        g_assert_cmpint(g_unlink(path), ==, 0);
+    }
+    g_assert_false(image_codec_jxl_encode_tone(input, path, 32, 100, TRUE,
+        500, 100, FALSE, &error));
+    g_assert_nonnull(error);
+    g_clear_error(&error);
+    g_assert_false(g_file_test(path, G_FILE_TEST_EXISTS));
+    g_assert_cmpint(g_rmdir(dir), ==, 0);
 }
 
 static void jxl_decoded_reference(gconstpointer data)
@@ -965,6 +1015,88 @@ static void gainmap_roundtrip(gconstpointer data)
     g_free(dir);
 }
 
+#ifdef IMAGE_CODEC_UHDR_AVAILABLE
+/** Verifies both independently supplied opaque renditions in every enabled carrier. */
+static void gainmap_pair_roundtrip(gconstpointer data)
+{
+    int format = GPOINTER_TO_INT(data);
+    g_autoptr(GError) error = NULL;
+    g_autofree char *directory = g_dir_make_tmp("imagekit-ultra-pair-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *path = g_build_filename(directory, "pair", NULL);
+    float low[32 * 32 * 4], high[32 * 32 * 4];
+    for (unsigned i = 0; i < G_N_ELEMENTS(low); i += 4) {
+        low[i] = low[i + 1] = low[i + 2] = .25f;
+        high[i] = high[i + 1] = high[i + 2] = 2;
+        low[i + 3] = high[i + 3] = 1;
+    }
+    g_autoptr(VipsImage) sdr = vips_image_new_from_memory_copy(low, sizeof(low),
+        32, 32, 4, VIPS_FORMAT_FLOAT);
+    g_autoptr(VipsImage) hdr = vips_image_new_from_memory_copy(high, sizeof(high),
+        32, 32, 4, VIPS_FORMAT_FLOAT);
+    g_assert_nonnull(sdr);
+    g_assert_nonnull(hdr);
+    sdr->Type = hdr->Type = VIPS_INTERPRETATION_scRGB;
+    g_assert_true(image_codec_ultra_encode_pair(sdr, hdr, path, format, &error));
+    g_assert_no_error(error);
+    g_autoptr(VipsImage) decoded_low = image_codec_ultra_decode(path, TRUE, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(decoded_low);
+    g_autoptr(VipsImage) decoded_high = image_codec_ultra_decode(path, FALSE, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(decoded_high);
+    for (unsigned c = 0; c < 3; c++) {
+        // These are lossy containers; compare both intents independently.
+        g_assert_cmpfloat_with_epsilon(sample(decoded_low, c), .25, .035);
+        g_assert_cmpfloat_with_epsilon(sample(decoded_high, c), 2, .2);
+    }
+    const double native_low[] = {.08, .75, .16};
+    const double native_high[] = {.16, 1.5, .32};
+    for (int primaries = 9; primaries <= 12; primaries += 3) {
+        double working_low[3], working_high[3];
+        g_assert_true(image_codec_hdr_convert_primaries(native_low, primaries, 1, working_low));
+        g_assert_true(image_codec_hdr_convert_primaries(native_high, primaries, 1, working_high));
+        for (unsigned i = 0; i < G_N_ELEMENTS(low); i += 4) {
+            for (unsigned c = 0; c < 3; c++) {
+                low[i + c] = working_low[c];
+                high[i + c] = working_high[c];
+            }
+        }
+        g_autoptr(VipsImage) wide_sdr = vips_image_new_from_memory_copy(low, sizeof(low),
+            32, 32, 4, VIPS_FORMAT_FLOAT);
+        g_autoptr(VipsImage) wide_hdr = vips_image_new_from_memory_copy(high, sizeof(high),
+            32, 32, 4, VIPS_FORMAT_FLOAT);
+        g_assert_nonnull(wide_sdr);
+        g_assert_nonnull(wide_hdr);
+        wide_sdr->Type = wide_hdr->Type = VIPS_INTERPRETATION_scRGB;
+        g_assert_true(image_codec_ultra_encode_pair_primaries(wide_sdr, wide_hdr, path,
+            format, primaries, &error));
+        g_assert_no_error(error);
+        g_autoptr(VipsImage) wide_low = image_codec_ultra_decode(path, TRUE, &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(wide_low);
+        g_autoptr(VipsImage) wide_high = image_codec_ultra_decode(path, FALSE, &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(wide_high);
+        for (unsigned c = 0; c < 3; c++) {
+            g_assert_cmpfloat_with_epsilon(sample(wide_low, c), working_low[c], .035);
+            g_assert_cmpfloat_with_epsilon(sample(wide_high, c), working_high[c], .2);
+        }
+    }
+    low[3] = .5f;
+    g_autoptr(VipsImage) transparent = vips_image_new_from_memory_copy(low, sizeof(low),
+        32, 32, 4, VIPS_FORMAT_FLOAT);
+    g_assert_nonnull(transparent);
+    g_autofree char *invalid = g_build_filename(directory, "invalid", NULL);
+    g_assert_false(image_codec_ultra_encode_pair(transparent, hdr, invalid, format, &error));
+    g_assert_nonnull(error);
+    g_assert_false(g_file_test(invalid, G_FILE_TEST_EXISTS));
+    g_assert_cmpint(g_unlink(path), ==, 0);
+    g_assert_cmpint(g_rmdir(directory), ==, 0);
+}
+
+#endif
+
 /** Appends an explicit bounded JPEG APP1 metadata segment. */
 static void append_motion_app1(GByteArray *bytes, const guint8 *payload, size_t size)
 {
@@ -1142,6 +1274,7 @@ int main(int argc, char **argv)
     g_test_add_func("/imaging/hdr-tiff-roundtrip", hdr_tiff_roundtrip);
     g_test_add_func("/imaging/hdr-gray-tiff-roundtrip", hdr_gray_tiff_roundtrip);
     g_test_add_func("/imaging/hdr-jxl-roundtrip", hdr_jxl_roundtrip);
+    g_test_add_func("/imaging/jxl-tone-metadata", jxl_tone_metadata);
     g_test_add_data_func("/imaging/jxl-rgba-lossless-float", GINT_TO_POINTER(TRUE),
                          jxl_decoded_reference);
     g_test_add_data_func("/imaging/jxl-rgb-lossy-half", GINT_TO_POINTER(FALSE),
@@ -1152,9 +1285,12 @@ int main(int argc, char **argv)
     g_test_add_data_func("/imaging/hlg-avif-10bit", GINT_TO_POINTER(18), heif_transfer_reference);
 #ifdef IMAGE_CODEC_UHDR_AVAILABLE
     g_test_add_data_func("/imaging/gainmap-jpeg", GINT_TO_POINTER(0), gainmap_roundtrip);
+    g_test_add_data_func("/imaging/gainmap-pair-jpeg", GINT_TO_POINTER(0), gainmap_pair_roundtrip);
 #ifdef IMAGE_CODEC_UHDR_CONTAINERS
     g_test_add_data_func("/imaging/gainmap-heif", GINT_TO_POINTER(1), gainmap_roundtrip);
     g_test_add_data_func("/imaging/gainmap-avif", GINT_TO_POINTER(2), gainmap_roundtrip);
+    g_test_add_data_func("/imaging/gainmap-pair-heif", GINT_TO_POINTER(1), gainmap_pair_roundtrip);
+    g_test_add_data_func("/imaging/gainmap-pair-avif", GINT_TO_POINTER(2), gainmap_pair_roundtrip);
 #endif
 #endif
     return g_test_run();

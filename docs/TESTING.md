@@ -387,19 +387,31 @@ package-test environment with the generated fixture available.
 python3 tests/release/installed_consumers.py /absolute/build/tests/large.tiff
 ```
 
-The fixture argument is required. The workflow compiles its C and Vala
+The fixture argument is required; `delta-pq.apng` must be present in the same
+generated fixture directory. The workflow compiles its C and Vala
 consumers using installed headers and bindings, verifies ABI 2 and the GTK
 ready/error state, loads both typelibs, instantiates the widget through
 GtkBuilder, and runs Files, Photos, and thumbnail consumers. Photos renders,
 exports, reopens, and compares dimensions and representative RGBA pixels.
+The installed fidelity consumer also captures a Media HDR frame, changes the
+viewer source, exports the crop, reopens it, and saves a second crop as PQ PNG.
+It checks all visible channels, alpha, precision, cancellation, explicit SDR
+conversion, and captured HDR APNG frame export after clearing the selector.
+The same scenario runs against the build tree. Installed tests clear library,
+worker, pkg-config, and typelib overrides to exercise Debian system packages.
 Set `MAJORIS_TEST_STRESS=1` to include the concurrent installed workloads.
 
 Full qualification requires a GTK build with `-Dextended_tests=true`,
 `-Dintrospection=enabled`, `-Dglycin=enabled`, `-Dsequence=enabled`,
-`-Dultrahdr=enabled`, and the manifest-pinned RAW directory. With the release
+`-Dultrahdr=enabled`, the manifest-pinned RAW directory, and a licensed
+real-world still-image corpus (`-Dimage_corpus=/absolute/path/images.tsv`).
+With the release
 packages installed, run `python3 tests/release/qualify.py build --installed`.
 The runner checks that required tests exist and actually passed, including the
-complete 8K test. The protected release CI runner provides the RAW inputs and
+complete 8K test, recent crop, HDR, metadata and timing regressions, and the
+installed Ultra HDR consumer. Qualification removes historical log candidates
+before testing and rejects incomplete or contradictory result records. The
+protected release CI runner provides RAW inputs, `IMAGEKIT_IMAGE_CORPUS`, and
 vendor runtime. Per-commit CI covers full, headless, native-only, sanitizer,
 and Debian-installed variants. Nightly CI adds extended rendering,
 benchmarks, and prolonged fuzzing.
@@ -407,6 +419,42 @@ benchmarks, and prolonged fuzzing.
 Before producing a release source archive, use
 `python3 tests/release/check_release_modes.py archive.tar.gz` on a POSIX host to verify
 the executable bits in Git, the archive, and its extracted scripts.
+
+### Real-world still-image corpus
+
+The release profile requires an externally supplied, licensed corpus of five to
+twelve distinct still images. It is not needed for ordinary developer or
+headless qualification. The manifest and files must share a directory. Supply
+one tab-separated row per image, with these fields in order:
+
+```text
+filename  category  MIME  oriented_width  oriented_height  hdr  alpha  source_bits  sha256  license  provenance
+```
+
+Use actual tabs (not spaces) and prefix the optional header with `#`. The five
+required categories are `camera-sdr`, `phone-hdr`, `wide-gamut`, `transparent`,
+and `high-precision`. HDR/alpha fields are `true` or `false`; high-precision
+images must have more than eight source bits. Record dimensions, range, alpha,
+precision and color provenance from trusted independent tools or known capture
+settings, not by running ImageKit to generate its own expectations. Record a
+license permitting use in the private test environment and the original source
+or capture provenance. Do not commit private or unlicensed images. Compute each
+SHA-256 after obtaining the actual file. There is no bundled external corpus.
+
+```sh
+meson configure build -Dimage_corpus=/absolute/path/images.tsv
+meson test -C build --print-errorlogs 'Real-world still-image fidelity'
+```
+
+The test rejects incomplete manifests, unsafe filenames, symlinks, changed
+hashes and invalid category declarations before decoding. Each image is opened
+with a bounded preview, thumbnailed, cropped from original coordinates, and
+converted to PNG (SDR) or floating-point TIFF (HDR). It checks declared source
+facts, output geometry, alpha, range, precision, working-space pixel agreement,
+and source byte identity. Its working-space round trip is not an independent
+ICC or physical-monitor accuracy oracle. The fixture provider must independently
+select supported source variants. Unexpected unsupported operations fail the
+qualification rather than silently skipping inputs.
 
 ## Matched Debian and physical-GPU qualification (v1.8)
 
@@ -1120,3 +1168,143 @@ actual two-item HEIF/AVIF PQ/HLG collection encode/decode checks for distinct
 mastering, black-item omission, measured content light and stale metadata
 rejection. Public integration additionally checks per-item AVIF measurement
 and the worker capability catalog. No existing regression target is removed.
+
+### Priority 3 regression closure
+
+The ICC.2 matrix/CLUT, curve, calculator, spectral and rectangular nonlinear
+execution tests are independently registered, so an initialization failure
+in one group does not prevent the remaining groups from running. The native
+MPE suite additionally verifies channel-changing nonlinear spectral suffixes
+and rejects malformed continuity and excessive resource use. The worker
+protocol regression accepts valid PNG, HEIF and AVIF sequence mastering
+retention and checks that invalid selections are still rejected. Native
+HEIF sequence tests explicitly select the HEIF decoder. The deterministic
+`hdr-light-pages.tiff` collection replaces an ambiguous gradient comparison
+with independent ST 2084 references for both peak and frame-average light
+levels. The reference native measurement test asserts 11 and 108 nits on the
+10-bit PQ grid. Full CMM and public worker execution require the complete
+configured build.
+
+
+### Cross-carrier independent renditions and extended ICC regressions
+
+The existing native imaging target exercises independently supplied SDR/HDR
+pairs in JPEG Ultra HDR, HEIF and AVIF, checking both decoded renditions and
+transparency rejection. Core API tests check case-insensitive carrier selection,
+readback and unsupported transfer/extension rejection. The ICC.1 execution
+target additionally assembles independent JPEG XL LUT-based gain-map bundles.
+The bounded ICC MPE target checks rectangular nested calculators and dense
+same/different-grid dense bispectral projection including off-diagonal
+fluorescence, invalid channel counts and invalid spectral white data. The standalone HDR reference
+target checks Ultra HDR raw-pair conversion, bounds and alpha rejection.
+Full codec and CMM execution remains part of the required full-profile suite.
+
+
+### Sparse fluorescence, calculator environments and explicit pair primaries
+
+The standalone MPE target covers terminal sparse matrix LUTs with all four
+storage encodings (UInt8, UInt16, Float16 and Float32), distinct incident and
+outgoing wavelength ranges, compact row offsets and malformed columns. It
+also validates packed rectangular CLUTs, explicit immutable environment
+values, undefined flags, reserved signatures and branch-length rewriting.
+The independently registered `HDR ICC.2 calculator environment execution`
+target checks a bound application value through the actual CMM. Worker
+protocol tests verify versions 16 and 17 without weakening earlier checks.
+The HDR reference target checks both gain-map endpoints in explicit Display
+P3 and Rec.2020 spaces, including negative working RGB channels and invalid
+HLG primaries. PNG and Core API round trips check the widened carrier
+contract. Full CMM and carrier execution still require the configured
+native libraries and the worker sandbox.
+
+
+The material-link suite separately validates composition and actual iccDEV
+execution. It tests named channel reordering, all four default encodings,
+subset flags, malformed names, invalid white points and immutable configuration.
+The PNG gain-map regression and public Core API test use the independent
+`custom-rgb-gamma.icc` fixture. Worker protocol tests reject conflicting and
+downgraded ICC envelopes 18/19. JPEG XL sequence tests check native luminance
+metadata in addition to their existing pixel and timing contracts.
+
+
+### Custom HDR ICC and OpenEXR reference white
+
+The mandatory native custom ICC endpoint test covers SDR, PQ and HLG bases,
+quantized signed gain ratios, invalid profiles and samples. Independent
+LittleCMS-generated ICC fixtures exercise native PNG/JPEG XL carrier round
+trips and the public worker API, including capability and envelope checks.
+The OpenEXR suite checks authored reference-white attributes, decoded RGB
+calibration, unchanged alpha and per-part metadata preservation. Full
+codec, worker, installed ABI and package qualification remains required.
+
+### Reversible LUTs and five-carrier wide-gamut rendition pairs
+
+The `Reversible ICC.1 LUT gain-map authoring` unit target exercises separate
+relative-colorimetric input and inverse LUT fixtures for SDR, PQ and HLG.
+It checks actual PNG/JPEG XL carrier reconstruction, input profile identity,
+missing inverse and unspecified-primary rejection. The HDR reference suite
+checks selected P3/Rec.2020 sample preparation outside the sRGB gamut, and
+the native imaging suite checks both decoded Ultra HDR renditions. Worker
+protocol and public integration tests exercise all three conventional RGB
+gamuts for JPEG, HEIF and AVIF. The existing full release inventory includes
+this additional target; dependency-reduced arithmetic checks are not a
+substitute for the full codec/CMM qualification.
+
+
+### Native material devices and conventional-primary HDR LUTs
+
+The material composition and MPE validation suites exercise Gray, CMYK and
+standardized multi-ink identification profiles (including 3-channel non-RGB
+and 32-channel extended devices), device-width continuity, named channels
+and defaults, and dense and terminal sparse spectral projection. The
+standalone material suite also exercises actual libtiff reads of original
+8/16-bit multi-ink classic TIFF and BigTIFF pages, both byte orders, separate
+planes, tiled/stripped layouts and explicitly declared straight alpha. It
+checks every sample, exact profile bytes, page count and orientation, and
+rejects associated alpha and out-of-budget device signatures. The material CMM target
+also checks original 8/16-bit TIFF raster samples, separate alpha, CMYK black
+channel contribution, multi-ink final-colorant contribution and
+XYZ-to-working-RGB conversion. The mandatory
+`Conventional CICP primaries retain HDR ICC LUT processing` target exercises
+native TIFF annotation and lazy pixel conversion, using a conventional-primary
+PQ ICC with a deliberately distinct relative-colorimetric LUT and rejecting a
+perceptual-only profile. Standalone structural tests do not qualify the
+iccDEV/libvips integration; those targets must run in the complete build.
+
+## Image-control scope regression
+
+The RenderOptions unit suite covers all 18 legacy adjustment properties,
+including direct validation, serialized recipe rejection, copy preservation,
+and neutral geometry-only recipes. The lossless JPEG integration suite also
+checks that ordinary export and preview reject a removed photographic effect
+without publishing a file. The GTK crop integration and recipe benchmark now
+exercise sampling and geometry rather than creative adjustments. Existing
+HDR, ICC, crop, and conversion tests remain mandatory.
+
+### Crop and geometry fidelity
+
+```sh
+meson test -C build "Original-resolution crop and geometry fidelity" "Decoder selection and composited APNG frames" "Glycin frame layouts and resampling" --print-errorlogs
+```
+
+The focused integration test uses eight independently encoded orientation fixtures,
+a 16-bit PNG and HDR PNG with deliberately tiny previews, TIFF export, and a
+translucent HDR rotation pattern. The decoder-selection regression tests selected
+fallback previews with rotation and mirroring. The Glycin unit suite compares
+file-backed selected-crop bytes to direct conversion and rejects invalid geometry.
+See [Priority 6 verification](verification/verification-priority6-crop-geometry.md)
+for the current execution status.
+
+
+### Priority 7: bounded large-image and animation navigation
+
+`Bounded APNG container timing` compiles the production timing scanner with
+zlib. It checks default-image and poster layouts, exact duration conversion,
+count mismatches, malformed CRCs, zero delays, out-of-bounds rectangles, sequence
+numbers, truncated input and empty poster data. Existing decoder selection
+integration covers native APNG, JPEG XL, AVIF and HEIF duration tables against
+decoded manifests, independent returned timing arrays, exact-edge cache reuse,
+HDR frame pixels and selected-frame export. Core API integration verifies
+source-stamped adjacent preload overlap and existing cancellation behavior.
+The private routing test rejects unknown or fallback timing routes. Run the
+existing GTK lifecycle and matched performance suites for end-to-end animation
+and memory qualification. See [Priority 7 verification](verification/verification-priority7-performance.md).

@@ -9,6 +9,23 @@ GObject Core for probing, decoding, rendering, exporting and thumbnails;
 **ImageKitGtk** supplies a reusable GTK4 image viewer (`ImageKitView`) and
 non-destructive crop surface (`ImageKitCropView`).
 Applications do not need to implement their own image decode pipelines.
+ImageKit is a fidelity-first image control, not a photographic editor. Its
+pixel operations are limited to presentation, format conversion and basic
+geometry. Creative adjustments and filters are not supported. See the
+[product scope](docs/product-scope.md) for the compatibility policy. See also
+[Priority 3 color correctness](docs/verification/verification-priority3-color-hdr-correctness.md)
+for native color changes. See [Priority 4 monitor presentation](docs/verification/verification-priority4-monitor-presentation.md)
+for the GTK changes, tests and outstanding qualification. See
+[Priority 5 metadata preservation](docs/verification/verification-priority5-metadata-preservation.md)
+for the fidelity export metadata adapters and remaining carrier limitations. See
+[Priority 6 crop and geometry](docs/verification/verification-priority6-crop-geometry.md)
+for source-resolution geometry corrections and regression coverage. See
+[Priority 7 large-image and animation performance](docs/verification/verification-priority7-performance.md)
+for bounded timing, navigation caches, and remaining performance qualification.
+See [Priority 8 consumer integration](docs/verification/verification-priority8-consumer-integration.md)
+for the installed fidelity workflow, release gates, and real-world qualification
+instructions. Native, physical-display, and application-repository qualification
+remain separate evidence requirements.
 
 ## Contents
 
@@ -86,8 +103,9 @@ Inspect individual files for actual capabilities.
   describe what was established for the file.
 - **HDR output:** A floating-point texture does not prove HDR scanout. On
   GTK 4.18+ with Wayland color management enabled, the view can submit
-  Rec.2100 PQ textures when the compositor prefers that encoding. Otherwise
-  HDR images are tone mapped to SDR. Physical HDR scanout remains unverified.
+  Rec.2100 PQ, compatible extended-linear and HLG textures. SDR wide-gamut
+  content can use Display P3 or linear BT.2020. Unsupported HDR output uses
+  SDR tone mapping. Physical HDR scanout remains unverified.
   See [HDR presentation](docs/hdr-presentation.md).
 - **Runtime discovery:** `DecoderRegistry.installed_codecs()` exposes a JSON
   catalog, `inspect()` probes a particular source, and
@@ -651,9 +669,12 @@ particular combination and distribution model.
 ### Independent HDR rendition authoring
 
 `EncoderRegistry.encode_gain_map_pair()` accepts aligned linear SDR and HDR
-`PixelBuffer` inputs and writes a JPEG XL RGB gain map with an sRGB, PQ, or HLG
-base. Both inputs use the 203-nit working-white convention. The worker must
-advertise `jxl-gain-map-pair`; see [API documentation](docs/api-2.md).
+`PixelBuffer` inputs and writes PNG or JPEG XL RGB gain maps with an sRGB, PQ,
+or HLG base, or JPEG Ultra HDR, HEIF and AVIF gain maps with an sRGB base.
+The destination extension explicitly selects the carrier. Both inputs use the
+203-nit working-white convention. The latter three carriers require opaque
+inputs and a compatible libuhdr encoder. The worker must advertise the
+carrier-specific `*-gain-map-pair` capability; see [API documentation](docs/api-2.md).
 AVIF sequence content-light authoring requires a successful encode/decode
 configuration probe by default (see [HDR build requirements](docs/hdr-build.md)).
 
@@ -858,3 +879,12 @@ calculators and spectral CLUTs. Selected native HDR frame mastering data may
 be retained without copying stale content-light measurements. See the
 [Priority 3 continuation report](docs/verification/verification-post-codex-priority3-gain-map-icc-metadata.md)
 for the precise contract and Codex qualification requirements.
+
+### Fidelity-first Save As
+
+For ordinary image conversion and crop export, use
+`ImageKit.ExportOptions.for_conversion("png")` (or another destination format)
+with `EncoderRegistry.encode_document()`. The Core chooses an HDR-compatible
+representation and automatic precision; unsupported HDR or transparency loss
+requires an explicit caller decision. Legacy export defaults are unchanged.
+See [the Core API](docs/api-2.md) for the conversion planner and metadata limits.

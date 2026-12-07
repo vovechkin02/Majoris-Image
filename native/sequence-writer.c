@@ -4,6 +4,7 @@
 #include "sequence-codecs.h"
 #include "collection-writer.h"
 #include "hdr-metadata.h"
+#include "hdr-icc-metadata.h"
 #include "hdr-transfer.h"
 #include "heif-sequence-metadata.h"
 
@@ -517,6 +518,10 @@ done:
 /** Checks the bounded ICC tag table for exactly one matching full-range RGB CICP tag. */
 static bool tiff_hdr_profile(const unsigned char *profile, uint32_t size, int transfer)
 {
+    ImageHdrPngMetadata metadata;
+    if (!image_hdr_icc_metadata_read(profile, size, &metadata)) {
+        return false;
+    }
     if (image_codec_hdr_gray_profile(profile, size) == transfer) {
         return true;
     }
@@ -980,7 +985,8 @@ static bool measure_apng(FILE *input, unsigned count, int transfer,
 static bool write_sequence(const char *source, const char *target, const char *format,
                            int depth, int transfer, int quality, bool lossless,
                            const char *compression, bool retain_metadata,
-                           const ImageHdrPngMetadata *metadata, bool retain_mastering, bool measure)
+                           const ImageHdrPngMetadata *metadata, bool retain_mastering, bool measure,
+                           double minimum, double threshold, bool relative)
 {
     bool apng = !strcmp(format, "png"), tiff = !strcmp(format, "tiff");
     bool jxl = !strcmp(format, "jxl"), heif = !strcmp(format, "heif");
@@ -989,7 +995,8 @@ static bool write_sequence(const char *source, const char *target, const char *f
     const char *tiff_layout = tiff && tiff_explicit_layout(compression) ? compression : NULL;
     uint16_t tiff_method = tiff ?
         image_tiff_compression_from_name(tiff_layout ? "deflate" : compression) : 0;
-    if ((tiff_layout && retain_metadata) || (tiff && !tiff_method) || !image_sequence_writer_available(format) ||
+    if ((!jxl && (minimum != 0 || threshold != 0 || relative)) ||
+        (tiff_layout && retain_metadata) || (tiff && !tiff_method) || !image_sequence_writer_available(format) ||
         (retain_metadata && !tiff) ||
         (metadata && (transfer == 13 || (!apng && !avif && !heif))) ||
         (measure && ((!independent && !apng) || transfer == 13)) ||
@@ -1122,8 +1129,8 @@ static bool write_sequence(const char *source, const char *target, const char *f
                 if (ok && jxl) {
 #ifdef IMAGE_CODEC_JXL_SEQUENCE
                     if (!jxl_writer) {
-                        jxl_writer = image_jxl_sequence_create(width, height, depth, transfer,
-                                                               loops, quality, lossless);
+                        jxl_writer = image_jxl_sequence_create_tone(width, height, depth, transfer,
+                            loops, quality, lossless, minimum, threshold, relative);
                     }
                     ok = jxl_writer && image_jxl_sequence_add(jxl_writer, raster.pixels,
                                                               delays[index]);
@@ -1264,7 +1271,18 @@ bool image_sequence_write_metadata(const char *source, const char *target, const
                                    const char *compression, bool retain_metadata)
 {
     return write_sequence(source, target, format, depth, transfer, quality, lossless,
-                          compression, retain_metadata, NULL, false, false);
+                          compression, retain_metadata, NULL, false, false, 0, 0, false);
+}
+
+/** Assembles an HDR JPEG XL animation with verified global tone-mapping metadata. */
+bool image_sequence_write_jxl_tone(const char *source, const char *target, int depth,
+    int transfer, int quality, bool lossless, double minimum, double threshold, bool relative)
+{
+    if (transfer != 16 && transfer != 18) {
+        return false;
+    }
+    return write_sequence(source, target, "jxl", depth, transfer, quality, lossless,
+        "deflate", false, NULL, false, false, minimum, threshold, relative);
 }
 
 /** Writes caller-supplied sequence-wide mastering and content-light metadata. */
@@ -1288,7 +1306,7 @@ bool image_sequence_write_apng_hdr(const char *source, const char *target, int t
     metadata.has_mdcv = strcmp(display, "none") != 0;
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "png", 16, transfer, 100, false,
-                          compression, false, &metadata, false, measure);
+                          compression, false, &metadata, false, measure, 0, 0, false);
 }
 
 /** Checks the opt-in qualification gate and actual AVIF codec availability. */
@@ -1313,7 +1331,7 @@ bool image_sequence_write_avif_hdr(const char *source, const char *target, int d
     }
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "avif", depth, transfer, quality, false,
-                          "deflate", false, &metadata, false, false);
+                          "deflate", false, &metadata, false, false, 0, 0, false);
 }
 
 /** Writes explicit or independently retained mastering metadata for each AVIF sample. */
@@ -1334,7 +1352,7 @@ bool image_sequence_write_avif_frames_hdr(const char *source, const char *target
     metadata.has_mdcv = strcmp(display, "none") != 0;
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "avif", depth, transfer, quality, false,
-        "deflate", false, &metadata, retain_mastering, measure);
+        "deflate", false, &metadata, retain_mastering, measure, 0, 0, false);
 }
 
 /** Writes explicit or independently retained mastering metadata for each HEIF sample. */
@@ -1355,7 +1373,7 @@ bool image_sequence_write_heif_hdr(const char *source, const char *target, int d
     metadata.has_mdcv = strcmp(display, "none") != 0;
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "heif", depth, transfer, quality, false,
-        "deflate", false, &metadata, retain_mastering, measure);
+        "deflate", false, &metadata, retain_mastering, measure, 0, 0, false);
 }
 
 /** Assembles HDR APNG retaining exact mastering bytes, never source content-light values. */
@@ -1375,7 +1393,7 @@ bool image_sequence_write_apng_retaining_mastering(const char *source, const cha
     }
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "png", 16, transfer, 100, false,
-                          compression, false, &metadata, true, measure);
+                          compression, false, &metadata, true, measure, 0, 0, false);
 }
 
 /** Preserves the original sequence writer contract with descriptive metadata removed. */

@@ -6,7 +6,9 @@ int main () {
     };
     OutputCapability[] outputs = { OutputCapability.UNREALIZED, OutputCapability.SDR,
         OutputCapability.VERIFIED_HDR, OutputCapability.UNKNOWN, OutputCapability.PREFERRED_PQ,
-        OutputCapability.PREFERRED_SDR };
+        OutputCapability.PREFERRED_SDR, OutputCapability.PREFERRED_LINEAR,
+        OutputCapability.PREFERRED_HLG, OutputCapability.PREFERRED_P3,
+        OutputCapability.PREFERRED_BT2020_SDR };
     foreach (var policy in policies) {
         foreach (var output in outputs) {
             var sdr = Presentation.choose (policy, false, output);
@@ -17,7 +19,8 @@ int main () {
                     hdr.hdr_texture);
                 continue;
             }
-            if (output == OutputCapability.PREFERRED_PQ && policy != PresentationPolicy.SDR) {
+            if ((output == OutputCapability.PREFERRED_PQ || output == OutputCapability.PREFERRED_LINEAR ||
+                output == OutputCapability.PREFERRED_HLG) && policy != PresentationPolicy.SDR) {
                 assert (hdr.status == PresentationStatus.HDR_SUBMITTED && !hdr.tone_map &&
                     hdr.hdr_texture);
                 assert (hdr.diagnostic.contains ("unverified"));
@@ -38,6 +41,18 @@ int main () {
     assert (fallback.same_pixels (forced_sdr));
     assert (!pq.same_pixels (Presentation.choose (PresentationPolicy.AUTOMATIC, false,
         OutputCapability.PREFERRED_PQ)));
+    var linear = Presentation.choose (PresentationPolicy.AUTOMATIC, true,
+        OutputCapability.PREFERRED_LINEAR);
+    var hlg = Presentation.choose (PresentationPolicy.AUTOMATIC, true,
+        OutputCapability.PREFERRED_HLG);
+    var sdr_hlg = Presentation.choose (PresentationPolicy.AUTOMATIC, false,
+        OutputCapability.PREFERRED_HLG);
+    var p3 = Presentation.choose (PresentationPolicy.AUTOMATIC, false,
+        OutputCapability.PREFERRED_P3);
+    assert (linear.encoding == PresentationEncoding.LINEAR && !pq.same_pixels (linear));
+    assert (hlg.encoding == PresentationEncoding.HLG && !hlg.same_pixels (linear));
+    assert (sdr_hlg.encoding == PresentationEncoding.HLG_SDR && !hlg.same_pixels (sdr_hlg));
+    assert (p3.encoding == PresentationEncoding.P3 && !p3.same_pixels (sdr_hlg));
     assert ((int) PresentationStatus.EXTERNAL_UNVERIFIED == 5);
     assert ((int) PresentationStatus.HDR_SUBMITTED == 6);
     return 0;

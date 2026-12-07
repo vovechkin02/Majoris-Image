@@ -4,6 +4,7 @@
 
 #include "bridge.h"
 #include "hdr-transfer.h"
+#include "hdr-icc-device.h"
 #include "hdr-icc-matrix.h"
 #include "hdr-icc-transform.h"
 
@@ -21,6 +22,8 @@ typedef struct {
     ImageHdrIccTransform *hdr_transform;
     ImageHdrIccMatrix matrix;
     gboolean custom_matrix;
+    unsigned material_channels;
+    gboolean material_alpha;
 } LinearContext;
 /** Releases transform state and embedded profiles owned by the color conversion. */
 static void free_context(void *data)
@@ -109,8 +112,13 @@ static int linear_generate(VipsRegion *out, void *sequence, void *a, void *b, gb
         const float *src = (const float *)VIPS_REGION_ADDR(in, area.left, y);
         float *dst = (float *)VIPS_REGION_ADDR(out, area.left, y);
         if (ctx->hdr_transform) {
-            if (!image_hdr_icc_transform_apply(ctx->hdr_transform, src, dst,
-                    area.width, bands, ctx->divisor, ctx->alpha)) {
+            gboolean converted = ctx->material_channels ?
+                image_hdr_icc_transform_apply_device(ctx->hdr_transform, src, dst,
+                    area.width, ctx->material_channels, ctx->material_alpha,
+                    ctx->divisor, ctx->alpha) :
+                image_hdr_icc_transform_apply(ctx->hdr_transform, src, dst,
+                    area.width, bands, ctx->divisor, ctx->alpha);
+            if (!converted) {
                 vips_error("ImageKit", "%s", "Invalid HDR ICC LUT sample");
                 return -1;
             }
@@ -133,12 +141,7 @@ static int linear_generate(VipsRegion *out, void *sequence, void *a, void *b, gb
                 double value = src[c] / ctx->divisor;
                 rgb[c] = ctx->transfer == 16   ? image_codec_pq_to_linear(value) / 203.0
                          : ctx->transfer == 18 ? image_codec_hlg_to_linear(CLAMP(value, 0, 1))
-                         : ctx->transfer == 13
-                             ? (value <= .04045 ? value / 12.92 : pow((value + .055) / 1.055, 2.4))
-                         : ctx->transfer == 1 || ctx->transfer == 6 || ctx->transfer == 14 ||
-                                 ctx->transfer == 15
-                             ? (value < .081 ? value / 4.5 : pow((value + .099) / 1.099, 1.0 / .45))
-                             : value;
+                         : image_codec_sdr_transfer_decode(value, ctx->transfer);
             }
             if (ctx->transfer == 18) {
                 double ootf;
@@ -233,10 +236,18 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
     gboolean encoded = vips_image_get_typeof(image, "majoris-image-transfer") != 0;
     ImageHdrIccMatrix matrix = {0};
     gboolean custom_matrix = FALSE;
+    int material_channels = 0;
+    gboolean material_alpha = FALSE;
+    if (vips_image_get_typeof(image, "majoris-image-icc-material-channels") &&
+        (vips_image_get_int(image, "majoris-image-icc-material-channels", &material_channels) ||
+         (material_channels < 1 || material_channels > (int)IMAGE_HDR_MAX_DEVICE_CHANNELS))) {
+        vips_error("ImageKit", "%s", "Invalid material device channel declaration");
+        goto fail;
+    }
     double max = image->BandFmt == VIPS_FORMAT_USHORT  ? 65535.0
                  : image->BandFmt == VIPS_FORMAT_UCHAR ? 255.0
                                                        : 1.0;
-    if (!encoded && vips_image_get_typeof(image, VIPS_META_ICC_NAME)) {
+    if (!encoded && !material_channels && vips_image_get_typeof(image, VIPS_META_ICC_NAME)) {
         const void *profile = NULL;
         size_t size = 0;
         if (!vips_image_get_blob(image, VIPS_META_ICC_NAME, &profile, &size) &&
@@ -245,9 +256,41 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
             goto fail;
         }
     }
-    if (encoded) {
+    if (material_channels) {
+        const void *profile = NULL;
+        size_t profile_size = 0;
+        unsigned inputs;
+        double reference_nits;
+        int alpha = 0;
+        if (vips_image_get_int(image, "majoris-image-icc-material-alpha", &alpha) ||
+            (alpha != 0 && alpha != 1)) {
+            vips_error("ImageKit", "%s", "Invalid material alpha declaration");
+            goto fail;
+        }
+        material_alpha = alpha != 0;
+        if (encoded || image->Bands != material_channels + material_alpha ||
+            (image->BandFmt != VIPS_FORMAT_UCHAR && image->BandFmt != VIPS_FORMAT_USHORT) ||
+            vips_image_get_blob(image, VIPS_META_ICC_NAME, &profile, &profile_size)) {
+            vips_error("ImageKit", "%s", "Original material device samples are unavailable");
+            goto fail;
+        }
+        hdr_transform = image_hdr_icc_transform_new_material(profile, profile_size,
+            &inputs, &reference_nits);
+        if (!hdr_transform || inputs != (unsigned)material_channels) {
+            vips_error("ImageKit", "%s", "Invalid material visualization transform");
+            goto fail;
+        }
+        rgb = g_object_ref(image);
+    } else if (encoded) {
         if (vips_image_get_int(image, "majoris-image-transfer", &transfer) ||
             vips_image_get_int(image, "majoris-image-primaries", &primaries)) {
+            goto fail;
+        }
+        if ((transfer != 16 && transfer != 18 &&
+             !isfinite(image_codec_sdr_transfer_decode(.5, transfer))) ||
+            (primaries != 1 && primaries != 9 && primaries != 12 && primaries != 2) ||
+            (primaries == 2 && transfer != 16 && transfer != 18)) {
+            vips_error("ImageKit", "%s", "Unsupported encoded transfer or primaries");
             goto fail;
         }
         if (!custom_hlg && transfer == 18 && primaries != 2 &&
@@ -259,20 +302,28 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
             }
             custom_hlg = TRUE;
         }
-        if (primaries == 2 && (transfer == 16 || transfer == 18)) {
+        if ((transfer == 16 || transfer == 18) &&
+            (primaries == 2 || vips_image_get_typeof(image, "majoris-image-icc-lut"))) {
             const void *profile = NULL;
             size_t profile_size = 0;
             if (vips_image_get_blob(image, VIPS_META_ICC_NAME, &profile, &profile_size)) {
                 goto fail;
             }
-            custom_matrix = image_codec_hdr_icc_matrix(profile, profile_size, transfer, &matrix);
-            if (!custom_matrix) {
+            int lut = image_hdr_icc_profile_lut(profile, profile_size);
+            if (primaries == 2) {
+                custom_matrix = image_codec_hdr_icc_matrix(profile, profile_size, transfer,
+                    &matrix);
+            }
+            if (lut == 1 || (primaries == 2 && !custom_matrix)) {
                 hdr_transform = image_hdr_icc_transform_new(profile, profile_size, transfer);
                 if (!hdr_transform || (custom_hlg &&
                     !image_hdr_icc_transform_configure_hlg(hdr_transform, peak_nits, gamma))) {
                     vips_error("ImageKit", "%s", "Unsupported HDR ICC colorimetric transform");
                     goto fail;
                 }
+                custom_matrix = FALSE;
+            } else if (lut < 0 && primaries == 2) {
+                goto fail;
             }
         }
         if (image->Bands == 1 || image->Bands == 2) {
@@ -361,7 +412,7 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
     if (vips_cast(rgb, &floating, VIPS_FORMAT_FLOAT, NULL)) {
         goto fail;
     }
-    if (floating->Bands != 3 && floating->Bands != 4) {
+    if (!material_channels && floating->Bands != 3 && floating->Bands != 4) {
         vips_error("ImageKit", "%s", "Expected RGB or RGBA color data");
         goto fail;
     }
@@ -371,12 +422,17 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
     }
     out->BandFmt = VIPS_FORMAT_FLOAT;
     out->Type = VIPS_INTERPRETATION_scRGB;
+    if (material_channels) {
+        out->Bands = 3 + material_alpha;
+    }
     LinearContext *ctx = g_new0(LinearContext, 1);
     ctx->custom_matrix = custom_matrix;
     ctx->matrix = matrix;
     ctx->transfer = transfer;
     ctx->primaries = primaries;
-    ctx->divisor = encoded ? max : 1.0;
+    ctx->divisor = encoded || material_channels ? max : 1.0;
+    ctx->material_channels = (unsigned)material_channels;
+    ctx->material_alpha = material_alpha;
     ctx->alpha = max;
     ctx->luminance_scale = 1;
     ctx->custom_hlg = custom_hlg;

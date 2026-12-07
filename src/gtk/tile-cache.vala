@@ -140,7 +140,7 @@ namespace ImageKit {
         private double planned_zoom;
         private ImageDocument? document;
         private bool tone_map;
-        private bool hdr_texture;
+        private PresentationEncoding encoding;
         private uint active;
         private uint generation;
         private int64 reserved_bytes;
@@ -149,15 +149,21 @@ namespace ImageKit {
 
         /** Cancels pending tile work and clears tiles invalidated by a new document. */
         public void reset (ImageDocument? source, bool tone_map = false, bool hdr_texture = false) {
+            reset_encoding (source, tone_map, hdr_texture ? PresentationEncoding.PQ :
+                PresentationEncoding.WORKING);
+        }
+
+        /** Invalidates tiles when either tone mapping or the actual texture encoding changes. */
+        public void reset_encoding (ImageDocument? source, bool tone_map, PresentationEncoding encoding) {
             if (source != null && !source.supports_regions) {
                 source = null;
             }
-            if (document == source && this.tone_map == tone_map && this.hdr_texture == hdr_texture) {
+            if (document == source && this.tone_map == tone_map && this.encoding == encoding) {
                 return;
             }
             generation++;
             this.tone_map = tone_map;
-            this.hdr_texture = hdr_texture;
+            this.encoding = encoding;
             planned_visible = null;
             planned_prefetch.clear ();
             foreach (var tile in tiles.values) {
@@ -333,13 +339,13 @@ namespace ImageKit {
                 }
                 tile.request = new Cancellable ();
                 active++;
-                load.begin (document, tile, generation, tone_map, hdr_texture, tile.request);
+                load.begin (document, tile, generation, tone_map, encoding, tile.request);
             }
         }
 
         /** Finishes one requested tile and publishes it only if the cache generation matches. */
         private async void load (ImageDocument source, ImageTile tile, uint request_generation,
-            bool tone_map, bool hdr_texture, Cancellable stop) {
+            bool tone_map, PresentationEncoding encoding, Cancellable stop) {
             try {
                 var pixels = yield source.render_region (tile.decode_x, tile.decode_y,
                     tile.decode_width, tile.decode_height, tile.edge, tone_map, stop);
@@ -347,7 +353,7 @@ namespace ImageKit {
                     pixels.bytes.get_size () > tile.charge) {
                     throw new ImageError.INVALID_RESPONSE ("Region decoder exceeded the tile allocation");
                 }
-                var prepared = yield presentation_texture_for_pixels (pixels, hdr_texture, stop);
+                var prepared = yield presentation_texture_for_encoding (pixels, encoding, stop);
                 if (!stop.is_cancelled () && generation == request_generation &&
                     tiles[tile.key] == tile) {
                     tile.texture = prepared;

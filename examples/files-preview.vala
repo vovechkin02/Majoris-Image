@@ -1,5 +1,6 @@
 using ImageKit;
 
+/** Exercises bounded previews, selection cancellation and thumbnail generation for Files. */
 private async void verify_files_preview_workflow (ImageView view, File image, File hdr, File? raw,
     string[] extra) throws Error {
     var registry = new DecoderRegistry ();
@@ -30,12 +31,15 @@ private async void verify_files_preview_workflow (ImageView view, File image, Fi
     for (int i = 0; i < iterations; i++) {
         var stop = new Cancellable ();
         var next = i % 2 == 0 ? hdr : image;
+        var canceled_finished = false;
+        Error? canceled_error = null;
         view.load_file.begin (image, options, stop, (obj, result) => {
             try {
                 view.load_file.end (result);
             } catch (Error error) {
-                assert (error is IOError.CANCELLED);
+                canceled_error = error;
             }
+            canceled_finished = true;
         });
         stop.cancel ();
         var finished = false;
@@ -49,9 +53,15 @@ private async void verify_files_preview_workflow (ImageView view, File image, Fi
             finished = true;
         });
         yield view.load_file (next, options);
-        while (!finished) {
+        while (!finished || !canceled_finished) {
             Idle.add (verify_files_preview_workflow.callback);
             yield;
+        }
+        if (canceled_error == null) {
+            throw new IOError.FAILED ("Canceled selection reported success");
+        }
+        if (!(canceled_error is IOError.CANCELLED)) {
+            throw canceled_error;
         }
         if (thumbnail_error != null) {
             throw thumbnail_error;
@@ -97,6 +107,7 @@ private async void verify_files_preview_workflow (ImageView view, File image, Fi
     assert (view.state == ViewState.EMPTY);
 }
 
+/** Hosts the Files-style consumer on the GTK main context. */
 int main (string[] args) {
     if (args.length < 3) {
         return 2;

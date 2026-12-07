@@ -16,12 +16,29 @@ CORE_TESTS = {
     "Private decoder routing compatibility",
     "Glycin source precision reconciliation",
     "HDR display and ISO gain-map references",
+    "HDR and wide-gamut presentation references",
+    "Descriptive metadata carrier integrity",
+    "Bounded APNG container timing",
+    "Original-resolution crop and geometry fidelity",
+    "Release qualification evidence policy",
+    "Real-world corpus preflight policy",
     "PNG ISO gain-map carrier round trips",
+    "Custom ICC gain-map SDR PQ and HLG endpoints",
     "Bounded ICC curve and calculator validation",
+    "ICC.2 material channel composition",
+    "ICC.2 material visualization execution",
     "HDR ICC matrix colorants and malformed profiles",
+    "Registered ICC HDR metadata and independent TIFF pages",
     "ICC decoder allocation budget",
     "HDR ICC.1 colorimetric LUT contracts",
+    "Conventional CICP primaries retain HDR ICC LUT processing",
+    "Reversible ICC.1 LUT gain-map authoring",
     "HDR ICC.2 execution contracts",
+    "HDR ICC.2 curve execution",
+    "HDR ICC.2 calculator execution",
+    "HDR ICC.2 calculator environment execution",
+    "HDR ICC.2 spectral execution",
+    "HDR ICC.2 rectangular nonlinear execution",
     "JPEG XL gain-box framing and expansion budget",
     "PQ and HLG sequence static metadata round trip",
     "JPEG XL gain-map raster round trip",
@@ -74,6 +91,7 @@ GTK_TESTS = {
     "GtkBuilder view loading",
     "GTK view lifecycle and navigation",
     "GTK viewer readiness and load errors",
+    "Consumer HDR crop and selected-frame export",
 }
 RELEASE_TESTS = {
     "Ultra HDR public gain-map round trip",
@@ -81,6 +99,7 @@ RELEASE_TESTS = {
     "Complete 8K tile coverage",
     "GTK lifecycle stress",
     "Real-camera RAW decoding",
+    "Real-world still-image fidelity",
 }
 
 
@@ -125,6 +144,8 @@ def verify_profile(
             parser.error(
                 "release qualification requires -Draw_fixtures with the full manifest"
             )
+        if not options.get("image_corpus"):
+            parser.error("release qualification requires -Dimage_corpus with a licensed manifest")
         targets = load_json(info / "intro-targets.json")
         parameters = {
             item
@@ -154,6 +175,36 @@ def verify_profile(
     return options
 
 
+def qualification_logs(build: Path) -> tuple[Path, Path]:
+    """Return supported Meson qualification log paths without reading historical logs."""
+    directory = build / "meson-logs"
+    return directory / "qualification.json", directory / "testlog-qualification.json"
+
+
+def read_test_results(path: Path) -> dict[str, str]:
+    """Read unique, well-formed test results and reject ambiguous or truncated evidence."""
+    results: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        record = json.loads(line)
+        if not isinstance(record, dict):
+            raise ValueError("Test record is not an object")
+        name = record.get("name")
+        result = record.get("result")
+        if not isinstance(name, str) or not name or not isinstance(result, str) or not result:
+            raise ValueError("Test record is missing a name or result")
+        name = name.split(" / ")[-1]
+        if not name or name in results:
+            raise ValueError(f"Duplicate or empty test result: {name}")
+        if result == "OK" and (
+            type(record.get("returncode")) is not int or record["returncode"] != 0
+        ):
+            raise ValueError(f"Successful test has invalid return code: {name}")
+        results[name] = result
+    if not results:
+        raise ValueError("Qualification log is empty")
+    return results
+
+
 def verify_test_results(
     build: Path, gtk: bool, release: bool, jobs: int, parser: argparse.ArgumentParser
 ) -> int:
@@ -173,6 +224,10 @@ def verify_test_results(
             "Required tests were not registered: " + ", ".join(sorted(missing))
         )
 
+    # An unsuccessful or interrupted run must never reuse a previous successful log.
+    candidates = qualification_logs(build)
+    for path in candidates:
+        path.unlink(missing_ok=True)
     run(
         "meson",
         "test",
@@ -185,14 +240,13 @@ def verify_test_results(
         str(jobs),
         *(arg for suite in suites for arg in ("--suite", suite)),
     )
-    log = build / "meson-logs" / "qualification.json"
-    if not log.is_file():
-        log = build / "meson-logs" / "testlog-qualification.json"
-    results = {
-        record["name"].split(" / ")[-1]: record["result"]
-        for line in log.read_text().splitlines()
-        if (record := json.loads(line))
-    }
+    logs = [path for path in candidates if path.is_file()]
+    if len(logs) != 1:
+        parser.error(f"Expected one fresh qualification log, found {len(logs)}")
+    try:
+        results = read_test_results(logs[0])
+    except (OSError, ValueError) as error:
+        parser.error(f"Invalid qualification evidence: {error}")
     failed = {
         name: results.get(name, "NOT EXECUTED")
         for name in mandatory
@@ -246,6 +300,13 @@ def main(argv: list[str] | None = None) -> int:
     run("meson", "setup", "--reconfigure", str(build))
     options = verify_profile(info, args.variant, args.installed, parser)
     gtk = args.variant != "headless"
+    if args.variant == "release":
+        run(
+            sys.executable,
+            str(Path(__file__).with_name("verify_raw_fixtures.py")),
+            "--root", options["raw_fixtures"],
+            "--output", str(build / "meson-logs/raw-preflight.json"),
+        )
     count = verify_test_results(
         build, gtk, args.variant == "release", args.jobs, parser
     )
@@ -257,6 +318,7 @@ def main(argv: list[str] | None = None) -> int:
             str(build / "tests/large.tiff"),
         )
     if args.variant == "release":
+        run(sys.executable, str(Path(__file__).with_name("installed_consumers.py")), "--gainmap")
         run("meson", "test", "-C", str(build), "--benchmark", "--suite", "performance")
     print(f"{args.variant} qualification passed {count} required tests")
     return 0

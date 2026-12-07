@@ -1,3 +1,4 @@
+#include "hdr-icc-device.h"
 #include "hdr-icc-transform.h"
 
 #include <math.h>
@@ -8,6 +9,7 @@
 
 #include "hdr-icc-matrix.h"
 #include "hdr-icc-mpe.h"
+#include "hdr-icc-multiplex.h"
 #include "hdr-icc-pcs.h"
 #include "hdr-transfer.h"
 #include "iccmax-transform.h"
@@ -31,7 +33,9 @@ typedef struct {
     ProfileTag luminance;
     ProfileTag white;
     ProfileTag colorimetric;
+    ProfileTag inverse;
     ProfileTag mpe;
+    bool has_float_lut;
 } ProfileInfo;
 
 /** Owns either an ICC.1 floating-point CMM or an ICC.2 CMM with explicit units. */
@@ -43,6 +47,7 @@ struct ImageHdrIccTransform {
     double source_peak_nits;
     double target_peak_nits;
     double target_gamma;
+    unsigned device_channels;
 };
 
 /** Reads a big-endian ICC integer. */
@@ -97,6 +102,9 @@ static bool inspect_profile(const void *data, size_t size, ProfileInfo *info)
         if (!memcmp(entry, "A2B", 3) || !memcmp(entry, "D2B", 3)) {
             info->has_input_lut = true;
         }
+        if (!memcmp(entry, "D2B", 3) || !memcmp(entry, "B2D", 3)) {
+            info->has_float_lut = true;
+        }
         if (!memcmp(entry, "cicp", 4)) {
             info->cicp = tag;
         } else if (!memcmp(entry, "lumi", 4)) {
@@ -105,6 +113,8 @@ static bool inspect_profile(const void *data, size_t size, ProfileInfo *info)
             info->white = tag;
         } else if (!memcmp(entry, "A2B1", 4)) {
             info->colorimetric = tag;
+        } else if (!memcmp(entry, "B2A1", 4)) {
+            info->inverse = tag;
         } else if (!memcmp(entry, "D2B1", 4)) {
             info->mpe = tag;
         }
@@ -137,6 +147,15 @@ int image_hdr_icc_profile_color(const void *data, size_t size, int *primaries, i
 /** Identifies a relative-colorimetric input LUT after full ICC envelope validation. */
 int image_hdr_icc_profile_lut(const void *data, size_t size)
 {
+    if (image_hdr_icc_multiplex_source(data, size)) {
+        size_t resolved_size;
+        uint8_t *resolved = image_hdr_icc_multiplex_resolve(data, size, &resolved_size);
+        if (!resolved) {
+            return -1;
+        }
+        free(resolved);
+        return 1;
+    }
     ProfileInfo info;
     if (!inspect_profile(data, size, &info)) {
         return -1;
@@ -221,6 +240,16 @@ int image_hdr_icc_signaling(const void *data, size_t size, int *primaries, int *
     if (!primaries || !transfer) {
         return -1;
     }
+    if (image_hdr_icc_multiplex_source(data, size)) {
+        size_t resolved_size;
+        uint8_t *resolved = image_hdr_icc_multiplex_resolve(data, size, &resolved_size);
+        if (!resolved) {
+            return -1;
+        }
+        int status = image_hdr_icc_signaling(resolved, resolved_size, primaries, transfer);
+        free(resolved);
+        return status;
+    }
     if (!inspect_profile(data, size, &info)) {
         return -1;
     }
@@ -245,7 +274,12 @@ int image_hdr_icc_signaling(const void *data, size_t size, int *primaries, int *
                          !lut_contract(bytes, &info, tag[9], &scale)))) {
         return -1;
     }
-    if (info.version == 5 && (tag[8] != 2 || !lut_contract(bytes, &info, tag[9], &scale))) {
+    // CICP identifies the base primaries and transfer; it does not replace an
+    // explicitly authored colorimetric transform. Never fall back to a generic
+    // transfer curve when the embedded input LUT cannot be honored.
+    if ((info.version == 5 && tag[8] != 2) ||
+        ((info.version == 5 || info.has_input_lut) &&
+         !lut_contract(bytes, &info, tag[9], &scale))) {
         return -1;
     }
     *primaries = tag[8];
@@ -316,6 +350,16 @@ ImageHdrIccTransform *image_hdr_icc_transform_new_sdr(const void *data, size_t s
 /** Builds the selected colorimetric transform without perceptual fallback or BPC. */
 ImageHdrIccTransform *image_hdr_icc_transform_new(const void *data, size_t size, int transfer)
 {
+    if (image_hdr_icc_multiplex_source(data, size)) {
+        size_t resolved_size;
+        uint8_t *resolved = image_hdr_icc_multiplex_resolve(data, size, &resolved_size);
+        if (!resolved) {
+            return NULL;
+        }
+        ImageHdrIccTransform *result = image_hdr_icc_transform_new(resolved, resolved_size, transfer);
+        free(resolved);
+        return result;
+    }
     ProfileInfo info;
     double scale;
     int primaries, declared_transfer;
@@ -348,6 +392,47 @@ ImageHdrIccTransform *image_hdr_icc_transform_new(const void *data, size_t size,
     if (!result->lcms && !result->iccmax) {
         image_hdr_icc_transform_free(result);
         return NULL;
+    }
+    return result;
+}
+
+/** Resolves non-RGB material colorimetry without inventing CICP transfer signaling. */
+ImageHdrIccTransform *image_hdr_icc_transform_new_material(const void *data, size_t size,
+    unsigned *inputs, double *reference_nits)
+{
+    unsigned channels = image_hdr_icc_material_channels(data, size);
+    if (!inputs || !reference_nits || !channels ||
+        image_hdr_icc_multiplex_source(data, size)) {
+        return NULL;
+    }
+    size_t resolved_size;
+    uint8_t *resolved = image_hdr_icc_multiplex_resolve(data, size, &resolved_size);
+    if (!resolved) {
+        return NULL;
+    }
+    ProfileInfo info;
+    double luminance[3], white[3];
+    const uint8_t standard_pcs[28] = {0};
+    bool valid = inspect_profile(resolved, resolved_size, &info) && info.version == 5 &&
+        !info.cicp.data && !memcmp(resolved + 100, standard_pcs, sizeof(standard_pcs)) &&
+        xyz_tag(info.white, white) && fabs(white[0] - .9642) <= .005 &&
+        fabs(white[1] - 1) <= .005 && fabs(white[2] - .8249) <= .005 &&
+        xyz_tag(info.luminance, luminance) && luminance[1] >= 100 && luminance[1] <= 10000 &&
+        image_hdr_icc_mpe_supported_device(info.mpe.data, info.mpe.size, channels);
+    ImageHdrIccTransform *result = valid ? calloc(1, sizeof(*result)) : NULL;
+    if (result) {
+        result->iccmax = image_iccmax_transform_new_device(resolved, resolved_size, channels);
+        result->device_channels = channels;
+        result->scale = luminance[1] / WORKING_WHITE_NITS;
+        if (!result->iccmax) {
+            image_hdr_icc_transform_free(result);
+            result = NULL;
+        }
+    }
+    free(resolved);
+    if (result) {
+        *inputs = channels;
+        *reference_nits = luminance[1];
     }
     return result;
 }
@@ -398,27 +483,35 @@ static bool working_rgb(const float xyz[3], double scale, float rgb[3])
     return true;
 }
 
-/** Evaluates bounded batches with straight alpha outside the ICC transform. */
-bool image_hdr_icc_transform_apply(ImageHdrIccTransform *transform, const float *source,
-    float *target, size_t count, unsigned bands, double code_max, double alpha_max)
+/** Evaluates bounded device batches, keeping source and destination alpha separate. */
+bool image_hdr_icc_transform_apply_device(ImageHdrIccTransform *transform, const float *source,
+    float *target, size_t count, unsigned inputs, bool alpha, double code_max, double alpha_max)
 {
-    if (!transform || !source || !target || (bands != 3 && bands != 4) ||
-        !isfinite(code_max) || code_max <= 0 || !isfinite(alpha_max) || alpha_max <= 0 ||
-        count > SIZE_MAX / bands) {
+    if (!transform || !source || !target ||
+        inputs != (transform->device_channels ? transform->device_channels : 3) ||
+        (!inputs || inputs > IMAGE_HDR_MAX_DEVICE_CHANNELS) ||
+        !isfinite(code_max) || code_max <= 0 || !isfinite(alpha_max) || alpha_max <= 0) {
+        return false;
+    }
+    unsigned source_bands = inputs + alpha;
+    unsigned target_bands = 3 + alpha;
+    if (count > SIZE_MAX / source_bands || count > SIZE_MAX / target_bands ||
+        (source == target && source_bands != target_bands)) {
         return false;
     }
     enum { BATCH = 128 };
-    float codes[BATCH * 3], xyz[BATCH * 3];
+    float codes[BATCH * IMAGE_HDR_MAX_DEVICE_CHANNELS], xyz[BATCH * 3];
     for (size_t offset = 0; offset < count;) {
         size_t length = count - offset < BATCH ? count - offset : BATCH;
         for (size_t i = 0; i < length; i++) {
-            for (unsigned c = 0; c < bands; c++) {
-                float sample = source[(offset + i) * bands + c];
-                if (!isfinite(sample) || sample < 0 || sample > (c == 3 ? alpha_max : code_max)) {
+            for (unsigned c = 0; c < source_bands; c++) {
+                float sample = source[(offset + i) * source_bands + c];
+                if (!isfinite(sample) || sample < 0 ||
+                    sample > (c == inputs ? alpha_max : code_max)) {
                     return false;
                 }
-                if (c < 3) {
-                    codes[i * 3 + c] = (float)(sample / code_max);
+                if (c < inputs) {
+                    codes[i * inputs + c] = (float)(sample / code_max);
                 }
             }
         }
@@ -428,7 +521,7 @@ bool image_hdr_icc_transform_apply(ImageHdrIccTransform *transform, const float 
             return false;
         }
         for (size_t i = 0; i < length; i++) {
-            size_t index = (offset + i) * bands;
+            size_t index = (offset + i) * target_bands;
             double scale = transform->scale;
             if (transform->target_peak_nits) {
                 double luminance = xyz[i * 3 + 1];
@@ -451,13 +544,23 @@ bool image_hdr_icc_transform_apply(ImageHdrIccTransform *transform, const float 
             if (!working_rgb(xyz + i * 3, scale, target + index)) {
                 return false;
             }
-            if (bands == 4) {
-                target[index + 3] = (float)(source[index + 3] / alpha_max);
+            if (alpha) {
+                target[index + 3] = (float)(source[(offset + i) * source_bands + inputs] /
+                    alpha_max);
             }
         }
         offset += length;
     }
     return true;
+}
+
+/** Preserves the existing packed RGB(A) input and output contract. */
+bool image_hdr_icc_transform_apply(ImageHdrIccTransform *transform, const float *source,
+    float *target, size_t count, unsigned bands, double code_max, double alpha_max)
+{
+    return transform && !transform->device_channels && (bands == 3 || bands == 4) &&
+        image_hdr_icc_transform_apply_device(transform,
+        source, target, count, 3, bands == 4, code_max, alpha_max);
 }
 
 /** Releases the selected CMM and its wrapper. */
@@ -470,4 +573,166 @@ void image_hdr_icc_transform_free(ImageHdrIccTransform *transform)
         image_iccmax_transform_free(transform->iccmax);
         free(transform);
     }
+}
+
+/** Owns the explicitly paired relative-colorimetric forward and inverse CMMs. */
+typedef struct {
+    ImageHdrIccTransform *forward;
+    cmsHTRANSFORM reverse;
+    double native_to_pcs[3][3];
+    int primaries;
+    double scale;
+} PairLut;
+
+/** Releases both CMMs on success or partial initialization failure. */
+static void pair_lut_free(void *context)
+{
+    PairLut *lut = context;
+    if (lut) {
+        image_hdr_icc_transform_free(lut->forward);
+        if (lut->reverse) {
+            cmsDeleteTransform(lut->reverse);
+        }
+        free(lut);
+    }
+}
+
+/** Decodes the selected LUT and converts to its explicitly declared linear RGB basis. */
+static bool pair_lut_decode(void *context, const double input[3], double output[3])
+{
+    PairLut *lut = context;
+    float encoded[3], working[3];
+    for (unsigned c = 0; c < 3; c++) {
+        if (!isfinite(input[c]) || input[c] < 0 || input[c] > 1) {
+            return false;
+        }
+        encoded[c] = (float)input[c];
+    }
+    if (!image_hdr_icc_transform_apply(lut->forward, encoded, working, 1, 3, 1, 1)) {
+        return false;
+    }
+    const double rgb[] = {working[0], working[1], working[2]};
+    return image_codec_hdr_convert_primaries(rgb, 1, lut->primaries, output);
+}
+
+/** Encodes a native-light sample through the profile's explicit relative inverse. */
+static bool pair_lut_encode(void *context, const double input[3], double output[3])
+{
+    PairLut *lut = context;
+    double relative[3], pcs[3];
+    float xyz[3], codes[3];
+    for (unsigned c = 0; c < 3; c++) {
+        relative[c] = input[c] / lut->scale;
+    }
+    if (!image_codec_hdr_apply_matrix(lut->native_to_pcs, relative, pcs)) {
+        return false;
+    }
+    for (unsigned c = 0; c < 3; c++) {
+        if (pcs[c] < -1e-7 || pcs[c] > 1.9999) {
+            return false;
+        }
+        xyz[c] = (float)fmax(0, pcs[c]);
+    }
+    cmsDoTransform(lut->reverse, xyz, codes, 1);
+    for (unsigned c = 0; c < 3; c++) {
+        if (!isfinite(codes[c]) || codes[c] < 0 || codes[c] > 1) {
+            return false;
+        }
+        output[c] = codes[c];
+    }
+    return true;
+}
+
+/** Selects a real relative-colorimetric reverse transform without intent fallback. */
+static cmsHTRANSFORM open_reverse(const uint8_t *profile, size_t size)
+{
+    cmsHPROFILE output = cmsOpenProfileFromMem(profile, (cmsUInt32Number)size);
+    cmsHPROFILE input = cmsCreateXYZProfile();
+    cmsHTRANSFORM transform = NULL;
+    if (input && output && cmsIsIntentSupported(output, INTENT_RELATIVE_COLORIMETRIC,
+            LCMS_USED_AS_OUTPUT)) {
+        transform = cmsCreateTransform(input, TYPE_XYZ_FLT, output, TYPE_RGB_FLT,
+            INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOOPTIMIZE | cmsFLAGS_NOCACHE);
+    }
+    if (input) {
+        cmsCloseProfile(input);
+    }
+    if (output) {
+        cmsCloseProfile(output);
+    }
+    return transform;
+}
+
+/** Accepts only bounded classic RGB LUT types in the requested direction. */
+static bool pair_lut_type(ProfileTag tag, bool inverse)
+{
+    return tag.data && tag.size >= 32 &&
+        (!memcmp(tag.data, "mft1", 4) || !memcmp(tag.data, "mft2", 4) ||
+            !memcmp(tag.data, inverse ? "mBA " : "mAB ", 4)) &&
+        tag.data[8] == 3 && tag.data[9] == 3;
+}
+
+/** Initializes a reversible LUT pair with a known linear basis and explicit PCS units. */
+bool image_icc_pair_init_colorimetric(ImageIccPairProfile *result, const uint8_t *profile,
+    size_t size, int transfer)
+{
+    if (!result || result->tables || result->context) {
+        return false;
+    }
+    int lut_kind = image_hdr_icc_profile_lut(profile, size);
+    if (lut_kind == 0) {
+        return image_icc_pair_init(result, profile, size, transfer);
+    }
+    ProfileInfo info;
+    int primaries, declared;
+    if (lut_kind != 1 || size > 1024u * 1024u || !inspect_profile(profile, size, &info) ||
+        info.version == 5 || info.has_float_lut || memcmp(profile + 12, "mntr", 4) ||
+        !pair_lut_type(info.colorimetric, false) || !pair_lut_type(info.inverse, true) ||
+        image_hdr_icc_profile_color(profile, size, &primaries, &declared) != 1 ||
+        primaries == 2 || declared != transfer ||
+        (transfer != 13 && transfer != 16 && transfer != 18)) {
+        return false;
+    }
+    PairLut *lut = calloc(1, sizeof(*lut));
+    if (!lut) {
+        return false;
+    }
+    ImageIccPairProfile candidate = {0};
+    lut->primaries = primaries;
+    lut->forward = transfer == 13 ? image_hdr_icc_transform_new_sdr(profile, size) :
+        image_hdr_icc_transform_new(profile, size, transfer);
+    lut->reverse = open_reverse(profile, size);
+    lut->scale = transfer == 13 ? 1 : (transfer == 16 ? 10000 : 1000) / WORKING_WHITE_NITS;
+    bool ok = lut->forward && lut->reverse && fabs(lut->forward->scale - lut->scale) < 1e-6;
+    double pcs_to_native[3][3];
+    for (unsigned c = 0; ok && c < 3; c++) {
+        double native[3] = {0}, working[3], converted[3];
+        native[c] = 1;
+        ok = image_codec_hdr_convert_primaries(native, primaries, 1, working);
+        float xyz[3] = {0}, rgb[3] = {0};
+        xyz[c] = 1;
+        ok = ok && working_rgb(xyz, 1, rgb);
+        const double values[] = {rgb[0], rgb[1], rgb[2]};
+        ok = ok && image_codec_hdr_convert_primaries(values, 1, primaries, converted);
+        if (ok) {
+            for (unsigned row = 0; row < 3; row++) {
+                candidate.matrix.rgb[row][c] = working[row];
+                pcs_to_native[row][c] = converted[row];
+            }
+        }
+    }
+    ok = ok && image_codec_hdr_invert_matrix(candidate.matrix.rgb, candidate.inverse) &&
+        image_codec_hdr_invert_matrix(pcs_to_native, lut->native_to_pcs);
+    if (!ok) {
+        pair_lut_free(lut);
+        return false;
+    }
+    candidate.transfer = transfer;
+    candidate.primaries = primaries;
+    candidate.context = lut;
+    candidate.encode = pair_lut_encode;
+    candidate.decode = pair_lut_decode;
+    candidate.destroy = pair_lut_free;
+    *result = candidate;
+    return true;
 }

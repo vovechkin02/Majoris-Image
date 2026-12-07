@@ -78,6 +78,28 @@ namespace ImageKit {
         private uint64 next_glycin_request;
         private uint64 latest_glycin_publication;
 
+        private const size_t INDEX_CACHE_BYTES = 64 * 1024 * 1024;
+        private const int INDEX_CACHE_ENTRIES = 16;
+        /** Retains an immutable native indexed preview and the exact requested preview edge. */
+        private class IndexedPreview : Object {
+            public int index;
+            public int edge;
+            public ImageDocument document;
+
+            /** Associates one verified result with its decode request. */
+            public IndexedPreview (int index, int edge, ImageDocument document) {
+                this.index = index;
+                this.edge = edge;
+                this.document = document;
+            }
+        }
+
+        private Mutex index_cache_mutex;
+        private Gee.ArrayList<IndexedPreview> index_cache = new Gee.ArrayList<IndexedPreview> ();
+        private size_t index_cache_bytes;
+        private int64[]? frame_durations;
+        private bool allow_index_cache = true;
+
         /** Creates a document from a verified probe and preview with retained source identity. */
         internal ImageDocument (ImageSource source, ImageProbe probe, PixelBuffer preview,
                                 DecodeOptions options, WorkerClient worker, string identity) {
@@ -163,13 +185,133 @@ namespace ImageKit {
             var result = yield open_index (index, stop, animated, edge);
             stop.set_error_if_cancelled ();
             if (result.preview.width > edge || result.preview.height > edge ||
-                result.animated != animated || (animated ? result.frame : result.page) != index ||
+                result.decoder != decoder || result.animated != animated || (animated ? result.frame : result.page) != index ||
                 (animated ? result.frame_count : result.page_count) !=
                 (animated ? frame_count : page_count)) {
                 throw new ImageError.INVALID_RESPONSE (
                     "Indexed preview does not match the request");
             }
             return result;
+        }
+
+        /**
+         * Reads the native container's frame durations in microseconds without decoding previews.
+         * The fast path is optional; UNSUPPORTED means callers should use indexed frame reads.
+         * Timing describes container declarations, not validation of every compressed raster.
+         */
+        public async int64[] read_frame_durations (Cancellable? cancel = null) throws Error {
+            var stop = cancel ?? new Cancellable ();
+            stop.set_error_if_cancelled ();
+            var operation = DecoderRoute.frame_timing_operation (decoder, mime_type);
+            if (!animated || frame_count < 2 || frame_count > 65536 || identity == "" ||
+                !worker.supports_builtin_operations () || operation == null) {
+                throw new ImageError.UNSUPPORTED ("No container-only frame timing available");
+            }
+            yield verify_source (stop);
+            // Copy under the same lock as the indexed preview cache. A subsequent
+            // batch must still revalidate the original file before using timings.
+            index_cache_mutex.lock ();
+            int64[]? cached = frame_durations;
+            index_cache_mutex.unlock ();
+            if (cached != null) {
+                OperationProfile.event ("frame-timing-cache-hit");
+                return (owned) cached;
+            }
+            var output = yield worker.run (source.file, operation, null, stop);
+            try {
+                var parser = new Json.Parser ();
+                parser.load_from_data (yield WorkerClient.read_text (output, stop));
+                var root = parser.get_root ();
+                if (root == null || root.get_node_type () != Json.NodeType.ARRAY) {
+                    throw new ImageError.INVALID_RESPONSE ("Invalid frame timing response");
+                }
+                if (root.get_array ().get_length () != (uint) frame_count) {
+                    throw new ImageError.UNSUPPORTED ("Container and decoder frame counts differ");
+                }
+                var durations = new int64[frame_count];
+                var values = root.get_array ();
+                int64 elapsed = 0;
+                for (var i = 0; i < durations.length; i++) {
+                    var entry = values.get_element ((uint) i);
+                    if (entry == null || entry.get_value_type () != typeof (int64) ||
+                        entry.get_int () <= 0 || entry.get_int () > 9007199254740991L - elapsed) {
+                        throw new ImageError.INVALID_RESPONSE ("Invalid frame timing duration");
+                    }
+                    durations[i] = entry.get_int ();
+                    if (i == frame && (durations[i] != frame_duration_us ||
+                        (frame_timestamp_us > 0 &&
+                        Math.fabs ((double) frame_timestamp_us - elapsed) > 1000))) {
+                        throw new ImageError.UNSUPPORTED ("Container and decoder timing differ");
+                    }
+                    elapsed += durations[i];
+                }
+                yield verify_source (stop);
+                index_cache_mutex.lock ();
+                frame_durations = durations;
+                index_cache_mutex.unlock ();
+                return durations;
+            } finally {
+                WorkerClient.cleanup (output);
+            }
+        }
+
+        /** Reuses only exact native indexed requests after the caller verifies source identity. */
+        private ImageDocument? cached_index (int index, int edge) {
+            index_cache_mutex.lock ();
+            ImageDocument? cached = null;
+            for (var i = 0; i < index_cache.size; i++) {
+                var entry = index_cache[i];
+                if (entry.index == index && entry.edge == edge) {
+                    index_cache.remove_at (i);
+                    index_cache.add (entry);
+                    cached = entry.document;
+                    break;
+                }
+            }
+            index_cache_mutex.unlock ();
+            if (cached != null) {
+                OperationProfile.event ("indexed-preview-cache-hit");
+            }
+            return cached;
+        }
+
+        /** Retains a small LRU of source-verified results without storing unbounded sequences. */
+        private void remember_index (int index, int edge, ImageDocument result) {
+            size_t length = result.preview.bytes.get_size ();
+            if (length > INDEX_CACHE_BYTES || result == this || result.glycin_cursor != null ||
+                result.animated != animated ||
+                (animated ? result.frame != index || result.frame_count != frame_count :
+                    result.page != index || result.page_count != page_count)) {
+                return;
+            }
+            index_cache_mutex.lock ();
+            for (var i = 0; i < index_cache.size; i++) {
+                var existing = index_cache[i];
+                if (existing.index == index && existing.edge == edge) {
+                    index_cache_bytes -= existing.document.preview.bytes.get_size ();
+                    index_cache.remove_at (i);
+                    break;
+                }
+            }
+            while (index_cache.size >= INDEX_CACHE_ENTRIES ||
+                   length > INDEX_CACHE_BYTES - index_cache_bytes) {
+                var oldest = index_cache.remove_at (0);
+                index_cache_bytes -= oldest.document.preview.bytes.get_size ();
+            }
+            // A retained child must not itself retain a chain of more preview caches.
+            result.allow_index_cache = false;
+            index_cache.add (new IndexedPreview (index, edge, result));
+            index_cache_bytes += length;
+            index_cache_mutex.unlock ();
+        }
+
+        /** Drops cached previews when the retained source version is no longer current. */
+        private void clear_index_cache () {
+            index_cache_mutex.lock ();
+            index_cache.clear ();
+            index_cache_bytes = 0;
+            frame_durations = null;
+            index_cache_mutex.unlock ();
         }
 
         /** Assigns a publication order before any asynchronous APNG source operations. */
@@ -216,7 +358,7 @@ namespace ImageKit {
             if (preview_edge != 0) {
                 requested.preview_size = preview_edge;
             }
-            if (route == DecoderRoute.SEQUENCE) {
+            if (identity != "" && DecoderRoute.uses_known_frame_count (decoder)) {
                 requested.sequence_frames = frame_count;
             }
             if (route == DecoderRoute.FALLBACK && !animated && index == 0) {
@@ -249,9 +391,22 @@ namespace ImageKit {
             if (animated && index == frame && preview_edge == 0) {
                 return this;
             }
-            // This request already verified the document stamp before choosing the page path.
-            return yield DecoderRegistry.open_with (worker, source, requested, stop, false,
+            // The stamp is checked before every cache hit, including remote sources.
+            var cacheable = allow_index_cache && identity != "" && route != DecoderRoute.FALLBACK &&
+                worker.supports_builtin_operations () && (animated || page_count > 1);
+            if (cacheable) {
+                var cached = cached_index (index, requested.preview_size);
+                if (cached != null) {
+                    return cached;
+                }
+            }
+            var opened = yield DecoderRegistry.open_with (worker, source, requested, stop, false,
                 identity == "" ? null : identity);
+            stop.set_error_if_cancelled ();
+            if (cacheable) {
+                remember_index (index, requested.preview_size, opened);
+            }
+            return opened;
         }
 
         /** Render presentation pixels from the existing preview when possible. */
@@ -308,7 +463,7 @@ namespace ImageKit {
             var requested = require_identity ? export_decode_options () : options.copy ();
             requested.source_hdr = hdr ? 1 : 0;
             var route = DecoderRoute.from_label (decoder);
-            if (route == DecoderRoute.SEQUENCE) {
+            if (identity != "" && DecoderRoute.uses_known_frame_count (decoder)) {
                 requested.sequence_frames = frame_count;
             }
             requested.sdr_presentation = tone_map;
@@ -321,14 +476,14 @@ namespace ImageKit {
             if (route == DecoderRoute.FALLBACK || (animated && mime_type == "image/apng" &&
                 decoder != "apng-native")) {
                 requested.preview_size = edge;
-                var fallback = yield GlycinFallback.open (source, requested, stop,
+                var fallback = yield GlycinFallback.render (source, requested, recipe, stop,
                     new ImageError.UNSUPPORTED ("Glycin could not re-decode this region"), 120,
-                    animated ? probe : null, recipe);
+                    animated ? probe : null);
                 yield verify_source (stop);
-                if (fallback.preview.width > edge || fallback.preview.height > edge) {
+                if (fallback.width > edge || fallback.height > edge) {
                     throw new ImageError.INVALID_RESPONSE ("Edit preview exceeded its requested edge");
                 }
-                return fallback.preview;
+                return fallback;
             }
             var output = yield worker.run (source.file, "tile", recipe, stop, edge, requested);
             try {
@@ -351,7 +506,7 @@ namespace ImageKit {
             request.raw_preview_only = false;
             request.sdr_presentation = false;
             request.source_hdr = -1;
-            request.sequence_frames = DecoderRoute.from_label (decoder) == DecoderRoute.SEQUENCE
+            request.sequence_frames = identity != "" && DecoderRoute.uses_known_frame_count (decoder)
                 ? frame_count : 0;
             return request;
         }
@@ -367,10 +522,13 @@ namespace ImageKit {
 
         /** Rechecks the source stamp and rejects a source replaced after opening. */
         private async void verify_source (Cancellable stop) throws Error {
+            stop.set_error_if_cancelled ();
             if (identity != "" && identity != (yield source.stamp (stop))) {
+                clear_index_cache ();
                 OperationProfile.event ("source-validation-failure");
                 throw new ImageError.SOURCE_CHANGED ("Image source changed; reload it before rendering more regions");
             }
+            stop.set_error_if_cancelled ();
         }
     }
 }

@@ -56,3 +56,10 @@ option(
   value: true,
   description: 'Enable AVIF sequence content-light metadata only with a qualified libavif',
 )
+
+option(
+  'image_corpus',
+  type: 'string',
+  value: '',
+  description: 'Manifest of licensed real-world still-image qualification fixtures',
+)

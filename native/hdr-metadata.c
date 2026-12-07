@@ -111,6 +111,25 @@ bool image_codec_hdr_png_metadata_record(FILE *file, size_t size,
             target = metadata->clli;
             present = &metadata->has_clli;
             expected = 8;
+        } else if (!memcmp(header + 4, "sRGB", 4)) {
+            target = metadata->srgb;
+            present = &metadata->has_srgb;
+            expected = 1;
+        } else if (!memcmp(header + 4, "gAMA", 4)) {
+            target = metadata->gamma;
+            present = &metadata->has_gamma;
+            expected = 4;
+        } else if (!memcmp(header + 4, "cHRM", 4)) {
+            target = metadata->chromaticities;
+            present = &metadata->has_chromaticities;
+            expected = 32;
+        } else if (!memcmp(header + 4, "iCCP", 4)) {
+            // The PNG decoder validates and decompresses the profile. Track its
+            // presence so a dropped/invalid profile cannot become assumed sRGB.
+            if (metadata->has_icc || length < 4) {
+                break;
+            }
+            metadata->has_icc = true;
         }
         if (target) {
             uint8_t crc[4];
@@ -125,7 +144,9 @@ bool image_codec_hdr_png_metadata_record(FILE *file, size_t size,
         }
     }
     // Static HDR chunks without their required color signal are not valid.
-    if ((metadata->has_mdcv || metadata->has_clli) && !metadata->has_cicp) {
+    if (((metadata->has_mdcv || metadata->has_clli) && !metadata->has_cicp) ||
+        (metadata->has_srgb && metadata->srgb[0] > 3) ||
+        (metadata->has_gamma && !read_u32(metadata->gamma))) {
         ok = false;
     }
 done:

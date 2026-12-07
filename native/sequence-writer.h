@@ -15,6 +15,10 @@ bool image_sequence_write_metadata(const char *source, const char *target, const
                                    int depth, int transfer, int quality, bool lossless,
                                    const char *compression, bool retain_metadata);
 
+/** Assembles direct HDR JPEG XL with verified global tone-mapping metadata. */
+bool image_sequence_write_jxl_tone(const char *source, const char *target, int depth,
+    int transfer, int quality, bool lossless, double minimum, double threshold, bool relative);
+
 /** Assembles direct HDR APNG with verified global static metadata. */
 bool image_sequence_write_apng_hdr(const char *source, const char *target, int transfer,
                                    const char *compression, const char *display,
@@ -52,7 +56,13 @@ typedef struct {
     unsigned count;
     unsigned loops;
     unsigned transfer;
+    bool working_linear;
+    bool source_hdr;
     double hlg_peak_nits;
+    double jxl_intensity_target;
+    double jxl_min_nits;
+    double jxl_linear_below;
+    bool jxl_relative_to_max_display;
     unsigned long long timestamp_us;
     unsigned long long duration_us;
     unsigned char *pixels;

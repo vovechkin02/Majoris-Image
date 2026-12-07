@@ -1,5 +1,6 @@
 using ImageKit;
 
+/** Creates a nondefault recipe exercising every legacy and active property. */
 private RenderOptions adjusted_recipe () {
     var recipe = new RenderOptions ();
     recipe.version = 4;
@@ -36,7 +37,7 @@ private RenderOptions adjusted_recipe () {
     return recipe;
 }
 
-// Exercise the GLib property inventory so a new property needs a nondefault test value.
+/** Exercises the GLib property inventory, including compatibility-only fields. */
 private void check_properties () {
     var original = adjusted_recipe ();
     var defaults = new RenderOptions ();
@@ -75,6 +76,47 @@ private void check_properties () {
     assert (original.crop_x == 0.25);
 }
 
+/** Checks that each removed photographic effect is rejected rather than silently discarded. */
+private void check_scope_rejection () {
+    var legacy = adjusted_recipe ();
+    var defaults = new RenderOptions ();
+    foreach (var name in new string[] { "exposure", "contrast", "brightness", "highlights",
+        "shadows", "whites", "blacks", "saturation", "vibrance", "temperature", "tint",
+        "clarity", "sharpness", "vignette", "filter", "filter-intensity", "monochrome", "sharpen" }) {
+        var property = ((ObjectClass) typeof (RenderOptions).class_ref ()).find_property (name);
+        var value = Value (property.value_type);
+        legacy.get_property (name, ref value);
+        var recipe = new RenderOptions ();
+        recipe.set_property (name, value);
+        assert (recipe.copy ().serialize () == recipe.serialize ());
+        try {
+            recipe.validate ();
+            assert_not_reached ();
+        } catch (ImageError.UNSUPPORTED failure) {
+            // The compatibility property remains readable but cannot alter pixels.
+        } catch (Error failure) {
+            error ("Unexpected scope validation failure: %s", failure.message);
+        }
+        try {
+            RenderOptions.deserialize (recipe.serialize ());
+            assert_not_reached ();
+        } catch (ImageError.UNSUPPORTED failure) {
+            // Saved legacy effects must fail explicitly as well.
+        } catch (Error failure) {
+            error ("Unexpected recipe parsing failure: %s", failure.message);
+        }
+    }
+    try {
+        var recipe = RenderOptions.deserialize (defaults.serialize ());
+        recipe.crop_width = 0.75;
+        recipe.turns = 1;
+        recipe.validate ();
+    } catch (Error failure) {
+        error ("Geometry-only recipe failed: %s", failure.message);
+    }
+}
+
+/** Checks legacy neutral recipe normalization and copy behavior. */
 private void check_legacy_defaults () {
     try {
         var recipe = RenderOptions.deserialize ("{\"version\":1,\"nearest-neighbour\":true}");
@@ -217,6 +259,7 @@ int main (string[] args) {
     Test.init (ref args);
     Test.add_func ("/render-options/property-inventory", check_properties);
     Test.add_func ("/render-options/legacy-defaults", check_legacy_defaults);
+    Test.add_func ("/render-options/scope-rejection", check_scope_rejection);
     Test.add_func ("/render-options/normalized-preview", check_normalized_preview);
     Test.add_func ("/render-options/invalid-copy", check_invalid_copy);
     Test.add_func ("/render-options/straightened-size", check_straightened_size);

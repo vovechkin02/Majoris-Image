@@ -18,8 +18,10 @@ typedef struct {
     uint32_t manager_name;
     gboolean ready;
     gboolean closed;
-    gboolean supports_pq;
-    gboolean supports_bt2020;
+    uint32_t transfers;
+    uint32_t primaries;
+    gboolean supports_perceptual;
+    gboolean supports_custom_primaries;
     gboolean supports_parametric;
 } OutputRegistry;
 
@@ -35,7 +37,13 @@ typedef struct {
     uint32_t transfer;
     uint32_t primaries;
     gboolean icc;
-    gboolean coordinates_match;
+    gboolean has_coordinates;
+    int32_t coordinates[8];
+    gboolean has_luminance;
+    uint32_t minimum_1e4;
+    uint32_t maximum;
+    uint32_t reference;
+    uint32_t target_maximum;
     guint notify_idle;
     int preference;
 } OutputFeedback;
@@ -80,10 +88,52 @@ static void clear_description(OutputFeedback *watch)
     }
     watch->transfer = watch->primaries = 0;
     watch->icc = FALSE;
-    watch->coordinates_match = FALSE;
+    watch->has_coordinates = FALSE;
+    watch->has_luminance = FALSE;
+    watch->minimum_1e4 = watch->maximum = watch->reference = watch->target_maximum = 0;
 }
 
-/** Classifies only a complete structured PQ/BT.2020 preference as HDR. */
+/** Tests a server-advertised protocol enum without an unbounded bit shift. */
+static gboolean supported_value(uint32_t mask, uint32_t value)
+{
+    return value > 0 && value < 32 && (mask & (UINT32_C(1) << value));
+}
+
+/** Maps the supported Wayland transfer names into the common CICP identifiers. */
+static int transfer_cicp(uint32_t transfer)
+{
+    switch (transfer) {
+    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ: return 16;
+    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_HLG: return 18;
+    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR: return 8;
+    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_BT1886: return 1;
+    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22: return 4;
+    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB:
+    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_SRGB: return 13;
+    default: return 0;
+    }
+}
+
+/** Verifies compatible encoding primaries without confusing them with target primaries. */
+static uint32_t preferred_primaries(OutputFeedback *watch)
+{
+    uint32_t named = watch->primaries;
+    if (watch->has_coordinates) {
+        uint32_t matching = image_hdr_matches_bt2020(watch->coordinates) ?
+            WP_COLOR_MANAGER_V1_PRIMARIES_BT2020 : image_hdr_matches_p3(watch->coordinates) ?
+            WP_COLOR_MANAGER_V1_PRIMARIES_DISPLAY_P3 : 0;
+        if (named == WP_COLOR_MANAGER_V1_PRIMARIES_BT2020 ||
+            named == WP_COLOR_MANAGER_V1_PRIMARIES_DISPLAY_P3 || !named) {
+            if (named && named != matching) {
+                return 0;
+            }
+            named = matching;
+        }
+    }
+    return named;
+}
+
+/** Classifies a complete preference using only supported GTK color state contracts. */
 static void info_done(void *data, struct wp_image_description_info_v1 *info)
 {
     OutputFeedback *watch = data;
@@ -92,13 +142,29 @@ static void info_done(void *data, struct wp_image_description_info_v1 *info)
     }
     wp_image_description_info_v1_destroy(info);
     watch->info = NULL;
-    gboolean pq = !watch->icc && watch->registry->supports_parametric && watch->registry->supports_pq &&
-        watch->registry->supports_bt2020 &&
-        watch->transfer == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ &&
-        watch->coordinates_match && (!watch->primaries ||
-        watch->primaries == WP_COLOR_MANAGER_V1_PRIMARIES_BT2020);
-    // A preferred encoding is a hint, not an active scanout measurement.
-    set_preference(watch, pq ? 2 : 1);
+    OutputRegistry *registry = watch->registry;
+    uint32_t primaries = preferred_primaries(watch);
+    // GTK 4.18 requires a usable parametric sRGB description and perceptual intent.
+    gboolean usable = registry->supports_parametric && registry->supports_perceptual &&
+        supported_value(registry->transfers, WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB) &&
+        (supported_value(registry->primaries, WP_COLOR_MANAGER_V1_PRIMARIES_SRGB) ||
+         registry->supports_custom_primaries);
+    ImageOutputDescription description = {
+        .parametric = usable,
+        .icc = watch->icc,
+        .primaries_valid = primaries && (supported_value(registry->primaries, primaries) ||
+            registry->supports_custom_primaries),
+        .primaries = primaries == WP_COLOR_MANAGER_V1_PRIMARIES_BT2020 ? 9 :
+            primaries == WP_COLOR_MANAGER_V1_PRIMARIES_DISPLAY_P3 ? 12 : 1,
+        .transfer = transfer_cicp(watch->transfer),
+        .transfer_supported = supported_value(registry->transfers, watch->transfer),
+        .has_luminance = watch->has_luminance,
+        .minimum_1e4 = watch->minimum_1e4,
+        .maximum = watch->maximum,
+        .reference = watch->reference,
+        .target_maximum = watch->target_maximum,
+    };
+    set_preference(watch, image_presentation_classify(&description));
     wp_image_description_v1_destroy(watch->description);
     watch->description = NULL;
 }
@@ -114,14 +180,16 @@ static void info_icc(void *data, struct wp_image_description_info_v1 *info, int3
     close(fd);
 }
 
-/** Recognizes the preferred encoding's BT.2020 primaries and D65 white point. */
+/** Retains the encoding coordinates for consistency checks after all events arrive. */
 static void info_coordinates(void *data, struct wp_image_description_info_v1 *info,
     int32_t rx, int32_t ry, int32_t gx, int32_t gy, int32_t bx, int32_t by,
     int32_t wx, int32_t wy)
 {
     (void)info;
     const int32_t coordinates[] = {rx, ry, gx, gy, bx, by, wx, wy};
-    ((OutputFeedback *)data)->coordinates_match = image_hdr_matches_bt2020(coordinates);
+    OutputFeedback *watch = data;
+    watch->has_coordinates = TRUE;
+    memcpy(watch->coordinates, coordinates, sizeof(coordinates));
 }
 
 /** Ignores target gamut coordinates, which need not match the encoding primaries. */
@@ -163,25 +231,25 @@ static void info_transfer(void *data, struct wp_image_description_info_v1 *info,
     ((OutputFeedback *)data)->transfer = value;
 }
 
-/** Does not interpret encoding luminances as measured monitor luminance. */
+/** Retains declared encoding luminances, not measured monitor luminance. */
 static void info_luminances(void *data, struct wp_image_description_info_v1 *info,
                             uint32_t minimum, uint32_t maximum, uint32_t reference)
 {
-    (void)data;
     (void)info;
-    (void)minimum;
-    (void)maximum;
-    (void)reference;
+    OutputFeedback *watch = data;
+    watch->has_luminance = TRUE;
+    watch->minimum_1e4 = minimum;
+    watch->maximum = maximum;
+    watch->reference = reference;
 }
 
-/** Does not use theoretical target luminances to cap image pixel values. */
+/** Retains the target-volume headroom hint without treating it as a measurement. */
 static void info_target_luminance(void *data, struct wp_image_description_info_v1 *info,
                                   uint32_t minimum, uint32_t maximum)
 {
-    (void)data;
     (void)info;
     (void)minimum;
-    (void)maximum;
+    ((OutputFeedback *)data)->target_maximum = maximum;
 }
 
 static const struct wp_image_description_info_v1_listener info_listener = {
@@ -238,7 +306,7 @@ static void request_preferred(OutputFeedback *watch)
     set_preference(watch, 0);
     clear_description(watch);
     if (watch->feedback) {
-        watch->description = wp_color_management_surface_feedback_v1_get_preferred(watch->feedback);
+        watch->description = wp_color_management_surface_feedback_v1_get_preferred_parametric(watch->feedback);
         if (watch->description) {
             wp_image_description_v1_add_listener(watch->description, &description_listener, watch);
         }
@@ -258,12 +326,13 @@ static const struct wp_color_management_surface_feedback_v1_listener feedback_li
     .preferred_changed = preferred_changed,
 };
 
-/** Ignores supported rendering intents; the GTK renderer owns surface submission. */
+/** Records the perceptual intent required by GTK color management. */
 static void supported_intent(void *data, struct wp_color_manager_v1 *manager, uint32_t value)
 {
-    (void)data;
     (void)manager;
-    (void)value;
+    if (value == WP_COLOR_MANAGER_V1_RENDER_INTENT_PERCEPTUAL) {
+        ((OutputRegistry *)data)->supports_perceptual = TRUE;
+    }
 }
 
 /** Records support for structured parametric color descriptions. */
@@ -272,24 +341,26 @@ static void supported_feature(void *data, struct wp_color_manager_v1 *manager, u
     (void)manager;
     if (value == WP_COLOR_MANAGER_V1_FEATURE_PARAMETRIC) {
         ((OutputRegistry *)data)->supports_parametric = TRUE;
+    } else if (value == WP_COLOR_MANAGER_V1_FEATURE_SET_PRIMARIES) {
+        ((OutputRegistry *)data)->supports_custom_primaries = TRUE;
     }
 }
 
-/** Records whether the compositor accepts PQ as a named transfer characteristic. */
+/** Records the supported named transfer characteristics. */
 static void supported_transfer(void *data, struct wp_color_manager_v1 *manager, uint32_t value)
 {
     (void)manager;
-    if (value == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ) {
-        ((OutputRegistry *)data)->supports_pq = TRUE;
+    if (value > 0 && value < 32) {
+        ((OutputRegistry *)data)->transfers |= UINT32_C(1) << value;
     }
 }
 
-/** Records whether the compositor accepts BT.2020 primaries. */
+/** Records supported named primaries. */
 static void supported_primaries(void *data, struct wp_color_manager_v1 *manager, uint32_t value)
 {
     (void)manager;
-    if (value == WP_COLOR_MANAGER_V1_PRIMARIES_BT2020) {
-        ((OutputRegistry *)data)->supports_bt2020 = TRUE;
+    if (value > 0 && value < 32) {
+        ((OutputRegistry *)data)->primaries |= UINT32_C(1) << value;
     }
 }
 
@@ -374,7 +445,9 @@ static void release_manager(OutputRegistry *registry)
     }
     registry->manager = NULL;
     registry->ready = FALSE;
-    registry->supports_pq = registry->supports_bt2020 = registry->supports_parametric = FALSE;
+    registry->transfers = registry->primaries = 0;
+    registry->supports_parametric = registry->supports_perceptual =
+        registry->supports_custom_primaries = FALSE;
     registry->manager_name = 0;
 }
 
@@ -516,7 +589,7 @@ void image_output_feedback_refresh(GtkWidget *widget)
             gdk_wayland_surface_get_wl_surface(surface) == watch->surface) {
             request_preferred(watch);
         } else {
-            image_output_feedback_stop(widget);
+            image_output_feedback_start(widget);
         }
     }
 }

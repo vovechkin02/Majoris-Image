@@ -68,6 +68,9 @@ bool image_codec_hlg_display_scale_configured(const double scene[3], int primari
 bool image_codec_hlg_display_scale_for_peak(const double scene[3], int primaries,
                                              double peak_nits, double *scale);
 
+/** Decodes supported normalized SDR CICP transfer codes; unknown codes return NaN. */
+double image_codec_sdr_transfer_decode(double value, int transfer);
+
 /** Decodes SMPTE ST 2084 into absolute luminance in nits. */
 double image_codec_pq_to_linear(double value);
 
@@ -85,6 +88,16 @@ bool image_codec_hdr_hlg_encode_rec2020(const double rgb[3], double codes[3]);
 /** Converts D65 linear RGB between supported CICP primaries without gamut clipping. */
 bool image_codec_hdr_convert_primaries(const double rgb[3], int source, int target,
                                        double output[3]);
+
+/** Validates standard JPEG XL tone-mapping metadata against the encoded target. */
+bool image_codec_jxl_tone_valid(double target, double minimum, double threshold,
+                                bool relative);
+
+/** Compares tone metadata allowing for the codestream's binary16 quantization. */
+bool image_codec_jxl_tone_matches(double expected, double actual);
+
+/** Computes absolute reference-display luminance from quantized Rec.2020 RGB. */
+double image_codec_hdr_code_luminance(const double codes[3], int transfer);
 
 /** Accumulates maximum and mean absolute maxRGB over one exported raster. */
 typedef struct {

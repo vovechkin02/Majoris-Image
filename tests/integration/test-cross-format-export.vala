@@ -423,6 +423,81 @@ private async void verify_exports (string jpeg_path) throws Error {
     assert (Math.fabs (sample_channel (pixel, 2) - 127.0 / 255) < 0.005);
 }
 
+/** Verifies the fidelity policy through actual HDR, SDR and cropped still round trips. */
+private async void verify_fidelity_conversion () throws Error {
+    var decoder = new DecoderRegistry ();
+    var encoder = new EncoderRegistry ();
+    var directory = File.new_for_path (Environment.get_tmp_dir ());
+    var png = directory.get_child ("fidelity-hdr.png");
+    var tiff = directory.get_child ("fidelity-crop.tiff");
+    var webp = directory.get_child ("fidelity-sdr.webp");
+    var samples = new float[16 * 16 * 4];
+    for (var index = 0; index < samples.length; index += 4) {
+        samples[index] = samples[index + 1] = samples[index + 2] = 2.0f;
+        samples[index + 3] = 0.5f;
+    }
+    var bytes = new uint8[samples.length * 4];
+    Memory.copy (bytes, samples, bytes.length);
+    var frame = new MediaFrame (new PixelBuffer (16, 16, new Bytes (bytes)), true);
+    var request = ExportOptions.for_conversion ("png");
+    var legacy = new ExportOptions ();
+    assert (legacy.dynamic_range == "legacy" && legacy.bit_depth == 16 && !legacy.hdr);
+    assert (request.dynamic_range == "fidelity" && request.bit_depth == 0 &&
+        request.alpha_mode == "preserve" && request.metadata == "compatible");
+    try {
+        yield encoder.encode_media_frame (frame, png, request);
+        var source = yield decoder.open (new ImageSource (png));
+        assert (source.hdr && source.has_alpha && source.bit_depth == 16);
+        assert (Math.fabs (sample_channel (source.preview, 0) - 2.0) < 0.025);
+        assert (Math.fabs (sample_channel (source.preview, 3) - 0.5) < 0.005);
+        var jpeg = encoder.plan_conversion (source, ExportOptions.for_conversion ("JPG"));
+        assert (jpeg.format == "uhdr" && jpeg.hdr_representation == "gain-map" &&
+            jpeg.bit_depth == 0 && jpeg.alpha_mode == "preserve");
+        foreach (var id in new string[] { "avif", "heif" }) {
+            var plan = encoder.plan_conversion (source, ExportOptions.for_conversion (id));
+            assert (plan.hdr_representation == "pq" && plan.profile == "rec2020" &&
+                plan.bit_depth == 12 && plan.alpha_mode == "preserve");
+        }
+        var crop = new RenderOptions ();
+        crop.crop_x = crop.crop_y = 0.25;
+        crop.crop_width = crop.crop_height = 0.5;
+        yield encoder.encode_document (source, tiff, ExportOptions.for_conversion ("tiff"), crop);
+        var cropped = yield decoder.open (new ImageSource (tiff));
+        assert (cropped.hdr && cropped.has_alpha && cropped.bit_depth == 32);
+        assert (cropped.width == 8 && cropped.height == 8);
+        assert (Math.fabs (sample_channel (cropped.preview, 0) - 2.0) < 0.025);
+        assert (Math.fabs (sample_channel (cropped.preview, 3) - 0.5) < 0.005);
+        FileUtils.set_contents (webp.get_path (), "unchanged");
+        var sdr = ExportOptions.for_conversion ("webp");
+        try {
+            yield encoder.encode_document (source, webp, sdr);
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            string contents;
+            FileUtils.get_contents (webp.get_path (), out contents);
+            assert (contents == "unchanged");
+        }
+        sdr.dynamic_range = "fidelity-sdr";
+        yield encoder.encode_document (source, webp, sdr, crop);
+        var converted = yield decoder.open (new ImageSource (webp));
+        assert (!converted.hdr && converted.has_alpha && converted.bit_depth == 8);
+        assert (converted.width == 8 && converted.height == 8);
+        assert (Math.fabs (sample_channel (converted.preview, 3) - 0.5) < 0.01);
+        assert (request.dynamic_range == "fidelity" && request.bit_depth == 0 &&
+            request.metadata == "compatible");
+    } finally {
+        foreach (var file in new File[] { png, tiff, webp }) {
+            FileUtils.unlink (file.get_path ());
+        }
+    }
+}
+
+/** Runs the existing baseline and fidelity-focused scenarios in the same isolated job. */
+private async void verify_all_exports (string jpeg_path) throws Error {
+    yield verify_exports (jpeg_path);
+    yield verify_fidelity_conversion ();
+}
+
 /** Runs the focused cross-format export integration scenario. */
 int main (string[] args) {
     if (args.length != 2) {
@@ -430,9 +505,9 @@ int main (string[] args) {
     }
     var loop = new MainLoop ();
     var status = 0;
-    verify_exports.begin (args[1], (obj, result) => {
+    verify_all_exports.begin (args[1], (obj, result) => {
         try {
-            verify_exports.end (result);
+            verify_all_exports.end (result);
         } catch (Error error) {
             stderr.printf ("%s\n", error.message);
             status = 1;

@@ -15,11 +15,20 @@ namespace ImageKit {
             if (policy == "remove-all") {
                 return result;
             }
+            var source = new GExiv2.Metadata ();
             try {
-                var source = new GExiv2.Metadata ();
                 if (!source.open_path (path)) {
                     throw new ImageError.EXPORT ("Cannot read original metadata");
                 }
+            } catch (Error error) {
+                // Some supported raster sources have no GExiv2 reader. The compatible
+                // policy permits omission of unreadable descriptive metadata, not color.
+                if (policy == "compatible") {
+                    return result;
+                }
+                throw new ImageError.EXPORT ("Fallback metadata: %s", error.message);
+            }
+            try {
                 result.collect (source, source.get_exif_tags (), policy);
                 result.collect (source, source.get_xmp_tags (), policy);
                 result.collect (source, source.get_iptc_tags (), policy);
@@ -27,6 +36,69 @@ namespace ImageKit {
             } catch (Error error) {
                 throw new ImageError.EXPORT ("Fallback metadata: %s", error.message);
             }
+        }
+
+        /** Reads only descriptive tags from the selected TIFF directory, never the first page. */
+        internal static FallbackMetadata read_tiff_page (string path, int page,
+                                                         string policy) throws Error {
+            var result = new FallbackMetadata ();
+            if (policy in new string[] { "remove-all", "remove-identifying" }) {
+                return result;
+            }
+            var parser = new Json.Parser ();
+            parser.load_from_data (ImageNative.tiff_page_details (path, page));
+            var details = parser.get_root ().get_object ();
+            string[] mappings = {
+                "document-name", "Exif.Image.DocumentName", "description", "Exif.Image.ImageDescription",
+                "camera-make", "Exif.Image.Make", "camera-model", "Exif.Image.Model",
+                "software", "Exif.Image.Software", "date-time", "Exif.Image.DateTime",
+                "creator", "Exif.Image.Artist", "host-computer", "Exif.Image.HostComputer",
+                "copyright", "Exif.Image.Copyright", "page-name", "Exif.Image.PageName"
+            };
+            for (var index = 0; index < mappings.length; index += 2) {
+                if (details.has_member (mappings[index])) {
+                    var array = new Json.Array ();
+                    array.add_string_element (details.get_string_member (mappings[index]));
+                    result.tags.set_array_member (mappings[index + 1], array);
+                }
+            }
+            return result;
+        }
+
+        /** Reads only the selected native HEIF item through a metadata-only surrogate. */
+        internal static FallbackMetadata read_heif_item (string source, int page, string output,
+                                                         string policy) throws Error {
+            var path = output + ".source-tags.png";
+            try {
+                ImageNative.heif_metadata_surrogate (source, page, path);
+                return read (path, policy);
+            } catch (Error error) {
+                if (policy == "compatible") {
+                    return new FallbackMetadata ();
+                }
+                throw error;
+            } finally {
+                FileUtils.unlink (path);
+            }
+        }
+
+        /** Reads standard JPEG XL boxes independently of installed metadata reader support. */
+        internal static FallbackMetadata read_jxl (string source, string output,
+                                                   string policy) throws Error {
+            var path = output + ".source-tags.png";
+            try {
+                ImageNative.jxl_metadata_surrogate (source, path);
+                return read (path, policy);
+            } catch (Error error) {
+                return read (source, policy);
+            } finally {
+                FileUtils.unlink (path);
+            }
+        }
+
+        /** Checks whether a policy has any selected descriptive metadata. */
+        internal bool empty () {
+            return tags.get_size () == 0;
         }
 
         /** Identifies capture settings that do not describe the output pixel layout. */
@@ -58,7 +130,14 @@ namespace ImageKit {
                 "Exif.Image.XResolution", "Exif.Image.YResolution", "Exif.Image.ResolutionUnit",
                 "Exif.Image.YCbCrPositioning", "Exif.Image.YCbCrSubSampling",
                 "Xmp.tiff.Orientation", "Xmp.tiff.ImageWidth", "Xmp.tiff.ImageLength",
-                "Xmp.exif.PixelXDimension", "Xmp.exif.PixelYDimension", "Xmp.exif.ColorSpace"
+                "Xmp.exif.PixelXDimension", "Xmp.exif.PixelYDimension", "Xmp.exif.ColorSpace",
+                "Exif.Image.TileWidth", "Exif.Image.TileLength", "Exif.Image.TileOffsets",
+                "Exif.Image.TileByteCounts", "Exif.Image.SampleFormat", "Exif.Image.ExtraSamples",
+                "Exif.Image.Predictor", "Exif.Image.NewSubfileType", "Exif.Image.SubfileType",
+                "Exif.Image.PageNumber", "Exif.Image.InterColorProfile",
+                "Xmp.tiff.BitsPerSample", "Xmp.tiff.Compression", "Xmp.tiff.PhotometricInterpretation",
+                "Xmp.tiff.SamplesPerPixel", "Xmp.tiff.PlanarConfiguration",
+                "Xmp.tiff.XResolution", "Xmp.tiff.YResolution", "Xmp.tiff.ResolutionUnit"
             };
         }
 
@@ -80,7 +159,13 @@ namespace ImageKit {
                 "Iptc.Application2.DateCreated", "Iptc.Application2.TimeCreated",
                 "Iptc.Application2.Caption", "Iptc.Application2.Byline",
                 "Iptc.Application2.Copyright", "Iptc.Application2.Keywords",
-                "Iptc.Application2.ObjectName", "Iptc.Application2.Headline"
+                "Iptc.Application2.ObjectName", "Iptc.Application2.Headline",
+                "Iptc.Application2.Credit", "Iptc.Application2.Source", "Iptc.Application2.Writer",
+                "Iptc.Application2.City", "Iptc.Application2.ProvinceState",
+                "Iptc.Application2.CountryName", "Iptc.Application2.CountryCode",
+                "Xmp.photoshop.Headline", "Xmp.photoshop.Credit", "Xmp.photoshop.Source",
+                "Xmp.photoshop.DateCreated", "Xmp.photoshop.City", "Xmp.photoshop.State",
+                "Xmp.photoshop.Country", "Xmp.xmp.Label"
             };
         }
 
@@ -101,6 +186,9 @@ namespace ImageKit {
                     continue;
                 }
                 if (!technical (tag) && !descriptive (tag) && !gps) {
+                    if (policy == "compatible") {
+                        continue;
+                    }
                     throw new ImageError.EXPORT ("Cannot safely retain metadata tag %s", tag);
                 }
                 // EXIF strings preserve rational and ASCII fields as represented by Exiv2;
@@ -109,6 +197,9 @@ namespace ImageKit {
                 if (tag.has_prefix ("Exif.")) {
                     var value = source.try_get_tag_string (tag);
                     if (value == null) {
+                        if (policy == "compatible") {
+                            continue;
+                        }
                         throw new ImageError.EXPORT ("Cannot read metadata tag %s", tag);
                     }
                     values = { value };
@@ -116,6 +207,9 @@ namespace ImageKit {
                     values = source.try_get_tag_multiple (tag);
                 }
                 if (values == null || values.length == 0) {
+                    if (policy == "compatible") {
+                        continue;
+                    }
                     throw new ImageError.EXPORT ("Cannot read metadata tag %s", tag);
                 }
                 var array = new Json.Array ();
@@ -130,46 +224,126 @@ namespace ImageKit {
             }
         }
 
-        /** Attaches supported tags to the finished SDR file and verifies them by reopening it. */
-        internal void write (string path, ExportOptions settings) throws Error {
-            if (settings.metadata == "remove-all" ||
-                (settings.metadata == "preserve" && tags.get_size () == 0)) {
+        /** Limits the donor to metadata families actually supported by the destination. */
+        private void filter_carrier (string format, string policy) throws Error {
+            if (!(format in new string[] { "jxl", "heif", "avif", "uhdr" })) {
                 return;
             }
-            var capability = EncoderFormat.lookup (settings.format);
-            // These are the initial verified metadata-editing candidates. Never post-edit
-            // gain maps, direct HDR signaling, or unsupported container structures.
-            if (settings.hdr || !(capability.kind in new EncoderKind[] {
-                EncoderKind.JPEG, EncoderKind.PNG, EncoderKind.TIFF, EncoderKind.WEBP
-            })) {
-                throw new ImageError.EXPORT ("Cannot retain source metadata in this output mode");
-            }
-            try {
-                var before = ImageNative.metadata_color_identity (path);
-                var target = new GExiv2.Metadata ();
-                if (!target.open_path (path)) {
-                    throw new ImageError.EXPORT ("Cannot open output metadata");
+            // Collect names before mutating the JSON object.
+            var omitted = new GLib.List<string> ();
+            foreach (var tag in tags.get_members ()) {
+                if (tag.has_prefix ("Iptc.") || (format == "uhdr" && !tag.has_prefix ("Exif."))) {
+                    if (policy != "compatible") {
+                        throw new ImageError.EXPORT ("Destination cannot retain metadata tag %s", tag);
+                    }
+                    omitted.append (tag);
                 }
-                foreach (var tag in tags.get_members ()) {
-                    var values = tags.get_array_member (tag);
-                    if (tag.has_prefix ("Exif.")) {
-                        if (!target.try_set_tag_string (tag, values.get_string_element (0))) {
-                            throw new ImageError.EXPORT ("Cannot retain metadata tag %s", tag);
-                        }
-                    } else {
-                        var items = new string[values.get_length ()];
-                        for (uint index = 0; index < values.get_length (); index++) {
-                            items[index] = values.get_string_element (index);
-                        }
-                        if (!target.try_set_tag_multiple (tag, items)) {
-                            throw new ImageError.EXPORT ("Cannot retain metadata tag %s", tag);
-                        }
+            }
+            foreach (var tag in omitted) {
+                tags.remove_member (tag);
+            }
+        }
+
+        /** Serializes and verifies only the selected tags on a freshly encoded file. */
+        private void write_tags (string path, string policy) throws Error {
+            var target = new GExiv2.Metadata ();
+            if (!target.open_path (path)) {
+                throw new ImageError.EXPORT ("Cannot open output metadata");
+            }
+            foreach (var tag in tags.get_members ()) {
+                var values = tags.get_array_member (tag);
+                if (tag.has_prefix ("Exif.")) {
+                    if (!target.try_set_tag_string (tag, values.get_string_element (0))) {
+                        throw new ImageError.EXPORT ("Cannot retain metadata tag %s", tag);
+                    }
+                } else {
+                    var items = new string[values.get_length ()];
+                    for (uint index = 0; index < values.get_length (); index++) {
+                        items[index] = values.get_string_element (index);
+                    }
+                    if (!target.try_set_tag_multiple (tag, items)) {
+                        throw new ImageError.EXPORT ("Cannot retain metadata tag %s", tag);
                     }
                 }
-                if (!target.save_file (path)) {
-                    throw new ImageError.EXPORT ("Cannot write retained metadata");
+            }
+            if (!target.save_file (path)) {
+                throw new ImageError.EXPORT ("Cannot write retained metadata");
+            }
+            verify (path, policy);
+        }
+
+        /** Creates a verified metadata-only donor for a native container writer. */
+        internal string? prepare_donor (string output, ExportOptions settings) throws Error {
+            filter_carrier (settings.format, settings.metadata);
+            if (empty ()) {
+                return null;
+            }
+            var path = output + (settings.format == "png" ? ".tags.png" : ".tags.jpg");
+            Vips.Image blank;
+            ImageProcessor.check (Vips.black (out blank, 1, 1, null));
+            ImageProcessor.check (blank.write_to_file (path, null));
+            write_tags (path, settings.metadata);
+            var metadata = new GExiv2.Metadata ();
+            if (!metadata.open_path (path)) {
+                throw new ImageError.EXPORT ("Cannot verify metadata donor geometry");
+            }
+            foreach (var tag in metadata.get_exif_tags ()) {
+                if (tag.has_prefix ("Exif.Thumbnail.") || tag in new string[] {
+                    "Exif.Image.ImageWidth", "Exif.Image.ImageLength", "Exif.Photo.PixelXDimension",
+                    "Exif.Photo.PixelYDimension", "Exif.Image.Orientation" }) {
+                    if (tag == "Exif.Image.Orientation" && metadata.try_get_tag_string (tag) == "1") {
+                        continue;
+                    }
+                    throw new ImageError.EXPORT ("Metadata donor contains stale geometry %s", tag);
                 }
-                verify (path, settings.metadata);
+            }
+            return path;
+        }
+
+        /** Attaches selected metadata after encoding without replacing color or geometry. */
+        internal void write (string path, ExportOptions settings, string? donor = null) throws Error {
+            if (settings.metadata == "remove-all") {
+                return;
+            }
+            if (empty ()) {
+                if (settings.metadata != "compatible" && settings.format in new string[] {
+                    "jpeg", "tiff", "webp", "png" }) {
+                    verify (path, settings.metadata);
+                }
+                return;
+            }
+            try {
+                if (settings.format in new string[] { "heif", "avif", "uhdr" }) {
+                    if (donor == null) {
+                        throw new ImageError.EXPORT ("Missing native metadata donor");
+                    }
+                    // The direct HDR encoder already checked exact item payloads. The
+                    // SDR saver may normalize EXIF, so verify its semantic tag values.
+                    if (!settings.hdr) {
+                        var surrogate = path + ".verified-tags.png";
+                        try {
+                            ImageNative.heif_metadata_surrogate (path, 0, surrogate);
+                            verify (surrogate, settings.metadata);
+                        } finally {
+                            FileUtils.unlink (surrogate);
+                        }
+                    }
+                    return;
+                }
+                if (settings.format in new string[] { "png", "jxl" }) {
+                    var prepared = donor ?? prepare_donor (path, settings);
+                    if (prepared != null) {
+                        ImageNative.attach_descriptive_metadata (prepared, path, settings.format);
+                        // PNG readers expose the same tag families as the donor. JPEG XL
+                        // framing preserves exact donor bytes even without an Exiv2 reader.
+                        if (settings.format == "png") {
+                            verify (path, settings.metadata);
+                        }
+                    }
+                    return;
+                }
+                var before = ImageNative.metadata_color_identity (path);
+                write_tags (path, settings.metadata);
                 if (before != ImageNative.metadata_color_identity (path)) {
                     throw new ImageError.EXPORT ("Metadata edit changed output color or geometry");
                 }
@@ -180,7 +354,7 @@ namespace ImageKit {
 
         /** Rejects unexpected nonstructural tags after a privacy-filtered metadata write. */
         private void verify_privacy (string[] names, string policy) throws Error {
-            if (policy != "remove-gps" && policy != "remove-identifying") {
+            if (!(policy in new string[] { "remove-gps", "remove-identifying", "compatible" })) {
                 return;
             }
             foreach (var tag in names) {

@@ -90,6 +90,8 @@ static void prepare_hdr(GTask *task, gpointer object, gpointer data, GCancellabl
 {
     (void)object;
     GBytes *input = data;
+    ImagePresentationEncoding encoding = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(task),
+        "imagekit-presentation-encoding"));
     gsize size = 0;
     const void *source = g_bytes_get_data(input, &size);
     if (g_task_return_error_if_cancelled(task)) {
@@ -106,7 +108,7 @@ static void prepare_hdr(GTask *task, gpointer object, gpointer data, GCancellabl
                                 "Cannot allocate HDR presentation samples");
         return;
     }
-    if (!image_hdr_convert_rgba(source, output, size, conversion_canceled, stop)) {
+    if (!image_presentation_convert_rgba(source, output, size, encoding, conversion_canceled, stop)) {
         g_free(output);
         if (!g_task_return_error_if_cancelled(task)) {
             g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
@@ -117,14 +119,22 @@ static void prepare_hdr(GTask *task, gpointer object, gpointer data, GCancellabl
     g_task_return_pointer(task, g_bytes_new_take(output, size), (GDestroyNotify)g_bytes_unref);
 }
 
-/** Starts cancellable PQ conversion without blocking the GTK main context. */
-void image_hdr_prepare_async(GBytes *input, GCancellable *stop, GAsyncReadyCallback callback,
-                             gpointer data)
+/** Starts cancellable color conversion without blocking the GTK main context. */
+void image_presentation_prepare_async(GBytes *input, int encoding, GCancellable *stop,
+    GAsyncReadyCallback callback, gpointer data)
 {
     GTask *task = g_task_new(NULL, stop, callback, data);
     g_task_set_task_data(task, g_bytes_ref(input), (GDestroyNotify)g_bytes_unref);
+    g_object_set_data(G_OBJECT(task), "imagekit-presentation-encoding", GINT_TO_POINTER(encoding));
     g_task_run_in_thread(task, prepare_hdr);
     g_object_unref(task);
+}
+
+/** Retains the original asynchronous PQ entry point. */
+void image_hdr_prepare_async(GBytes *input, GCancellable *stop, GAsyncReadyCallback callback,
+                             gpointer data)
+{
+    image_presentation_prepare_async(input, IMAGE_PRESENTATION_PQ, stop, callback, data);
 }
 
 /** Retrieves the completed immutable PQ sample buffer or its conversion error. */
@@ -138,4 +148,39 @@ GdkTexture *image_texture_new_pq(GBytes *bytes, int width, int height, gsize str
 {
     return image_texture_new_float_rgba(bytes, width, height, stride,
                                         gdk_color_state_get_rec2100_pq());
+}
+
+/** Finishes an asynchronous conversion using the original immutable-byte contract. */
+GBytes *image_presentation_prepare_finish(GAsyncResult *result, GError **error)
+{
+    return image_hdr_prepare_finish(result, error);
+}
+
+/** Builds a texture tagged with the precise encoding of its already converted pixels. */
+GdkTexture *image_texture_new_presentation(GBytes *bytes, int width, int height, gsize stride,
+    int encoding)
+{
+    if (encoding == IMAGE_PRESENTATION_PQ) {
+        return image_texture_new_pq(bytes, width, height, stride);
+    }
+    if (encoding == IMAGE_PRESENTATION_LINEAR || encoding == IMAGE_PRESENTATION_BT2020_SDR) {
+        return image_texture_new_float_rgba(bytes, width, height, stride,
+            gdk_color_state_get_rec2100_linear());
+    }
+    if (encoding != IMAGE_PRESENTATION_HLG && encoding != IMAGE_PRESENTATION_HLG_SDR &&
+        encoding != IMAGE_PRESENTATION_P3) {
+        return NULL;
+    }
+    g_autoptr(GdkCicpParams) params = gdk_cicp_params_new();
+    gdk_cicp_params_set_color_primaries(params, encoding == IMAGE_PRESENTATION_P3 ? 12 : 9);
+    gdk_cicp_params_set_transfer_function(params, encoding == IMAGE_PRESENTATION_P3 ? 8 : 18);
+    gdk_cicp_params_set_matrix_coefficients(params, 0);
+    gdk_cicp_params_set_range(params, GDK_CICP_RANGE_FULL);
+    GdkColorState *state = gdk_cicp_params_build_color_state(params, NULL);
+    if (!state) {
+        return NULL;
+    }
+    GdkTexture *texture = image_texture_new_float_rgba(bytes, width, height, stride, state);
+    gdk_color_state_unref(state);
+    return texture;
 }

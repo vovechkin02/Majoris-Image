@@ -62,9 +62,12 @@ OOTF before re-encoding. The source's transfer-coded samples are kept at the
 original 8/16-bit output precision; sub-8-bit palette/grayscale expands to 8.
 
 The native compositor supports untagged/sRGB SDR and full-range Rec.2020 PQ/HLG
-cICP. SDR inputs with arbitrary ICC, unsupported gamma/chromaticity or
-metadata-dependent routing retain the existing Glycin fallback. Unsupported HDR
-profiles are rejected rather than tone-mapped or relabeled. Opt-in mastering retention for native HDR APNG-to-APNG export stages each
+cICP. Supported additional CICP, embedded ICC, and gamma/chromaticity
+sources use canonical floating-point straight-alpha RGBA, converting each
+rectangle before composition and keeping source color identity separate from
+working samples. Descriptive-metadata-dependent unprofiled SDR routing retains
+the existing Glycin fallback. Unsupported color profiles are not treated as
+verified sRGB. Opt-in mastering retention for native HDR APNG-to-APNG export stages each
 selected frame separately, checks identical valid global mastering metadata,
 and does not copy source content-light measurements. The final writer verifies
 the emitted global metadata. Other per-frame metadata remains unsupported. The header probe reads
@@ -77,7 +80,8 @@ complete validation of the compressed pixel streams of later unselected frames.
 
 APNG composition is bounded to 1,024 frames, 32 Mi-pixel canvas, 512 Mi-pixel
 rectangle work, 16,383 pixels per edge, 32 MiB per input chunk and 256 MiB of
-source bytes. JPEG XL decoding permits up to 1,024 displayed frames and
+source bytes. The managed float canvas has a separate 8 Mi-pixel limit to
+bound its larger working allocation. JPEG XL decoding permits up to 1,024 displayed frames and
 512 Mi-pixel aggregate work. JPEG XL and HEIF assembly retain the existing
 128-frame, 32 Mi-pixel aggregate, 128 MiB staging and 256 MiB publication
 limits. Existing worker CPU/address-space and cancellation bounds still apply.
@@ -131,3 +135,19 @@ the native sequence writer; the host checks source geometry and explicitly
 specified output dimensions against that limit before staging. Other timed
 formats retain their existing 33,554,432-pixel per-frame ceiling. Independent
 HEIF collections retain their existing limits.
+
+
+## Bounded navigation (Priority 7)
+
+Supported native APNG, GIF, WebP, JPEG XL, AVIF and HEIF sequences can provide
+container-only timing for the time scale. The fast path is source-stamped,
+bounded, and checked against the open document; it falls back to indexed
+preview reads when exact timing is unavailable. Zero or discontinuous durations
+are not silently synthesized. APNG CRC validation does not imply that every
+compressed raster was inflated. AVIF and HEIF use their selected presentation
+track semantics, including supported HEIF edits. JPEG XL header timing and
+verified selected-frame early termination do not change its supported color,
+precision, animation or work-limit contracts. The initial JPEG XL decode and
+writer verification still require full traversal. Bounded decoded-preview and
+prepared-texture caches improve repeated navigation without changing frame
+pixels, timing, or source-resolution export.

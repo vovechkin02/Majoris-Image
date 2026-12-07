@@ -313,10 +313,29 @@ static void check_jxl_sequence(const char *source, const char *stage, const char
     assert(image_sequence_read_jxl(target, 1, &frame) == 1);
     assert(frame.depth == 16 && frame.transfer == (unsigned)transfer && frame.count == 2);
     assert(frame.width == 2 && frame.height == 1 && frame.loops == 3);
+    assert(frame.jxl_intensity_target == (transfer == 16 ? 10000 : transfer == 18 ? 1000 : 203));
+    assert(frame.jxl_min_nits >= 0 && frame.jxl_min_nits <= frame.jxl_intensity_target);
+    assert(frame.jxl_linear_below >= 0);
     assert(frame.duration_us == 75000 && frame.timestamp_us == 50000);
     assert(frame.pixels[0] == 0x7f && frame.pixels[1] == 0xff);
     free(frame.pixels);
     assert(!unlink(target));
+    if (transfer != 13) {
+        bool relative = transfer == 18;
+        double threshold = relative ? .25 : 100;
+        assert(image_sequence_write_jxl_tone(stage, target, 16, transfer, 100,
+            true, 0, threshold, relative));
+        assert(image_sequence_read_jxl(target, 1, &frame) == 1);
+        assert(frame.jxl_min_nits == 0 && frame.jxl_linear_below == threshold);
+        assert(frame.jxl_relative_to_max_display == relative);
+        assert(frame.duration_us == 75000 && frame.timestamp_us == 50000);
+        free(frame.pixels);
+        assert(!unlink(target));
+        // The transparent black pixel in this fixture makes a positive minimum invalid.
+        assert(!image_sequence_write_jxl_tone(stage, target, 16, transfer, 100,
+            true, 1, threshold, relative));
+        assert(access(target, F_OK) != 0);
+    }
 }
 #endif
 
@@ -336,7 +355,7 @@ static void check_heif_sequence(const char *first, const char *second, const cha
         ImageHdrPngMetadata expected;
         assert(image_codec_hdr_png_metadata(sources[i], &expected));
         GError *error = NULL;
-        VipsImage *frame = image_codec_sequence(target, i, TRUE, 2, &error);
+        VipsImage *frame = image_codec_sequence(target, i, FALSE, 2, &error);
         assert(frame && !error);
         const void *payload = NULL;
         size_t size = 0;
@@ -365,7 +384,7 @@ static void check_heif_sequence(const char *first, const char *second, const cha
     double measured[2];
     for (unsigned i = 0; i < 2; i++) {
         GError *error = NULL;
-        VipsImage *frame = image_codec_sequence(target, i, TRUE, 2, &error);
+        VipsImage *frame = image_codec_sequence(target, i, FALSE, 2, &error);
         assert(frame && !error);
         assert(!vips_image_get_double(frame, "hdr-max-cll-nits", &measured[i]));
         g_object_unref(frame);

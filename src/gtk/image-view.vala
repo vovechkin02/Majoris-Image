@@ -51,6 +51,9 @@ namespace ImageKit {
         /** Description of presentation capability or a fallback decision. */
         public string presentation_diagnostic {
             get {
+                if (presentation_pending && presented.encoding != PresentationEncoding.WORKING) {
+                    return "Updating output presentation.";
+                }
                 return texture != null ? presented.diagnostic : "";
             }
         }
@@ -111,12 +114,16 @@ namespace ImageKit {
         private Gdk.Texture? texture;
         private Gdk.Texture? sdr_fallback;
         private ImageDocument? sdr_fallback_source;
+        private PresentationDecision sdr_fallback_decision;
         private PresentationDecision presented;
         private ImageDocument? frame_source;
         private uint presentation_generation;
         private Cancellable presentation_work = new Cancellable ();
         private bool presentation_pending;
         private bool media_preview;
+        private MediaFrame? preview_media_frame;
+        private MediaFrameSource? preview_media_source;
+        private int preview_media_edge;
         private PresentationDecision pending_decision;
         private ListModel? monitors;
         private ulong monitors_changed;
@@ -324,6 +331,9 @@ namespace ImageKit {
         private uint invalidate () {
             generation++;
             media_preview = false;
+            preview_media_frame = null;
+            preview_media_source = null;
+            preview_media_edge = 0;
             cancel_presentation ();
             frame_source = null;
             sdr_fallback = null;
@@ -404,21 +414,24 @@ namespace ImageKit {
             }
         }
 
-        /** Displays validated SDR media pixels at the original oriented source geometry. */
-        internal uint set_media_preview (PixelBuffer pixels, int width, int height,
-                                         bool source_hdr) {
+        /** Displays prepared media pixels while retaining the original immutable transport. */
+        internal uint set_media_preview (Gdk.Texture prepared, int width, int height,
+            bool source_hdr, MediaFrame? frame, MediaFrameSource? source, int edge,
+            PresentationDecision decision) {
             var request = clear_request ();
             if (!is_current (request)) {
                 return request;
             }
             freeze_notify ();
-            texture = texture_for_pixels (pixels);
+            texture = prepared;
             media_preview = true;
+            preview_media_frame = frame;
+            preview_media_source = source;
+            preview_media_edge = edge;
             image_width = width;
             image_height = height;
             page_count = 1;
             hdr_source = source_hdr;
-            var decision = Presentation.inspect (this, PresentationPolicy.SDR, source_hdr);
             publish_presentation (decision);
             state = ViewState.READY;
             thaw_notify ();
@@ -482,10 +495,10 @@ namespace ImageKit {
                 try {
                     prepared = yield Presentation.render_texture (value, decision, stop);
                 } catch (Error error) {
-                    if (!decision.hdr_texture || stop.is_cancelled ()) {
+                    if (decision.encoding == PresentationEncoding.WORKING || stop.is_cancelled ()) {
                         throw error;
                     }
-                    decision = Presentation.failed_hdr (presentation_policy);
+                    decision = Presentation.failed (presentation_policy, value.hdr);
                     prepared = yield Presentation.render_texture (value, decision, stop);
                 }
                 stop.set_error_if_cancelled ();
@@ -493,12 +506,19 @@ namespace ImageKit {
                 if (!requested.same_pixels (latest)) {
                     continue;
                 }
-                if (is_current (request)) {
-                    show_document (value, prepared, decision.same_pixels (latest) ? latest : decision,
-                        animation_error);
+                if (!is_current (request)) {
+                    throw new IOError.CANCELLED ("Image request was replaced");
+                }
+                show_document (value, prepared, decision.same_pixels (latest) ? latest : decision,
+                    animation_error);
+                // READY/document notifications can synchronously replace this source.
+                stop.set_error_if_cancelled ();
+                if (!is_current (request)) {
+                    throw new IOError.CANCELLED ("Image request was replaced");
                 }
                 return;
             }
+            throw new IOError.CANCELLED ("Image request was replaced");
         }
 
         /** Attaches or detaches output monitor/surface signals for HDR changes. */
@@ -549,11 +569,12 @@ namespace ImageKit {
 
         /** Retains a bounded SDR still preview to avoid a blank frame on downgrade. */
         private void remember_sdr_fallback (PresentationDecision decision) {
-            if (!animated && document != null && document.hdr && decision.tone_map &&
-                texture != null && (int64) texture.get_width () * texture.get_height () * 16 <=
-                    32 * 1024 * 1024) {
+            if (!animated && (media_preview || document != null) && hdr_source &&
+                decision.tone_map && texture != null &&
+                (int64) texture.get_width () * texture.get_height () * 16 <= 32 * 1024 * 1024) {
                 sdr_fallback = texture;
                 sdr_fallback_source = document;
+                sdr_fallback_decision = decision;
             }
         }
 
@@ -561,11 +582,12 @@ namespace ImageKit {
         private void publish_presentation (PresentationDecision decision) {
             presented = decision;
             remember_sdr_fallback (decision);
-            tiles.reset (get_mapped () && !animated && texture != null ? document : null,
-                decision.tone_map, decision.hdr_texture);
+            tiles.reset_encoding (get_mapped () && !animated && texture != null ? document : null,
+                decision.tone_map, decision.encoding);
             presentation_status = decision.status;
             notify_property ("presentation-diagnostic");
             queue_draw ();
+            crop_pixels_changed ();
         }
 
         /** Selects the appropriate output profile and updates the displayed pixels. */
@@ -574,19 +596,15 @@ namespace ImageKit {
             if (disposed) {
                 return;
             }
-            if (source == null) {
-                if (media_preview && texture != null) {
-                    publish_presentation (Presentation.inspect (this, PresentationPolicy.SDR,
-                        hdr_source));
-                    return;
-                }
+            if (source == null && !media_preview) {
                 if (texture != null) {
                     bool external_hdr;
                     publish_presentation (Presentation.external (texture, out external_hdr));
                 }
                 return;
             }
-            var decision = Presentation.inspect (this, presentation_policy, source.hdr);
+            var hdr = source != null ? source.hdr : hdr_source;
+            var decision = Presentation.inspect (this, presentation_policy, hdr);
             if (presentation_pending && pending_decision.same_pixels (decision)) {
                 // A duplicate monitor/feedback notification does not restart conversion.
                 pending_decision = decision;
@@ -599,7 +617,7 @@ namespace ImageKit {
                 return;
             }
             if (decision.tone_map && !animated && sdr_fallback != null &&
-                sdr_fallback_source == source) {
+                sdr_fallback_source == source && sdr_fallback_decision.same_pixels (decision)) {
                 texture = sdr_fallback;
                 publish_presentation (decision);
                 animation.resume_after_presentation ();
@@ -608,47 +626,58 @@ namespace ImageKit {
             tiles.reset (null);
             presentation_pending = true;
             pending_decision = decision;
+            if (presented.encoding != PresentationEncoding.WORKING) {
+                presentation_status = PresentationStatus.NONE;
+                notify_property ("presentation-diagnostic");
+            }
             queue_draw ();
+            crop_pixels_changed ();
             animation.hold_for_presentation ();
-            refresh_presentation.begin (source, decision, presentation_generation, presentation_work);
+            refresh_presentation.begin (source, preview_media_frame, preview_media_source,
+                preview_media_edge, hdr, decision, presentation_generation, presentation_work);
         }
 
         /** Rebuilds presentation decisions after output capability changes. */
-        private async void refresh_presentation (ImageDocument source, PresentationDecision decision,
-                                                  uint request, Cancellable stop) {
+        private async void refresh_presentation (ImageDocument? source, MediaFrame? media_frame,
+            MediaFrameSource? media_source, int edge, bool hdr, PresentationDecision decision,
+            uint request, Cancellable stop) {
             try {
                 Gdk.Texture prepared;
                 try {
-                    prepared = yield Presentation.render_texture (source, decision, stop);
+                    prepared = yield render_source_texture (source, media_frame, media_source,
+                        edge, decision, stop);
                 } catch (Error error) {
-                    if (!decision.hdr_texture || stop.is_cancelled ()) {
+                    if (decision.encoding == PresentationEncoding.WORKING || stop.is_cancelled ()) {
                         throw error;
                     }
-                    decision = Presentation.failed_hdr (presentation_policy);
-                    prepared = yield Presentation.render_texture (source, decision, stop);
+                    decision = Presentation.failed (presentation_policy, hdr);
+                    prepared = yield render_source_texture (source, media_frame, media_source,
+                        edge, decision, stop);
                 }
                 if (disposed || stop.is_cancelled () || request != presentation_generation) {
                     return;
                 }
-                var latest = Presentation.inspect (this, presentation_policy, source.hdr);
+                var latest = Presentation.inspect (this, presentation_policy, hdr);
                 if (!pending_decision.same_pixels (latest)) {
                     update_presentation ();
                     return;
                 }
                 pending_decision = latest;
                 texture = prepared;
+                presentation_pending = false;
                 publish_presentation (decision.same_pixels (pending_decision) ?
-                    pending_decision : Presentation.failed_hdr (presentation_policy));
+                    pending_decision : Presentation.failed (presentation_policy, hdr));
             } catch (Error error) {
                 if (!stop.is_cancelled () && request == presentation_generation) {
                     warning = error.message;
-                    if (presented.hdr_texture) {
-                        // Never retain a stale PQ texture on an output that no longer prefers it.
+                    if (presented.encoding != PresentationEncoding.WORKING) {
+                        // Never retain stale encoded pixels on an incompatible output.
                         texture = null;
                         presented = {};
                         presentation_status = PresentationStatus.NONE;
                         notify_property ("presentation-diagnostic");
                         queue_draw ();
+                        crop_pixels_changed ();
                     } else {
                         publish_presentation (presented);
                     }
@@ -656,10 +685,22 @@ namespace ImageKit {
             } finally {
                 if (!disposed && request == presentation_generation) {
                     presentation_pending = false;
+                    notify_property ("presentation-diagnostic");
                     queue_draw ();
+                    crop_pixels_changed ();
                     animation.resume_after_presentation ();
                 }
             }
+        }
+
+        /** Prepares the retained source without changing crop geometry or the selected frame. */
+        private async Gdk.Texture render_source_texture (ImageDocument? source, MediaFrame? media_frame,
+            MediaFrameSource? media_source, int edge, PresentationDecision decision,
+            Cancellable stop) throws Error {
+            if (source != null) {
+                return yield Presentation.render_texture (source, decision, stop);
+            }
+            return yield Presentation.render_media_texture (media_frame, media_source, edge, decision, stop);
         }
 
         /** Checks whether document animation has frames and supported playback timing. */
@@ -755,6 +796,10 @@ namespace ImageKit {
                         warning = "Full RAW development failed: " + e.message;
                     }
                 }
+                stop.set_error_if_cancelled ();
+                if (!is_current (request)) {
+                    throw new IOError.CANCELLED ("Image request was replaced");
+                }
             } catch (Error e) {
                 if (is_current (request)) {
                     show_error (e);
@@ -805,9 +850,11 @@ namespace ImageKit {
             thaw_notify ();
             try {
                 var result = yield source.open_page (page, stop);
-                if (is_current (request)) {
-                    yield present_document (result, request, stop);
+                stop.set_error_if_cancelled ();
+                if (!is_current (request)) {
+                    throw new IOError.CANCELLED ("Image request was replaced");
                 }
+                yield present_document (result, request, stop);
             } catch (Error e) {
                 if (is_current (request)) {
                     show_error (e);
@@ -937,9 +984,11 @@ namespace ImageKit {
             if (texture == null) {
                 return false;
             }
-            if (presented.hdr_texture) {
-                var latest = Presentation.inspect (this, presentation_policy, true);
-                return !presentation_pending && latest.hdr_texture;
+            if (presented.encoding != PresentationEncoding.WORKING) {
+                var source = frame_source ?? document;
+                var latest = Presentation.inspect (this, presentation_policy,
+                    source != null ? source.hdr : hdr_source);
+                return !presentation_pending && presented.same_pixels (latest);
             }
             return true;
         }

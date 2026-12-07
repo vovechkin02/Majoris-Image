@@ -75,6 +75,26 @@ bool image_codec_gain_map_pack_pair(double headroom, bool hdr_base, uint8_t data
 bool image_codec_gain_map_author_pair(const double sdr[3], const double hdr[3], int transfer,
                                      uint16_t base[3], uint16_t gain[3], double *peak);
 
+/** Authors independent working-light renditions in explicit D65 RGB primaries. */
+bool image_codec_gain_map_author_pair_primaries(const double sdr[3], const double hdr[3],
+    int transfer, int primaries, uint16_t base[3], uint16_t gain[3], double *peak);
+
+/** Authors signed gain using exact quantized base samples in either direction. */
+bool image_codec_gain_map_author_quantized_pair(const double sdr[3], const double hdr[3],
+    const double decoded[3], bool hdr_base, uint16_t gain[3], double *peak);
+
+/** Authors forward gain ratios against exact quantized custom-profile base light. */
+bool image_codec_gain_map_author_icc_ratios(const double decoded[3], const double hdr[3],
+    uint16_t gain[3], double *peak);
+
+/** Quantizes an opaque independent SDR/HDR pair for the libuhdr raw-input contract. */
+bool image_codec_gain_map_ultra_samples_primaries(const float sdr[4], const float hdr[4],
+    int primaries, uint8_t base[4], float linear_hdr[4]);
+
+/** Prepares the original sRGB opaque pair without changing its numerical contract. */
+bool image_codec_gain_map_ultra_samples(const float sdr[4], const float hdr[4],
+    uint8_t base[4], float linear_hdr[4]);
+
 /** Prepares normalized base codes and logarithmic gain for a nonnegative RGB pixel.
  * HDR bases use PQ in BT.709; SDR bases use the existing sRGB shoulder.
  * One gain channel preserves hue; three apply an independent channel shoulder.
@@ -106,5 +126,10 @@ bool image_codec_gain_map_author_hlg_pixel(const double rgb[3], unsigned channel
  */
 bool image_codec_gain_map_apply(const ImageGainMapMetadata *metadata, const double base[3],
                                  const double gain[3], double headroom, double alternate[3]);
+
+/** Validates a packed decoder raster against probed geometry before allocating or copying. */
+bool image_codec_gain_map_rgba_layout(unsigned width, unsigned height, unsigned decoded_width,
+    unsigned decoded_height, size_t stride_pixels, size_t sample_bytes, size_t *row_bytes,
+    size_t *raster_bytes);
 
 #endif

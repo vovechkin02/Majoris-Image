@@ -1,5 +1,6 @@
 using ImageKit;
 
+/** Exercises navigation, full-resolution viewing and explicit SDR export for Photos. */
 private async void verify_photos_export_workflow (ImageView view, File large, File next,
     File destination, File? raw, string[] extra) throws Error {
     var registry = new DecoderRegistry ();
@@ -76,8 +77,11 @@ private async void verify_photos_export_workflow (ImageView view, File large, Fi
         yield view.load_file (raw, options);
         assert (view.document.raw_state == RawState.RAW_DEVELOPED);
     }
-    var export_options = new ExportOptions ();
-    export_options.format = "png";
+    // This example explicitly requests an SDR copy. Normal Save As preserves HDR.
+    var export_options = ExportOptions.for_conversion ("png");
+    export_options.dynamic_range = "fidelity-sdr";
+    export_options.profile = "srgb";
+    export_options.bit_depth = 16;
     yield new EncoderRegistry ().encode (next_source, destination, export_options);
     var exported = yield registry.open (new ImageSource (destination));
     var reference = yield registry.open (next_source);
@@ -106,6 +110,7 @@ private async void verify_photos_export_workflow (ImageView view, File large, Fi
     }
 }
 
+/** Reads one channel from the canonical linear RGBA buffer. */
 private float sample_float_channel (PixelBuffer buffer, int x, int y, int band) {
     unowned uint8[] bytes = buffer.bytes.get_data ();
     float value = 0;
@@ -113,6 +118,7 @@ private float sample_float_channel (PixelBuffer buffer, int x, int y, int band) 
     return value;
 }
 
+/** Hosts the Photos-style consumer on the GTK main context. */
 int main (string[] args) {
     if (args.length < 4) {
         return 2;

@@ -227,6 +227,8 @@ private async void verify_extended_animation (DecoderRegistry registry, ImageDoc
         var result = yield registry.open (new ImageSource (target));
         assert (result.animated && result.hdr == hdr && result.frame_count == 2);
         assert (result.loop_count == 2 && result.source_bit_depth == options.bit_depth);
+        var timing = yield result.read_frame_durations ();
+        assert (timing.length == 2 && timing[0] == 75000 && timing[1] == 75000);
         for (var index = 0; index < 2; index++) {
             var frame = yield result.open_frame (index);
             assert (frame.frame_duration_us == 75000);
@@ -666,6 +668,8 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         var heic = yield registry.open (new ImageSource (File.new_for_path (args[7])));
         assert (heic.decoder == "libheif-sequence" && heic.frame_count == 2 && heic.loop_count == 2);
         assert (heic.width == 64 && heic.height == 64 && heic.frame_duration_us == 70000);
+        var heic_timing = yield heic.read_frame_durations ();
+        assert (heic_timing.length == 2 && heic_timing[0] == 70000 && heic_timing[1] == 160000);
         assert (sample_float_channel (heic.preview, 0, 0) > 0.9f);
         var second_heic = yield heic.open_frame (1);
         assert (second_heic.frame_timestamp_us == 70000 && second_heic.frame_duration_us == 160000);
@@ -682,6 +686,9 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
             Path.build_filename (generated, "trimmed.heic"))));
         assert (trimmed.frame_count == 3 && trimmed.loop_count == 1);
         assert (trimmed.frame_timestamp_us == 0 && trimmed.frame_duration_us == 20000);
+        var trim_timing = yield trimmed.read_frame_durations ();
+        assert (trim_timing.length == 3 && trim_timing[0] == 20000 &&
+            trim_timing[1] == 35000 && trim_timing[2] == 60000);
         assert (sample_float_channel (trimmed.preview, 0, 3) == 0);
         var trim_red = yield trimmed.open_frame (1);
         assert (trim_red.frame_timestamp_us == 20000 && trim_red.frame_duration_us == 35000);
@@ -717,9 +724,20 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         assert (first.decoder == "apng-native" && first.hdr && first.source_bit_depth == 16);
         assert (first.animated && first.frame_count == 4 && first.loop_count == 3);
         assert (first.frame_duration_us == 40000 && first.frame_timestamp_us == 0);
+        var durations = yield first.read_frame_durations ();
+        assert (durations.length == 4 && durations[0] == 40000 && durations[1] == 70000 &&
+                durations[2] == 120000 && durations[3] == 200000);
+        durations[0] = 1;
+        var retained_timing = yield first.read_frame_durations ();
+        assert (retained_timing[0] == 40000);
+        var tiny = yield first.open_preview_index (1, 1);
+        assert (tiny == (yield first.open_preview_index (1, 1)));
+        assert (tiny.preview.width <= 1 && tiny.preview.height <= 1);
+
         assert (sample_float_channel (first.preview, 2, 3) < 0.001f);
         var blended = yield first.open_frame (1);
         assert (blended.frame_timestamp_us == 40000 && blended.frame_duration_us == 70000);
+        assert (blended == (yield first.open_frame (1)) && blended != tiny);
         assert (sample_float_channel (blended.preview, 1, 0) >
             sample_float_channel (first.preview, 1, 0));
         var restored = yield first.open_frame (2);
@@ -759,6 +777,31 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
     assert (animation.animated && animation.frame_count == 3 && animation.page_count == 1);
     assert (animation.frame_duration_ms == 40 && animation.loop_count == 1);
     assert (sample_float_channel (animation.preview, 0, 0) > 0.99f);
+
+    // Native color interpretation must not depend on the fallback loader.
+    var fixture_directory = Path.get_dirname (args[1]);
+    var p3 = yield registry.open (new ImageSource (File.new_for_path (
+        Path.build_filename (fixture_directory, "sdr-cicp.png"))));
+    assert (!p3.hdr && p3.color_managed);
+    assert (sample_float_channel (p3.preview, 0, 0) > 1.20f);
+    assert (sample_float_channel (p3.preview, 0, 1) < -0.03f);
+    assert (Math.fabs (sample_float_channel (p3.preview, 0, 3) - 128.0 / 255) < 0.002);
+    var gamma = yield registry.open (new ImageSource (File.new_for_path (
+        Path.build_filename (fixture_directory, "gamma.png"))));
+    assert (!gamma.hdr && gamma.color_managed);
+    assert (Math.fabs (sample_float_channel (gamma.preview, 0, 0) -
+        Math.pow (128.0 / 255, 2)) < 0.005);
+    var wide = yield registry.open (new ImageSource (File.new_for_path (
+        Path.build_filename (fixture_directory, "wide.apng"))));
+    assert (wide.decoder == "apng-native" && wide.color_managed && !wide.hdr);
+    var mixed = yield wide.open_frame (1);
+    assert (mixed.decoder == "apng-native" && mixed.frame_duration_ms == 170);
+    assert (Math.fabs (sample_float_channel (mixed.preview, 0, 0) -
+        sample_float_channel (wide.preview, 0, 0) * (127.0 / 255) -
+        (-0.2249 * 128.0 / 255)) < 0.02);
+    var disposed = yield wide.open_frame (2);
+    assert (Math.fabs (sample_float_channel (disposed.preview, 0, 0) -
+        sample_float_channel (wide.preview, 0, 0)) < 0.002);
 
     var qoi = new ImageSource (File.new_for_path (args[1]));
     var catalog = yield registry.installed_codecs ();
@@ -871,6 +914,17 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
     recipe.turns = 1;
     var rotated = yield registry.render (qoi, recipe, 8);
     assert (rotated.width == 1 && rotated.height == 2);
+    // The document API must use the same fallback geometry as direct registry rendering.
+    var selected_rotation = yield first.render_edit (recipe, 8);
+    assert (selected_rotation.width == 1 && selected_rotation.height == 2);
+    assert (selected_rotation.bytes.compare (rotated.bytes) == 0);
+    recipe.flip_y = true;
+    var mirrored = yield first.render_edit (recipe, 8);
+    assert (mirrored.width == 1 && mirrored.height == 2);
+    for (var channel = 0; channel < 4; channel++) {
+        assert (sample_float_channel (mirrored, 0, channel) ==
+            sample_float_channel (rotated, 1, channel));
+    }
     // The registered test worker forces the native-missing path. Cache
     // identity distinguishes a successful preload from a foreground retry.
     var preloader = new PreloadManager.with_registry (registry);
@@ -929,6 +983,15 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
     assert (sample_float_channel (second.preview, 0, 0) > 0.1f &&
         sample_float_channel (second.preview, 0, 1) > 0.1f);
     assert (sample_float_channel (second.preview, 1, 0) > 0.99f);
+    var frame_recipe = new RenderOptions ();
+    frame_recipe.turns = 1;
+    frame_recipe.flip_y = true;
+    var frame_crop = yield second.render_edit (frame_recipe, 8);
+    assert (frame_crop.width == second.height && frame_crop.height == second.width);
+    for (var channel = 0; channel < 4; channel++) {
+        assert (Math.fabs (sample_float_channel (frame_crop, 0, channel) -
+            sample_float_channel (second.preview, 1, channel)) < 0.005);
+    }
     yield verify_selected_frame_export (registry, second);
     yield verify_fallback_metadata (registry, second);
     // A forward frame on the same document must reuse the verified cursor.

@@ -13,6 +13,11 @@ namespace ImageKit {
             this.timeout_seconds = timeout_seconds.clamp (1, 120);
         }
 
+        /** Indicates whether this client uses the bundled worker operation contract. */
+        internal bool supports_builtin_operations () {
+            return backend == null;
+        }
+
         /** Resolves a trusted backend executable without accepting arbitrary paths. */
         private string resolve_executable () {
             return backend ?? Environment.get_variable ("MAJORIS_IMAGE_WORKER") ?? installed_worker ();
@@ -46,7 +51,8 @@ namespace ImageKit {
                                    Cancellable cancel, int size = 0, DecodeOptions? options = null,
                                    ExportOptions? encoding = null, bool preload = false,
                                    void* protected_source = null,
-                                   string export_selection = "none", File? metadata_source = null) throws Error {
+                                   string export_selection = "none", File? metadata_source = null,
+                                   int pair_primaries = 0, string pair_icc = "") throws Error {
             if (size < 0 || size > 4096) {
                 throw new IOError.INVALID_ARGUMENT ("Image output edge must be at most 4096 pixels");
             }
@@ -63,7 +69,7 @@ namespace ImageKit {
             }
             try {
                 return yield execute (source, operation, transform, cancel, size, options,
-                    encoding, protected_source, export_selection, metadata_source);
+                    encoding, protected_source, export_selection, metadata_source, pair_primaries, pair_icc);
             } finally {
                 scheduler.release ();
             }
@@ -73,7 +79,7 @@ namespace ImageKit {
         private async string execute (File? source, string operation, RenderOptions? transform,
                                       Cancellable cancel, int size, DecodeOptions? options,
                                       ExportOptions? encoding, void* protected_source,
-                                      string export_selection, File? metadata_source)
+                                      string export_selection, File? metadata_source, int pair_primaries, string pair_icc)
             throws Error {
             int64 started = OperationProfile.begin ();
             var job = DirUtils.make_tmp ("majoris-image-XXXXXX");
@@ -119,6 +125,8 @@ namespace ImageKit {
                 }
                 request.export_options = encoding ?? new ExportOptions ();
                 request.export_selection = export_selection;
+                request.pair_primaries = pair_primaries;
+                request.pair_icc = pair_icc;
                 FileUtils.set_contents (request_path, request.serialize ());
 
                 string[] argv = { "bwrap", "--unshare-all", "--die-with-parent", "--new-session",
@@ -143,13 +151,13 @@ namespace ImageKit {
                 }
                 if (metadata_source != null) {
                     var metadata_path = metadata_source.get_path ();
-                    if (!(operation in new string[] { "export-staged", "export-jxl-pair", "export-png-pair" }) ||
+                    if (!(operation in new string[] { "export-staged", "export-jxl-pair", "export-png-pair", "export-ultra-pair" }) ||
                         metadata_path == null) {
                         throw new IOError.INVALID_ARGUMENT ("Invalid fallback metadata source");
                     }
                     argv += "--ro-bind";
                     argv += metadata_path;
-                    argv += operation in new string[] { "export-jxl-pair", "export-png-pair" } ?
+                    argv += operation in new string[] { "export-jxl-pair", "export-png-pair", "export-ultra-pair" } ?
                         "/alternate-source" : "/metadata-source";
                 }
                 foreach (var arg in new string[] {

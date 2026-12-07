@@ -69,11 +69,61 @@ static int find_box(FILE *file, SequenceBox parent, uint32_t type, SequenceBox *
     }
 }
 
+/** Reads bounded decoding-time runs into cumulative sample boundaries. */
+static gboolean read_sample_starts(FILE *file, SequenceBox table, uint32_t track_scale,
+                                   uint64_t *starts, unsigned *samples, unsigned *budget)
+{
+    SequenceBox timing;
+    uint32_t header[2];
+    if (!track_scale ||
+        find_box(file, table, heif_fourcc('s', 't', 't', 's'), &timing, budget) != 1 ||
+        timing.end - timing.payload < sizeof header ||
+        !read_at(file, timing.payload, header, sizeof header)) {
+        return FALSE;
+    }
+    uint32_t runs = GUINT32_FROM_BE(header[1]);
+    if (GUINT32_FROM_BE(header[0]) || !runs || runs > SEQUENCE_FRAME_LIMIT ||
+        timing.end - timing.payload != sizeof header + 8u * runs) {
+        return FALSE;
+    }
+    *samples = 0;
+    starts[0] = 0;
+    for (unsigned i = 0; i < runs; i++) {
+        uint32_t fields[2];
+        if (!read_at(file, timing.payload + sizeof header + i * sizeof fields, fields,
+                     sizeof fields)) {
+            return FALSE;
+        }
+        uint32_t count = GUINT32_FROM_BE(fields[0]), duration = GUINT32_FROM_BE(fields[1]);
+        if (!count || count > SEQUENCE_FRAME_LIMIT - *samples || !duration ||
+            duration > (uint64_t)86400 * track_scale) {
+            return FALSE;
+        }
+        for (unsigned n = 0; n < count; n++, (*samples)++) {
+            starts[*samples + 1] = starts[*samples] + duration;
+        }
+    }
+    return *samples > 0;
+}
+
+/** Copies the unedited single-cycle media timeline without decoding samples. */
+static gboolean append_sample_frames(const uint64_t *starts, unsigned samples, GArray *frames)
+{
+    if (!samples || frames->len || samples > SEQUENCE_FRAME_LIMIT) {
+        return FALSE;
+    }
+    for (unsigned i = 0; i < samples; i++) {
+        PresentationFrame frame = {(int)i, starts[i], starts[i + 1] - starts[i]};
+        g_array_append_val(frames, frame);
+    }
+    return TRUE;
+}
+
 /** Converts edit-list entries to a validated sequence of presentation intervals. */
 static gboolean build_edit_frames(FILE *file, SequenceBox list, SequenceBox table,
                                   uint32_t movie_scale, uint32_t track_scale,
                                   uint64_t movie_duration, GArray *frames, gboolean *uses_libheif,
-                                  unsigned *budget)
+                                  unsigned *budget, gboolean include_plain)
 {
     uint32_t header[2];
     if (list.end - list.payload < sizeof header ||
@@ -116,7 +166,37 @@ static gboolean build_edit_frames(FILE *file, SequenceBox list, SequenceBox tabl
         if (movie_duration == G_MAXUINT32 || movie_duration == G_MAXUINT64 ||
             movie_duration % period == 0) {
             *uses_libheif = TRUE;
-            return TRUE;
+            if (!include_plain) {
+                return TRUE;
+            }
+            // The ordinary decoder delegates this case to libheif. Only expose
+            // a header-only cycle when the edit covers the complete media track.
+            uint64_t start = 0;
+            if (version == 1) {
+                if (!read_at(file, list.payload + sizeof header + 8, &start, 8)) {
+                    return FALSE;
+                }
+                start = GUINT64_FROM_BE(start);
+            } else {
+                uint32_t start32;
+                if (!read_at(file, list.payload + sizeof header + 4, &start32, 4)) {
+                    return FALSE;
+                }
+                start = GUINT32_FROM_BE(start32);
+            }
+            g_autofree uint64_t *starts = g_new0(uint64_t, SEQUENCE_FRAME_LIMIT + 1);
+            unsigned samples = 0;
+            if (start || !movie_scale || !track_scale ||
+                period / movie_scale > 86400000 ||
+                !read_sample_starts(file, table, track_scale, starts, &samples, budget)) {
+                return FALSE;
+            }
+            uint64_t fraction = (period % movie_scale) * track_scale;
+            if (fraction % movie_scale ||
+                (period / movie_scale) * track_scale + fraction / movie_scale != starts[samples]) {
+                return FALSE;
+            }
+            return append_sample_frames(starts, samples, frames);
         }
         // A finite whole-media repeat may end in the middle of a cycle.
         uint64_t cycles = movie_duration / period + 1;
@@ -126,35 +206,13 @@ static gboolean build_edit_frames(FILE *file, SequenceBox list, SequenceBox tabl
         edits = cycles;
     }
 
-    SequenceBox timing;
-    if (!movie_scale || !track_scale ||
-        find_box(file, table, heif_fourcc('s', 't', 't', 's'), &timing, budget) != 1 ||
-        timing.end - timing.payload < sizeof header ||
-        !read_at(file, timing.payload, header, sizeof header)) {
+    if (!movie_scale || !track_scale) {
         return FALSE;
     }
-    uint32_t runs = GUINT32_FROM_BE(header[1]);
-    if (GUINT32_FROM_BE(header[0]) || !runs || runs > SEQUENCE_FRAME_LIMIT ||
-        timing.end - timing.payload != sizeof header + 8u * runs) {
-        return FALSE;
-    }
-
     g_autofree uint64_t *starts = g_new0(uint64_t, SEQUENCE_FRAME_LIMIT + 1);
     unsigned samples = 0;
-    for (unsigned i = 0; i < runs; i++) {
-        uint32_t fields[2];
-        if (!read_at(file, timing.payload + sizeof header + i * sizeof fields, fields,
-                     sizeof fields)) {
-            return FALSE;
-        }
-        uint32_t count = GUINT32_FROM_BE(fields[0]), duration = GUINT32_FROM_BE(fields[1]);
-        if (!count || count > SEQUENCE_FRAME_LIMIT - samples || !duration ||
-            duration > (uint64_t)86400 * track_scale) {
-            return FALSE;
-        }
-        for (unsigned n = 0; n < count; n++, samples++) {
-            starts[samples + 1] = starts[samples] + duration;
-        }
+    if (!read_sample_starts(file, table, track_scale, starts, &samples, budget)) {
+        return FALSE;
     }
 
     uint64_t cursor = 0, movie_cursor = 0;
@@ -237,7 +295,8 @@ static gboolean build_edit_frames(FILE *file, SequenceBox list, SequenceBox tabl
 /** Validates the chosen track timing and edit-list interpretation. */
 static gboolean verify_timing_boxes(FILE *file, SequenceBox track, unsigned *budget,
                                     uint32_t movie_scale, uint32_t track_scale,
-                                    uint64_t movie_duration, GArray *frames, gboolean *uses_libheif)
+                                    uint64_t movie_duration, GArray *frames, gboolean *uses_libheif,
+                                    gboolean include_plain)
 {
     SequenceBox edit, list, media, info, table, offsets;
     if (find_box(file, track, heif_fourcc('m', 'd', 'i', 'a'), &media, budget) != 1 ||
@@ -269,17 +328,23 @@ static gboolean verify_timing_boxes(FILE *file, SequenceBox track, unsigned *bud
     }
     status = find_box(file, track, heif_fourcc('e', 'd', 't', 's'), &edit, budget);
     if (status <= 0) {
-        return status == 0;
+        if (status < 0 || !include_plain) {
+            return status == 0;
+        }
+        g_autofree uint64_t *starts = g_new0(uint64_t, SEQUENCE_FRAME_LIMIT + 1);
+        unsigned samples = 0;
+        return read_sample_starts(file, table, track_scale, starts, &samples, budget) &&
+               append_sample_frames(starts, samples, frames);
     }
     return find_box(file, edit, heif_fourcc('e', 'l', 's', 't'), &list, budget) == 1 &&
            build_edit_frames(file, list, table, movie_scale, track_scale, movie_duration, frames,
-                             uses_libheif, budget);
+                             uses_libheif, budget, include_plain);
 }
 
-/** Validates AVIF/HEIF presentation timing against container declarations. */
-gboolean sequence_verify_track_timing(const char *path, uint32_t track_id, uint32_t movie_scale,
-                                      uint32_t track_scale, uint64_t movie_duration, GArray *frames,
-                                      gboolean *uses_libheif)
+/** Locates the selected track and validates its bounded timing declarations. */
+static gboolean inspect_track_timing(const char *path, uint32_t track_id, uint32_t movie_scale,
+                                     uint32_t track_scale, uint64_t movie_duration, GArray *frames,
+                                     gboolean *uses_libheif, gboolean include_plain)
 {
     FILE *file = fopen(path, "rb");
     if (!file) {
@@ -320,10 +385,28 @@ gboolean sequence_verify_track_timing(const char *path, uint32_t track_id, uint3
             continue;
         }
         supported = verify_timing_boxes(file, track, &budget, movie_scale, track_scale,
-                                        movie_duration, frames, uses_libheif);
+                                        movie_duration, frames, uses_libheif, include_plain);
         break;
     }
 done:
     fclose(file);
     return supported;
+}
+
+/** Validates AVIF/HEIF timing while preserving the native decoder's edit-selection contract. */
+gboolean sequence_verify_track_timing(const char *path, uint32_t track_id, uint32_t movie_scale,
+                                      uint32_t track_scale, uint64_t movie_duration, GArray *frames,
+                                      gboolean *uses_libheif)
+{
+    return inspect_track_timing(path, track_id, movie_scale, track_scale, movie_duration,
+                                frames, uses_libheif, FALSE);
+}
+
+/** Reads the complete declared single-cycle timeline, including supported edit lists. */
+gboolean sequence_read_track_timing(const char *path, uint32_t track_id, uint32_t movie_scale,
+                                    uint32_t track_scale, uint64_t movie_duration, GArray *frames,
+                                    gboolean *uses_libheif)
+{
+    return inspect_track_timing(path, track_id, movie_scale, track_scale, movie_duration,
+                                frames, uses_libheif, TRUE);
 }

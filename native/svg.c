@@ -8,7 +8,9 @@
 VipsImage *image_codec_svg_region(const char *path, double x, double y, double width, double height,
                                   int source_width, int source_height, int size, GError **error)
 {
-    if (width <= 0 || height <= 0 || source_width <= 0 || source_height <= 0 || size < 1 ||
+    if (!isfinite(x) || !isfinite(y) || !isfinite(width) || !isfinite(height) ||
+        x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1.000001 ||
+        y + height > 1.000001 || source_width <= 0 || source_height <= 0 || size < 1 ||
         size > 4096) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid SVG region");
         return NULL;
@@ -20,7 +22,16 @@ VipsImage *image_codec_svg_region(const char *path, double x, double y, double w
     double logical_width = width * source_width;
     double logical_height = height * source_height;
     double scale = size / MAX(logical_width, logical_height);
-    int w = MAX(1, (int)ceil(logical_width * scale)), h = MAX(1, (int)ceil(logical_height * scale));
+    if (!isfinite(scale) || !isfinite(source_width * scale) ||
+        !isfinite(source_height * scale)) {
+        g_object_unref(handle);
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "SVG region scale is not representable");
+        return NULL;
+    }
+    // Floating-point rounding must never allocate a raster larger than the requested edge.
+    int w = CLAMP((int)ceil(logical_width * scale), 1, size);
+    int h = CLAMP((int)ceil(logical_height * scale), 1, size);
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
     cairo_t *cr = cairo_create(surface);
     cairo_translate(cr, -x * source_width * scale, -y * source_height * scale);

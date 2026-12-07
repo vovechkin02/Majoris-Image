@@ -285,6 +285,12 @@ namespace ImageKit {
             }
             var supports_heif_static_hdr = supports_extended_hdr && heif_static_hdr != null &&
                 heif_static_hdr.get_boolean ();
+            var tiff_static_hdr = object.get_member ("tiff-icc-static-hdr");
+            if (tiff_static_hdr != null && tiff_static_hdr.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid TIFF ICC HDR metadata capability");
+            }
+            var supports_tiff_static_hdr = supports_extended_hdr && tiff_static_hdr != null &&
+                tiff_static_hdr.get_boolean ();
             var png_gain_map = object.get_member ("png-gain-map");
             if (png_gain_map != null && png_gain_map.get_value_type () != typeof (bool)) {
                 throw new ImageError.INVALID_RESPONSE ("Invalid PNG gain-map capability");
@@ -319,6 +325,12 @@ namespace ImageKit {
                 throw new ImageError.INVALID_RESPONSE ("Invalid JPEG XL rendition pair capability");
             }
             var supports_jxl_pair = supports_jxl_hlg && jxl_pair != null && jxl_pair.get_boolean ();
+            foreach (var carrier in new string[] { "uhdr", "heif", "avif" }) {
+                var capability = object.get_member (carrier + "-gain-map-pair");
+                if (capability != null && capability.get_value_type () != typeof (bool)) {
+                    throw new ImageError.INVALID_RESPONSE ("Invalid Ultra HDR pair capability");
+                }
+            }
             var entries = encoders.get_array ();
             var formats = EncoderFormat.all ();
             if (entries.get_length () != formats.length) {
@@ -376,7 +388,7 @@ namespace ImageKit {
                     multipage != null && multipage.get_boolean (), supports_incremental,
                     supports_extended_hdr, supports_source_metadata, supports_extended_sequence,
                     supports_heif_static_hdr, supports_jxl_gain_map, supports_jxl_profiles,
-                    supports_jxl_hlg, supports_png_gain_map);
+                    supports_jxl_hlg, supports_png_gain_map, supports_tiff_static_hdr);
                 if (format.supports_advanced_textures () && !supports_advanced_textures) {
                     var hdr_mode = description.get_object_member ("hdr");
                     hdr_mode.set_boolean_member ("available", false);
@@ -800,15 +812,20 @@ namespace ImageKit {
                         }
                     }
                 }
-                var item_metadata = (format.kind == EncoderKind.HEIF ||
+                var tiff_item_metadata = format.kind == EncoderKind.TIFF &&
+                    supports_tiff_static_hdr && supports_extended_sequence &&
+                    collection.get_boolean_member_with_default ("direct-hdr-available", false);
+                var item_metadata = tiff_item_metadata || ((format.kind == EncoderKind.HEIF ||
                     format.kind == EncoderKind.AVIF) && supports_source_metadata &&
                     supports_extended_sequence && supports_heif_static_hdr &&
                     heif_collection_hdr != null && heif_collection_hdr.get_boolean () &&
-                    collection.get_boolean_member_with_default ("hdr-available", false);
+                    collection.get_boolean_member_with_default ("hdr-available", false));
                 collection.set_boolean_member ("static-hdr-metadata", item_metadata);
-                collection.set_boolean_member ("source-mastering-retention", item_metadata);
+                collection.set_boolean_member ("source-mastering-retention", item_metadata &&
+                    supports_source_metadata);
                 collection.set_boolean_member ("measured-hdr-light", item_metadata &&
-                    measured_items != null && measured_items.get_boolean ());
+                    (tiff_item_metadata ? measured_light != null && measured_light.get_boolean () :
+                        measured_items != null && measured_items.get_boolean ()));
                 if (format.kind == EncoderKind.HEIF || format.kind == EncoderKind.AVIF) {
                     collection.set_boolean_member ("extended-hdr-policies", item_metadata);
                 }
@@ -858,6 +875,7 @@ namespace ImageKit {
             catalog.set_boolean_member ("apng-range", apng_range != null && apng_range.get_boolean ());
             catalog.set_boolean_member ("extended-hdr", supports_extended_hdr);
             catalog.set_boolean_member ("heif-static-hdr", supports_heif_static_hdr);
+            catalog.set_boolean_member ("tiff-icc-static-hdr", supports_tiff_static_hdr);
             catalog.set_boolean_member ("extended-sequence-hdr", supports_extended_sequence);
             catalog.set_boolean_member ("measured-hdr-light", supports_extended_hdr &&
                 measured_light != null && measured_light.get_boolean ());
@@ -882,10 +900,53 @@ namespace ImageKit {
                 heif_collection_hdr != null && heif_collection_hdr.get_boolean ());
             catalog.set_boolean_member ("png-gain-map", supports_png_gain_map);
             catalog.set_boolean_member ("png-gain-map-pair", supports_png_pair);
+            foreach (var carrier in new string[] { "uhdr", "heif", "avif" }) {
+                var flag = carrier + "-gain-map-pair";
+                var available = object.get_boolean_member_with_default (flag, false);
+                catalog.set_boolean_member (flag, available);
+                var gamut = object.get_member (flag + "-primaries");
+                if (gamut != null && gamut.get_value_type () != typeof (bool)) {
+                    throw new ImageError.INVALID_RESPONSE ("Invalid Ultra HDR rendition gamut capability");
+                }
+                catalog.set_boolean_member (flag + "-primaries", available && gamut != null &&
+                    gamut.get_boolean ());
+            }
             catalog.set_boolean_member ("jxl-gain-map", supports_jxl_gain_map);
             catalog.set_boolean_member ("jxl-gain-map-profiles", supports_jxl_profiles);
             catalog.set_boolean_member ("jxl-gain-map-hlg", supports_jxl_hlg);
             catalog.set_boolean_member ("jxl-gain-map-pair", supports_jxl_pair);
+            foreach (var carrier in new string[] { "png", "jxl" }) {
+                var flag = carrier + "-gain-map-pair-primaries";
+                var capability = object.get_member (flag);
+                if (capability != null && capability.get_value_type () != typeof (bool)) {
+                    throw new ImageError.INVALID_RESPONSE ("Invalid explicit rendition primaries capability");
+                }
+                catalog.set_boolean_member (flag, (carrier == "png" ? supports_png_pair :
+                    supports_jxl_pair) && capability != null && capability.get_boolean ());
+            }
+            foreach (var carrier in new string[] { "png", "jxl" }) {
+                foreach (var suffix in new string[] { "-icc", "-icc-hdr" }) {
+                    var flag = carrier + "-gain-map-pair" + suffix;
+                    var capability = object.get_member (flag);
+                    if (capability != null && capability.get_value_type () != typeof (bool)) {
+                        throw new ImageError.INVALID_RESPONSE ("Invalid custom rendition ICC capability");
+                    }
+                    catalog.set_boolean_member (flag, (carrier == "png" ? supports_png_pair :
+                        supports_jxl_pair) && capability != null && capability.get_boolean ());
+                }
+            }
+            var exr_white = object.get_member ("exr-reference-white");
+            if (exr_white != null && exr_white.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid OpenEXR reference-white capability");
+            }
+            catalog.set_boolean_member ("exr-reference-white", exr_white != null &&
+                exr_white.get_boolean ());
+            var jxl_tone = object.get_member ("jxl-tone-metadata");
+            if (jxl_tone != null && jxl_tone.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid JPEG XL tone-metadata capability");
+            }
+            catalog.set_boolean_member ("jxl-tone-metadata", jxl_tone != null &&
+                jxl_tone.get_boolean ());
             catalog.set_boolean_member ("source-metadata", supports_source_metadata);
             catalog.set_array_member ("encoders", result);
             var node = new Json.Node (Json.NodeType.OBJECT);
@@ -1013,6 +1074,11 @@ namespace ImageKit {
                                              ExportOptions options, RenderOptions? transform = null,
                                              Cancellable? cancel = null) throws Error {
             var settings = options.snapshot ();
+            if (settings.uses_conversion_policy ()) {
+                settings.validate ();
+                settings = EncoderFormat.lookup (settings.format).plan_conversion (settings,
+                    frame.hdr, false, false, "srgb", true, true);
+            }
             var recipe = validate_media_export (settings, transform);
             var stop = cancel ?? new Cancellable ();
             yield require_export_profile (settings, stop);
@@ -1022,7 +1088,9 @@ namespace ImageKit {
 
         /**
          * Authors an RGB gain map from independently supplied, aligned SDR and HDR
-         * linear RGBA buffers. A .png destination selects PNG; otherwise JPEG XL remains the default. Samples use the 203-nit working-white convention; dimensions
+         * linear RGBA buffers. Destination extensions select PNG, JPEG XL, JPEG Ultra HDR,
+         * HEIF or AVIF. Ultra HDR containers require opaque inputs and an SDR base.
+         * Samples use the 203-nit working-white convention; dimensions
          * and alpha must match. Base transfer is srgb, pq, or hlg (1000-nit reference display).
          * No resizing, tone mapping or source metadata is applied. The worker rejects invalid
          * samples and publishes only a successfully reopened staged result.
@@ -1030,6 +1098,41 @@ namespace ImageKit {
         public async void encode_gain_map_pair (PixelBuffer sdr, PixelBuffer hdr,
                                                File destination, string base_transfer = "srgb",
                                                Cancellable? cancel = null) throws Error {
+            yield encode_gain_map_pair_internal (sdr, hdr, destination, base_transfer, 0, "", cancel);
+        }
+
+        /** Authors an independent five-carrier pair with explicit conventional D65 RGB primaries. */
+        public async void encode_gain_map_pair_with_primaries (PixelBuffer sdr, PixelBuffer hdr,
+            File destination, string base_transfer, string primaries,
+            Cancellable? cancel = null) throws Error {
+            int selected = primaries == "srgb" ? 1 : primaries == "display-p3" ? 12 :
+                primaries == "rec2020" ? 9 : 0;
+            if (selected == 0 || (base_transfer == "hlg" && selected != 9)) {
+                throw new ImageError.EXPORT ("Invalid gain-map base primaries");
+            }
+            yield encode_gain_map_pair_internal (sdr, hdr, destination, base_transfer, selected, "", cancel);
+        }
+
+        /** Authors a PNG or JPEG XL pair with an explicit supported colorimetric SDR ICC profile. */
+        public async void encode_gain_map_pair_with_icc (PixelBuffer sdr, PixelBuffer hdr,
+            File destination, Bytes profile, Cancellable? cancel = null) throws Error {
+            yield encode_gain_map_pair_with_icc_transfer (sdr, hdr, destination, "srgb", profile, cancel);
+        }
+
+        /** Authors a supported custom colorimetric SDR, PQ or HLG base with explicit transfer selection. */
+        public async void encode_gain_map_pair_with_icc_transfer (PixelBuffer sdr, PixelBuffer hdr,
+            File destination, string base_transfer, Bytes profile, Cancellable? cancel = null) throws Error {
+            if (profile.get_size () < 132 || profile.get_size () > 1024 * 1024) {
+                throw new ImageError.COLOR_PROFILE ("Invalid custom gain-map ICC profile size");
+            }
+            yield encode_gain_map_pair_internal (sdr, hdr, destination, base_transfer, 0,
+                Base64.encode (profile.get_data ()), cancel);
+        }
+
+        /** Stages and publishes the shared independent rendition-pair operation. */
+        private async void encode_gain_map_pair_internal (PixelBuffer sdr, PixelBuffer hdr,
+            File destination, string base_transfer, int pair_primaries, string pair_icc,
+            Cancellable? cancel) throws Error {
             if (sdr.width != hdr.width || sdr.height != hdr.height ||
                 (int64) sdr.width * sdr.height > MAX_GAIN_MAP_PAIR_PIXELS ||
                 !(base_transfer in new string[] { "srgb", "pq", "hlg" })) {
@@ -1040,17 +1143,43 @@ namespace ImageKit {
             var parser = new Json.Parser ();
             parser.load_from_data (yield installed_encoders (stop));
             var basename = destination.get_basename ();
-            var png = basename != null && basename.down ().has_suffix (".png");
-            var flag = png ? "png-gain-map-pair" : "jxl-gain-map-pair";
+            var name = basename == null ? "" : basename.down ();
+            string format;
+            if (name.has_suffix (".png")) {
+                format = "png";
+            } else if (name.has_suffix (".jxl")) {
+                format = "jxl";
+            } else if (name.has_suffix (".jpg") || name.has_suffix (".jpeg")) {
+                format = "uhdr";
+            } else if (name.has_suffix (".heif") || name.has_suffix (".heic")) {
+                format = "heif";
+            } else if (name.has_suffix (".avif")) {
+                format = "avif";
+            } else {
+                throw new ImageError.EXPORT ("Unsupported gain-map rendition pair destination");
+            }
+            var ultra = format in new string[] { "uhdr", "heif", "avif" };
+            if (pair_icc != "" && (ultra || pair_primaries != 0)) {
+                throw new ImageError.EXPORT ("Custom ICC requires a PNG or JPEG XL rendition pair");
+            }
+            if (ultra && (base_transfer != "srgb" || sdr.width < 8 || sdr.height < 8 ||
+                sdr.width > 8192 || sdr.height > 8192 ||
+                (int64) sdr.width * sdr.height > 160 * 1024 * 1024 / 32)) {
+                throw new ImageError.EXPORT ("Ultra HDR rendition pair geometry or transfer unsupported");
+            }
+            var flag = format + "-gain-map-pair" + (pair_icc != "" ?
+                (base_transfer == "srgb" ? "-icc" : "-icc-hdr") :
+                pair_primaries == 0 ? "" : "-primaries");
             if (!parser.get_root ().get_object ().get_boolean_member_with_default (flag, false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for the requested rendition pair");
             }
             var settings = new ExportOptions ();
-            settings.format = png ? "png" : "jxl";
+            settings.format = format;
             settings.hdr = true;
             settings.bit_depth = 0;
             settings.metadata = "remove-all";
-            settings.hdr_representation = base_transfer == "srgb" ? "gain-map-rgb" :
+            settings.hdr_representation = ultra ? "gain-map" :
+                base_transfer == "srgb" ? "gain-map-rgb" :
                 base_transfer == "pq" ? "gain-map-hdr-base-rgb" : "gain-map-hlg-base-rgb";
             settings.validate ();
             var low = yield WorkerClient.stage_pixels (sdr, stop);
@@ -1059,8 +1188,10 @@ namespace ImageKit {
             string? output = null;
             try {
                 protected_source = yield prepare_export (low.file, destination, stop);
-                output = yield worker.run (low.file, png ? "export-png-pair" : "export-jxl-pair",
-                    null, stop, 0, null, settings, false, protected_source, "none", high.file);
+                var operation = ultra ? "export-ultra-pair" :
+                    format == "png" ? "export-png-pair" : "export-jxl-pair";
+                output = yield worker.run (low.file, operation, null, stop, 0, null, settings,
+                    false, protected_source, "none", high.file, pair_primaries, pair_icc);
                 var payload = yield transfer_output (output + "." + settings.format, destination,
                     protected_source, MAX_EXPORT_BYTES, stop);
                 if (payload != null) {
@@ -1079,6 +1210,11 @@ namespace ImageKit {
                                                ExportOptions options, RenderOptions? transform = null,
                                                Cancellable? cancel = null) throws Error {
             var settings = options.snapshot ();
+            if (settings.uses_conversion_policy ()) {
+                settings.validate ();
+                settings = EncoderFormat.lookup (settings.format).plan_conversion (settings,
+                    frame.hdr, false, false, "srgb", true, true);
+            }
             var recipe = validate_media_export (settings, transform);
             var stop = cancel ?? new Cancellable ();
             yield require_export_profile (settings, stop);
@@ -1125,6 +1261,62 @@ namespace ImageKit {
                 }
                 release_export_source (protected_source);
             }
+        }
+
+        /**
+         * Returns the concrete still-export settings for a fidelity conversion of a document.
+         * Applications can inspect the encoder, range, precision, profile and metadata
+         * policy before saving. The original request is not modified. This is a policy plan,
+         * not a promise that a particular codec, profile or set of pixels can be encoded.
+         */
+        public ExportOptions plan_conversion (ImageDocument document, ExportOptions options)
+                                             throws Error {
+            var settings = options.snapshot ();
+            settings.validate ();
+            if (!settings.uses_conversion_policy ()) {
+                throw new ImageError.EXPORT ("A fidelity conversion policy is required");
+            }
+            return EncoderFormat.lookup (settings.format).plan_conversion (settings,
+                document.hdr, false, false, conversion_profile (document), false, document.has_alpha,
+                !document.animated && document.page_count > 1);
+        }
+
+        /** Selects a truthful RGB output profile when the source is not an RGB ICC image. */
+        private static string conversion_profile (ImageDocument document) throws Error {
+            var parser = new Json.Parser ();
+            parser.load_from_data (document.metadata.json);
+            var root = parser.get_root ();
+            if (root == null || root.get_node_type () != Json.NodeType.OBJECT) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid source color metadata");
+            }
+            var color_node = root.get_object ().get_member ("colour");
+            if (color_node == null || color_node.get_node_type () != Json.NodeType.OBJECT) {
+                return document.hdr ? "rec2020-sdr" : "source";
+            }
+            var color = color_node.get_object ();
+            var primaries = color.get_string_member_with_default ("primaries", "");
+            if (primaries == "Rec.2020") {
+                return "rec2020-sdr";
+            }
+            if (primaries == "Display P3") {
+                return "display-p3";
+            }
+            if (primaries == "Rec.709 / sRGB") {
+                return "srgb";
+            }
+            var space = color.get_string_member_with_default ("colour-space", "");
+            // Never attach a CMYK, grayscale or device ICC profile to RGB output.
+            if (space == "Gray") {
+                return "srgb";
+            }
+            if ((space != "" && space != "RGB") ||
+                (color.has_member ("rgb-output-profile-supported") &&
+                    !color.get_boolean_member ("rgb-output-profile-supported")) ||
+                color.get_string_member_with_default ("icc-version", "") == "5" ||
+                primaries == "CICP-defined") {
+                return "prophoto";
+            }
+            return document.hdr ? "rec2020-sdr" : "source";
         }
 
         /** Encode a separate file and publish the completed result to its destination. */
@@ -1253,6 +1445,17 @@ namespace ImageKit {
             if (document.timed_sequence && !document.animated) {
                 throw new ImageError.UNSUPPORTED ("The decoder exposes only a sequence preview");
             }
+            if (settings.uses_conversion_policy ()) {
+                settings.validate ();
+                if (pages && document.mime_type == "image/tiff" && !document.animated &&
+                    settings.metadata == "compatible" && !settings.retain_hdr_mastering &&
+                    EncoderFormat.lookup (settings.format).kind == EncoderKind.TIFF &&
+                    !EncoderFormat.lookup (settings.format).is_direct_hdr (settings)) {
+                    settings.retain_page_metadata = true;
+                }
+                settings = EncoderFormat.lookup (settings.format).plan_conversion (settings,
+                    document.hdr, true, pages, conversion_profile (document));
+            }
             var capability = EncoderFormat.lookup (settings.format);
             if (pages) {
                 capability.validate_collection (settings, document.hdr);
@@ -1282,11 +1485,12 @@ namespace ImageKit {
             var apng_mastering = document.animated && document.decoder in new string[] {
                 "apng-native", "libheif-sequence", "libavif-sequence"
             };
-            var item_mastering = heif_items && !document.animated &&
-                document.decoder == "libheif-collection";
+            var tiff_items = pages && capability.kind == EncoderKind.TIFF;
+            var item_mastering = !document.animated &&
+                (document.decoder == "libheif-collection" || document.mime_type == "image/tiff");
             if (settings.retain_hdr_mastering && (!document.hdr ||
-                (pages && !heif_items) || (!apng_mastering && !item_mastering))) {
-                throw new ImageError.EXPORT ("Mastering retention requires native HDR APNG, HEIF frames, or items");
+                (pages && !heif_items && !tiff_items) || (!apng_mastering && !item_mastering))) {
+                throw new ImageError.EXPORT ("Mastering retention requires native HDR frames or items");
             }
             var collection = pages && capability.uses_collection_writer ();
             var resolved = capability.resolve (settings, document.hdr);
@@ -1329,7 +1533,7 @@ namespace ImageKit {
                 sequence_progress (destination, 0, count, "staging");
                 stop.set_error_if_cancelled ();
                 if (!pages && range_available && !settings.requires_extended_hdr_protocol () &&
-                    !settings.retain_hdr_mastering &&
+                    !settings.has_jxl_tone_mapping () && !settings.retain_hdr_mastering &&
                     document.animated &&
                     document.decoder == "apng-native") {
                     staging = yield stage_apng_range (document, first, count, settings, recipe,
@@ -1350,20 +1554,26 @@ namespace ImageKit {
                     (linear_pages ? "linear-srgb" : "rec2020") : "srgb";
                 normalized.metadata = settings.retain_page_metadata ? settings.metadata : "remove-all";
                 normalized.retain_page_metadata = settings.retain_page_metadata;
-                normalized.retain_hdr_mastering = settings.retain_hdr_mastering;
+                // TIFF stages are already complete final pages with their own ICC dictionaries.
+                normalized.retain_hdr_mastering = settings.retain_hdr_mastering && !tiff_items;
                 normalized.quality = settings.quality;
                 normalized.lossless = settings.lossless;
                 normalized.compression = settings.compression;
+                normalized.jxl_min_nits = settings.jxl_min_nits;
+                normalized.jxl_linear_below = settings.jxl_linear_below;
+                normalized.jxl_relative_to_max_display = settings.jxl_relative_to_max_display;
                 if (resolved.hdr && !linear_pages) {
                     normalized.hdr_representation = capability.representation (settings);
                     normalized.reference_white_nits = settings.reference_white_nits;
                     normalized.peak_luminance_nits = settings.peak_luminance_nits;
                     normalized.hdr_gamut_policy = settings.hdr_gamut_policy;
-                    normalized.mastering_display = settings.mastering_display;
-                    normalized.mastering_min_nits = settings.mastering_min_nits;
-                    normalized.mastering_max_nits = settings.mastering_max_nits;
-                    normalized.max_cll_nits = settings.max_cll_nits;
-                    normalized.max_fall_nits = settings.max_fall_nits;
+                    if (!tiff_items) {
+                        normalized.mastering_display = settings.mastering_display;
+                        normalized.mastering_min_nits = settings.mastering_min_nits;
+                        normalized.mastering_max_nits = settings.mastering_max_nits;
+                        normalized.max_cll_nits = settings.max_cll_nits;
+                        normalized.max_fall_nits = settings.max_fall_nits;
+                    }
                 }
                 sequence_progress (destination, count, count, "encoding");
                 stop.set_error_if_cancelled ();
@@ -1417,6 +1627,31 @@ namespace ImageKit {
                 throw new ImageError.EXPORT ("Texture layouts and named channels require collection export");
             }
             var format = EncoderFormat.lookup (settings.format);
+            if (format.kind == EncoderKind.TIFF && (settings.has_hdr_metadata () ||
+                settings.retain_hdr_mastering)) {
+                var metadata_parser = new Json.Parser ();
+                metadata_parser.load_from_data (yield installed_encoders (stop));
+                if (!metadata_parser.get_root ().get_object ().get_boolean_member_with_default (
+                    "tiff-icc-static-hdr", false)) {
+                    throw new ImageError.CODEC_MISSING ("Update the worker for TIFF HDR metadata");
+                }
+            }
+            if (settings.has_jxl_tone_mapping ()) {
+                var tone_parser = new Json.Parser ();
+                tone_parser.load_from_data (yield installed_encoders (stop));
+                if (!tone_parser.get_root ().get_object ().get_boolean_member_with_default (
+                    "jxl-tone-metadata", false)) {
+                    throw new ImageError.CODEC_MISSING ("Update the worker for JPEG XL tone metadata");
+                }
+            }
+            if (format.kind == EncoderKind.EXR && settings.reference_white_nits != 203) {
+                var white_parser = new Json.Parser ();
+                white_parser.load_from_data (yield installed_encoders (stop));
+                if (!white_parser.get_root ().get_object ().get_boolean_member_with_default (
+                    "exr-reference-white", false)) {
+                    throw new ImageError.CODEC_MISSING ("Update the worker for OpenEXR reference white");
+                }
+            }
             var advanced_texture = format.supports_advanced_textures () &&
                 (settings.compression == "bc7-mode6" || settings.output_hdr (false) ||
                     settings.dynamic_range == "preserve");
@@ -1487,6 +1722,14 @@ namespace ImageKit {
             var parser = new Json.Parser ();
             parser.load_from_data (yield installed_encoders (stop));
             var root = parser.get_root ().get_object ();
+            if (settings.has_jxl_tone_mapping () &&
+                !root.get_boolean_member_with_default ("jxl-tone-metadata", false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for JPEG XL tone metadata");
+            }
+            if (pages && id == "exr" && settings.reference_white_nits != 203 &&
+                !root.get_boolean_member_with_default ("exr-reference-white", false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for OpenEXR reference white");
+            }
             if (pages && EncoderFormat.lookup (id).needs_parity_closure (settings) &&
                 !root.get_boolean_member_with_default ("priority2-parity-closure", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for named channels and linear BC7");
@@ -1511,12 +1754,18 @@ namespace ImageKit {
                 throw new ImageError.CODEC_MISSING ("Update the worker for extended sequence HDR");
             }
             var heif_items = pages && (id == "heif" || id == "avif");
+            var tiff_items = pages && id == "tiff";
             if (settings.measures_hdr_light () &&
-                !root.get_boolean_member_with_default (pages ? "measured-hdr-items" :
+                !root.get_boolean_member_with_default (pages && !tiff_items ? "measured-hdr-items" :
                     "measured-hdr-light", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for measured HDR metadata");
             }
-            if (!pages && id == "avif" && (settings.retain_hdr_mastering ||
+            if (tiff_items) {
+                if ((settings.has_hdr_metadata () || settings.retain_hdr_mastering) &&
+                    !root.get_boolean_member_with_default ("tiff-icc-static-hdr", false)) {
+                    throw new ImageError.CODEC_MISSING ("Update the worker for TIFF page HDR metadata");
+                }
+            } else if (!pages && id == "avif" && (settings.retain_hdr_mastering ||
                 settings.mastering_display != "none" || settings.measures_hdr_light ())) {
                 if (!root.get_boolean_member_with_default ("avif-sequence-frame-hdr", false)) {
                     throw new ImageError.CODEC_MISSING ("Update the worker for AVIF frame HDR metadata");
@@ -1780,6 +2029,22 @@ namespace ImageKit {
                 throw new IOError.INVALID_ARGUMENT ("Choose a separate destination for image export");
             }
             var stop = cancel ?? new Cancellable ();
+            if (settings.uses_conversion_policy ()) {
+                stop.set_error_if_cancelled ();
+                // Open only a bounded preview to establish identity, range and color. The
+                // existing pinned export path still decodes the full-resolution original.
+                if (selection == null) {
+                    var decode = new DecodeOptions ();
+                    decode.preview_size = 1;
+                    decode.raw_preview_first = false;
+                    selection = yield new DecoderRegistry ().open (source, decode, stop);
+                } else if (selected_index >= 0) {
+                    selection = yield select_index (selection, selected_index, stop);
+                    selected_index = -1;
+                }
+                yield selection.verify_export_source (stop);
+                settings = plan_conversion (selection, settings);
+            }
             yield require_export_profile (settings, stop);
             DecodeOptions? request = selection != null ? selection.export_decode_options () : null;
             if (selected_index >= 0) {

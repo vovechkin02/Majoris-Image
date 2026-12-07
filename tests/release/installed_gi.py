@@ -14,6 +14,18 @@ def check_builder() -> None:
 
     Gtk.init()
     assert ImageKit.DecoderRegistry()
+    conversion = ImageKit.ExportOptions.for_conversion("PNG")
+    assert conversion.props.format == "png"
+    assert conversion.props.dynamic_range == "fidelity"
+    assert conversion.props.bit_depth == 0
+    assert callable(ImageKit.EncoderRegistry.plan_conversion)
+    assert callable(ImageKit.ImageDocument.read_frame_durations)
+    assert callable(ImageKit.ImageDocument.read_frame_durations_finish)
+    assert callable(ImageKit.ImageDocument.open_preview_index)
+    assert callable(ImageKit.EncoderRegistry.encode_document)
+    assert callable(ImageKitGtk.CropEdit.create_recipe)
+    assert callable(ImageKitGtk.MediaEdit.export_still)
+    assert callable(ImageKitGtk.IndexedSelection.export_stills)
     assert callable(ImageKit.MotionPhoto.read_still_identifier)
     assert callable(ImageKit.MotionPhoto.pair_live_photo)
     ImageKitGtk.ImageView.register_type()

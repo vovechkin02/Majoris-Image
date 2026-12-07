@@ -1,4 +1,6 @@
 #include "sequence-writer.h"
+#include "bridge.h"
+#include "hdr-transfer.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -11,6 +13,7 @@
 
 #define APNG_MAX_EDGE 16383u
 #define APNG_MAX_PIXELS 33554432u
+#define APNG_MAX_MANAGED_PIXELS 8388608u
 #define APNG_MAX_WORK 536870912u
 #define APNG_MAX_FRAMES 1024u
 #define APNG_MAX_BYTES 268435456u
@@ -29,6 +32,7 @@ typedef struct {
     uint32_t palette_size, transparency_size;
     unsigned char *canvas, *rectangle;
     FILE *spool;
+    VipsImage *color_source;
     FrameControl control;
     bool palette_seen, transparency_seen;
 } ApngReader;
@@ -278,12 +282,125 @@ static void blend_over(unsigned char *dest, const unsigned char *src, unsigned d
     store_sample(dest + 3 * bytes, depth, alpha);
 }
 
+/** Returns the composited storage size, independent of original PNG sample depth. */
+static size_t canvas_pixel_size(const ImageSequenceFrame *frame)
+{
+    return frame->working_linear ? 4 * sizeof(float) : 4 * (frame->depth / 8);
+}
+
+/** Converts original rectangle samples to canonical linear RGB before any alpha blending. */
+static bool convert_rectangle(ApngReader *reader, const ImageSequenceFrame *frame)
+{
+    unsigned component = frame->depth / 8;
+    bool gray = reader->ihdr[9] == PNG_COLOR_TYPE_GRAY ||
+        reader->ihdr[9] == PNG_COLOR_TYPE_GRAY_ALPHA;
+    unsigned bands = gray ? 2 : 4;
+    size_t pixels = (size_t)reader->control.width * reader->control.height;
+    g_autofree unsigned char *samples = g_try_malloc_n(pixels, bands * component);
+    if (!samples) {
+        return false;
+    }
+    for (size_t i = 0; i < pixels; i++) {
+        const unsigned char *source = reader->rectangle + i * 4 * component;
+        unsigned char *target = samples + i * bands * component;
+        for (unsigned c = 0; c < bands; c++) {
+            unsigned channel = gray && c == 1 ? 3 : c;
+            if (component == 1) {
+                target[c] = source[channel];
+            } else {
+                guint16 value = ((guint16)source[2 * channel] << 8) | source[2 * channel + 1];
+                memcpy(target + 2 * c, &value, sizeof(value));
+            }
+        }
+    }
+    g_autoptr(VipsImage) raw = vips_image_new_from_memory(samples, pixels * bands * component,
+        reader->control.width, reader->control.height, bands,
+        component == 2 ? VIPS_FORMAT_USHORT : VIPS_FORMAT_UCHAR);
+    if (!raw) {
+        return false;
+    }
+    raw->Type = gray ? (component == 2 ? VIPS_INTERPRETATION_GREY16 : VIPS_INTERPRETATION_B_W) :
+        (component == 2 ? VIPS_INTERPRETATION_RGB16 : VIPS_INTERPRETATION_sRGB);
+    const void *profile = NULL;
+    size_t profile_size = 0;
+    if (vips_image_get_typeof(reader->color_source, VIPS_META_ICC_NAME)) {
+        if (vips_image_get_blob(reader->color_source, VIPS_META_ICC_NAME, &profile, &profile_size)) {
+            return false;
+        }
+        vips_image_set_blob_copy(raw, VIPS_META_ICC_NAME, profile, profile_size);
+    }
+    const char *fields[] = {"majoris-image-transfer", "majoris-image-primaries",
+        "majoris-image-icc-lut"};
+    for (unsigned i = 0; i < G_N_ELEMENTS(fields); i++) {
+        int value;
+        if (vips_image_get_typeof(reader->color_source, fields[i])) {
+            if (vips_image_get_int(reader->color_source, fields[i], &value)) {
+                return false;
+            }
+            vips_image_set_int(raw, fields[i], value);
+        }
+    }
+    g_autoptr(GError) error = NULL;
+    g_autoptr(VipsImage) linear = image_codec_to_linear(raw, &error);
+    size_t length = 0;
+    g_autofree float *converted = linear ? vips_image_write_to_memory(linear, &length) : NULL;
+    if (!converted || linear->Bands != 4 || linear->BandFmt != VIPS_FORMAT_FLOAT ||
+        length != pixels * 4 * sizeof(float)) {
+        return false;
+    }
+    // The rectangle and canvas use malloc/free, including the public visitor contract.
+    unsigned char *storage = malloc(length);
+    if (!storage) {
+        return false;
+    }
+    memcpy(storage, converted, length);
+    free(reader->rectangle);
+    reader->rectangle = storage;
+    return true;
+}
+
+/** Blends one canonical straight-alpha pixel without clipping wide-gamut components. */
+static void blend_linear(float *dest, const float *source)
+{
+    double foreground = source[3];
+    if (foreground <= 0) {
+        return;
+    }
+    double background = dest[3] * (1 - foreground);
+    double alpha = foreground + background;
+    for (unsigned c = 0; c < 3; c++) {
+        dest[c] = (float)((foreground * source[c] + background * dest[c]) / alpha);
+    }
+    dest[3] = (float)alpha;
+}
+
+/** Opens the native source color declaration once for managed APNG composition. */
+static bool prepare_color(ApngReader *reader, ImageSequenceFrame *frame, const char *path)
+{
+    if ((uint64_t)frame->width * frame->height > APNG_MAX_MANAGED_PIXELS) {
+        return false;
+    }
+    reader->color_source = vips_image_new_from_file(path, NULL);
+    g_autoptr(GError) error = NULL;
+    if (!reader->color_source || !image_codec_annotate_png_hdr(reader->color_source, path, &error)) {
+        return false;
+    }
+    int hdr = 0;
+    if (vips_image_get_typeof(reader->color_source, "majoris-image-hdr") &&
+        vips_image_get_int(reader->color_source, "majoris-image-hdr", &hdr)) {
+        return false;
+    }
+    frame->source_hdr = hdr != 0;
+    frame->working_linear = true;
+    return true;
+}
+
 /** Copies a rectangle between the canvas and a contiguous backup buffer. */
 static void transfer_rectangle(ApngReader *reader, const ImageSequenceFrame *frame,
                                 unsigned char *backup, bool restore)
 {
     const FrameControl *control = &reader->control;
-    size_t pixel_size = 4 * (frame->depth / 8);
+    size_t pixel_size = canvas_pixel_size(frame);
     size_t stride = (size_t)frame->width * pixel_size;
     size_t row_size = (size_t)control->width * pixel_size;
     for (uint32_t y = 0; y < control->height; y++) {
@@ -304,11 +421,11 @@ static bool finish_rectangle(ApngReader *reader, ImageSequenceFrame *frame, bool
     bool ok = decode_rectangle(reader, frame->depth);
     fclose(reader->spool);
     reader->spool = NULL;
-    if (!ok) {
+    if (!ok || (frame->working_linear && !convert_rectangle(reader, frame))) {
         return false;
     }
     FrameControl *control = &reader->control;
-    unsigned pixel_size = 4 * (frame->depth / 8);
+    size_t pixel_size = canvas_pixel_size(frame);
     size_t stride = (size_t)frame->width * pixel_size;
     size_t row_size = (size_t)control->width * pixel_size;
     unsigned char *backup = NULL;
@@ -332,8 +449,13 @@ static bool finish_rectangle(ApngReader *reader, ImageSequenceFrame *frame, bool
                 memcpy(dest, src, row_size);
             } else {
                 for (uint32_t x = 0; x < control->width; x++) {
-                    blend_over(dest + x * pixel_size, src + x * pixel_size,
-                               frame->depth, frame->transfer);
+                    if (frame->working_linear) {
+                        blend_linear((float *)(dest + x * pixel_size),
+                            (const float *)(src + x * pixel_size));
+                    } else {
+                        blend_over(dest + x * pixel_size, src + x * pixel_size,
+                                   frame->depth, frame->transfer);
+                    }
                 }
             }
         }
@@ -448,8 +570,8 @@ static bool read_range(const char *path, unsigned first, unsigned count,
     uint32_t size, current = 0, sequence = 0;
     uint64_t scanned = 8, timestamp = 0, work = 0;
     bool header = false, animation = false, idat = false, idat_closed = false;
-    bool payload = false, default_frame = false, explicit_color = false;
-    bool profile = false, icc = false, descriptive_metadata = false, ok = false;
+    bool payload = false, default_frame = false, srgb = false, cicp = false;
+    bool profile = false, icc = false, managed_cicp = false, descriptive_metadata = false, ok = false;
     frame->transfer = 13;
     if (fread(signature, 1, 8, file) != 8 || png_sig_cmp(signature, 0, 8)) {
         goto done;
@@ -486,18 +608,21 @@ static bool read_range(const char *path, unsigned first, unsigned count,
             }
             animation = true;
         } else if (!memcmp(type, "cICP", 4)) {
-            if (idat || explicit_color || size != 4 || data[2] || data[3] != 1 ||
-                !((data[0] == 1 && data[1] == 13) || (data[0] == 9 &&
-                (data[1] == 16 || data[1] == 18) && frame->depth == 16))) {
+            if (idat || cicp || size != 4 || data[2] || data[3] != 1 ||
+                (data[0] != 1 && data[0] != 9 && data[0] != 12) || data[1] == 0 ||
+                (data[1] != 16 && data[1] != 18 &&
+                 !isfinite(image_codec_sdr_transfer_decode(.5, data[1])))) {
                 break;
             }
-            explicit_color = true;
+            cicp = true;
             frame->transfer = data[1];
+            managed_cicp = !((data[0] == 1 && data[1] == 13) || (data[0] == 9 &&
+                (data[1] == 16 || data[1] == 18) && frame->depth == 16));
         } else if (!memcmp(type, "sRGB", 4)) {
-            if (idat || explicit_color || size != 1 || data[0] > 3) {
+            if (idat || srgb || size != 1 || data[0] > 3) {
                 break;
             }
-            explicit_color = true;
+            srgb = true;
         } else if (!memcmp(type, "iCCP", 4) || !memcmp(type, "gAMA", 4) ||
                    !memcmp(type, "cHRM", 4)) {
             profile = true;
@@ -588,15 +713,16 @@ static bool read_range(const char *path, unsigned first, unsigned count,
                 }
             } else if (current) {
                 if (current <= end_index) {
-                    // Preserve the existing managed/metadata fallback for untagged SDR inputs.
-                    // HDR cICP is authoritative; do not apply an arbitrary ICC conversion.
-                    if (frame->transfer == 13 && ((!explicit_color && profile) || icc ||
-                        descriptive_metadata)) {
-                        break;
-                    }
+                    // CICP takes precedence over fallback ICC/gamma declarations. Other
+                    // profiled frames are converted to float before compositing.
+                    bool managed = managed_cicp || (!cicp && (icc || (!srgb && profile)));
                     if (!reader.canvas) {
+                        if ((managed && !prepare_color(&reader, frame, path)) ||
+                            (!managed && frame->transfer == 13 && descriptive_metadata)) {
+                            break;
+                        }
                         reader.canvas = calloc((size_t)frame->width * frame->height,
-                                               4 * (frame->depth / 8));
+                                               canvas_pixel_size(frame));
                     }
                     if (!reader.canvas || (!reader.spool && !start_rectangle(&reader)) ||
                         !write_chunk(reader.spool, "IDAT", data + (first ? 0 : 4),
@@ -620,6 +746,7 @@ done:
     fclose(file);
     free(data);
     free(reader.rectangle);
+    g_clear_object(&reader.color_source);
     if (ok && !visitor) {
         frame->pixels = reader.canvas;
     } else {

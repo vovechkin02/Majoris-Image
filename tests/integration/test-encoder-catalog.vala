@@ -41,6 +41,20 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (root.get_int_member ("version") == 1);
     var entries = root.get_array_member ("encoders");
     assert (entries.get_length () == 34);
+    // Every catalog identifier and alias remains usable by ordinary Save As.
+    for (uint index = 0; index < entries.get_length (); index++) {
+        unowned Json.Object entry = entries.get_object_element (index);
+        var id = entry.get_string_member ("id");
+        var settings = ExportOptions.for_destination (File.new_for_path ("photo." + id.up ()));
+        assert (settings.format == id && settings.dynamic_range == "fidelity" &&
+            settings.alpha_mode == "preserve" && settings.bit_depth == 0);
+        unowned Json.Array aliases = entry.get_array_member ("aliases");
+        for (uint alias = 0; alias < aliases.get_length (); alias++) {
+            var request = ExportOptions.for_destination (File.new_for_path (
+                "photo." + aliases.get_string_element (alias).up ()));
+            assert (request.format == id);
+        }
+    }
     assert (root.get_boolean_member ("incremental-sequence"));
     assert (root.get_boolean_member ("apng-range"));
     assert (root.get_boolean_member ("source-metadata"));
@@ -370,10 +384,46 @@ private void assert_invalid (ExportOptions options) {
     }
 }
 
+/** Checks destination inference and explicit fidelity-reduction controls without a worker. */
+private void verify_consumer_options () throws Error {
+    var apng = ExportOptions.for_destination (File.new_for_path ("photo.final.APNG"));
+    assert (apng.format == "png" && apng.lossless && apng.dynamic_range == "fidelity");
+    var tiff = ExportOptions.for_destination (File.new_for_uri ("https://example.invalid/photo.TIF"));
+    assert (tiff.format == "tiff" && tiff.lossless);
+    var jpeg = ExportOptions.for_destination (File.new_for_path ("photo.JPG"), true);
+    assert (jpeg.format == "jpeg" && jpeg.dynamic_range == "fidelity-sdr" && !jpeg.lossless);
+    jpeg.set_composite_background (0.25, 0.5, 1.0);
+    assert (jpeg.alpha_mode == "composite" && jpeg.background_red == 0.25 &&
+        jpeg.background_green == 0.5 && jpeg.background_blue == 1.0);
+    try {
+        jpeg.set_composite_background (1.0, -0.1, 0.0);
+        assert_not_reached ();
+    } catch (ImageError.EXPORT error) {
+        assert (jpeg.background_red == 0.25 && jpeg.background_green == 0.5 &&
+            jpeg.background_blue == 1.0 && jpeg.alpha_mode == "composite");
+    }
+    foreach (var name in new string[] { "photo", "photo.", ".png", "photo.unknown" }) {
+        try {
+            ExportOptions.for_destination (File.new_for_path (name));
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            // No guessing from a missing or unsupported extension.
+        }
+    }
+    var legacy = new ExportOptions ();
+    assert (legacy.dynamic_range == "legacy" && legacy.alpha_mode == "legacy" && legacy.bit_depth == 16);
+}
+
 /** Runs static format checks and one asynchronous worker-discovery test. */
 int main (string[] args) {
     if (args.length != 6) {
         return 2;
+    }
+    try {
+        verify_consumer_options ();
+    } catch (Error error) {
+        stderr.printf ("%s\n", error.message);
+        return 1;
     }
     check_options ("png", false, 16, true);
     check_options ("png", true, 16, true);

@@ -445,7 +445,7 @@ private async void verify_fidelity_conversion () throws Error {
     assert (request.dynamic_range == "fidelity" && request.bit_depth == 0 &&
         request.alpha_mode == "preserve" && request.metadata == "compatible");
     try {
-        yield encoder.encode_media_frame (frame, png, request);
+        yield encoder.encode_media_frame (frame, png);
         var source = yield decoder.open (new ImageSource (png));
         assert (source.hdr && source.has_alpha && source.bit_depth == 16);
         assert (Math.fabs (sample_channel (source.preview, 0) - 2.0) < 0.025);
@@ -461,23 +461,22 @@ private async void verify_fidelity_conversion () throws Error {
         var crop = new RenderOptions ();
         crop.crop_x = crop.crop_y = 0.25;
         crop.crop_width = crop.crop_height = 0.5;
-        yield encoder.encode_document (source, tiff, ExportOptions.for_conversion ("tiff"), crop);
+        yield encoder.encode_document (source, tiff, null, crop);
         var cropped = yield decoder.open (new ImageSource (tiff));
         assert (cropped.hdr && cropped.has_alpha && cropped.bit_depth == 32);
         assert (cropped.width == 8 && cropped.height == 8);
         assert (Math.fabs (sample_channel (cropped.preview, 0) - 2.0) < 0.025);
         assert (Math.fabs (sample_channel (cropped.preview, 3) - 0.5) < 0.005);
         FileUtils.set_contents (webp.get_path (), "unchanged");
-        var sdr = ExportOptions.for_conversion ("webp");
         try {
-            yield encoder.encode_document (source, webp, sdr);
+            yield encoder.encode_document (source, webp);
             assert_not_reached ();
         } catch (ImageError.EXPORT error) {
             string contents;
             FileUtils.get_contents (webp.get_path (), out contents);
             assert (contents == "unchanged");
         }
-        sdr.dynamic_range = "fidelity-sdr";
+        var sdr = ExportOptions.for_destination (webp, true);
         yield encoder.encode_document (source, webp, sdr, crop);
         var converted = yield decoder.open (new ImageSource (webp));
         assert (!converted.hdr && converted.has_alpha && converted.bit_depth == 8);

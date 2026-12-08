@@ -469,7 +469,19 @@ static bool read_description(Box entry, ImageHdrPngMetadata *metadata)
         if (!next(entry, &cursor, &child)) {
             return false;
         }
-        if (is_type(child, "mdcv")) {
+        if (is_type(child, "colr") && child.size >= 12 &&
+            !memcmp(child.data + 8, "nclx", 4)) {
+            // ISO-BMFF nclx stores 16-bit code points and a single full-range flag.
+            if (metadata->has_cicp || child.size != 19 || child.data[12] ||
+                child.data[14] || child.data[16] || (child.data[18] & 127)) {
+                return false;
+            }
+            metadata->has_cicp = true;
+            metadata->cicp[0] = child.data[13];
+            metadata->cicp[1] = child.data[15];
+            metadata->cicp[2] = child.data[17];
+            metadata->cicp[3] = child.data[18] >> 7;
+        } else if (is_type(child, "mdcv")) {
             if (metadata->has_mdcv || child.size != 32) {
                 return false;
             }

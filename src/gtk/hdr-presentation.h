@@ -40,12 +40,27 @@ typedef enum {
     IMAGE_PRESENTATION_HLG = 3,
     IMAGE_PRESENTATION_P3 = 4,
     IMAGE_PRESENTATION_BT2020_SDR = 5,
-    IMAGE_PRESENTATION_HLG_SDR = 6
+    IMAGE_PRESENTATION_HLG_SDR = 6,
+    IMAGE_PRESENTATION_P3_TONE_MAPPED = 7,
+    IMAGE_PRESENTATION_BT2020_TONE_MAPPED = 8,
+    IMAGE_PRESENTATION_HLG_TONE_MAPPED = 9
 } ImagePresentationEncoding;
 
 /** Converts bounded packed working pixels into the requested texture encoding. */
 bool image_presentation_convert_rgba(const void *input, void *output, size_t size,
     ImagePresentationEncoding encoding, ImageHdrCanceled canceled, void *data);
+
+/** Tone-mapping modes matching the worker's documented luminance curve. */
+typedef enum {
+    IMAGE_TONE_AUTOMATIC = 0,
+    IMAGE_TONE_HIGHLIGHTS = 1,
+    IMAGE_TONE_BRIGHT = 2
+} ImagePresentationTone;
+
+/** Converts original HDR samples using the selected luminance placement for SDR targets. */
+bool image_presentation_convert_with_tone(const void *input, void *output, size_t size,
+    ImagePresentationEncoding encoding, ImagePresentationTone tone,
+    ImageHdrCanceled canceled, void *data);
 
 /** Recognizes D65 Display P3 encoding chromaticities. */
 bool image_hdr_matches_p3(const int32_t coordinates[8]);

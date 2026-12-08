@@ -2,6 +2,9 @@
 """Exercise RAW/GPU preflight and reproducible qualification support offline."""
 
 import hashlib
+import json
+import struct
+import zlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +15,9 @@ from verify_raw_fixtures import verify
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 from measure_gpu_memory import parse_drm_resident_mib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from make_display_patches import generate
 
 
 class RawPreflightTests(unittest.TestCase):
@@ -99,6 +105,45 @@ class SourceEvidenceTests(unittest.TestCase):
             earlier = project_source_digest(root)
             path.write_text("int value = 2;\n", encoding="utf-8")
             self.assertNotEqual(earlier, project_source_digest(root))
+
+
+class DisplayPatchTests(unittest.TestCase):
+    """Check deterministic patch references independently of display hardware."""
+
+    def test_reference_patch_manifest_and_samples(self) -> None:
+        """Verify PNG framing, actual 16-bit patch samples, tags and reference-only status."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            generate(root)
+            manifest = json.loads((root / "reference.json").read_text())
+            self.assertEqual(manifest["status"], "reference-patches-only")
+            self.assertEqual(len(manifest["patches"]), 18)
+            for entry in manifest["patches"]:
+                data = (root / entry["file"]).read_bytes()
+                self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+                position = 8
+                chunks = {}
+                while position < len(data):
+                    length, kind = struct.unpack_from(">I4s", data, position)
+                    content = data[position + 8:position + 8 + length]
+                    expected, = struct.unpack_from(">I", data, position + 8 + length)
+                    self.assertEqual(zlib.crc32(kind + content), expected)
+                    chunks[kind] = content
+                    position += length + 12
+                self.assertEqual(struct.unpack(">IIBBBBB", chunks[b"IHDR"]),
+                                 (512, 512, 16, 2, 0, 0, 0))
+                self.assertEqual(list(chunks[b"cICP"]), entry["cicp"])
+                pixels = zlib.decompress(chunks[b"IDAT"])
+                stride = 512 * 6 + 1
+                self.assertEqual(len(pixels), 512 * stride)
+                self.assertEqual(struct.unpack_from(">HHH", pixels, 1), (0, 0, 0))
+                center = 256 * stride + 1 + 256 * 6
+                self.assertEqual(list(struct.unpack_from(">HHH", pixels, center)),
+                                 entry["rgb16"])
+                if entry["file"] == "pq-203-nits.png":
+                    self.assertAlmostEqual(entry["rgb16"][0] / 65535, .580689, places=4)
+                if entry["file"] == "hlg-203-nits.png":
+                    self.assertAlmostEqual(entry["rgb16"][0] / 65535, .749877, places=4)
 
 
 if __name__ == "__main__":

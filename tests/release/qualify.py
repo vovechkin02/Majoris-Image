@@ -7,6 +7,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from package_evidence import verify as verify_packages
+from source_release import source_digest
+
 CORE_TESTS = {
     "Source declaration documentation",
     "Performance baseline acceptance policy",
@@ -21,6 +24,7 @@ CORE_TESTS = {
     "Bounded APNG container timing",
     "Original-resolution crop and geometry fidelity",
     "Release qualification evidence policy",
+    "Clean source and package qualification policy",
     "Real-world corpus preflight policy",
     "PNG ISO gain-map carrier round trips",
     "Custom ICC gain-map SDR PQ and HLG endpoints",
@@ -290,6 +294,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Run installed consumer checks against packages in this environment",
     )
+    parser.add_argument("--package-evidence", type=Path, help="Fresh evidence from qualify-debian.sh")
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -297,6 +302,21 @@ def main(argv: list[str] | None = None) -> int:
     info = build / "meson-info"
     if not info.is_dir():
         parser.error(f"Configure the Meson build before qualifying it: {build}")
+    root = Path(__file__).resolve().parents[2]
+    report = build / "meson-logs/release-evidence.json"
+    if args.variant == "release":
+        report.unlink(missing_ok=True)
+        if args.package_evidence is None:
+            parser.error("Run qualify-debian.sh to qualify both Debian installation cycles")
+        try:
+            evidence = json.loads(args.package_evidence.read_text(encoding="utf-8"))
+            verify_packages(root, evidence)
+            configured = json.loads((info / "meson-info.json").read_text(encoding="utf-8"))
+            if Path(configured["directories"]["source"]).resolve() != root:
+                raise ValueError("Meson build is configured for a different source tree")
+            digest = source_digest(root)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            parser.error(f"Invalid package qualification evidence: {error}")
     run("meson", "setup", "--reconfigure", str(build))
     options = verify_profile(info, args.variant, args.installed, parser)
     gtk = args.variant != "headless"
@@ -320,6 +340,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.variant == "release":
         run(sys.executable, str(Path(__file__).with_name("installed_consumers.py")), "--gainmap")
         run("meson", "test", "-C", str(build), "--benchmark", "--suite", "performance")
+        try:
+            verify_packages(root, evidence)
+            if source_digest(root) != digest:
+                raise ValueError("Source changed during release qualification")
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            parser.error(str(error))
+        report.write_text(json.dumps({
+            "status": "software_qualified", "source_sha256": digest,
+            "required_tests_passed": count, "packages": evidence["packages"],
+            "installation_cycles": 2, "performance_workloads": "executed_not_compared",
+            "physical_display": "not_measured", "physical_gpu": "not_measured",
+            "application_repositories": "not_tested",
+        }, indent=2) + "\n", encoding="utf-8")
     print(f"{args.variant} qualification passed {count} required tests")
     return 0
 

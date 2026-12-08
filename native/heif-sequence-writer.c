@@ -227,25 +227,55 @@ static bool verify_output(const HeifSequenceWriter *writer, const char *path, un
         } else if (result.code == heif_error_Ok && image) {
             heif_color_profile_nclx *profile = NULL;
             enum heif_channel sample_channel = channel;
-            if (colorspace == heif_colorspace_undefined &&
-                heif_image_get_colorspace(image) == heif_colorspace_RGB) {
+            if (heif_image_has_channel(image, heif_channel_R)) {
                 sample_channel = heif_channel_R;
+            } else if (heif_image_has_channel(image, heif_channel_Y)) {
+                sample_channel = heif_channel_Y;
+            } else if (heif_image_has_channel(image, heif_channel_interleaved)) {
+                sample_channel = heif_channel_interleaved;
             }
-            ok = heif_image_get_width(image, sample_channel) == (int)writer->width &&
-                heif_image_get_height(image, sample_channel) == (int)writer->height &&
-                heif_image_get_bits_per_pixel_range(image, sample_channel) == (int)writer->depth &&
-                (uint64_t)heif_image_get_duration(image) * 1000 == (uint64_t)delays[i] * timescale &&
-                heif_image_get_nclx_color_profile(image, &profile).code == heif_error_Ok &&
-                profile && profile->color_primaries == (writer->transfer == 13 ? 1 : 9) &&
-                profile->transfer_characteristics == writer->transfer &&
-                (!writer->has_transparency || heif_image_has_channel(image, heif_channel_Alpha));
+            int width = heif_image_get_width(image, sample_channel);
+            int height = heif_image_get_height(image, sample_channel);
+            int depth = heif_image_get_bits_per_pixel_range(image, sample_channel);
+            uint64_t duration = heif_image_get_duration(image);
+            bool alpha = heif_image_has_channel(image, heif_channel_Alpha);
+            enum heif_chroma layout = heif_image_get_chroma_format(image);
+            alpha = alpha || layout == heif_chroma_interleaved_RGBA ||
+                layout == heif_chroma_interleaved_RRGGBBAA_BE ||
+                layout == heif_chroma_interleaved_RRGGBBAA_LE;
+            heif_image_get_nclx_color_profile(image, &profile);
+            ImageHdrPngMetadata actual = {0};
+            bool description = frames && image_heif_sequence_metadata_read(path, count, i, &actual);
+            unsigned primaries = writer->transfer == 13 ? 1 : 9;
+            // A canonical sample description remains authoritative when libheif
+            // omits NCLX after decoding. Reject contradictory declared color codes.
+            bool container_color = description && actual.has_cicp &&
+                actual.cicp[0] == primaries && actual.cicp[1] == writer->transfer;
+            bool decoded_color = profile && profile->color_primaries == primaries &&
+                profile->transfer_characteristics == writer->transfer;
+            bool unspecified = !profile || (profile->color_primaries == 2 &&
+                profile->transfer_characteristics == 2);
+            bool color_ok = (decoded_color || (container_color && unspecified)) &&
+                (!description || !actual.has_cicp || container_color);
+            ok = width == (int)writer->width && height == (int)writer->height &&
+                depth == (int)writer->depth &&
+                duration * 1000 == (uint64_t)delays[i] * timescale && color_ok &&
+                (!writer->has_transparency || alpha);
+            if (!ok) {
+                fprintf(stderr, "HEIF sample %u: %dx%d depth %d duration %llu/%u "
+                    "alpha %d primaries %d transfer %d container color %d; "
+                    "expected %ux%u depth %u duration %u ms alpha %d primaries %u transfer %u\n",
+                    i, width, height, depth, (unsigned long long)duration, timescale, alpha,
+                    profile ? (int)profile->color_primaries : -1,
+                    profile ? (int)profile->transfer_characteristics : -1, container_color,
+                    writer->width, writer->height, writer->depth, delays[i],
+                    writer->has_transparency, primaries, writer->transfer);
+            }
             if (ok && frames) {
                 // Verify the canonical sample description even if a decoder does
                 // not expose all of the container's static metadata on its image.
-                ImageHdrPngMetadata actual = {0};
                 const ImageHdrPngMetadata *expected = &frames[i];
-                ok = image_heif_sequence_metadata_read(path, count, i, &actual) &&
-                    actual.has_mdcv == expected->has_mdcv &&
+                ok = description && actual.has_mdcv == expected->has_mdcv &&
                     actual.has_clli == expected->has_clli &&
                     (!actual.has_mdcv || !memcmp(actual.mdcv, expected->mdcv, sizeof(actual.mdcv))) &&
                     (!actual.has_clli || !memcmp(actual.clli, expected->clli, sizeof(actual.clli)));
@@ -268,6 +298,7 @@ static bool verify_output(const HeifSequenceWriter *writer, const char *path, un
                              (uint32_t)expected->clli[5] << 16 |
                              (uint32_t)expected->clli[6] << 8 | expected->clli[7])));
             }
+
             if (profile) {
                 heif_nclx_color_profile_free(profile);
             }

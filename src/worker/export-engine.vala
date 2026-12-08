@@ -19,7 +19,7 @@ namespace ImageKit {
             if (options.format == "exr" && options.compression == "source-channels") {
                 throw new ImageError.EXPORT ("OpenEXR source-channel copy requires the original source");
             }
-            if (capability.is_texture_layout (options) || capability.uses_named_exr_channels (options)) {
+            if (EncoderLayouts.is_texture_layout (capability, options) || EncoderLayouts.uses_named_exr_channels (capability, options)) {
                 throw new ImageError.EXPORT ("Texture layouts and named channels require collection export");
             }
             var settings = capability.resolve (options, source_hdr);
@@ -63,11 +63,11 @@ namespace ImageKit {
                 image = ToneMapper.map (image, settings.tone_mode);
             }
             // Opaque formats with no interoperable alpha default to a black composite.
-            if ((capability.uses_fixed_profile () || capability.uses_precision_layout (settings) ||
-                capability.uses_extended_jpeg (settings)) &&
+            if ((capability.uses_fixed_profile () || EncoderLayouts.uses_precision_layout (capability, settings) ||
+                EncoderLayouts.uses_extended_jpeg (capability, settings)) &&
                 !capability.supports_alpha (settings.hdr, settings) &&
                 settings.alpha_mode == "legacy") {
-                settings.alpha_mode = capability.texture_compression (settings) in
+                settings.alpha_mode = EncoderLayouts.texture_compression (capability, settings) in
                     new string[] { "bc4", "bc5",
                         "bc4-snorm", "bc5-snorm" } ? "preserve" : "automatic";
             }
@@ -94,7 +94,7 @@ namespace ImageKit {
                 image.set_string ("imagekit-metadata-donor", metadata_donor);
             }
             if (settings.hdr) {
-                if (capability.supports_advanced_textures () || capability.uses_astc_profile (settings)) {
+                if (EncoderLayouts.supports_advanced_textures (capability) || EncoderLayouts.uses_astc_profile (capability, settings)) {
                     ImageNative.advanced_texture_write (image, target, capability.id,
                         settings.bit_depth, settings.compression);
                     return;
@@ -205,9 +205,9 @@ namespace ImageKit {
                     return;
                 }
                 if (capability.kind == EncoderKind.TIFF) {
-                    if (capability.uses_precision_layout (settings)) {
+                    if (EncoderLayouts.uses_precision_layout (capability, settings)) {
                         ImageNative.precision_write (image, target, capability.id,
-                            settings.bit_depth, capability.precision_layout (settings));
+                            settings.bit_depth, EncoderLayouts.precision_layout (capability, settings));
                         return;
                     }
                     ImageNative.tag_linear (image);
@@ -220,7 +220,7 @@ namespace ImageKit {
             }
             var heif = capability.kind == EncoderKind.AVIF || capability.kind == EncoderKind.HEIF;
             var profile = capability.kind == EncoderKind.GIF || capability.uses_fixed_profile () ||
-                capability.uses_precision_layout (settings) || capability.uses_extended_jpeg (settings)
+                EncoderLayouts.uses_precision_layout (capability, settings) || EncoderLayouts.uses_extended_jpeg (capability, settings)
                 ? "srgb" : settings.profile;
             var encoded = ImageNative.convert_profile (image, profile,
                 settings.bit_depth > 8 ? 16 : 8);
@@ -230,15 +230,15 @@ namespace ImageKit {
                     encoded.remove (field);
                 }
             }
-            if (capability.uses_extended_jpeg (settings)) {
+            if (EncoderLayouts.uses_extended_jpeg (capability, settings)) {
                 ImageNative.jpeg_precision_write (encoded, target, settings.bit_depth,
                     settings.quality, settings.lossless);
                 return;
             }
-            if (capability.uses_precision_layout (settings)) {
+            if (EncoderLayouts.uses_precision_layout (capability, settings)) {
                 try {
                     ImageNative.precision_write_quality (encoded, target, capability.id,
-                        settings.bit_depth, capability.precision_layout (settings), settings.lossless,
+                        settings.bit_depth, EncoderLayouts.precision_layout (capability, settings), settings.lossless,
                         settings.quality);
                 } catch (Error error) {
                     throw new ImageError.EXPORT ("%s", error.message);
@@ -253,8 +253,8 @@ namespace ImageKit {
                 }
                 return;
             }
-            if (capability.uses_astc_profile (settings) ||
-                (capability.supports_advanced_textures () && capability.texture_compression (settings) in new string[] { "bc7-mode6", "bc7-balanced", "bc7-linear" })) {
+            if (EncoderLayouts.uses_astc_profile (capability, settings) ||
+                (EncoderLayouts.supports_advanced_textures (capability) && EncoderLayouts.texture_compression (capability, settings) in new string[] { "bc7-mode6", "bc7-balanced", "bc7-linear" })) {
                 ImageNative.advanced_texture_write (encoded, target, capability.id,
                     settings.bit_depth, settings.compression);
                 return;
@@ -262,9 +262,9 @@ namespace ImageKit {
             if (capability.uses_raster_adapter ()) {
                 try {
                     var raster_id = capability.id;
-                    if (capability.uses_basis (settings) || capability.generates_mipmaps (settings) ||
-                        capability.texture_outer_compression (settings) != "" ||
-                        capability.supercompressed_block (settings) != "" ||
+                    if (EncoderLayouts.uses_basis (capability, settings) || EncoderLayouts.generates_mipmaps (capability, settings) ||
+                        EncoderLayouts.texture_outer_compression (capability, settings) != "" ||
+                        EncoderLayouts.supercompressed_block (capability, settings) != "" ||
                         ((capability.kind == EncoderKind.DDS || capability.kind == EncoderKind.KTX ||
                          capability.kind == EncoderKind.KTX2) &&
                          settings.compression in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
@@ -283,7 +283,7 @@ namespace ImageKit {
                         raster_id += "-" + settings.compression;
                     }
                     if (raster_id == "ktx2-none-zstd" || raster_id == "ktx2-none-zlib") {
-                        raster_id = "ktx2" + capability.texture_outer_compression (settings);
+                        raster_id = "ktx2" + EncoderLayouts.texture_outer_compression (capability, settings);
                     }
                     ImageNative.raster_write (encoded, target, raster_id);
                 } catch (Error error) {
@@ -377,7 +377,7 @@ namespace ImageKit {
             var continuous = capability.supports_alpha (settings.hdr, settings);
             var mode = settings.alpha_mode;
             if (mode == "automatic") {
-                mode = (continuous || capability.texture_compression (settings) in new string[] { "bc4", "bc5",
+                mode = (continuous || EncoderLayouts.texture_compression (capability, settings) in new string[] { "bc4", "bc5",
                     "bc4-snorm", "bc5-snorm" }) ?
                     "preserve" : "composite";
             }

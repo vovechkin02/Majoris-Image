@@ -47,12 +47,41 @@ creative color grading, professional RAW development tools, arbitrary ICC
 profile authoring, printing separation authoring, deep-image authoring,
 vector authoring, or advanced animation editing. Existing decoder support for
 complex images remains necessary whenever it affects the visible result.
-Existing format-specific exporters and independent HDR rendition-pair paths
-are retained in this revision because they support established conversion
-contracts; they are not a mandate to add additional specialist authoring modes.
-No new mipmap, texture, spectral, multichannel, or custom ICC authoring variants
-are required for the image control's baseline. Existing output capabilities
-are not withdrawn simply because the format is uncommon.
+The full existing decoder and conversion format inventory remains required;
+this includes uncommon formats, HDR gain maps, and valid complex source layouts.
+A format must not disappear from viewing, still conversion, or compatible image
+sequence conversion just because it also supports professional authoring.
+
+## Compatibility-only authoring
+
+Existing explicit output selectors and public rendition-pair APIs are maintained
+for ABI 2 and existing callers, not promoted as normal image-control features.
+Normal consumers use destination-based fidelity settings with document, page,
+frame, crop, or whole-animation export. `ExportOptions.for_destination()` and
+`for_conversion()` expose the same policy for customized requests. This path is distinct from authoring
+an independent SDR/HDR pair, constructing a GPU texture hierarchy, creating
+named EXR channel planes, and selecting historical storage or compression layouts.
+There is no new authoring mode, optional codec dependency, or reduced format
+profile in this release. Existing layout-specific tests remain active.
+
+- Maintain the decode and source interpretation paths even if the equivalent
+  authoring operation is outside the normal scope. In particular, ICC LUT and
+  spectral transforms, HDR gain-map reconstruction and texture decoding may
+  directly affect the visible image and cannot simply be removed.
+- Ordinary conversion need not reproduce the source's storage organization,
+  tile layout, compression algorithm, texture hierarchy, or private editing
+  state; it must preserve the visible content and supported fidelity properties.
+- Explicit mipmap generation, cube arrays, named channels, custom independently
+  authored HDR rendition pairs, specialized sample grids and sequence assembly
+  are compatibility-only operations. Do not expand or advertise them as host
+  controls. Any removal of their existing public contracts requires an explicit
+  ABI and protocol migration; do not disable tests or silently ignore options.
+
+`EncoderLayouts` owns shared explicit layout selection and validation;
+`EncoderCatalog` owns the legacy capability description, and
+`GainMapPairExporter` and `GainMapPairWriter` own independent rendition
+assembly. These are private implementation boundaries, not new plugins,
+consumer APIs, or alternative image processing pipelines.
 
 ## Completion criteria
 

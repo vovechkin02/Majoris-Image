@@ -18,6 +18,12 @@ namespace ImageKit {
             return yield document.render_edit (recipe, edge, tone_map, cancel);
         }
 
+        /** Exports the captured crop from original pixels, inferring fidelity settings when omitted. */
+        public async void export_still (File destination, ExportOptions? options = null,
+                                        Cancellable? cancel = null) throws Error {
+            yield new EncoderRegistry ().encode_document (document, destination, options, recipe, cancel);
+        }
+
         /** Returns an independent mutable recipe; changing it never changes this snapshot. */
         public RenderOptions create_recipe () {
             return recipe.copy ();

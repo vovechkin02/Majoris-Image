@@ -75,6 +75,53 @@ static ProfileTag find_tag(const icUInt8Number *data, size_t size, const char *n
     return result;
 }
 
+/** Identifies validated spectral CLUT elements that need the CMM's standard observer. */
+static bool needs_standard_observer(const uint8_t *data, size_t size)
+{
+    if (!data || size < 16 || std::memcmp(data, "mpet", 4)) {
+        return false;
+    }
+    unsigned count = read_u32(data + 12);
+    if (count > (size - 16) / 8) {
+        return false;
+    }
+    for (unsigned i = 0; i < count; i++) {
+        size_t offset = read_u32(data + 16 + 8 * i);
+        if (offset <= size - 4 && (!std::memcmp(data + offset, "eclt", 4) ||
+            !std::memcmp(data + offset, "rclt", 4))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Encodes the standard D50 connection conditions using the CMM's built-in spectra. */
+static bool standard_viewing_conditions(const uint8_t *header, uint8_t (&tag)[60])
+{
+    const double white[] = {.9642, 1, .8249};
+    for (unsigned c = 0; c < 3; c++) {
+        if (std::fabs(read_u32(header + 68 + 4 * c) / 65536.0 - white[c]) > .005) {
+            return false;
+        }
+    }
+    // No invented spectral samples: zero-length ranges select the registered
+    // CIE 1931 observer and D50 illuminant in iccDEV. The original profile is
+    // never modified. Custom connection conditions use the separate PCS adapter.
+    std::memcpy(tag, "svcn", 4);
+    write_u32(tag + 8, 1); // CIE 1931 two-degree standard observer.
+    write_u32(tag + 20, 1); // Standard D50 illuminant.
+    const float temperature = 5000;
+    uint32_t bits;
+    std::memcpy(&bits, &temperature, sizeof(bits));
+    write_u32(tag + 24, bits);
+    for (unsigned c = 0; c < 3; c++) {
+        const float value = static_cast<float>(white[c]);
+        std::memcpy(&bits, &value, sizeof(bits));
+        write_u32(tag + 36 + 4 * c, bits);
+    }
+    return true;
+}
+
 /** Retains only the selected relative-colorimetric MPE and its validated color tags. */
 static bool select_profile(const icUInt8Number *data, size_t size,
     std::vector<icUInt8Number> &profile, bool &use_d2b, unsigned inputs)
@@ -99,16 +146,24 @@ static bool select_profile(const icUInt8Number *data, size_t size,
     size_t bound_size = 0;
     std::unique_ptr<uint8_t, decltype(&std::free)> bound(
         image_hdr_icc_mpe_bind_device(selected.data, selected.size, inputs, &bound_size), &std::free);
+    uint8_t viewing[60] = {};
+    bool needs_viewing = needs_standard_observer(bound.get(), bound_size);
+    if (needs_viewing && (find_tag(data, size, "svcn").data ||
+        find_tag(data, size, "c2sp").data || find_tag(data, size, "s2cp").data ||
+        !standard_viewing_conditions(data, viewing))) {
+        return false;
+    }
     const ProfileTag tags[] = {find_tag(data, size, "cicp"), find_tag(data, size, "wtpt"),
-        find_tag(data, size, "lumi"), {bound.get(), bound_size}};
+        find_tag(data, size, "lumi"), {bound.get(), bound_size}, {viewing, sizeof(viewing)}};
     if ((rgb ? tags[0].size != 12 : tags[0].data != nullptr) ||
         tags[1].size != 20 || tags[2].size != 20 || !bound) {
         return false;
     }
     unsigned first = rgb ? 0 : 1;
-    unsigned count = 4 - first;
+    unsigned end = needs_viewing ? 5 : 4;
+    unsigned count = end - first;
     size_t bytes = 132 + 12 * count;
-    for (unsigned i = first; i < 4; i++) {
+    for (unsigned i = first; i < end; i++) {
         bytes += (tags[i].size + 3) & ~static_cast<size_t>(3);
     }
     if (bytes > 16u * 1024u * 1024u) {
@@ -120,9 +175,9 @@ static bool select_profile(const icUInt8Number *data, size_t size,
     // The private profile has a different directory and a standard XYZ PCS.
     std::memset(profile.data() + 84, 0, 44);
     write_u32(profile.data() + 128, count);
-    const char *names[] = {"cicp", "wtpt", "lumi", use_d2b ? "D2B1" : "A2B1"};
+    const char *names[] = {"cicp", "wtpt", "lumi", use_d2b ? "D2B1" : "A2B1", "svcn"};
     size_t cursor = 132 + 12 * count;
-    for (unsigned i = first; i < 4; i++) {
+    for (unsigned i = first; i < end; i++) {
         auto entry = profile.data() + 132 + 12 * (i - first);
         std::memcpy(entry, names[i], 4);
         write_u32(entry + 4, static_cast<uint32_t>(cursor));

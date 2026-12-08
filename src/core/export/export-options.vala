@@ -5,7 +5,7 @@ namespace ImageKit {
         public string format { get; set; default = "png"; }
         /** Output encoder quality setting; exact interpretation is codec-specific. */
         public int quality { get; set; default = 90; }
-        /** Requested bits per sample; zero selects the highest supported depth or codec default. */
+        /** Requested bits per sample; zero selects automatic precision (source-aware for fidelity stills). */
         public int bit_depth { get; set; default = 16; }
         /** Output resizing factor; 1 keeps the source scale. */
         public double scale { get; set; default = 1; }
@@ -73,7 +73,7 @@ namespace ImageKit {
         public int sequence_duration_ms { get; set; }
         /**
          * Creates ordinary image-conversion settings without changing the ABI 2 defaults.
-         * Preserves source range and continuous alpha, selects destination precision, and
+         * Preserves source range and continuous alpha, selects source-aware precision, and
          * retains descriptive metadata on compatible paths. Set fidelity-sdr to explicitly
          * permit tone mapping, or composite with a chosen background for opaque formats.
          */
@@ -90,6 +90,54 @@ namespace ImageKit {
             settings.lossless = settings.format in new string[] { "png", "apng", "tiff", "tif",
                 "webp", "jxl", "jp2", "j2k", "exr", "pfm" };
             return settings;
+        }
+
+        /**
+         * Creates fidelity-first settings from the destination basename, without accessing it.
+         * A recognized extension is required; aliases are resolved to the canonical encoder.
+         * Explicitly select convert_to_sdr to permit HDR tone mapping. Codec availability and
+         * source-specific fidelity constraints are still checked by the encoder.
+         */
+        public static ExportOptions for_destination (File destination, bool convert_to_sdr = false)
+                                                     throws Error {
+            var basename = destination.get_basename ();
+            if (basename == null) {
+                throw new ImageError.EXPORT (_("Choose an output filename with a supported image extension."));
+            }
+            var dot = basename.last_index_of_char ('.');
+            if (dot <= 0 || dot == basename.length - 1) {
+                throw new ImageError.EXPORT (_("Choose an output filename with a supported image extension."));
+            }
+            var extension = basename.substring (dot + 1).down ();
+            if (extension == "apng") {
+                extension = "png";
+            }
+            EncoderFormat target;
+            try {
+                target = EncoderFormat.lookup (extension);
+            } catch (ImageError.EXPORT error) {
+                throw new ImageError.EXPORT (_("Unsupported image output extension: %s").printf (extension));
+            }
+            var settings = for_conversion (target.id);
+            if (convert_to_sdr) {
+                settings.dynamic_range = "fidelity-sdr";
+            }
+            return settings;
+        }
+
+        /**
+         * Explicitly composites transparency against an encoded-sRGB background.
+         * Invalid components leave the request unchanged. The encoder checks whether
+         * compositing is supported by the negotiated destination representation.
+         */
+        public void set_composite_background (double red, double green, double blue) throws Error {
+            if (!valid_background (red) || !valid_background (green) || !valid_background (blue)) {
+                throw new ImageError.EXPORT (_("Invalid export background color."));
+            }
+            background_red = red;
+            background_green = green;
+            background_blue = blue;
+            alpha_mode = "composite";
         }
 
         /** Identifies Core-only policies that must be negotiated before worker serialization. */

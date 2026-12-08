@@ -1,5 +1,5 @@
 #!/bin/sh
-# Refuse to qualify vendor packages from an unprovisioned runner.
+# Run the complete release gate on a disposable, provisioned Debian runner.
 set -eu
 if [ "$#" -ne 1 ]; then
     echo "Usage: $0 RELEASE_BUILD" >&2
@@ -9,26 +9,61 @@ build=$(realpath "$1")
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root"
 [ "$(id -u)" -ne 0 ] || { echo "Run worker and package builds as an unprivileged user" >&2; exit 2; }
+[ -f "$build/meson-info/meson-info.json" ] || { echo "Configure the release build first" >&2; exit 2; }
+python3 - "$build" "$root" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+build, root = map(Path, sys.argv[1:])
+info = json.loads((build / "meson-info/meson-info.json").read_text())
+if Path(info["directories"]["source"]).resolve() != root.resolve():
+    raise SystemExit("Release build is configured for a different source tree")
+PYTHON
+mkdir -p "$build/meson-logs"
+evidence="$build/meson-logs/package-evidence.json"
+rm -f "$evidence" "$build/meson-logs/release-evidence.json" \
+    "$build/meson-logs/debian-package.log" "$build/meson-logs/installed-cycle-1.log" \
+    "$build/meson-logs/installed-cycle-2.log"
+rm -rf -- "$build/release-artifacts"
 work=$(mktemp -d)
-trap 'find "$work" -depth -delete' EXIT
+trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/source"
-git -c tar.umask=0022 archive --format=tar.gz HEAD > "$work/source.tar.gz"
+digest=$(python3 tests/release/source_release.py --archive "$work/source.tar.gz")
 python3 tests/release/check_release_modes.py "$work/source.tar.gz"
 tar -xzf "$work/source.tar.gz" -C "$work/source"
+[ "$(python3 tests/release/source_release.py --source "$work/source")" = "$digest" ]
 (
-    cd "$work/source"
+    cd "$work/source" || exit 1
+    # The full release must never inherit diagnostic or nocheck profiles.
+    unset DEB_BUILD_PROFILES DEB_BUILD_OPTIONS
     dpkg-buildpackage -us -uc -b
-)
+) > "$build/meson-logs/debian-package.log" 2>&1 || {
+    cat "$build/meson-logs/debian-package.log" >&2
+    exit 1
+}
 set -- "$work"/libmajoris-image2_*.deb "$work"/libmajoris-image-gtk4-2_*.deb \
     "$work"/libmajoris-image-dev_*.deb "$work"/majoris-image-worker_*.deb \
     "$work"/majoris-image-thumbnailer_*.deb
-sudo apt-get remove -y libmajoris-image-dev libmajoris-image-gtk4-2 \
-    majoris-image-thumbnailer libmajoris-image2 majoris-image-worker
-sudo apt-get install -y "$@"
+for package in "$@"; do
+    test -f "$package"
+done
+[ "$#" -eq 5 ]
 meson compile -C "$build"
-python3 tests/release/installed_consumers.py "$build/tests/large.tiff"
-sudo apt-get remove -y libmajoris-image-dev libmajoris-image-gtk4-2 \
-    majoris-image-thumbnailer libmajoris-image2 majoris-image-worker
-test ! -e /usr/libexec/majoris-image-worker
-sudo apt-get install -y "$@"
-python3 tests/release/installed_consumers.py --gainmap
+for cycle in 1 2; do
+    sudo apt-get remove -y libmajoris-image-dev libmajoris-image-gtk4-2 \
+        majoris-image-thumbnailer libmajoris-image2 majoris-image-worker
+    test ! -e /usr/libexec/majoris-image-worker
+    sudo apt-get install -y "$@"
+    (
+        MAJORIS_TEST_STRESS=1 python3 tests/release/installed_consumers.py "$build/tests/large.tiff" &&
+        python3 tests/release/installed_consumers.py --gainmap
+    ) > "$build/meson-logs/installed-cycle-$cycle.log" 2>&1 || {
+        cat "$build/meson-logs/installed-cycle-$cycle.log" >&2
+        exit 1
+    }
+done
+python3 tests/release/package_evidence.py "$evidence" "$digest" "$@"
+python3 tests/release/qualify.py "$build" --installed --package-evidence "$evidence"
+mkdir "$build/release-artifacts"
+cp "$work/source.tar.gz" "$@" "$build/release-artifacts/"

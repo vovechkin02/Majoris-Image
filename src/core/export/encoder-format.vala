@@ -164,306 +164,6 @@ namespace ImageKit {
                 EncoderKind.ICNS, EncoderKind.HEIF, EncoderKind.AVIF };
         }
 
-        /** Resolves outer KTX2 level compression independently of the payload codec. */
-        internal string texture_outer_compression (ExportOptions options) {
-            if (kind != EncoderKind.KTX2 || options.compression.contains ("basis-")) {
-                return "";
-            }
-            return options.compression.has_suffix ("-zstd") ? "-zstd" :
-                options.compression.has_suffix ("-zlib") ? "-zlib" : "";
-        }
-
-        /** Returns the selector before optional lossless level compression. */
-        internal string texture_selector_without_outer (ExportOptions options) {
-            var suffix = texture_outer_compression (options);
-            return suffix == "" ? options.compression :
-                options.compression.substring (0, options.compression.length - suffix.length);
-        }
-
-        /** Returns the geometry selector for a supported texture layout, or an empty string. */
-        internal string texture_layout_name (ExportOptions options) {
-            if (!(kind in new EncoderKind[] { EncoderKind.DDS, EncoderKind.KTX,
-                EncoderKind.KTX2 })) {
-                return "";
-            }
-            var token = texture_selector_without_outer (options);
-            foreach (var layout in new string[] { "cubemap", "mip-chain", "cube-mip-chain",
-                "cube-array", "mip-array", "cube-array-mip-chain" }) {
-                if (token == layout || token == layout + "-none") {
-                    return layout;
-                }
-                foreach (var block in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
-                    "bc4-snorm", "bc5-snorm", "bc7-mode6", "bc7-balanced", "bc7-linear" }) {
-                    if (token == layout + "-" + block) {
-                        return layout;
-                    }
-                }
-                foreach (var block in astc_sdr_compressions ()) {
-                    if (token == layout + "-" + block) {
-                        return layout;
-                    }
-                }
-                if (kind == EncoderKind.KTX2) {
-                    foreach (var block in new string[] { "basis-etc1s", "basis-uastc", "basis-uastc-zstd" }) {
-                        if (token == layout + "-" + block) {
-                            return layout;
-                        }
-                    }
-                }
-                foreach (var block in hdr_texture_compressions ()) {
-                    if (block != "none" && token == layout + "-" + block) {
-                        return layout;
-                    }
-                }
-            }
-            return "";
-        }
-
-        /** Recognizes bounded canonical portable-image sample-grid selectors. */
-        internal bool uses_portable_samples (ExportOptions options) {
-            if (!(kind in new EncoderKind[] { EncoderKind.PGM, EncoderKind.PPM, EncoderKind.PAM })) {
-                return false;
-            }
-            var token = options.compression;
-            if (kind == EncoderKind.PAM && token in new string[] { "blackandwhite",
-                "blackandwhite-alpha" }) {
-                return true;
-            }
-            var prefix = token.has_prefix ("maxval-") ? "maxval-" :
-                kind == EncoderKind.PAM && token.has_prefix ("gray-maxval-") ? "gray-maxval-" :
-                kind == EncoderKind.PAM && token.has_prefix ("gray-alpha-maxval-") ?
-                    "gray-alpha-maxval-" : "";
-            if (prefix == "") {
-                return false;
-            }
-            var number = token.substring (prefix.length);
-            if (number.length == 0 || number.length > 5 || number[0] == '0') {
-                return false;
-            }
-            for (var index = 0; index < number.length; index++) {
-                if (number[index] < '0' || number[index] > '9') {
-                    return false;
-                }
-            }
-            return int.parse (number) <= 65535;
-        }
-
-        /** Identifies the explicit JPEG 2000 signed or subsampled component layouts. */
-        internal bool uses_jp2_components (ExportOptions options) {
-            return kind in new EncoderKind[] { EncoderKind.JP2, EncoderKind.J2K } &&
-                options.compression in new string[] { "signed-rgb", "signed-gray", "ycbcr422", "ycbcr420" };
-        }
-
-        /** Identifies icon collections whose staging payload already contains the encoded icon. */
-        internal bool uses_icon_collection_profile (ExportOptions options) {
-            return (kind == EncoderKind.ICO && options.compression in new string[] { "dib",
-                "indexed1", "indexed4", "indexed8" }) ||
-                (kind == EncoderKind.ICNS && options.compression in new string[] { "mono", "jp2",
-                    "indexed4", "indexed8" });
-        }
-
-        /** Gates the added sample and collection representations on the matching worker. */
-        internal bool needs_final_layouts (ExportOptions options, bool pages = false) {
-            return uses_portable_samples (options) || uses_jp2_components (options) ||
-                (texture_outer_compression (options) != "" && supercompressed_block (options) == "") ||
-                (pages && uses_icon_collection_profile (options)) ||
-                (kind == EncoderKind.TIFF && is_direct_hdr (options) &&
-                    options.compression in new string[] { "grayscale", "grayscale-alpha" });
-        }
-
-        /** Identifies explicit TIFF and JPEG 2000 sample layouts. */
-        internal bool uses_precision_layout (ExportOptions options) {
-            if (uses_portable_samples (options) || uses_jp2_components (options)) {
-                return true;
-            }
-            if (kind == EncoderKind.TIFF) {
-                return options.compression in new string[] { "grayscale", "grayscale-alpha",
-                    "planar", "tiled" };
-            }
-            return (kind == EncoderKind.JP2 || kind == EncoderKind.J2K) &&
-                (options.bit_depth == 10 || options.bit_depth == 12 ||
-                 options.compression in new string[] { "grayscale", "grayscale-alpha", "rgba" });
-        }
-
-        /** Returns the component arrangement for a selected precision profile. */
-        internal string precision_layout (ExportOptions options) {
-            return uses_portable_samples (options) || uses_jp2_components (options) ||
-                options.compression in new string[] { "grayscale", "grayscale-alpha", "rgba",
-                    "planar", "tiled" } ? options.compression : "rgb";
-        }
-
-        /** Identifies generated mip-chain requests separately from explicit collections. */
-        internal bool generates_mipmaps (ExportOptions options) {
-            return kind in new EncoderKind[] { EncoderKind.DDS, EncoderKind.KTX, EncoderKind.KTX2 } &&
-                (options.compression == "generate-mipmaps" ||
-                 options.compression.has_prefix ("generate-mipmaps-"));
-        }
-
-        /** Returns standardized two-dimensional ASTC footprints. */
-        internal static string[] astc_footprints () {
-            return { "4x4", "5x4", "5x5", "6x5", "6x6", "8x5", "8x6", "8x8",
-                "10x5", "10x6", "10x8", "10x10", "12x10", "12x12" };
-        }
-
-        /** Returns explicit LDR ASTC selectors, excluding ambiguous raw linear output. */
-        internal string[] astc_sdr_compressions () {
-            string[] selectors = {};
-            if (!(kind in new EncoderKind[] { EncoderKind.ASTC, EncoderKind.KTX, EncoderKind.KTX2 })) {
-                return selectors;
-            }
-            foreach (var footprint in astc_footprints ()) {
-                selectors += "astc-srgb-" + footprint;
-                if (kind != EncoderKind.ASTC) {
-                    selectors += "astc-linear-" + footprint;
-                }
-            }
-            return selectors;
-        }
-
-        /** Recognizes explicit ASTC output and distinguishes it from the raw legacy default. */
-        internal bool uses_astc_profile (ExportOptions options) {
-            var block = texture_compression (options);
-            return block in astc_sdr_compressions () ||
-                ((kind == EncoderKind.ASTC || kind == EncoderKind.KTX2) &&
-                    block.has_prefix ("astc-hdr-") && block in hdr_texture_compressions ());
-        }
-
-        /** Identifies the named-plane EXR selector, including invalid requests to be rejected. */
-        internal bool uses_named_exr_channels (ExportOptions options) {
-            return kind == EncoderKind.EXR && options.compression.has_prefix ("channels:");
-        }
-
-        /** Returns the number of unique bounded ASCII channel names or rejects the selector. */
-        internal int named_exr_channel_count (ExportOptions options) throws Error {
-            var names = options.compression.substring ("channels:".length).split (",");
-            if (names.length < 2 || names.length > 16 || options.compression.length > 540) {
-                throw new ImageError.EXPORT ("Invalid OpenEXR channel count");
-            }
-            for (var index = 0; index < names.length; index++) {
-                if (!Regex.match_simple ("^[A-Za-z0-9_.]{1,32}\\z", names[index])) {
-                    throw new ImageError.EXPORT ("Invalid OpenEXR channel name");
-                }
-                for (var previous = 0; previous < index; previous++) {
-                    if (names[index] == names[previous]) {
-                        throw new ImageError.EXPORT ("Duplicate OpenEXR channel name");
-                    }
-                }
-            }
-            if ("Y" in names ? ("R" in names || "G" in names || "B" in names) :
-                !("R" in names && "G" in names && "B" in names)) {
-                throw new ImageError.EXPORT ("OpenEXR named channels require RGB or Y display channels");
-            }
-            return names.length;
-        }
-
-        /** Identifies profiles requiring the channel authoring and linear BC7 generation. */
-        internal bool needs_parity_closure (ExportOptions options) {
-            return uses_named_exr_channels (options) ||
-                (supports_advanced_textures () && texture_compression (options) == "bc7-linear");
-        }
-
-        /** Identifies selectors added by the advanced profile and EXR layout continuation. */
-        internal bool needs_advanced_profiles (ExportOptions options) {
-            return (uses_astc_profile (options) && (kind == EncoderKind.ASTC ||
-                !is_hdr_texture_block (options))) ||
-                (supports_advanced_textures () && texture_compression (options) in new string[] {
-                    "bc7-balanced", "bc6h-ufloat-balanced", "bc6h-sfloat-balanced" }) ||
-                (kind == EncoderKind.EXR &&
-                options.compression in new string[] { "source-channels", "tiled-mipmaps", "tiled-ripmaps" });
-        }
-
-        /** Identifies the three containers that carry explicit advanced texture representations. */
-        internal bool supports_advanced_textures () {
-            return kind in new EncoderKind[] { EncoderKind.DDS, EncoderKind.KTX, EncoderKind.KTX2 };
-        }
-
-        /** Lists the explicit linear HDR compression choices for this texture container. */
-        private string[] hdr_texture_compressions () {
-            if (kind == EncoderKind.ASTC) {
-                string[] selectors = {};
-                foreach (var footprint in astc_footprints ()) {
-                    selectors += "astc-hdr-" + footprint;
-                }
-                return selectors;
-            }
-            if (kind == EncoderKind.KTX2) {
-                return { "none", "bc6h-ufloat-mode11", "bc6h-sfloat-mode11",
-                    "bc6h-ufloat-balanced", "bc6h-sfloat-balanced",
-                    "astc-hdr-4x4", "astc-hdr-5x4", "astc-hdr-5x5", "astc-hdr-6x5",
-                    "astc-hdr-6x6", "astc-hdr-8x5", "astc-hdr-8x6", "astc-hdr-8x8",
-                    "astc-hdr-10x5", "astc-hdr-10x6", "astc-hdr-10x8", "astc-hdr-10x10",
-                    "astc-hdr-12x10", "astc-hdr-12x12" };
-            }
-            return { "none", "bc6h-ufloat-mode11", "bc6h-sfloat-mode11",
-                    "bc6h-ufloat-balanced", "bc6h-sfloat-balanced" };
-        }
-
-        /** Identifies block-compressed HDR texture choices, which consume half-float precision. */
-        private bool is_hdr_texture_block (ExportOptions options) {
-            var compression = texture_compression (options);
-            return (supports_advanced_textures () || kind == EncoderKind.ASTC) && compression != "none" &&
-                compression in hdr_texture_compressions ();
-        }
-
-        /** Identifies the ETC1S/UASTC Basis texture payload. */
-        internal bool uses_basis (ExportOptions options) {
-            return kind == EncoderKind.KTX2 && texture_compression (options) in
-                new string[] { "basis-etc1s", "basis-uastc", "basis-uastc-zstd" };
-        }
-
-        /** Identifies normalized advanced texture surfaces carried in an untimed collection. */
-        internal bool uses_advanced_collection (ExportOptions options, bool hdr) {
-            return supports_advanced_textures () && (hdr || uses_astc_profile (options) ||
-                texture_compression (options) in new string[] { "bc7-mode6", "bc7-balanced", "bc7-linear" });
-        }
-
-        /** Builds the exact private collection mode from the chosen geometry and codec. */
-        internal string advanced_collection_id (ExportOptions options) {
-            var layout = texture_layout_name (options);
-            return "advanced-" + id + "-" + (layout == "" ? "array" : layout) + "-" +
-                texture_compression (options) + texture_outer_compression (options);
-        }
-
-        /** Identifies explicit collection-only GPU texture layouts. */
-        internal bool is_texture_layout (ExportOptions options) {
-            return texture_layout_name (options) != "";
-        }
-
-        /** Resolves an exact KTX2 block plus lossless supercompression option. */
-        internal string supercompressed_block (ExportOptions options) {
-            if (kind != EncoderKind.KTX2) {
-                return "";
-            }
-            foreach (var block in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
-                "bc4-snorm", "bc5-snorm" }) {
-                if (options.compression == block + "-zlib" ||
-                    options.compression == block + "-zstd") {
-                    return block;
-                }
-            }
-            return "";
-        }
-
-        /** Returns the block codec independently of the selected texture geometry. */
-        internal string texture_compression (ExportOptions options) {
-            var token = texture_selector_without_outer (options);
-            if (generates_mipmaps (options)) {
-                return token == "generate-mipmaps" ? "none" :
-                    token.substring ("generate-mipmaps-".length);
-            }
-            var layout = texture_layout_name (options);
-            if (layout == "") {
-                return token;
-            }
-            return token == layout ? "none" : token.substring (layout.length + 1);
-        }
-
-        /** Identifies layout modes that require a worker with the expanded writer. */
-        internal bool is_extended_texture_layout (ExportOptions options) {
-            return is_texture_layout (options) &&
-                !(options.compression in new string[] { "cubemap", "mip-chain" });
-        }
-
         /** Validates untimed collection policies before staging any selected images. */
         internal void validate_collection (ExportOptions options, bool source_hdr) throws Error {
             if (kind == EncoderKind.TIFF) {
@@ -475,17 +175,17 @@ namespace ImageKit {
             var items = kind == EncoderKind.HEIF || kind == EncoderKind.AVIF;
             string[] allowed_profiles = hdr ? (items ? new string[] { "source", "rec2020" } :
                 new string[] { "source", "linear-srgb" }) : new string[] { "source", "srgb" };
-            var advanced = uses_advanced_collection (options, hdr);
-            var geometry = texture_layout_name (options);
+            var advanced = EncoderLayouts.uses_advanced_collection (this, options, hdr);
+            var geometry = EncoderLayouts.texture_layout_name (this, options);
             if ((options.measures_hdr_light () && !(items && hdr && is_direct_hdr (options))) ||
                 !uses_collection_writer () || options.has_sequence_policy () ||
                 (kind == EncoderKind.EXR && options.compression == "source-channels") ||
-                generates_mipmaps (options) ||
+                EncoderLayouts.generates_mipmaps (this, options) ||
                 (geometry in new string[] { "mip-chain", "cube-mip-chain", "mip-array",
                     "cube-array-mip-chain" } &&
                     (options.width != 0 || options.height != 0 || options.scale != 1)) ||
                 options.metadata != "remove-all" ||
-                (!uses_icon_collection_profile (options) && options.compression in new string[] {
+                (!EncoderLayouts.uses_icon_collection_profile (this, options) && options.compression in new string[] {
                     "generate-mipmaps", "dib", "mono", "jp2", "indexed1", "indexed4",
                     "indexed8", "rle4", "rle8" }) ||
                 (options.compression in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
@@ -494,7 +194,7 @@ namespace ImageKit {
                     kind != EncoderKind.KTX2) ||
                 ((kind == EncoderKind.DDS || kind == EncoderKind.KTX ||
                     kind == EncoderKind.KTX2) &&
-                    texture_compression (options) == "bc1" &&
+                    EncoderLayouts.texture_compression (this, options) == "bc1" &&
                     options.alpha_mode == "preserve") ||
                 (options.compression in new string[] { "zlib", "zstd" } &&
                     kind != EncoderKind.KTX2) ||
@@ -556,7 +256,7 @@ namespace ImageKit {
             if ((options.measures_hdr_light () && !pages && (kind != EncoderKind.HEIF &&
                 kind != EncoderKind.AVIF && kind != EncoderKind.PNG)) ||
                 (!supports_animation () && !pages) ||
-                (uses_precision_layout (options) && !pages) ||
+                (EncoderLayouts.uses_precision_layout (this, options) && !pages) ||
                 (hdr && !pages && !supports_direct_hdr ()) ||
                 (kind == EncoderKind.HEIF && options.lossless) ||
                 (hdr && !pages && !is_direct_hdr (options)) ||
@@ -582,9 +282,9 @@ namespace ImageKit {
         /** Normalizes one staged image while leaving timing in the container transaction. */
         internal ExportOptions sequence_still_settings (ExportOptions settings,
                                                          ExportOptions resolved, bool pages) {
-            var advanced = pages && uses_advanced_collection (settings, resolved.hdr);
+            var advanced = pages && EncoderLayouts.uses_advanced_collection (this, settings, resolved.hdr);
             var native_pages = pages && (kind == EncoderKind.TIFF || kind == EncoderKind.EXR ||
-                advanced || uses_icon_collection_profile (settings));
+                advanced || EncoderLayouts.uses_icon_collection_profile (this, settings));
             var linear_pages = native_pages && !is_direct_hdr (settings);
             var still = settings.snapshot ();
             still.format = native_pages ? id : "png";
@@ -593,10 +293,10 @@ namespace ImageKit {
             still.dynamic_range = resolved.hdr ? "hdr" : "sdr";
             still.profile = resolved.hdr ? (linear_pages ? "linear-srgb" : "rec2020") :
                 still.retain_page_metadata ? settings.profile : "srgb";
-            if (pages && uses_named_exr_channels (settings)) {
+            if (pages && EncoderLayouts.uses_named_exr_channels (this, settings)) {
                 still.compression = "grayscale";
             } else if (advanced) {
-                still.compression = texture_compression (settings);
+                still.compression = EncoderLayouts.texture_compression (this, settings);
             } else {
                 still.compression = native_pages ? settings.compression : "deflate";
             }
@@ -628,10 +328,10 @@ namespace ImageKit {
             }
             if ((kind == EncoderKind.DDS || kind == EncoderKind.KTX ||
                 kind == EncoderKind.KTX2) &&
-                texture_compression (settings) in new string[] { "bc1", "bc4", "bc5",
+                EncoderLayouts.texture_compression (this, settings) in new string[] { "bc1", "bc4", "bc5",
                     "bc4-snorm", "bc5-snorm" } &&
                 still.alpha_mode in new string[] { "legacy", "automatic" }) {
-                still.alpha_mode = texture_compression (settings) == "bc1" ? "composite" : "preserve";
+                still.alpha_mode = EncoderLayouts.texture_compression (this, settings) == "bc1" ? "composite" : "preserve";
             }
             if (kind == EncoderKind.GIF && still.alpha_mode == "automatic") {
                 still.alpha_mode = "composite";
@@ -742,26 +442,6 @@ namespace ImageKit {
                 options.compression != "predictive";
         }
 
-        /** Distinguishes explicit sample encoding from the existing JPEG coefficient path. */
-        internal bool uses_extended_jpeg (ExportOptions options) {
-            return kind == EncoderKind.JPEG && (options.compression == "predictive" ||
-                (!options.lossless && options.bit_depth == 12));
-        }
-
-        /** Identifies selectors requiring the specialist codec implementation generation. */
-        internal bool needs_specialist_layouts (ExportOptions options) {
-            return uses_extended_jpeg (options) || uses_basis (options) ||
-                (kind == EncoderKind.TIFF && is_direct_hdr (options) &&
-                    options.compression in new string[] { "planar", "tiled" }) ||
-                (kind == EncoderKind.EXR && !(options.compression in
-                    new string[] { "none", "deflate", "lzw" })) ||
-                (kind == EncoderKind.PFM && options.compression == "grayscale") ||
-                (generates_mipmaps (options) && (options.output_hdr (false) ||
-                    options.dynamic_range == "preserve" || texture_compression (options) in new string[] { "bc7-mode6", "bc7-balanced", "bc7-linear" })) ||
-                (texture_layout_name (options) in new string[] { "mip-array", "cube-array-mip-chain" } &&
-                    !uses_advanced_collection (options, options.output_hdr (false)));
-        }
-
         /** Selects the bounded explicit Magick raster adapter. */
         internal bool uses_raster_adapter () {
             return kind in new EncoderKind[] { EncoderKind.BMP, EncoderKind.ICO,
@@ -789,12 +469,12 @@ namespace ImageKit {
             }
             if ((kind == EncoderKind.DDS || kind == EncoderKind.KTX ||
                 kind == EncoderKind.KTX2) && options != null &&
-                texture_compression (options) in new string[] { "bc1", "bc4", "bc5",
+                EncoderLayouts.texture_compression (this, options) in new string[] { "bc1", "bc4", "bc5",
                     "bc4-snorm", "bc5-snorm" }) {
                 return false;
             }
-            if (hdr && supports_advanced_textures () && options != null &&
-                texture_compression (options) in new string[] { "bc6h-ufloat-mode11",
+            if (hdr && EncoderLayouts.supports_advanced_textures (this) && options != null &&
+                EncoderLayouts.texture_compression (this, options) in new string[] { "bc6h-ufloat-mode11",
                     "bc6h-sfloat-mode11", "bc6h-ufloat-balanced", "bc6h-sfloat-balanced" }) {
                 return false;
             }
@@ -802,13 +482,13 @@ namespace ImageKit {
                 options.compression in new string[] { "grayscale", "tiled-grayscale" }) {
                 return false;
             }
-            if (options != null && uses_portable_samples (options)) {
+            if (options != null && EncoderLayouts.uses_portable_samples (this, options)) {
                 return kind == EncoderKind.PAM && (options.compression.has_prefix ("maxval-") ||
                     options.compression.has_prefix ("gray-alpha-maxval-") ||
                     options.compression == "blackandwhite-alpha");
             }
-            if (options != null && uses_precision_layout (options)) {
-                var layout = precision_layout (options);
+            if (options != null && EncoderLayouts.uses_precision_layout (this, options)) {
+                var layout = EncoderLayouts.precision_layout (this, options);
                 return layout == "rgba" || layout == "grayscale-alpha" ||
                     layout == "planar" || layout == "tiled";
             }
@@ -881,7 +561,7 @@ namespace ImageKit {
 
         /** Identifies still modes with a bounded descriptive metadata adapter. */
         internal bool supports_descriptive_metadata (ExportOptions options, bool hdr) {
-            if (uses_precision_layout (options) || uses_extended_jpeg (options) ||
+            if (EncoderLayouts.uses_precision_layout (this, options) || EncoderLayouts.uses_extended_jpeg (this, options) ||
                 is_coefficient_export (options)) {
                 return false;
             }
@@ -910,58 +590,7 @@ namespace ImageKit {
                 throw new ImageError.EXPORT ("Native JPEG XL tone metadata requires a compatible HDR output");
             }
             var depths = hdr ? hdr_depths : sdr_depths;
-            if (uses_named_exr_channels (options)) {
-                named_exr_channel_count (options);
-                if (!hdr || !options.lossless || options.bit_depth != 32 ||
-                    options.metadata != "remove-all" || options.alpha_mode != "legacy" ||
-                    options.width != 0 || options.height != 0 || options.scale != 1 ||
-                    options.profile != "linear-srgb" || is_direct_hdr (options) ||
-                    options.retain_page_metadata || options.retain_hdr_mastering ||
-                    options.has_hdr_metadata () || options.reference_white_nits != 203 ||
-                    options.peak_luminance_nits != 0 || options.hdr_gamut_policy != "reject") {
-                    throw new ImageError.EXPORT ("Named EXR channels require unchanged linear FLOAT planes");
-                }
-            }
-            if (kind == EncoderKind.EXR && options.compression == "source-channels" &&
-                (!hdr || !options.lossless || options.profile != "source" ||
-                    options.bit_depth != 0 || options.metadata != "remove-all" ||
-                    options.alpha_mode != "legacy" || options.width != 0 || options.height != 0 ||
-                    options.scale != 1 || options.retain_page_metadata || options.retain_hdr_mastering ||
-                    options.has_hdr_metadata () || options.reference_white_nits != 203)) {
-                throw new ImageError.EXPORT ("Source-channel EXR requires unchanged source samples and geometry");
-            }
-            if (kind == EncoderKind.EXR && options.compression == "tiled-source-window" &&
-                (options.width != 0 || options.height != 0 || options.scale != 1)) {
-                throw new ImageError.EXPORT ("Source-window EXR output requires unchanged geometry");
-            }
-            if (uses_extended_jpeg (options) && (hdr || options.metadata != "remove-all" ||
-                !(options.profile in new string[] { "source", "srgb" }) ||
-                (options.compression == "predictive" && !options.lossless) ||
-                (options.lossless && options.bit_depth == 0))) {
-                throw new ImageError.EXPORT ("Extended JPEG requires explicit SDR sample and privacy policy");
-            }
-            if (kind == EncoderKind.JPEG && !options.lossless && options.bit_depth == 16) {
-                throw new ImageError.EXPORT ("16-bit JPEG requires predictive lossless coding");
-            }
-            var linear_tiff_layout = hdr && kind == EncoderKind.TIFF &&
-                !is_direct_hdr (options) && uses_precision_layout (options);
-            var direct_tiff_layout = hdr && kind == EncoderKind.TIFF && is_direct_hdr (options) &&
-                uses_precision_layout (options);
-            if (uses_precision_layout (options) && ((hdr && !linear_tiff_layout && !direct_tiff_layout) ||
-                options.metadata != "remove-all" || !(options.profile in (direct_tiff_layout ?
-                    new string[] { "source", "rec2020" } : linear_tiff_layout ?
-                    new string[] { "source", "linear-srgb" } : new string[] { "source", "srgb" })) ||
-                (kind != EncoderKind.TIFF && !options.lossless &&
-                    precision_layout (options) in new string[] { "rgba", "grayscale-alpha" }) ||
-                (kind == EncoderKind.J2K && options.compression in
-                    new string[] { "rgba", "grayscale-alpha" }))) {
-                throw new ImageError.EXPORT ("Explicit layouts require a compatible SDR or linear HDR profile, " +
-                    "metadata removal; JPEG 2000 alpha layouts require reversible coding");
-            }
-            if (uses_jp2_components (options) && options.compression in
-                new string[] { "ycbcr422", "ycbcr420" } && (kind == EncoderKind.J2K || options.lossless)) {
-                throw new ImageError.EXPORT ("Subsampled sYCC requires boxed JP2 and lossy output");
-            }
+            EncoderLayouts.validate_sample_layout (this, options, hdr);
             if ((hdr && !supports_hdr ()) || (!hdr && depths.length == 0)) {
                 throw new ImageError.EXPORT (_("The selected format cannot encode this range."));
             }
@@ -1055,57 +684,7 @@ namespace ImageKit {
             if (is_quantized_output () && options.lossless) {
                 throw new ImageError.EXPORT (_("Quantized output cannot guarantee lossless pixels."));
             }
-            if (kind == EncoderKind.ASTC && hdr) {
-                if (!uses_astc_profile (options) || !is_hdr_texture_block (options) ||
-                    options.lossless || !(options.bit_depth in new int[] { 0, 16 })) {
-                    throw new ImageError.EXPORT ("Raw HDR ASTC requires an explicit footprint and lossy HDR output");
-                }
-                return;
-            }
-            if (hdr && supports_advanced_textures ()) {
-                var block = texture_compression (options);
-                if (!(block in hdr_texture_compressions () ||
-                    block in new string[] { "deflate", "lzw" }) ||
-                    (is_hdr_texture_block (options) && (options.lossless ||
-                        !(options.bit_depth in new int[] { 0, 16 }))) ||
-                    (!is_hdr_texture_block (options) && options.lossless && options.bit_depth == 16)) {
-                    throw new ImageError.EXPORT ("Invalid advanced HDR texture precision or compression");
-                }
-                return;
-            }
-            if (uses_basis (options) && (options.lossless || generates_mipmaps (options))) {
-                throw new ImageError.EXPORT ("Basis requires explicit lossy still or collection output");
-            }
-            if ((supports_advanced_textures () || kind == EncoderKind.ASTC) && is_hdr_texture_block (options)) {
-                throw new ImageError.EXPORT ("HDR texture blocks require linear HDR output");
-            }
-            var compression = compression_options ();
-            var legacy_compression = (kind == EncoderKind.DDS || kind == EncoderKind.KTX ||
-                kind == EncoderKind.KTX2 ||
-                kind == EncoderKind.ICO || kind == EncoderKind.ICNS || kind == EncoderKind.BMP ||
-                kind == EncoderKind.PAM) &&
-                options.compression in new string[] { "deflate", "lzw" };
-            if (uses_astc_profile (options) && options.lossless) {
-                throw new ImageError.EXPORT ("ASTC block compression is lossy");
-            }
-            if (!is_texture_layout (options) && !uses_named_exr_channels (options) &&
-                !uses_portable_samples (options) &&
-                !uses_astc_profile (options) &&
-                !legacy_compression && (compression.length > 0 ?
-                !(texture_selector_without_outer (options) in compression) :
-                !(options.compression in new string[] { "none", "deflate", "lzw" }))) {
-                throw new ImageError.EXPORT (_("Unsupported compression option."));
-            }
-            if (kind == EncoderKind.BMP && options.lossless &&
-                options.compression in new string[] { "rgb565", "rgb555" }) {
-                throw new ImageError.EXPORT (_("16-bit BMP bitfields quantize color samples."));
-            }
-            if ((kind == EncoderKind.DDS || kind == EncoderKind.KTX ||
-                kind == EncoderKind.KTX2) && options.lossless &&
-                texture_compression (options) in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
-                    "bc4-snorm", "bc5-snorm", "bc7-mode6", "bc7-balanced", "bc7-linear" }) {
-                throw new ImageError.EXPORT (_("Block-compressed textures cannot guarantee lossless pixels."));
-            }
+            EncoderLayouts.validate_compression (this, options, hdr);
         }
 
 #if CORE_WORKER_CLIENT
@@ -1128,7 +707,8 @@ namespace ImageKit {
         /** Chooses an existing encoding contract, without modifying the caller's request. */
         internal ExportOptions plan_conversion (ExportOptions options, bool source_hdr,
             bool sequence = false, bool pages = false, string source_profile = "source",
-            bool media = false, bool source_alpha = false, bool independent_page = false) throws Error {
+            bool media = false, bool source_alpha = false, bool independent_page = false,
+            int source_depth = 0, bool signaled_hdr = false) throws Error {
             var settings = options.snapshot ();
             settings.format = id;
             var explicit_sdr = options.dynamic_range == "fidelity-sdr";
@@ -1148,7 +728,8 @@ namespace ImageKit {
             // for JPEG. Direct HEIF/AVIF supports continuous alpha unlike their gain maps.
             if (hdr && settings.hdr_representation == "legacy") {
                 if (target.kind in new EncoderKind[] { EncoderKind.PNG, EncoderKind.HEIF,
-                    EncoderKind.AVIF } || (sequence && !pages && target.kind == EncoderKind.JXL)) {
+                    EncoderKind.AVIF } || (target.kind == EncoderKind.JXL &&
+                    ((sequence && !pages) || signaled_hdr))) {
                     settings.hdr_representation = "pq";
                 } else if (target.kind == EncoderKind.UHDR) {
                     settings.hdr_representation = "gain-map";
@@ -1178,8 +759,8 @@ namespace ImageKit {
                         settings.profile = settings.uses_hlg_gain_map_profile () ? "rec2020" : "srgb";
                     }
                 } else if (sequence || media || target.uses_fixed_profile () ||
-                    target.kind == EncoderKind.GIF || target.uses_precision_layout (settings) ||
-                    target.uses_extended_jpeg (settings)) {
+                    target.kind == EncoderKind.GIF || EncoderLayouts.uses_precision_layout (target, settings) ||
+                    EncoderLayouts.uses_extended_jpeg (target, settings)) {
                     settings.profile = "srgb";
                 } else {
                     settings.profile = source_hdr && source_profile == "source" ?
@@ -1198,8 +779,8 @@ namespace ImageKit {
                     // Retain the preexisting native preservation path for formats
                     // without a verified descriptive adapter; never borrow other items' tags.
                     var preserves = !sequence && !media && !independent_page &&
-                        !target.uses_fixed_profile () && !target.uses_precision_layout (settings) &&
-                        !target.uses_extended_jpeg (settings) && target.kind != EncoderKind.GIF && !hdr;
+                        !target.uses_fixed_profile () && !EncoderLayouts.uses_precision_layout (target, settings) &&
+                        !EncoderLayouts.uses_extended_jpeg (target, settings) && target.kind != EncoderKind.GIF && !hdr;
                     settings.metadata = preserves ? "preserve" : "remove-all";
                 }
             }
@@ -1207,6 +788,18 @@ namespace ImageKit {
             // specialist predictive or twelve-bit JPEG path. Gain maps define their depth.
             if (settings.bit_depth == 0 && target.kind == EncoderKind.JPEG) {
                 settings.bit_depth = 8;
+            }
+            // A still with known integer source precision does not need arbitrary
+            // upsampling. Unknown, media and heterogeneous sequence sources keep the
+            // conservative destination default. Explicit requests remain untouched.
+            if (!hdr && !source_hdr && !sequence && !media && settings.bit_depth == 0 &&
+                source_depth > 0 && !EncoderLayouts.uses_precision_layout (target, settings)) {
+                foreach (var depth in target.sdr_depths) {
+                    if (depth >= source_depth) {
+                        settings.bit_depth = depth;
+                        break;
+                    }
+                }
             }
             // Resolve sample depth after selecting the actual destination contract.
             var resolved = target.resolve (settings, source_hdr);
@@ -1244,76 +837,10 @@ namespace ImageKit {
                     hdr ? hdr_depths : sdr_depths;
                 // Gain maps do not consume this internal placeholder.
                 resolved.bit_depth = kind == EncoderKind.JPEG ? 8 :
-                    hdr && is_hdr_texture_block (options) ? 16 :
+                    hdr && EncoderLayouts.is_hdr_texture_block (this, options) ? 16 :
                     depths.length > 0 ? depths[depths.length - 1] : 16;
             }
             return resolved;
-        }
-
-        /** Returns meaningful compression choices; other codecs ignore the legacy field. */
-        private string[] compression_options () {
-            if (kind == EncoderKind.JPEG) {
-                return { "none", "deflate", "lzw", "predictive" };
-            }
-            if (kind == EncoderKind.EXR) {
-                return { "none", "deflate", "lzw", "tiled", "grayscale", "grayscale-alpha",
-                    "tiled-grayscale", "tiled-grayscale-alpha", "tiled-source-window",
-                    "tiled-mipmaps", "tiled-ripmaps", "source-channels" };
-            }
-            if (kind == EncoderKind.PFM) {
-                return { "none", "deflate", "lzw", "grayscale" };
-            }
-            if (kind == EncoderKind.PNG) {
-                return { "none", "deflate" };
-            }
-            if (kind == EncoderKind.TIFF) {
-                return { "none", "deflate", "lzw", "packbits", "zstd", "grayscale",
-                    "grayscale-alpha", "planar", "tiled" };
-            }
-            if (kind == EncoderKind.DDS || kind == EncoderKind.KTX) {
-                return { "none", "bc1", "bc2", "bc3", "bc4", "bc5", "bc4-snorm", "bc5-snorm", "bc7-mode6", "bc7-balanced", "bc7-linear",
-                    "generate-mipmaps", "generate-mipmaps-bc1", "generate-mipmaps-bc2",
-                    "generate-mipmaps-bc3", "generate-mipmaps-bc4", "generate-mipmaps-bc5",
-                    "generate-mipmaps-bc4-snorm", "generate-mipmaps-bc5-snorm", "generate-mipmaps-bc7-mode6", "generate-mipmaps-bc7-balanced",
-                    "generate-mipmaps-bc7-linear" };
-            }
-            if (kind == EncoderKind.KTX2) {
-                return { "none", "zlib", "zstd", "bc1", "bc2", "bc3", "bc4", "bc5", "bc4-snorm", "bc7-mode6", "bc7-balanced", "bc7-linear",
-                    "bc5-snorm", "generate-mipmaps", "generate-mipmaps-bc1", "generate-mipmaps-bc2",
-                    "generate-mipmaps-bc3", "generate-mipmaps-bc4", "generate-mipmaps-bc5",
-                    "generate-mipmaps-bc4-snorm", "generate-mipmaps-bc5-snorm", "generate-mipmaps-bc7-mode6", "generate-mipmaps-bc7-balanced",
-                    "generate-mipmaps-bc7-linear",
-                    "bc1-zlib", "bc2-zlib", "bc3-zlib", "bc4-zlib", "bc5-zlib",
-                    "bc4-snorm-zlib", "bc5-snorm-zlib", "bc1-zstd", "bc2-zstd", "bc3-zstd",
-                    "bc4-zstd", "bc5-zstd", "bc4-snorm-zstd", "bc5-snorm-zstd", "basis-etc1s", "basis-uastc", "basis-uastc-zstd" };
-            }
-            if (kind == EncoderKind.JP2) {
-                return { "none", "deflate", "lzw", "grayscale", "grayscale-alpha", "rgba",
-                    "signed-rgb", "signed-gray", "ycbcr422", "ycbcr420" };
-            }
-            if (kind == EncoderKind.J2K) {
-                return { "none", "deflate", "lzw", "grayscale", "signed-rgb", "signed-gray" };
-            }
-            if (kind == EncoderKind.PGM || kind == EncoderKind.PPM) {
-                return { "none", "deflate", "lzw", "maxval-15", "maxval-31", "maxval-100",
-                    "maxval-1023", "maxval-4095", "maxval-10000" };
-            }
-            if (kind == EncoderKind.PAM) {
-                return { "none", "grayscale", "grayscale-alpha", "blackandwhite",
-                    "blackandwhite-alpha", "maxval-1023", "maxval-4095", "gray-maxval-1023",
-                    "gray-alpha-maxval-1023" };
-            }
-            if (kind == EncoderKind.BMP) {
-                return { "none", "rgb565", "indexed1", "indexed4", "indexed8", "rle4", "rle8",
-                    "rgb555", "bgra" };
-            }
-            if (kind == EncoderKind.ICO) {
-                return { "none", "dib", "indexed1", "indexed4", "indexed8" };
-            }
-            if (kind == EncoderKind.ICNS) {
-                return { "none", "mono", "jp2", "indexed4", "indexed8" };
-            }
-            return {};
         }
 
         /** Describes codec-specific controls used by a given output mode. */
@@ -1370,17 +897,17 @@ namespace ImageKit {
             }
             var compression = new Json.Array ();
             if (implemented) {
-                foreach (var option in hdr && (supports_advanced_textures () || kind == EncoderKind.ASTC) ?
-                    hdr_texture_compressions () : compression_options ()) {
+                foreach (var option in hdr && (EncoderLayouts.supports_advanced_textures (this) || kind == EncoderKind.ASTC) ?
+                    EncoderLayouts.hdr_texture_compressions (this) : EncoderLayouts.compression_options (this)) {
                     compression.add_string_element (option);
-                    if (hdr && supports_advanced_textures ()) {
+                    if (hdr && EncoderLayouts.supports_advanced_textures (this)) {
                         compression.add_string_element (option == "none" ? "generate-mipmaps" :
                             "generate-mipmaps-" + option);
                     }
                 }
             }
             if (!hdr && implemented) {
-                foreach (var selector in astc_sdr_compressions ()) {
+                foreach (var selector in EncoderLayouts.astc_sdr_compressions (this)) {
                     compression.add_string_element (selector);
                     if (kind != EncoderKind.ASTC) {
                         compression.add_string_element ("generate-mipmaps-" + selector);
@@ -1391,7 +918,7 @@ namespace ImageKit {
             if (kind == EncoderKind.KTX2) {
                 mode.set_boolean_member ("level-supercompression", available);
             }
-            if (supports_advanced_textures ()) {
+            if (EncoderLayouts.supports_advanced_textures (this)) {
                 mode.set_boolean_member ("advanced-still-textures", available);
                 mode.set_string_member ("bptc-decoder-scope", hdr ? "bc6h-mode11" : "bc7-mode6");
                 if (hdr) {
@@ -1621,7 +1148,7 @@ namespace ImageKit {
         /** Checks the actual worker encoder dependency for the selected output mode. */
         internal bool available (bool hdr, string? identifier = null) {
             if (uses_raster_adapter ()) {
-                return hdr ? (supports_advanced_textures () || kind == EncoderKind.ASTC) :
+                return hdr ? (EncoderLayouts.supports_advanced_textures (this) || kind == EncoderKind.ASTC) :
                     ImageNative.raster_available (id);
             }
             if (uses_portable_writer ()) {
@@ -1659,7 +1186,7 @@ namespace ImageKit {
 
         /** Checks availability before opening source pixels; coefficient JPEG is separate. */
         internal void validate_installed (ExportOptions options) throws Error {
-            if (kind == EncoderKind.TIFF && uses_precision_layout (options) &&
+            if (kind == EncoderKind.TIFF && EncoderLayouts.uses_precision_layout (this, options) &&
                 !ImageNative.encoder_available ("tiff-deflate")) {
                 throw new ImageError.CODEC_MISSING ("Requested TIFF sample layout is unavailable");
             }

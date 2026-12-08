@@ -322,6 +322,26 @@ private async void verify_tile_cache_coverage_and_cancellation (string path, str
     cache.reset_encoding (hdr, false, PresentationEncoding.HLG);
     var hlg_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
     assert (hlg_tiles.size == 1 && hlg_tiles[0] != linear_tiles[0]);
+    var wide = Presentation.choose (PresentationPolicy.AUTOMATIC, true, OutputCapability.PREFERRED_P3);
+    cache.reset_encoding (hdr, wide.tone_map, wide.encoding);
+    var wide_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
+    assert (wide_tiles.size == 1 && wide_tiles[0] != hlg_tiles[0]);
+    for (int attempt = 0; attempt < 500 && wide_tiles[0].texture == null; attempt++) {
+        yield delay ();
+    }
+    assert (wide_tiles[0].texture != null);
+    var wide_pixels = yield hdr.render_preview (Presentation.worker_tone_map (wide.tone_map,
+        wide.encoding));
+    var wide_base = yield presentation_texture_for_encoding (wide_pixels, wide.encoding,
+        new Cancellable (), hdr.tone_mode);
+    var wide_base_download = new Gdk.TextureDownloader (wide_base);
+    var wide_tile_download = new Gdk.TextureDownloader (wide_tiles[0].texture);
+    wide_base_download.set_format (Gdk.MemoryFormat.R32G32B32A32_FLOAT);
+    wide_tile_download.set_format (Gdk.MemoryFormat.R32G32B32A32_FLOAT);
+    size_t wide_base_stride, wide_tile_stride;
+    var wide_base_bytes = wide_base_download.download_bytes (out wide_base_stride);
+    var wide_tile_bytes = wide_tile_download.download_bytes (out wide_tile_stride);
+    assert (wide_base_stride == wide_tile_stride && wide_base_bytes.compare (wide_tile_bytes) == 0);
     cache.reset (hdr, true, false);
     var sdr_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
     assert (sdr_tiles[0] != pq_tiles[0]);

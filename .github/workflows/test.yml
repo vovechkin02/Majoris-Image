@@ -92,7 +92,7 @@ jobs:
           set -eu
           work=$(mktemp -d)
           mkdir "$work/source"
-          git -c tar.umask=0022 archive --format=tar.gz HEAD > "$work/source.tar.gz"
+          python3 tests/release/source_release.py --archive "$work/source.tar.gz"
           python3 tests/release/check_release_modes.py "$work/source.tar.gz"
           tar -xzf "$work/source.tar.gz" -C "$work/source"
           chown -R nobody:nogroup "$work"

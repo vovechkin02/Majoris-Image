@@ -16,7 +16,10 @@ Host application (Majoris Photos / Files / other consumer)
         ├── Decoding selection, source validation, Glycin fallback
         ├── ImageSource / ImageDocument / PixelBuffer / options
         ├── WorkerClient and bounded worker-output reader
-        ├── EncoderRegistry and export publication
+        ├── EncoderRegistry (ordinary export facade)
+        │     ├── EncoderFormat / EncoderLayouts (shared contract)
+        │     ├── EncoderCatalog (version-1 capability description)
+        │     └── ExportTransaction / GainMapPairExporter (private adapters)
         ├── ThumbnailService / PreloadManager / JobScheduler
         └── Bubblewrap process boundary → worker (src/worker/)
                                              └── native codec bridge (native/)
@@ -37,7 +40,7 @@ staged-animation requests. Existing message keys and resource limits remain stab
 | `src/core/` | Source/document/pixel models, recipes, profiling and preload coordination | Public headless contract and cohesive shared helpers |
 | `src/core/decoding/` | Decoder selection, capabilities, probe, sniffing and optional Glycin | Recognize and normalize format-specific behavior |
 | `src/core/execution/` | Worker IPC, job scheduling, output validation and worker contract records | Subprocess, cancellation, sandbox and result lifetime |
-| `src/core/export/` | Export request, protected source, bounded transfer and destination publication | Atomic and remote publication policies |
+| `src/core/export/` | Export facade, format and layout contracts, capability description, protected source and bounded publication | Ordinary conversion with private legacy-authoring adapters |
 | `src/core/thumbnail/` | Thumbnail generation, file validation and private cache | Bounded PNG outputs |
 | `src/worker/` | Process entry point, operation dispatcher and format processing | Untrusted data processing in sandbox |
 | `native/` | C/C++ codec, color, metadata and pixel adapters | Native library interoperability |
@@ -51,6 +54,31 @@ contract sources. Source files referenced by tests and the worker are not copied
 into new declarations or parallel source lists; the build uses the same files.
 The GTK build intentionally compiles a private copy of `decoder-policy.vala` to
 avoid exposing the internal `DecoderRoute` type through the installed Core ABI.
+
+## Export responsibilities
+
+The ordinary conversion facade remains `EncoderRegistry`; callers use the same
+public API with destination-inferred fidelity settings or explicit
+`ExportOptions.for_conversion()`. Filename inference uses the same static
+`EncoderFormat` identifier and alias catalog, not a separate format list.
+Complete-document export dispatches to existing still, animation and collection
+operations; GTK still and crop helpers capture the original selection and delegate
+to the Core facade. `EncoderFormat` retains format
+identity, range, precision, alpha, profile, sequence and fidelity decisions.
+The shared `EncoderLayouts` module validates explicit storage/texture/sample
+selectors for both Core and the worker. It receives the existing descriptor;
+no layout object or virtual dispatch is added to pixel or frame processing.
+`EncoderCatalog` validates the installed worker catalog and maintains the
+existing JSON schema independently of export orchestration. Native publication
+bindings and their size limit are shared in `ExportTransaction`.
+
+Existing independent HDR rendition-pair authoring is routed through
+`GainMapPairExporter` (Core) and `GainMapPairWriter` (worker). Both retain their
+existing checks, codec operations and staging contract. The ordinary single
+source conversion path does not call the independent pair adapter. These
+stateless private helpers are responsibility boundaries rather than a new
+plugin system or an additional processing hierarchy. Native codec libraries,
+worker request versions and existing public GObject APIs are unchanged.
 
 ## Public declarations and type placement
 
@@ -831,3 +859,27 @@ before admitting misses, and keeps its existing four-neighbor/64 MiB limits.
 No persistent native worker session or unbounded frame retention is introduced.
 Large first-pass native sequences may still repeat prefix decoding and remain
 subject to the existing pixel, memory, work, timeout and file-size limits.
+
+
+### Stabilization Priority 5 — negotiated SDR gamut
+
+The presentation Strategy selects distinct internal tone-mapped texture
+encodings when a compatible wide-gamut preference is present. The Core retains
+the original decode tone mode; the GTK texture adapter applies the same
+luminance curve in the destination primaries on its existing cancellable
+background conversion path. The worker still supplies conventional SDR
+fallback pixels when the output is unknown or preparation fails. This keeps
+preview, media, animation and tile preparation consistent without passing
+monitor preferences into the encoder or modifying the worker protocol.
+
+
+### Stabilization Priority 6 — bounded hot-path improvements
+
+The existing presentation adapter retains immutable primary matrices and skips
+compression work that cannot modify in-range samples. No transfer approximation
+or precision reduction is introduced. The same source-validated indexed-page
+route can reuse its own immutable preview for an exact current-page request.
+The viewport plan shares its level key representation and access timestamp
+across tiles while retaining its original grid, request order and budget. See
+[the measured performance report](verification/verification-stabilization-priority6.md)
+for paired native results and outstanding application qualification.

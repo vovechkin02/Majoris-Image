@@ -172,7 +172,7 @@ static int primary_index(int primaries)
 bool image_codec_hdr_convert_primaries(const double rgb[3], int source, int target,
                                        double output[3])
 {
-    const double to_xyz[][3][3] = {
+    static const double to_xyz[][3][3] = {
         {{.41239080, .35758434, .18048079}, {.21263901, .71516868, .07219232},
          {.01933082, .11919478, .95053215}},
         {{.63695805, .14461690, .16888098}, {.26270021, .67799807, .05930172},
@@ -180,7 +180,7 @@ bool image_codec_hdr_convert_primaries(const double rgb[3], int source, int targ
         {{.48657095, .26566769, .19821729}, {.22897456, .69173852, .07928691},
          {0, .04511338, 1.04394437}}
     };
-    const double from_xyz[][3][3] = {
+    static const double from_xyz[][3][3] = {
         {{3.24096994, -1.53738318, -.49861076}, {-.96924364, 1.87596750, .04155506},
          {.05563008, -.20397696, 1.05697151}},
         {{1.71665119, -.35567078, -.25336628}, {-.66668435, 1.61648124, .01576855},

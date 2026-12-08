@@ -18,6 +18,7 @@ from pathlib import Path
 # contain these release-only helpers. They must be installed alongside the
 # matched Meson test registration, without modifying its production source.
 NEW_SUPPORT_FILES = (
+    "tests/benchmarks/benchmark-presentation.c",
     "tests/release/test_platform_qualification.py",
     "tests/release/qualify_matched.py",
     "tests/release/verify_raw_fixtures.py",

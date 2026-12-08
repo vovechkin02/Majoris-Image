@@ -47,8 +47,8 @@ are checked before an encoding is selected.
 | BT.2020 PQ with fixed 203-nit reference and 10,000-nit transfer range | Rec.2100 PQ |
 | BT.2020 extended-linear, reference-relative and advertised target headroom | Rec.2100 linear |
 | BT.2020 HLG with fixed 203-nit white and 1,000-nit reference display | Rec.2100 HLG |
-| Display P3 SDR | Linear Display P3 for SDR source pixels |
-| BT.2020 SDR | Bounded linear BT.2020 for SDR source pixels |
+| Display P3 SDR | Linear Display P3; HDR sources tone-mapped directly in P3 |
+| BT.2020 SDR | Bounded linear BT.2020; HDR sources tone-mapped directly in BT.2020 |
 | Unsupported, ICC-only or inconsistent description | Working-space SDR fallback |
 
 The native converter reuses the shared primary conversion and HDR transfer
@@ -65,9 +65,19 @@ interface cannot represent arbitrary custom output luminances; unsupported
 custom encodings fall back rather than relabeling samples. The compositor
 owns monitor-specific final color-volume mapping and white adaptation; there
 is no second monitor peak-luminance tone mapper in ImageKit. The existing
-worker's SDR tone mapper remains the conservative fallback for HDR on SDR
-outputs (including wide-gamut SDR output); preserving the larger SDR target
-gamut during HDR tone mapping itself is not yet implemented. HLG submission
+worker's SDR tone mapper remains the conservative fallback when no supported
+wide-gamut preference is known. For P3 or BT.2020 SDR, the GTK background
+converter receives original bounded preview samples, converts into the target
+primaries, applies the same Reinhard luminance placement as the worker and
+compresses chroma around the mapped luminance to fit that target gamut. This
+avoids irreversibly compressing into sRGB first. Explicit SDR policy on a PQ
+or extended-linear preference uses bounded linear BT.2020; on HLG it maps into
+BT.2020 and then applies the HLG transfer. The retained document tone mode
+(`automatic`, `highlights`, or `bright`) applies to all document preview and
+tile paths. Media previews use the default placement. Texture identity
+includes whether target-gamut tone mapping is required, preventing reuse of
+unmapped or twice-mapped samples. Export continues to use the existing
+independent source and destination processing paths. HLG submission
 requires successful construction of its GDK CICP state; the compositor/GTK
 HLG rendering path must be qualified separately.
 
@@ -97,6 +107,39 @@ For physical qualification measure neutral patches (203, 400 and 1,000 nits
 where supported), color patches, alpha blending and SDR white on each target;
 verify active compositor and monitor modes independently. The supplied
 implementation does not claim physical qualification.
+
+### Physical display procedure
+
+Generate independently tagged 16-bit PNG reference patches (six PQ/HLG neutral
+patches and twelve SDR primary/white patches) without downloading fixtures:
+
+```sh
+python3 tests/support/make_display_patches.py /tmp/imagekit-display-patches
+GDK_BACKEND=wayland GDK_DEBUG=color-mgmt build/examples/majoris-image-demo
+```
+
+Open the generated files individually; the demo reports the actual presentation
+diagnostic and updates it on monitor/policy changes. Keep window size, image
+scale, patch area and ambient conditions fixed. The 512×512 files have a
+256×256 central patch and black surround. `reference.json` records the input
+CICP and 16-bit codes, not observed monitor output. Run the platform suite on
+each supported compositor configuration with `IMAGEKIT_REQUIRE_HDR_SUBMISSION=1`
+when testing HDR-capable configurations. A successful submission does not
+establish physical accuracy.
+
+Record the source revision, GTK version, compositor/version, renderer, GPU
+and driver, monitor and firmware, display mode, HDR setting, calibration
+state, ambient conditions, patch size, measurement instrument and its
+calibration. Record the presentation diagnostic, measured luminance and
+chromaticity for each reference patch under automatic and SDR policies.
+Compare against the supported display's independently established color and
+luminance targets (including compositor tone mapping and peak limits); do not
+assume the physical display reaches every input reference luminance. Test
+moving an open image between SDR and HDR monitors, changing output mode,
+repeated policy switches, animations, tile/preview agreement and crop display.
+Report any blocked configuration or deviation; retain measured evidence
+separately from generated references. A screenshot, EDID claim or GDK texture
+readback cannot substitute for a calibrated physical measurement.
 
 References:
 - GTK 4.18 release notes: https://gitlab.gnome.org/GNOME/gtk/-/blob/4.18.1/NEWS

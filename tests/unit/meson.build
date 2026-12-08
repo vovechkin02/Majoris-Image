@@ -1,4 +1,10 @@
 test(
+  'Clean source and package qualification policy',
+  python,
+  args: [meson.project_source_root() / 'tests/release/test_source_release.py'],
+  suite: 'unit',
+)
+test(
   'Release qualification evidence policy',
   python,
   args: [meson.project_source_root() / 'tests/release/test_qualification_evidence.py'],

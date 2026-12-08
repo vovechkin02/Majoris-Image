@@ -13,3 +13,9 @@ and [test instructions](../TESTING.md) for current references.
 Do not rewrite historical test results to imply they were rerun against a
 reorganized source tree. Produce a new verification report after actually
 building or testing a new release revision.
+
+The [historical README appendices](readme-implementation-history.md) preserve
+older implementation notes. Raw `build-*` logs, old packages and dependency
+artifacts from Codex are separated from the production source archive; they
+are not installed or eligible as evidence for a new release run. Consult
+[release readiness](../RELEASE.md) for current qualification.

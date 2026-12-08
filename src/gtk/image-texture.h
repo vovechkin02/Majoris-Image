@@ -57,6 +57,9 @@ GdkTexture *image_texture_new_pq(GBytes *bytes, int width, int height, gsize str
 /** Starts conversion to the selected presentation encoding on a background thread. */
 void image_presentation_prepare_async(GBytes *input, int encoding, GCancellable *stop,
     GAsyncReadyCallback callback, gpointer data);
+/** Starts conversion with a selected tone-mapping mode. */
+void image_presentation_prepare_with_tone_async(GBytes *input, int encoding, int tone,
+    GCancellable *stop, GAsyncReadyCallback callback, gpointer data);
 /** Returns the immutable converted buffer or an error. */
 GBytes *image_presentation_prepare_finish(GAsyncResult *result, GError **error);
 /** Constructs a color-aware texture using already converted samples. */

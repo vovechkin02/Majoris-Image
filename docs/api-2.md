@@ -15,6 +15,19 @@ metadata retain their existing JSON field names and operation names. For
 example, the API uses `nearest_neighbor` and `color_managed`, while saved
 recipes and worker manifests use `nearest-neighbour` and `colour-managed`.
 
+## Consumer scope and compatibility modes
+
+For opening, displaying, cropping and converting an existing image, use the
+ordinary document APIs with inferred destination settings, or
+`ExportOptions.for_destination()` / `ExportOptions.for_conversion()`. The version-1
+installed encoder catalog continues to describe every existing format, codec
+and explicit layout. It is a compatibility catalog, not a suggested list of
+controls for a Save As dialog. Advanced texture hierarchy generation, named
+EXR channel assembly, independent HDR rendition-pair authoring and explicit
+historical storage layouts are maintained for existing clients, not required
+for the image control's normal workflows. Decoding and ordinary conversion of
+the same format families remain supported. See [product scope](product-scope.md).
+
 ## Components
 
 The [current architecture and design decisions](architecture.md) describe
@@ -842,14 +855,31 @@ can continue using the previous properties and defaults.
 
 ### Ordinary fidelity-first conversion
 
-Use `ExportOptions.for_conversion(format)` for Save As and crop export. Existing
-`new ExportOptions()` defaults remain ABI-compatible. The factory requests
+Omit settings when calling a single-destination ordinary encoder, or use
+`ExportOptions.for_destination(destination)` to inspect or customize the
+request. This resolves the case-insensitive filename extension against the
+existing format identifiers and aliases (`apng` selects the PNG encoder).
+Unknown extensions, empty extensions and names with no extension fail without
+accessing the destination. A caller supplying explicit settings controls the
+format independently of the filename, as before. `ExportOptions.for_conversion(format)`
+remains available for explicit format selection. Existing `new ExportOptions()`
+defaults remain ABI-compatible. These fidelity factories request
 original dimensions, continuous alpha, automatic precision, lossless encoding
 where the ordinary codec supports it, and compatible descriptive metadata.
+For known SDR still-source precision, automatic selection chooses the smallest
+ordinary supported depth at least as high as the source, or the destination
+maximum if it cannot represent that precision. Ordinary JPEG remains eight-bit.
+Unknown precision, HDR and heterogeneous sequences retain conservative defaults.
 It does not mutate the request during export.
 
 ```vala
-var settings = ImageKit.ExportOptions.for_conversion ("png");
+// Selected still, page or frame:
+yield encoder.encode_document (document, destination);
+// Whole source, preserving sequence membership and timing where supported:
+yield encoder.encode_complete_document (document, sequence_destination);
+// Inspect or customize before saving:
+var settings = ImageKit.ExportOptions.for_destination (destination);
+var plan = encoder.plan_conversion (document, settings);
 yield encoder.encode_document (document, destination, settings, crop_recipe);
 ```
 
@@ -857,14 +887,18 @@ yield encoder.encode_document (document, destination, settings, crop_recipe);
 | --- | --- |
 | JPEG | JPEG Ultra HDR gain map |
 | PNG, AVIF, HEIF | Direct PQ, at the highest supported depth |
-| TIFF, JPEG XL, OpenEXR | Linear floating-point stills (PQ for JPEG XL animation) |
+| TIFF, OpenEXR | Linear floating-point stills |
+| JPEG XL | Direct PQ for explicitly signaled HDR stills and animations; linear floating point for other HDR stills |
 | PFM, Radiance | Linear, subject to destination precision and alpha capabilities |
 | SDR-only formats | Reject HDR rather than silently tone-map |
 
-Use `settings.dynamic_range = "fidelity-sdr"` for an intentional HDR-to-SDR
-conversion. If an opaque target cannot preserve transparency, request
-`settings.alpha_mode = "composite"` and choose the linear background channels,
-or explicitly request `discard`. The worker checks actual pixels rather than
+Use `ExportOptions.for_destination(destination, true)` for an intentional
+HDR-to-SDR conversion, or set the existing `dynamic_range = "fidelity-sdr"`
+policy. If an opaque target cannot preserve transparency, call
+`settings.set_composite_background(red, green, blue)` with encoded-sRGB
+components in the range 0–1; the worker composites in linear light. Invalid
+components do not change the request. Explicit `alpha_mode = "discard"` remains
+available for callers that intentionally discard transparency. The worker checks actual pixels rather than
 assuming an alpha-bearing source contains nonopaque pixels. Use explicit
 `bit_depth`, `profile`, `lossless`, `quality`, or `hdr_representation` settings
 when a particular encoding is needed; incompatible choices fail instead of
@@ -879,7 +913,13 @@ it is not an assurance that a codec is installed or that the actual pixels
 and metadata can be encoded. Use the original fidelity request for export so
 source identity and source-dependent planning are verified again. Sequence
 exports negotiate the existing sequence writer contracts, whose SDR staging
-is sRGB and whose per-frame metadata support is limited.
+is sRGB and whose per-frame metadata support is limited. `encode_complete_document()`
+chooses the existing animation, multipage or still route from the document,
+with no implicit conversion to a single still. A destination that cannot
+represent the source sequence, or a timed preview without indexed access,
+fails without publication. Explicit frame-range and collection-range calls
+remain available. Multi-destination batches still require explicit settings;
+there is no implicit mixture of per-file policies.
 
 `metadata="compatible"` preserves bounded descriptive EXIF/IPTC/XMP fields
 on supported SDR JPEG/PNG/TIFF/WebP paths; unrecognized structural or private
@@ -1134,16 +1174,19 @@ crop.set_auto_trim (true);
 crop.set_straightening (12);
 // Capture before opening a host save dialog.
 var edit = crop.capture_edit ();
-var settings = ImageKit.ExportOptions.for_conversion ("png");
-yield new ImageKit.EncoderRegistry ().encode_document (
-    edit.document, destination, settings, edit.create_recipe ());
+yield edit.export_still (destination);
 ```
 
 `capture_edit(base_recipe)` pauses playback and captures the actual
 `ImageView.selected_document`, not the initial animation document. A
 `CropEdit` retains that immutable frame/page identity and a private recipe
 copy. `create_recipe()` on the snapshot returns a new independent copy.
-Later navigation, crop changes or modifications to a returned recipe do not
+`export_still(destination, options?, cancel?)` delegates to the same original-pixel
+encoder without requiring the host to pass the document and recipe separately.
+`ImageView.export_still()` captures the currently displayed frame or page and
+view rotation/mirroring at invocation; presentation scale, pan and monitor tone
+mapping do not affect the output. It rejects empty, external-texture and
+undeveloped preview states. Later navigation, crop changes or modifications to a returned recipe do not
 change the captured edit. The encoder still verifies the source identity
 and decodes original pixels at export time. A texture without a source,
 undeveloped RAW, or a timed preview without an actual indexed selection
@@ -1165,7 +1208,8 @@ For media frames, use `yield crop.load_media_frame(frame, preview_edge)` or
 and selection coordinates always refer to the original oriented frame.
 `MediaEdit` retains the original transport and private recipe, preserving HDR
 and source timing through `render_preview()` and original-pixel `export_still()`.
-The existing media export metadata and 203-nit reference-white policy applies.
+Omitted options infer fidelity settings from the destination basename; the
+existing media export metadata and 203-nit reference-white policy applies.
 `cancel_media_load()` cancels pending preview preparation; a replaced source
 cannot receive obsolete results. An arbitrary external GDK texture remains
 non-exportable. Media previews are bounded and may use HDR textures; they are not live video or full-resolution tiles.
@@ -1488,6 +1532,11 @@ initialization, and a compatible Wayland compositor, the view observes the
 surface's preferred color description. Complete compatible parametric feedback permits `AUTOMATIC` and
 `HDR_PREFERRED` to submit PQ, extended-linear or HLG HDR textures. SDR sources
 can use a wide-gamut output encoding when compatible feedback is available.
+HDR-to-SDR presentation also maps directly into negotiated P3 or BT.2020
+rather than first compressing colors into sRGB. The additive read-only
+`ImageDocument.tone_mode` property reports the retained decode setting; it
+keeps preview, animation and tile tone mapping consistent. These settings
+do not alter original source pixels or the export policy.
 `HDR_SUBMITTED` indicates successful submission to GTK, not measured scanout.
 `SDR` forces tone mapping. Without the required feedback, `AUTOMATIC` reports
 `SDR_TONE_MAPPED` and `HDR_PREFERRED` reports `HDR_UNAVAILABLE`, with both using

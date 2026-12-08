@@ -77,7 +77,12 @@ async void check (File fixtures) throws Error {
         ExportOptions.for_conversion ("png"), crop);
     var converted = yield registry.open (new ImageSource (converted_file));
     assert (!converted.hdr && converted.width == 16 && converted.height == 16 &&
-        converted.bit_depth == 16);
+        converted.bit_depth == 8);
+    var source_document = yield registry.open (new ImageSource (tagged));
+    var precision = ExportOptions.for_conversion ("png");
+    assert (encoder.plan_conversion (source_document, precision).bit_depth == 8);
+    precision.bit_depth = 16;
+    assert (encoder.plan_conversion (source_document, precision).bit_depth == 16);
     tagged_metadata.open_path (converted_file.get_path ());
     assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
     assert (tagged_metadata.try_get_tag_string ("Exif.Photo.DateTimeOriginal") ==
@@ -105,9 +110,18 @@ async void check (File fixtures) throws Error {
     assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
     assert (tagged_metadata.try_get_tag_string ("Exif.Photo.DateTimeOriginal") ==
         "2026:01:01 12:00:00");
-    yield encoder.encode_document (hdr_cropped, hdr_jxl, ExportOptions.for_conversion ("jxl"));
+    var jxl_options = ExportOptions.for_conversion ("jxl");
+    var jxl_plan = encoder.plan_conversion (hdr_cropped, jxl_options);
+    assert (jxl_plan.hdr_representation == "pq" && jxl_plan.bit_depth == 16);
+    yield encoder.encode_document (hdr_cropped, hdr_jxl, jxl_options);
     var jxl_document = yield registry.open (new ImageSource (hdr_jxl));
-    assert (jxl_document.hdr);
+    assert (jxl_document.hdr && jxl_document.width == hdr_cropped.width &&
+        jxl_document.height == hdr_cropped.height);
+    float* hdr_reference = (float*) hdr_cropped.preview.bytes.get_data ();
+    float* jxl_pixels = (float*) jxl_document.preview.bytes.get_data ();
+    for (var sample = 0; sample < hdr_cropped.width * hdr_cropped.height * 4; sample++) {
+        assert (Math.fabs (hdr_reference[sample] - jxl_pixels[sample]) < 0.025);
+    }
     yield encoder.encode_document (jxl_document, hdr_roundtrip, ExportOptions.for_conversion ("png"));
     tagged_metadata.open_path (hdr_roundtrip.get_path ());
     assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");

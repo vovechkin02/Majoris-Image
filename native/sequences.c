@@ -632,16 +632,33 @@ static VipsImage *load_heif(const char *path, int frame, int known_count, GError
         }
     }
 #endif
-    if (!set_color(image, profile, size, color ? color->color_primaries : 1,
-                   color ? color->transfer_characteristics : 13, error)) {
+    ImageHdrPngMetadata metadata = {0};
+    bool canonical = !blank && !frames->len &&
+        image_heif_sequence_metadata_read(path, count, sample_index, &metadata);
+    int primaries = color ? color->color_primaries : 1;
+    int transfer = color ? color->transfer_characteristics : 13;
+    if (canonical && metadata.has_cicp && !size) {
+        // An explicit sample-description NCLX is independent of the RGB decode
+        // API. Use it when the codec omitted both color codes, never to override
+        // a contradictory declared profile or an embedded ICC profile.
+        if (!color || (primaries == 2 && transfer == 2)) {
+            primaries = metadata.cicp[0];
+            transfer = metadata.cicp[1];
+        } else if (primaries != metadata.cicp[0] || transfer != metadata.cicp[1]) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                                "HEIF decoded and sample-description colors disagree");
+            g_clear_object(&image);
+            goto done;
+        }
+    }
+    if (!set_color(image, profile, size, primaries, transfer, error)) {
         g_clear_object(&image);
         goto done;
     }
-    if (color && (color->transfer_characteristics == 16 || color->transfer_characteristics == 18)) {
-        ImageHdrPngMetadata metadata = {0};
+    if (transfer == 16 || transfer == 18) {
         // Canonical independently authored sample descriptions are authoritative
         // for unedited tracks. Other layouts use the codec's reported metadata.
-        if (!frames->len && image_heif_sequence_metadata_read(path, count, sample_index, &metadata)) {
+        if (canonical) {
             image_codec_annotate_static_metadata(image, &metadata);
         } else {
             struct heif_mastering_display_colour_volume volume = {0};

@@ -51,6 +51,12 @@ static size_t fixture(uint8_t *data, bool extended_offsets, bool avif)
     put32(data + stsd + 12, 1);
     size_t entry = box(data, &cursor, avif ? "av01" : "hvc1", 86);
     box(data, &cursor, avif ? "av1C" : "hvcC", 12);
+    size_t color = box(data, &cursor, "colr", 19);
+    memcpy(data + color + 8, "nclx", 4);
+    data[color + 13] = 9;
+    data[color + 15] = 16;
+    data[color + 17] = 9;
+    data[color + 18] = 128;
     put32(data + entry, (uint32_t)(cursor - entry));
     put32(data + stsd, (uint32_t)(cursor - stsd));
     size_t stsc = box(data, &cursor, "stsc", 28);
@@ -108,6 +114,8 @@ static void check_metadata(bool extended_offsets, bool avif)
     for (unsigned i = 0; i < 2; i++) {
         ImageHdrPngMetadata metadata = {0};
         assert(image_heif_sequence_metadata_read(path, 2, i, &metadata));
+        assert(metadata.has_cicp && metadata.cicp[0] == 9 && metadata.cicp[1] == 16 &&
+            metadata.cicp[2] == 9 && metadata.cicp[3] == 1);
         assert(metadata.has_mdcv && !memcmp(metadata.mdcv, frames[i].mdcv, 24));
         assert(metadata.has_clli == frames[i].has_clli);
         assert(!metadata.has_clli || !memcmp(metadata.clli, frames[i].clli, 8));
@@ -147,6 +155,14 @@ static void check_metadata(bool extended_offsets, bool avif)
         entry += get32(entry);
     }
     assert(entry == stsd + get32(stsd));
+    // Reject an invalid reserved range bit without trusting any earlier sample.
+    const uint8_t *first_entry = stsd + 16;
+    const uint8_t *color = find(first_entry + 86, get32(first_entry) - 86, "colr");
+    assert(color && get32(color) == 19);
+    output[color - output + 18] |= 1;
+    file = fopen(path, "wb");
+    assert(file && fwrite(output, 1, length, file) == length && !fclose(file));
+    assert(!image_heif_sequence_metadata_read(path, 2, 1, &invalid));
     // A mismatched count is rejected without modifying the private source.
     file = fopen(path, "wb");
     assert(file && fwrite(original, 1, size, file) == size && !fclose(file));

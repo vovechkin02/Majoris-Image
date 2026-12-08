@@ -7,7 +7,8 @@ namespace ImageKit {
 
     /** Texture encodings shared with the native conversion adapter. */
     internal enum PresentationEncoding {
-        WORKING = 0, PQ = 1, LINEAR = 2, HLG = 3, P3 = 4, BT2020_SDR = 5, HLG_SDR = 6
+        WORKING = 0, PQ = 1, LINEAR = 2, HLG = 3, P3 = 4, BT2020_SDR = 5, HLG_SDR = 6,
+        P3_TONE_MAPPED = 7, BT2020_TONE_MAPPED = 8, HLG_TONE_MAPPED = 9
     }
 
     /** One decision for base images, animation frames and tiles. */
@@ -67,6 +68,13 @@ namespace ImageKit {
         }
 #endif
 
+        /** Requests worker tone mapping only when the selected texture conversion does not do it. */
+        internal static bool worker_tone_map (bool tone_map, PresentationEncoding encoding) {
+            return tone_map && encoding != PresentationEncoding.P3_TONE_MAPPED &&
+                encoding != PresentationEncoding.BT2020_TONE_MAPPED &&
+                encoding != PresentationEncoding.HLG_TONE_MAPPED;
+        }
+
         /** Selects the requested output color policy subject to detected capability. */
         internal static PresentationDecision choose (PresentationPolicy policy, bool hdr,
             OutputCapability output) {
@@ -121,9 +129,22 @@ namespace ImageKit {
                 result.tone_map = true;
                 result.status = policy == PresentationPolicy.HDR_PREFERRED ?
                     PresentationStatus.HDR_UNAVAILABLE : PresentationStatus.SDR_TONE_MAPPED;
-                // On an HLG surface the tone-mapped SDR white still needs the correct transport.
-                if (output == OutputCapability.PREFERRED_HLG) {
-                    result.encoding = PresentationEncoding.HLG_SDR;
+                // Map original HDR pixels directly into the negotiated SDR gamut.
+                switch (output) {
+                    case OutputCapability.PREFERRED_P3:
+                        result.encoding = PresentationEncoding.P3_TONE_MAPPED;
+                        break;
+                    case OutputCapability.PREFERRED_BT2020_SDR:
+                    case OutputCapability.PREFERRED_PQ:
+                    case OutputCapability.PREFERRED_LINEAR:
+                    case OutputCapability.VERIFIED_HDR:
+                        result.encoding = PresentationEncoding.BT2020_TONE_MAPPED;
+                        break;
+                    case OutputCapability.PREFERRED_HLG:
+                        result.encoding = PresentationEncoding.HLG_TONE_MAPPED;
+                        break;
+                    default:
+                        break;
                 }
                 if (policy == PresentationPolicy.SDR) {
                     result.diagnostic = "SDR policy: color-managed tone mapping.";
@@ -159,8 +180,10 @@ namespace ImageKit {
         /** Prepares a document preview and its selected texture color state. */
         internal static async Gdk.Texture render_texture (ImageDocument document,
             PresentationDecision decision, Cancellable stop) throws Error {
-            var pixels = yield document.render_preview (decision.tone_map, stop);
-            return yield presentation_texture_for_encoding (pixels, decision.encoding, stop);
+            var pixels = yield document.render_preview (worker_tone_map (decision.tone_map,
+                decision.encoding), stop);
+            return yield presentation_texture_for_encoding (pixels, decision.encoding, stop,
+                document.tone_mode);
         }
 
         /** Renders an original media frame through the same presentation policy as a document. */
@@ -169,11 +192,12 @@ namespace ImageKit {
             var decoder = new DecoderRegistry ();
             var recipe = new RenderOptions ();
             MediaFrame preview;
+            var tone_map = worker_tone_map (decision.tone_map, decision.encoding);
             if (frame != null) {
-                preview = yield decoder.render_media_frame (frame, recipe, edge, decision.tone_map, stop);
+                preview = yield decoder.render_media_frame (frame, recipe, edge, tone_map, stop);
             } else {
                 assert (source != null);
-                preview = yield decoder.render_media_source (source, recipe, edge, decision.tone_map, stop);
+                preview = yield decoder.render_media_source (source, recipe, edge, tone_map, stop);
             }
             return yield presentation_texture_for_encoding (preview.pixels, decision.encoding, stop);
         }

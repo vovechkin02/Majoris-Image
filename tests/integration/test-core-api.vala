@@ -64,6 +64,15 @@ private async File verify_staged_document (DecoderRegistry registry, ImageSource
     var second = yield document.render_region (0, 0, 1, 1, 1);
     assert (first.bytes.compare (second.bytes) == 0);
     assert ((yield document.open_page (1)).page == 1);
+    assert (document == (yield document.open_page (document.page)));
+    var canceled = new Cancellable ();
+    canceled.cancel ();
+    try {
+        yield document.open_page (document.page, canceled);
+        assert_not_reached ();
+    } catch (IOError.CANCELLED error) {
+        // Reusing a verified page must still honor cancellation.
+    }
     info = yield file.query_info_async ("standard::size,time::modified", 0);
     file.set_attribute_uint64 (FileAttribute.TIME_MODIFIED,
         info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED) - 10, FileQueryInfoFlags.NONE);
@@ -74,6 +83,12 @@ private async File verify_staged_document (DecoderRegistry registry, ImageSource
         assert_not_reached ();
     } catch (ImageError.SOURCE_CHANGED error) {
         // Each page request must validate the retained source again.
+    }
+    try {
+        yield document.open_page (document.page);
+        assert_not_reached ();
+    } catch (ImageError.SOURCE_CHANGED error) {
+        // The already-selected page must not bypass source freshness either.
     }
     try {
         yield document.render_region (0, 0, 1, 1, 1);
@@ -159,7 +174,7 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
         assert (Math.fabs (sample (result.preview, 0, 0, 0) -
             sample (expected, 0, 0, 0)) < 0.001);
         assert (sample (result.preview, 0, 0, 0) > 0.99);
-        yield encoder.encode_multipage (first, destination, 0, 2, settings);
+        yield encoder.encode_complete_document (selected, destination, settings);
         var combined = yield registry.open (new ImageSource (destination));
         assert (!combined.animated && combined.page_count == 2);
         var combined_page = yield combined.open_page (1);
@@ -1459,6 +1474,11 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
         yield encoder.encode (source, hdr_png, settings);
         var direct = yield registry.open (new ImageSource (hdr_png));
         var original_hdr = yield registry.open (source);
+        assert (original_hdr.tone_mode == "automatic");
+        var bright_options = new DecodeOptions ();
+        bright_options.tone_mode = "bright";
+        var bright_document = yield registry.open (source, bright_options);
+        assert (bright_document.tone_mode == "bright");
         assert (direct.hdr && direct.bit_depth == 16 && direct.has_alpha);
         for (int channel = 0; channel < 4; channel++) {
             assert (Math.fabs (sample (direct.preview, 16, 8, channel) -
@@ -1644,9 +1664,7 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
         }
 
         settings.format = "png";
-        settings.alpha_mode = "composite";
-        settings.background_red = 0.5;
-        settings.background_green = 1;
+        settings.set_composite_background (0.5, 1.0, 0.0);
         yield encoder.encode (source, opaque, settings);
         var flattened = yield registry.open (new ImageSource (opaque));
         assert (!flattened.has_alpha && !flattened.hdr);

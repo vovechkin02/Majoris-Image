@@ -204,9 +204,11 @@ namespace ImageKit {
             var keep = new Gee.HashSet<ImageTile> ();
             int64 visible_bytes = 0;
             if (plan.count > 0) {
+                var level_key = plan.level.to_string ();
+                int64 used_at = get_monotonic_time ();
                 for (int64 y = plan.first_y; y < plan.end_y; y += plan.extent) {
                     for (int64 x = plan.first_x; x < plan.end_x; x += plan.extent) {
-                        var tile = tile_at ((int) x, (int) y, plan);
+                        var tile = tile_at ((int) x, (int) y, plan, level_key, used_at);
                         visible.add (tile);
                         keep.add (tile);
                         visible_bytes += tile.charge;
@@ -223,12 +225,12 @@ namespace ImageKit {
                 int64 next_x = ((int64) plan.end_x + plan.extent - 1) / plan.extent * plan.extent;
                 int64 next_y = ((int64) plan.end_y + plan.extent - 1) / plan.extent * plan.extent;
                 if (next_x < document.width) {
-                    visible_bytes = plan_prefetch ((int) next_x, center.y, plan, keep,
-                        visible_bytes);
+                    visible_bytes = plan_prefetch ((int) next_x, center.y, plan, level_key, used_at,
+                        keep, visible_bytes);
                 }
                 if (next_y < document.height) {
-                    visible_bytes = plan_prefetch (center.x, (int) next_y, plan, keep,
-                        visible_bytes);
+                    visible_bytes = plan_prefetch (center.x, (int) next_y, plan, level_key, used_at,
+                        keep, visible_bytes);
                 }
             }
             planned_visible = visible.read_only_view;
@@ -245,12 +247,12 @@ namespace ImageKit {
         }
 
         /** Plans neighboring tiles to reduce visible load latency. */
-        private int64 plan_prefetch (int x, int y, TileCoverage plan, Gee.HashSet<ImageTile> keep,
-            int64 used) {
+        private int64 plan_prefetch (int x, int y, TileCoverage plan, string level_key,
+            int64 used_at, Gee.HashSet<ImageTile> keep, int64 used) {
             if (keep.size >= TileCoverage.MAX_SLOTS) {
                 return used;
             }
-            var tile = tile_at (x, y, plan);
+            var tile = tile_at (x, y, plan, level_key, used_at);
             if (used + tile.charge > TileCoverage.MAX_BYTES) {
                 return used;
             }
@@ -260,8 +262,9 @@ namespace ImageKit {
         }
 
         /** Finds a retained tile at a requested source position. */
-        private ImageTile tile_at (int x, int y, TileCoverage plan) {
-            var key = "%d:%d:%d:%s".printf (plan.extent, x, y, plan.level.to_string ());
+        private ImageTile tile_at (int x, int y, TileCoverage plan, string level_key,
+            int64 used_at) {
+            var key = "%d:%d:%d:%s".printf (plan.extent, x, y, level_key);
             var tile = tiles[key];
             if (tile == null) {
                 tile = new ImageTile ();
@@ -282,7 +285,7 @@ namespace ImageKit {
                 reserved_bytes += tile.charge;
                 tiles[key] = tile;
             }
-            tile.used = get_monotonic_time ();
+            tile.used = used_at;
             return tile;
         }
 
@@ -348,12 +351,14 @@ namespace ImageKit {
             bool tone_map, PresentationEncoding encoding, Cancellable stop) {
             try {
                 var pixels = yield source.render_region (tile.decode_x, tile.decode_y,
-                    tile.decode_width, tile.decode_height, tile.edge, tone_map, stop);
+                    tile.decode_width, tile.decode_height, tile.edge,
+                    Presentation.worker_tone_map (tone_map, encoding), stop);
                 if (pixels.width > tile.edge || pixels.height > tile.edge ||
                     pixels.bytes.get_size () > tile.charge) {
                     throw new ImageError.INVALID_RESPONSE ("Region decoder exceeded the tile allocation");
                 }
-                var prepared = yield presentation_texture_for_encoding (pixels, encoding, stop);
+                var prepared = yield presentation_texture_for_encoding (pixels, encoding, stop,
+                    source.tone_mode);
                 if (!stop.is_cancelled () && generation == request_generation &&
                     tiles[tile.key] == tile) {
                     tile.texture = prepared;

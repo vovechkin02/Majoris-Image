@@ -10,7 +10,7 @@ def check_builder() -> None:
     gi.require_version("Gtk", "4.0")
     gi.require_version("ImageKit", "2.0")
     gi.require_version("ImageKitGtk", "2.0")
-    from gi.repository import Gtk, ImageKit, ImageKitGtk
+    from gi.repository import Gio, Gtk, ImageKit, ImageKitGtk
 
     Gtk.init()
     assert ImageKit.DecoderRegistry()
@@ -18,7 +18,19 @@ def check_builder() -> None:
     assert conversion.props.format == "png"
     assert conversion.props.dynamic_range == "fidelity"
     assert conversion.props.bit_depth == 0
+    inferred = ImageKit.ExportOptions.for_destination(
+        Gio.File.new_for_path("photo.TIF"), False
+    )
+    assert inferred.props.format == "tiff" and inferred.props.lossless
+    inferred.set_composite_background(0.25, 0.5, 1.0)
+    assert inferred.props.alpha_mode == "composite" and inferred.props.background_green == 0.5
     assert callable(ImageKit.EncoderRegistry.plan_conversion)
+    assert callable(ImageKit.EncoderRegistry.encode_complete_document)
+    assert callable(ImageKit.EncoderRegistry.encode_complete_document_finish)
+    assert callable(ImageKitGtk.ImageView.export_still)
+    assert callable(ImageKitGtk.ImageView.export_still_finish)
+    assert callable(ImageKitGtk.CropEdit.export_still)
+    assert callable(ImageKitGtk.CropEdit.export_still_finish)
     assert callable(ImageKit.ImageDocument.read_frame_durations)
     assert callable(ImageKit.ImageDocument.read_frame_durations_finish)
     assert callable(ImageKit.ImageDocument.open_preview_index)

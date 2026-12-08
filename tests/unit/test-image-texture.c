@@ -154,7 +154,7 @@ static void test_prepared_color_states(void)
     const float input[] = {1, 1, 1, .5f};
     g_autoptr(GBytes) bytes = g_bytes_new_static(input, sizeof input);
     g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
-    for (int encoding = IMAGE_PRESENTATION_LINEAR; encoding <= IMAGE_PRESENTATION_HLG_SDR;
+    for (int encoding = IMAGE_PRESENTATION_LINEAR; encoding <= IMAGE_PRESENTATION_HLG_TONE_MAPPED;
          encoding++) {
         ConversionResult result = {loop, NULL, NULL};
         image_presentation_prepare_async(bytes, encoding, NULL, converted, &result);
@@ -167,9 +167,10 @@ static void test_prepared_color_states(void)
             sizeof expected, encoding);
         g_assert_nonnull(texture);
         g_autoptr(GdkCicpParams) params = gdk_cicp_params_new();
-        gdk_cicp_params_set_color_primaries(params, encoding == IMAGE_PRESENTATION_P3 ? 12 : 9);
+        gdk_cicp_params_set_color_primaries(params, encoding == IMAGE_PRESENTATION_P3 ||
+            encoding == IMAGE_PRESENTATION_P3_TONE_MAPPED ? 12 : 9);
         gdk_cicp_params_set_transfer_function(params, encoding == IMAGE_PRESENTATION_HLG ||
-            encoding == IMAGE_PRESENTATION_HLG_SDR ? 18 : 8);
+            encoding == IMAGE_PRESENTATION_HLG_SDR || encoding == IMAGE_PRESENTATION_HLG_TONE_MAPPED ? 18 : 8);
         gdk_cicp_params_set_matrix_coefficients(params, 0);
         gdk_cicp_params_set_range(params, GDK_CICP_RANGE_FULL);
         g_autoptr(GError) error = NULL;
@@ -180,6 +181,19 @@ static void test_prepared_color_states(void)
         gdk_color_state_unref(state);
         g_bytes_unref(result.bytes);
     }
+    ConversionResult bright = {loop, NULL, NULL};
+    image_presentation_prepare_with_tone_async(bytes, IMAGE_PRESENTATION_P3_TONE_MAPPED,
+        IMAGE_TONE_BRIGHT, NULL, converted, &bright);
+    g_main_loop_run(loop);
+    g_assert_no_error(bright.error);
+    float actual[4];
+    g_assert_nonnull(bright.bytes);
+    memcpy(actual, g_bytes_get_data(bright.bytes, NULL), sizeof actual);
+    for (unsigned channel = 0; channel < 3; channel++) {
+        g_assert_cmpfloat_with_epsilon(actual[channel], 2.4 / 3.4, .00005);
+    }
+    g_assert_cmpfloat(actual[3], ==, input[3]);
+    g_bytes_unref(bright.bytes);
 }
 
 static void test_invalid_float_texture_layout(void)

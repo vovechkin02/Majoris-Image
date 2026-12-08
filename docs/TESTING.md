@@ -405,8 +405,12 @@ Full qualification requires a GTK build with `-Dextended_tests=true`,
 `-Dintrospection=enabled`, `-Dglycin=enabled`, `-Dsequence=enabled`,
 `-Dultrahdr=enabled`, the manifest-pinned RAW directory, and a licensed
 real-world still-image corpus (`-Dimage_corpus=/absolute/path/images.tsv`).
-With the release
-packages installed, run `python3 tests/release/qualify.py build --installed`.
+Use `sh tests/release/qualify-debian.sh build` on a disposable, provisioned
+Debian runner. This builds the exact current source snapshot, performs two
+complete package installation cycles and invokes the software release gate.
+See [the current release guide](RELEASE.md) for source identity, evidence and
+artifact retention. Running the lower-level release gate directly requires
+`--installed --package-evidence` from that runner.
 The runner checks that required tests exist and actually passed, including the
 complete 8K test, recent crop, HDR, metadata and timing regressions, and the
 installed Ultra HDR consumer. Qualification removes historical log candidates
@@ -418,7 +422,7 @@ benchmarks, and prolonged fuzzing.
 
 Before producing a release source archive, use
 `python3 tests/release/check_release_modes.py archive.tar.gz` on a POSIX host to verify
-the executable bits in Git, the archive, and its extracted scripts.
+the executable bits in the source, Git index when present, archive and extracted scripts.
 
 ### Real-world still-image corpus
 
@@ -1308,3 +1312,29 @@ source-stamped adjacent preload overlap and existing cancellation behavior.
 The private routing test rejects unknown or fallback timing routes. Run the
 existing GTK lifecycle and matched performance suites for end-to-end animation
 and memory qualification. See [Priority 7 verification](verification/verification-priority7-performance.md).
+
+
+### Stabilization Priority 5: target-gamut SDR presentation
+
+The existing native HDR presentation reference suite checks luminance,
+wide-gamut chroma, alpha, all retained tone modes, HLG SDR transport,
+cancellation and invalid descriptions. The policy, floating-point GDK texture
+and tile integration suites exercise distinct tone-mapped encodings and
+preview/tile agreement. The existing platform preflight Python suite checks
+the deterministic display-patch generator, PNG CRCs, tags and reference samples.
+No new mandatory test registration or runtime dependency is required.
+Generate physical qualification reference patches and follow the measurement
+procedure in [HDR presentation](hdr-presentation.md#physical-display-procedure).
+A full target-toolchain run and measured hardware results are still required.
+
+
+## Stabilization Priority 6 — presentation hot path
+
+The existing native HDR presentation suite includes exact scalar parity for
+normal, boundary and extreme finite inputs. Headless API tests exercise
+reselection of a native page, precancellation and changed-source rejection.
+The performance suite includes `benchmark-presentation` (all nine encodings
+and all three wide-gamut tone placements), with output fingerprints and raw
+timing samples. See the [Priority 6 performance report](verification/verification-stabilization-priority6.md)
+for the dependency-free paired build procedure. Native microbenchmarks do not
+replace the complete matched application benchmark or physical GPU evidence.

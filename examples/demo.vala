@@ -53,8 +53,11 @@ int main (string[] args) {
             } else {
                 status.label = "%d × %d · %s · Page %d of %d%s%s".printf (
                     view.image_width, view.image_height, view.decoder, view.current_page + 1, view.page_count,
-                    view.hdr_source ? " · HDR source, SDR presentation" : "",
+                    view.hdr_source ? " · HDR source" : "",
                     view.warning != "" ? " · " + view.warning : "");
+                if (view.presentation_diagnostic != "") {
+                    status.label += " · " + view.presentation_diagnostic;
+                }
             }
             return Source.REMOVE;
         };
@@ -62,6 +65,8 @@ int main (string[] args) {
         view.notify["animated"].connect (() => refresh ());
         view.notify["playing"].connect (() => refresh ());
         view.notify["warning"].connect (() => refresh ());
+        view.notify["presentation-status"].connect (() => refresh ());
+        view.notify["presentation-diagnostic"].connect (() => refresh ());
         refresh ();
         window.present ();
     });

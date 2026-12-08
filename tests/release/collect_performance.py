@@ -39,6 +39,7 @@ def benchmark_harness_hash(root: Path) -> str:
         "tests/benchmarks/benchmark.vala",
         "tests/benchmarks/benchmark-scheduler.vala",
         "tests/benchmarks/benchmark-viewer-lifecycle.vala",
+        "tests/benchmarks/benchmark-presentation.c",
         "tests/benchmarks/meson.build",
         "tests/meson.build",
         "tests/support/make_apng_benchmarks.py",

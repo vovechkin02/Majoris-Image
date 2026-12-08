@@ -942,7 +942,79 @@ private void verify_jxl_tone_round_trip () {
     }
 }
 
+/** Protects all supported encoder families and aliases across scope refactoring. */
+private void verify_format_inventory () {
+    try {
+        string[] ids = { "jpeg", "png", "tiff", "webp", "avif", "heif", "jxl", "exr",
+            "uhdr", "gif", "jp2", "bmp", "ico", "qoi", "tga", "dds", "pbm", "pgm", "ppm",
+            "hdr", "pfm", "pam", "pcx", "xbm", "xpm", "icns", "wbmp", "farbfeld", "psd",
+            "psb", "ktx", "ktx2", "astc", "j2k" };
+        var formats = EncoderFormat.all ();
+        assert (formats.length == ids.length);
+        for (var index = 0; index < formats.length; index++) {
+            assert (formats[index].id == ids[index]);
+            assert (EncoderFormat.lookup (ids[index]).kind == formats[index].kind);
+            assert (formats[index].sdr_depths.length > 0 || formats[index].supports_hdr ());
+        }
+        assert (EncoderFormat.lookup ("jpg").id == "jpeg");
+        assert (EncoderFormat.lookup ("tif").id == "tiff");
+        assert (EncoderFormat.lookup ("heic").id == "heif");
+        assert (EncoderFormat.lookup ("pnm").id == "ppm");
+        assert (EncoderFormat.lookup ("rgbe").id == "hdr");
+        assert (EncoderFormat.lookup ("ff").id == "farbfeld");
+    } catch (Error error) {
+        assert_not_reached ();
+    }
+}
+
+/** Exercises the shared private layout policy independently of installed codecs. */
+private void verify_layout_compatibility () {
+    try {
+        var ktx2 = EncoderFormat.lookup ("ktx2");
+        var astc = EncoderFormat.lookup ("astc");
+        var options = new ExportOptions ();
+        options.compression = "cube-array-mip-chain-bc3-zstd";
+        assert (EncoderLayouts.texture_layout_name (ktx2, options) == "cube-array-mip-chain");
+        assert (EncoderLayouts.texture_outer_compression (ktx2, options) == "-zstd");
+        assert (EncoderLayouts.texture_compression (ktx2, options) == "bc3");
+        assert (EncoderLayouts.advanced_collection_id (ktx2, options) ==
+            "advanced-ktx2-cube-array-mip-chain-bc3-zstd");
+        options.compression = "basis-uastc-zstd";
+        assert (EncoderLayouts.uses_basis (ktx2, options));
+        assert (EncoderLayouts.texture_outer_compression (ktx2, options) == "");
+        var raw_hdr = EncoderLayouts.hdr_texture_compressions (astc);
+        var ktx_hdr = EncoderLayouts.hdr_texture_compressions (ktx2);
+        assert (raw_hdr.length == 14 && ktx_hdr.length == 19);
+        for (var index = 0; index < raw_hdr.length; index++) {
+            assert (raw_hdr[index] == ktx_hdr[index + 5]);
+        }
+        options.compression = "channels:R,G,B,A";
+        var exr = EncoderFormat.lookup ("exr");
+        assert (EncoderLayouts.named_exr_channel_count (exr, options) == 4);
+        options.compression = "channels:R,G,B,R";
+        try {
+            EncoderLayouts.named_exr_channel_count (exr, options);
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            // Duplicate names remain invalid after moving the validator.
+        }
+        options.compression = "gray-maxval-1023";
+        assert (EncoderLayouts.uses_portable_samples (EncoderFormat.lookup ("pam"), options));
+        options.compression = "gray-maxval-01023";
+        assert (!EncoderLayouts.uses_portable_samples (EncoderFormat.lookup ("pam"), options));
+        options.compression = "deflate";
+        options.format = "png";
+        options.validate ();
+        assert (!EncoderLayouts.uses_precision_layout (EncoderFormat.lookup ("png"), options));
+        assert (!EncoderLayouts.generates_mipmaps (ktx2, options));
+    } catch (Error error) {
+        assert_not_reached ();
+    }
+}
+
 int main () {
+    verify_format_inventory ();
+    verify_layout_compatibility ();
     check_protocol_round_trips ();
     verify_failure_round_trips ();
     verify_export_policy_round_trip ();

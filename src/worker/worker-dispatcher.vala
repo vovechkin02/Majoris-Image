@@ -79,7 +79,7 @@ namespace ImageKit {
                 !ImageNative.collection_available (capability.id)) {
                 throw new ImageError.EXPORT ("Invalid normalized collection settings");
             }
-            var advanced = capability.uses_advanced_collection (settings, hdr);
+            var advanced = EncoderLayouts.uses_advanced_collection (capability, settings, hdr);
             var transfer = hdr && capability.kind != EncoderKind.EXR && !advanced ?
                 capability.representation (settings) == "hlg" ? 18 : 16 : 13;
             if (settings.has_hdr_metadata () || settings.retain_hdr_mastering) {
@@ -99,20 +99,20 @@ namespace ImageKit {
                     "bc4-snorm", "bc5-snorm" }) {
                 collection_id = capability.id + "-" + settings.compression;
             }
-            if (capability.uses_icon_collection_profile (settings) ||
-                capability.uses_basis (settings) || capability.is_texture_layout (settings) ||
-                capability.supercompressed_block (settings) != "" ||
-                capability.texture_outer_compression (settings) != "") {
+            if (EncoderLayouts.uses_icon_collection_profile (capability, settings) ||
+                EncoderLayouts.uses_basis (capability, settings) || EncoderLayouts.is_texture_layout (capability, settings) ||
+                EncoderLayouts.supercompressed_block (capability, settings) != "" ||
+                EncoderLayouts.texture_outer_compression (capability, settings) != "") {
                 collection_id = capability.id + "-" + settings.compression;
             }
             if (collection_id == "ktx2-none-zstd" || collection_id == "ktx2-none-zlib") {
-                collection_id = "ktx2" + capability.texture_outer_compression (settings);
+                collection_id = "ktx2" + EncoderLayouts.texture_outer_compression (capability, settings);
             }
-            if (capability.uses_named_exr_channels (settings)) {
+            if (EncoderLayouts.uses_named_exr_channels (capability, settings)) {
                 collection_id = "exr-" + settings.compression;
             }
             if (advanced) {
-                collection_id = capability.advanced_collection_id (settings);
+                collection_id = EncoderLayouts.advanced_collection_id (capability, settings);
             }
             ImageNative.write_collection (source, output + "." + capability.id,
                 collection_id, settings.bit_depth, transfer, settings.quality, settings.lossless);
@@ -213,7 +213,7 @@ namespace ImageKit {
                     !(format in new string[] { "uhdr", "heif", "avif" })) {
                     throw new ImageError.EXPORT ("Invalid Ultra HDR rendition pair carrier");
                 }
-                write_gain_map_pair (source, output, request, edge_argument, format);
+                GainMapPairWriter.write (source, output, request, edge_argument, format);
                 return;
             }
             if (request.transform.version == 4 && operation != "decode" && operation != "export") {
@@ -279,9 +279,9 @@ namespace ImageKit {
             var sequence_frame = operation == "export-sequence-frame";
             if (sequence_frame) {
                 var format = EncoderFormat.lookup (request.export_options.format);
-                var collection_stage = format.uses_advanced_collection (request.export_options,
+                var collection_stage = EncoderLayouts.uses_advanced_collection (format, request.export_options,
                     request.export_options.output_hdr (false)) ||
-                    format.uses_icon_collection_profile (request.export_options);
+                    EncoderLayouts.uses_icon_collection_profile (format, request.export_options);
                 if (!(request.export_selection in new string[] { "frame", "page" }) ||
                     edge_argument != "0" || (request.export_options.metadata != "remove-all" &&
                         !request.export_options.retain_page_metadata) ||
@@ -488,66 +488,6 @@ namespace ImageKit {
                 }
             }
             return error;
-        }
-
-        /** Validates both canonical inputs and the fixed independent-pair export contract. */
-        private static void write_gain_map_pair (string source, string output,
-                                                WorkerRequest request, string edge,
-                                                string format) throws Error {
-            var settings = request.export_options;
-            var mode = settings.hdr_representation;
-            var ultra = format in new string[] { "uhdr", "heif", "avif" };
-            if (edge != "0" || request.export_selection != "none" ||
-                (ultra ? request.version != 5 : !(request.version in new int[] { 14, 15 })) ||
-                (request.pair_icc != "" && (ultra || request.pair_primaries != 0)) ||
-                request.options.page != 0 ||
-                request.sequence_frames != 0 || request.hdr_hint != -1 ||
-                !request.transform.is_default () || settings.format != format ||
-                !settings.hdr || settings.dynamic_range != "legacy" ||
-                settings.metadata != "remove-all" || settings.retain_hdr_mastering ||
-                settings.retain_page_metadata || settings.has_hdr_metadata () ||
-                settings.has_sequence_policy () || settings.profile != "source" ||
-                settings.reference_white_nits != 203 || settings.peak_luminance_nits != 0 ||
-                settings.hdr_gamut_policy != "reject" || settings.bit_depth != 0 ||
-                settings.width != 0 || settings.height != 0 || settings.scale != 1 ||
-                settings.alpha_mode != "legacy" ||
-                (ultra ? mode != "gain-map" : !(mode in new string[] { "gain-map-rgb",
-                    "gain-map-hdr-base-rgb", "gain-map-hlg-base-rgb" })) ||
-                ImageNative.media_validate_pixels (source) != 1 ||
-                ImageNative.media_validate_pixels ("/alternate-source") != 1) {
-                throw new ImageError.EXPORT ("Invalid gain-map rendition pair request");
-            }
-            settings.validate ();
-            var low = ImageNative.read_pixels (source);
-            var high = ImageNative.read_pixels ("/alternate-source");
-            int transfer = mode == "gain-map-rgb" ? 13 : mode == "gain-map-hdr-base-rgb" ? 16 : 18;
-            try {
-                if (request.pair_icc != "") {
-                    var profile = Base64.decode (request.pair_icc);
-                    if (Base64.encode (profile) != request.pair_icc) {
-                        throw new ImageError.COLOR_PROFILE ("Invalid custom ICC profile encoding");
-                    }
-                    if (format == "png") {
-                        ImageNative.png_gain_map_write_pair_icc_transfer (low, high, output + ".png",
-                            transfer, profile);
-                    } else {
-                        ImageNative.jxl_gain_map_write_pair_icc (low, high, output + ".jxl",
-                            transfer, profile);
-                    }
-                } else if (format == "png") {
-                    ImageNative.png_gain_map_write_pair_primaries (low, high, output + ".png",
-                        transfer, request.pair_primaries);
-                } else if (format == "jxl") {
-                    ImageNative.jxl_gain_map_write_pair_primaries (low, high, output + ".jxl",
-                        transfer, request.pair_primaries);
-                } else {
-                    var container = format == "uhdr" ? 0 : format == "heif" ? 1 : 2;
-                    ImageNative.ultra_encode_pair_primaries (low, high, output + "." + format,
-                        container, request.pair_primaries == 0 ? 1 : request.pair_primaries);
-                }
-            } catch (Error error) {
-                throw new ImageError.EXPORT ("Gain-map rendition pair: %s", error.message);
-            }
         }
 
         /** Validates the source-dependent output mode before pixel transforms. */

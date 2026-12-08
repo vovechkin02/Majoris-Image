@@ -24,6 +24,18 @@ native_benchmark = executable(
   'benchmark-native.c',
   dependencies: native_api,
 )
+presentation_benchmark = executable(
+  'benchmark-presentation',
+  ['benchmark-presentation.c', '../../src/gtk/hdr-presentation.c', '../../native/hdr-transfer.c'],
+  include_directories: include_directories('../../src/gtk', '../../native'),
+  dependencies: math,
+)
+benchmark(
+  'HDR and wide-gamut presentation conversion',
+  presentation_benchmark,
+  suite: 'performance',
+  timeout: 120,
+)
 worker_output_benchmark = executable(
   'benchmark-worker-output',
   ['benchmark-worker-output.c', '../../src/core/execution/worker-output-reader.c'],

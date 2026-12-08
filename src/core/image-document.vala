@@ -31,6 +31,12 @@ namespace ImageKit {
         public bool hdr { get; private set; }
         /** Whether source HDR values have been converted for SDR presentation. */
         public bool tone_mapped { get; private set; }
+        /** Retained tone-mapping mode used for SDR previews of this document. */
+        public string tone_mode {
+            get {
+                return options.tone_mode;
+            }
+        }
         /** Whether the source is vector-based rather than solely raster pixels. */
         public bool vector { get; private set; }
         /** Whether this opened document supports efficient source-region rendering. */
@@ -389,6 +395,15 @@ namespace ImageKit {
                 }
             }
             if (animated && index == frame && preview_edge == 0) {
+                return this;
+            }
+            // Re-selecting the current native page does not require another
+            // worker decode. The source stamp above is still mandatory, and
+            // custom backends and different preview sizes retain their routes.
+            if (!animated && index == page && identity != "" &&
+                route != DecoderRoute.FALLBACK && worker.supports_builtin_operations () &&
+                (preview_edge == 0 || preview_edge == options.preview_size)) {
+                OperationProfile.event ("indexed-preview-cache-hit");
                 return this;
             }
             // The stamp is checked before every cache hit, including remote sources.

@@ -73,3 +73,8 @@ independently.
 
 See [test and release qualification](docs/TESTING.md) for required fixture
 sets, installed-consumer checks, release profiles, and environment setup.
+
+For the current release process, use [release readiness](docs/RELEASE.md). The
+source archive helper supports a POSIX checkout or extracted ZIP and retains
+all tracked project source inputs; historical build products are not release
+inputs. Test and package qualification must refer to the same source contents.

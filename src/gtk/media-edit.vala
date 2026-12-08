@@ -49,8 +49,8 @@ namespace ImageKit {
             return yield decoder.render_media_source (storage, recipe, edge, tone_map, cancel);
         }
 
-        /** Exports original samples and the captured edit using the existing media still policy. */
-        public async void export_still (File destination, ExportOptions options,
+        /** Exports the captured media crop; omitted options infer a fidelity-first format. */
+        public async void export_still (File destination, ExportOptions? options = null,
                                          Cancellable? cancel = null) throws Error {
             var encoder = new EncoderRegistry ();
             var memory = frame;

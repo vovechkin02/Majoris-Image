@@ -339,7 +339,12 @@ bool image_heif_sequence_finish(HeifSequenceWriter *writer, const char *path, un
         fprintf(stderr, "HEIF sequence encoding failed: %s\n", result.message);
         return false;
     }
-    if (frames && !image_heif_sequence_metadata_write(path, count, frames)) {
+    // Repeat the encoder's NCLX in the sample entry for decoders that omit HLG from the VUI.
+    const uint8_t nclx[7] = {
+        0, writer->profile->color_primaries, 0, writer->profile->transfer_characteristics,
+        0, writer->profile->matrix_coefficients, 0x80,
+    };
+    if (frames && !image_heif_sequence_metadata_write(path, count, frames, nclx)) {
         fprintf(stderr, "HEIF sequence sample-description rewrite failed\n");
         return false;
     }

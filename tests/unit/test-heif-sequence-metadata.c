@@ -110,7 +110,8 @@ static void check_metadata(bool extended_offsets, bool avif)
     assert(image_codec_hdr_metadata_pack("rec2020", .001, 2000, 0, 0,
         frames[1].mdcv, frames[1].clli));
     frames[0].has_mdcv = frames[0].has_clli = frames[1].has_mdcv = true;
-    assert(image_heif_sequence_metadata_write(path, 2, frames));
+    const uint8_t nclx[] = {0, 9, 0, 16, 0, 9, 128};
+    assert(image_heif_sequence_metadata_write(path, 2, frames, avif ? NULL : nclx));
     for (unsigned i = 0; i < 2; i++) {
         ImageHdrPngMetadata metadata = {0};
         assert(image_heif_sequence_metadata_read(path, 2, i, &metadata));
@@ -166,7 +167,9 @@ static void check_metadata(bool extended_offsets, bool avif)
     // A mismatched count is rejected without modifying the private source.
     file = fopen(path, "wb");
     assert(file && fwrite(original, 1, size, file) == size && !fclose(file));
-    assert(!image_heif_sequence_metadata_write(path, 3, frames));
+    assert(!image_heif_sequence_metadata_write(path, 3, frames, NULL));
+    const uint8_t conflicting_nclx[] = {0, 9, 0, 18, 0, 9, 128};
+    assert(!image_heif_sequence_metadata_write(path, 2, frames, conflicting_nclx));
     file = fopen(path, "rb");
     assert(file && fread(output, 1, sizeof(output), file) == size && !fclose(file));
     assert(!memcmp(output, original, size));

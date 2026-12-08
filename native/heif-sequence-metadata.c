@@ -240,7 +240,7 @@ static bool append_hdr(Buffer *output, const ImageHdrPngMetadata *metadata)
 
 /** Builds one visual sample description per frame, retaining codec configuration verbatim. */
 static bool descriptions(Box stsd, const ImageHdrPngMetadata *frames, unsigned count,
-    Buffer *output)
+    const uint8_t *nclx, Buffer *output)
 {
     if (stsd.size < 16 + 86 || read32(stsd.data + 8) || read32(stsd.data + 12) != 1) {
         return false;
@@ -262,12 +262,24 @@ static bool descriptions(Box stsd, const ImageHdrPngMetadata *frames, unsigned c
         }
         cursor = 86;
         Box child;
+        bool has_nclx = false;
         while (cursor < entry.size) {
             if (!next(entry, &cursor, &child) ||
                 (!is_type(child, "mdcv") && !is_type(child, "clli") &&
                     !append(output, child.data, child.size))) {
                 return false;
             }
+            if (nclx && is_type(child, "colr") && child.size >= 12 &&
+                !memcmp(child.data + 8, "nclx", 4)) {
+                if (has_nclx || child.size != 19 || memcmp(child.data + 12, nclx, 7)) {
+                    return false;
+                }
+                has_nclx = true;
+            }
+        }
+        if (nclx && !has_nclx && (!number(output, 19) ||
+            !append(output, "colrnclx", 8) || !append(output, nclx, 7))) {
+            return false;
         }
         if (!append_hdr(output, &frames[i])) {
             return false;
@@ -280,7 +292,7 @@ static bool descriptions(Box stsd, const ImageHdrPngMetadata *frames, unsigned c
 
 /** Rebuilds only the description and chunk tables; media bytes and timing remain unchanged. */
 static bool sample_table(Box stbl, const ImageHdrPngMetadata *frames, unsigned count,
-    const Extent *extents, unsigned extent_count, Buffer *output)
+    const uint8_t *nclx, const Extent *extents, unsigned extent_count, Buffer *output)
 {
     Box stsd = find(stbl, "stsd"), stsc = find(stbl, "stsc"), stco = find(stbl, "stco");
     Box co64 = find(stbl, "co64"), stsz = find(stbl, "stsz");
@@ -309,7 +321,7 @@ static bool sample_table(Box stbl, const ImageHdrPngMetadata *frames, unsigned c
             return false;
         }
         if (child.data == stsd.data) {
-            if (!descriptions(stsd, frames, count, output)) {
+            if (!descriptions(stsd, frames, count, nclx, output)) {
                 return false;
             }
             replaced++;
@@ -363,7 +375,7 @@ static Box picture_track(Box moov)
 
 /** Rebuilds the ancestor chain while preserving every unrelated box. */
 static bool rewrite_moov(Box moov, const ImageHdrPngMetadata *frames, unsigned count,
-    const Extent *extents, unsigned extent_count, Buffer *output)
+    const uint8_t *nclx, const Extent *extents, unsigned extent_count, Buffer *output)
 {
     Box track = picture_track(moov), mdia = find(track, "mdia");
     Box minf = find(mdia, "minf"), stbl = find(minf, "stbl");
@@ -371,7 +383,7 @@ static bool rewrite_moov(Box moov, const ImageHdrPngMetadata *frames, unsigned c
         return false;
     }
     Buffer table = {0}, media_info = {0}, media = {0}, picture = {0};
-    bool ok = sample_table(stbl, frames, count, extents, extent_count, &table) &&
+    bool ok = sample_table(stbl, frames, count, nclx, extents, extent_count, &table) &&
         replace(minf, stbl, &table, &media_info) && replace(mdia, minf, &media_info, &media) &&
         replace(track, mdia, &media, &picture) && replace(moov, track, &picture, output);
     free(table.data);
@@ -383,7 +395,7 @@ static bool rewrite_moov(Box moov, const ImageHdrPngMetadata *frames, unsigned c
 
 /** Replaces a private encoder-generated moov without relocating any media-data offset. */
 bool image_heif_sequence_metadata_write(const char *path, unsigned count,
-    const ImageHdrPngMetadata *frames)
+    const ImageHdrPngMetadata *frames, const uint8_t *nclx)
 {
     if (!path || !frames || count < 2 || count > MAX_FRAMES) {
         return false;
@@ -441,7 +453,7 @@ bool image_heif_sequence_metadata_write(const char *path, unsigned count,
     }
     Buffer replacement = {0};
     ok = ok && cursor == (uint64_t)length && data && extent_count &&
-        rewrite_moov(moov, frames, count, extents, extent_count, &replacement) &&
+        rewrite_moov(moov, frames, count, nclx, extents, extent_count, &replacement) &&
         replacement.size <= MAX_FILE_BYTES - (uint64_t)length;
     if (ok) {
         // Keep the original moov's extent as a free box so all absolute offsets survive.

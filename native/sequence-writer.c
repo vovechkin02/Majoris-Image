@@ -1202,7 +1202,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
         }
     }
     if (ok && avif && independent) {
-        ok = image_heif_sequence_metadata_write(target, count, sample_frames);
+        ok = image_heif_sequence_metadata_write(target, count, sample_frames, NULL);
         for (unsigned i = 0; ok && i < count; i++) {
             ImageHdrPngMetadata actual = {0};
             const ImageHdrPngMetadata *expected = &sample_frames[i];

@@ -99,8 +99,14 @@ private async void verify_precision (DecoderRegistry decoder, EncoderRegistry en
             for (var channel = 0; channel < 4; channel++) {
                 var expected = sample (frame.pixels, 12 + y, 7 + x, channel);
                 var actual = sample (rendered, x, y, channel);
+                var exported = sample (restored.preview, x, y, channel);
+                if (Math.fabs (actual - expected) >= (hdr ? 0.004 : 0.0002) ||
+                    Math.fabs (exported - actual) >= 0.0002) {
+                    stderr.printf ("Crop precision (%s) (%d,%d) channel %d: expected %.9g, rendered %.9g, exported %.9g\n",
+                        hdr ? "HDR" : "SDR", x, y, channel, expected, actual, exported);
+                }
                 assert (Math.fabs (actual - expected) < (hdr ? 0.004 : 0.0002));
-                assert (Math.fabs (sample (restored.preview, x, y, channel) - actual) < 0.0002);
+                assert (Math.fabs (exported - actual) < 0.0002);
             }
         }
     }

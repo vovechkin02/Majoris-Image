@@ -682,18 +682,21 @@ static void check_extended_cluts(void)
     assert(!image_hdr_icc_mpe_supported(packed, sizeof(packed), false));
     put32(table + 12, 0);
     assert(!image_hdr_icc_mpe_supported(packed, sizeof(packed), true));
-    uint8_t spectral[24 + 36 + 9 * 81 * 4];
+    uint8_t spectral[24 + 40 + 9 * 81 * 4];
     table = element(spectral, sizeof(spectral), "eclt");
     // 380 and 780 nm in binary16; 81 uniformly spaced samples.
-    put32(table + 12, 0x5df06218);
-    put32(table + 16, 81u << 16);
-    table[20] = table[21] = table[22] = 2;
+    put32(table + 16, 0x5df06218);
+    put32(table + 20, 81u << 16);
+    table[24] = table[25] = table[26] = 2;
     for (unsigned i = 8 * 81; i < 9 * 81; i++) {
-        put_float(table + 36 + i * 4, 1);
+        put_float(table + 40 + i * 4, 1);
     }
     assert(image_hdr_icc_mpe_supported(spectral, sizeof(spectral), true));
     assert(!image_hdr_icc_mpe_supported(spectral, sizeof(spectral), false));
-    memset(table + 36 + 8 * 81 * 4, 0, 81 * 4);
+    put32(table + 12, 2); // Lab output is incompatible with the XYZ contract.
+    assert(!image_hdr_icc_mpe_supported(spectral, sizeof(spectral), true));
+    put32(table + 12, 0);
+    memset(table + 40 + 8 * 81 * 4, 0, 81 * 4);
     assert(!image_hdr_icc_mpe_supported(spectral, sizeof(spectral), true));
 }
 

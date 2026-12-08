@@ -291,7 +291,11 @@ namespace ImageKit {
                 if (tag.has_prefix ("Exif.Thumbnail.") || tag in new string[] {
                     "Exif.Image.ImageWidth", "Exif.Image.ImageLength", "Exif.Photo.PixelXDimension",
                     "Exif.Photo.PixelYDimension", "Exif.Image.Orientation" }) {
-                    if (tag == "Exif.Image.Orientation" && metadata.try_get_tag_string (tag) == "1") {
+                    // Exiv2 can synthesize dimensions for the one-pixel carrier even
+                    // when no source geometry was selected. Native carrier writers
+                    // remove these entries before transferring the EXIF payload.
+                    if (!tag.has_prefix ("Exif.Thumbnail.") &&
+                        metadata.try_get_tag_string (tag) == "1") {
                         continue;
                     }
                     throw new ImageError.EXPORT ("Metadata donor contains stale geometry %s", tag);

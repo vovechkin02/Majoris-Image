@@ -226,26 +226,39 @@ static bool verify_output(const HeifSequenceWriter *writer, const char *path, un
             ok = result.code == heif_error_End_of_sequence && !image;
         } else if (result.code == heif_error_Ok && image) {
             heif_color_profile_nclx *profile = NULL;
-            ok = heif_image_get_width(image, channel) == (int)writer->width &&
-                heif_image_get_height(image, channel) == (int)writer->height &&
-                heif_image_get_bits_per_pixel_range(image, channel) == (int)writer->depth &&
+            enum heif_channel sample_channel = channel;
+            if (colorspace == heif_colorspace_undefined &&
+                heif_image_get_colorspace(image) == heif_colorspace_RGB) {
+                sample_channel = heif_channel_R;
+            }
+            ok = heif_image_get_width(image, sample_channel) == (int)writer->width &&
+                heif_image_get_height(image, sample_channel) == (int)writer->height &&
+                heif_image_get_bits_per_pixel_range(image, sample_channel) == (int)writer->depth &&
                 (uint64_t)heif_image_get_duration(image) * 1000 == (uint64_t)delays[i] * timescale &&
                 heif_image_get_nclx_color_profile(image, &profile).code == heif_error_Ok &&
                 profile && profile->color_primaries == (writer->transfer == 13 ? 1 : 9) &&
                 profile->transfer_characteristics == writer->transfer &&
                 (!writer->has_transparency || heif_image_has_channel(image, heif_channel_Alpha));
             if (ok && frames) {
+                // Verify the canonical sample description even if a decoder does
+                // not expose all of the container's static metadata on its image.
+                ImageHdrPngMetadata actual = {0};
+                const ImageHdrPngMetadata *expected = &frames[i];
+                ok = image_heif_sequence_metadata_read(path, count, i, &actual) &&
+                    actual.has_mdcv == expected->has_mdcv &&
+                    actual.has_clli == expected->has_clli &&
+                    (!actual.has_mdcv || !memcmp(actual.mdcv, expected->mdcv, sizeof(actual.mdcv))) &&
+                    (!actual.has_clli || !memcmp(actual.clli, expected->clli, sizeof(actual.clli)));
                 struct heif_mastering_display_colour_volume volume = {0};
                 struct heif_content_light_level light = {0};
                 uint8_t mastering[24];
                 heif_image_get_mastering_display_colour_volume(image, &volume);
                 heif_image_get_content_light_level(image, &light);
                 bool has_mastering = image_codec_heif_unpack_mastering(&volume, mastering);
-                const ImageHdrPngMetadata *expected = &frames[i];
-                ok = has_mastering == expected->has_mdcv &&
-                    (!has_mastering || !memcmp(mastering, expected->mdcv, sizeof(mastering))) &&
-                    (!expected->has_clli ? !light.max_content_light_level &&
-                        !light.max_pic_average_light_level :
+                ok = ok && (!has_mastering || (expected->has_mdcv &&
+                    !memcmp(mastering, expected->mdcv, sizeof(mastering)))) &&
+                    ((!light.max_content_light_level && !light.max_pic_average_light_level) ||
+                        (expected->has_clli &&
                         (uint32_t)light.max_content_light_level * 10000 ==
                             ((uint32_t)expected->clli[0] << 24 |
                              (uint32_t)expected->clli[1] << 16 |
@@ -253,7 +266,7 @@ static bool verify_output(const HeifSequenceWriter *writer, const char *path, un
                         (uint32_t)light.max_pic_average_light_level * 10000 ==
                             ((uint32_t)expected->clli[4] << 24 |
                              (uint32_t)expected->clli[5] << 16 |
-                             (uint32_t)expected->clli[6] << 8 | expected->clli[7]));
+                             (uint32_t)expected->clli[6] << 8 | expected->clli[7])));
             }
             if (profile) {
                 heif_nclx_color_profile_free(profile);
@@ -265,6 +278,8 @@ static bool verify_output(const HeifSequenceWriter *writer, const char *path, un
             heif_image_release(image);
         }
         if (!ok) {
+            fprintf(stderr, "HEIF sequence verification failed at sample %u: %s\n", i,
+                result.code == heif_error_Ok ? "decoded sample contract mismatch" : result.message);
             break;
         }
     }
@@ -285,10 +300,19 @@ done:
 bool image_heif_sequence_finish(HeifSequenceWriter *writer, const char *path, unsigned count,
                                 const uint32_t *delays, const ImageHdrPngMetadata *frames)
 {
-    return heif_track_encode_end_of_sequence(writer->track, writer->encoder).code == heif_error_Ok &&
-           heif_context_write_to_file(writer->context, path).code == heif_error_Ok &&
-           (!frames || image_heif_sequence_metadata_write(path, count, frames)) &&
-           verify_output(writer, path, count, delays, frames);
+    heif_error result = heif_track_encode_end_of_sequence(writer->track, writer->encoder);
+    if (result.code == heif_error_Ok) {
+        result = heif_context_write_to_file(writer->context, path);
+    }
+    if (result.code != heif_error_Ok) {
+        fprintf(stderr, "HEIF sequence encoding failed: %s\n", result.message);
+        return false;
+    }
+    if (frames && !image_heif_sequence_metadata_write(path, count, frames)) {
+        fprintf(stderr, "HEIF sequence sample-description rewrite failed\n");
+        return false;
+    }
+    return verify_output(writer, path, count, delays, frames);
 }
 
 /** Releases the track and context before destroying the encoder and profile. */

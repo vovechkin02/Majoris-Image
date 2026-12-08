@@ -100,19 +100,68 @@ static cmsHPROFILE make_profile(const char *name)
     return result;
 }
 
-/** Exports a converted image into the encoded ICC profile representation. */
-static VipsImage *export_profile(VipsImage *linear, const char *path, int depth)
+/** Converts one bounded region directly from working linear RGB to encoded RGB. */
+static int export_profile_generate(VipsRegion *output, void *sequence, void *input,
+                                   void *state, gboolean *stop)
+{
+    (void)input;
+    (void)stop;
+    VipsRegion *source = sequence;
+    VipsRect area = output->valid;
+    if (vips_region_prepare(source, &area)) {
+        return -1;
+    }
+    for (int y = area.top; y < VIPS_RECT_BOTTOM(&area); y++) {
+        cmsDoTransform((cmsHTRANSFORM)state, VIPS_REGION_ADDR(source, area.left, y),
+            VIPS_REGION_ADDR(output, area.left, y), (cmsUInt32Number)area.width);
+    }
+    return 0;
+}
+
+/** Releases the direct ICC export transform after its last lazy region. */
+static void free_export_transform(void *state)
+{
+    cmsDeleteTransform((cmsHTRANSFORM)state);
+}
+
+/** Exports original precision linear RGB without an intermediate rounded XYZ raster. */
+static VipsImage *export_profile(VipsImage *linear, cmsHPROFILE destination, int depth)
 {
     g_autoptr(VipsImage) color = NULL;
-    g_autoptr(VipsImage) pcs = NULL;
+    g_autoptr(VipsImage) floating = NULL;
     g_autoptr(VipsImage) encoded = NULL;
     gboolean has_alpha = vips_image_hasalpha(linear);
     if (has_alpha && vips_extract_band(linear, &color, 0, "n", linear->Bands - 1, NULL)) {
         return NULL;
     }
-    if (vips_colourspace(color ? color : linear, &pcs, VIPS_INTERPRETATION_XYZ, NULL) ||
-        vips_icc_export(pcs, &encoded, "output_profile", path, "depth", depth, "pcs", VIPS_PCS_XYZ,
-                        "black_point_compensation", TRUE, NULL)) {
+    VipsImage *rgb = color ? color : linear;
+    if (rgb->Bands != 3 || vips_cast(rgb, &floating, VIPS_FORMAT_FLOAT, NULL)) {
+        return NULL;
+    }
+    cmsHPROFILE source = create_linear_profile();
+    cmsHTRANSFORM transform = source ? cmsCreateTransform(source, TYPE_RGB_FLT, destination,
+        depth == 16 ? TYPE_RGB_16 : TYPE_RGB_8, INTENT_RELATIVE_COLORIMETRIC,
+        cmsFLAGS_NOOPTIMIZE | cmsFLAGS_NOCACHE | cmsFLAGS_BLACKPOINTCOMPENSATION) : NULL;
+    if (source) {
+        cmsCloseProfile(source);
+    }
+    if (!transform) {
+        return NULL;
+    }
+    encoded = vips_image_new();
+    if (vips_image_pipelinev(encoded, VIPS_DEMAND_STYLE_THINSTRIP, floating, NULL)) {
+        cmsDeleteTransform(transform);
+        return NULL;
+    }
+    encoded->BandFmt = depth == 16 ? VIPS_FORMAT_USHORT : VIPS_FORMAT_UCHAR;
+    encoded->Type = depth == 16 ? VIPS_INTERPRETATION_RGB16 : VIPS_INTERPRETATION_sRGB;
+    g_object_set_data_full(G_OBJECT(encoded), "imagekit-export-transform", transform,
+        free_export_transform);
+    g_object_set_data_full(G_OBJECT(encoded), "imagekit-export-input", g_object_ref(floating),
+        g_object_unref);
+    vips_image_remove(encoded, "majoris-image-working-linear");
+    if (vips_image_generate(encoded, vips_start_one, export_profile_generate, vips_stop_one,
+            floating, transform)) {
         return NULL;
     }
     if (!has_alpha) {
@@ -174,21 +223,10 @@ VipsImage *image_codec_convert_profile(VipsImage *linear, const char *profile_na
             goto fail;
         }
     }
-    char *path = NULL;
-    int fd = g_file_open_tmp("majoris-image-profile-XXXXXX", &path, error);
-    if (fd < 0) {
-        goto fail;
+    output = export_profile(linear, profile, depth);
+    if (output) {
+        vips_image_set_blob_copy(output, VIPS_META_ICC_NAME, owned, size);
     }
-    close(fd);
-    gboolean written = g_file_set_contents(path, owned, size, error);
-    if (written) {
-        output = export_profile(linear, path, depth);
-        if (output) {
-            vips_image_set_blob_copy(output, VIPS_META_ICC_NAME, owned, size);
-        }
-    }
-    unlink(path);
-    g_free(path);
     g_free(owned);
     cmsCloseProfile(profile);
     if (output) {

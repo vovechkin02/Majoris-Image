@@ -36,6 +36,16 @@ static void free_context(void *data)
     g_free(ctx);
 }
 
+/** Checks the original profile device signature before using the RGB adapter. */
+static gboolean rgb_profile(VipsImage *image)
+{
+    const void *data = NULL;
+    size_t size = 0;
+    return !vips_image_get_blob(image, VIPS_META_ICC_NAME, &data, &size) &&
+        size >= 132 && size <= 16u * 1024u * 1024u &&
+        !memcmp((const uint8_t *)data + 16, "RGB ", 4);
+}
+
 /** Constructs a float-compatible LittleCMS profile transform. */
 static cmsHTRANSFORM float_profile_transform(VipsImage *image)
 {
@@ -59,7 +69,8 @@ static cmsHTRANSFORM float_profile_transform(VipsImage *image)
     cmsHTRANSFORM transform =
         destination
             ? cmsCreateTransform(source, format, destination, format, INTENT_RELATIVE_COLORIMETRIC,
-                                 cmsFLAGS_NOOPTIMIZE | cmsFLAGS_NOCACHE | cmsFLAGS_COPY_ALPHA)
+                                 cmsFLAGS_NOOPTIMIZE | cmsFLAGS_NOCACHE | cmsFLAGS_COPY_ALPHA |
+                                 (image->BandFmt == VIPS_FORMAT_USHORT ? cmsFLAGS_BLACKPOINTCOMPENSATION : 0))
             : NULL;
     cmsCloseProfile(source);
     if (destination) {
@@ -370,14 +381,23 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
             rgb = g_steal_pointer(&neutral);
         }
     } else if (vips_image_get_typeof(image, VIPS_META_ICC_NAME) &&
-               (image->BandFmt == VIPS_FORMAT_FLOAT || image->BandFmt == VIPS_FORMAT_DOUBLE) &&
-               (image->Bands == 3 || image->Bands == 4)) {
+               (image->BandFmt == VIPS_FORMAT_FLOAT || image->BandFmt == VIPS_FORMAT_DOUBLE ||
+                image->BandFmt == VIPS_FORMAT_USHORT) &&
+               (image->Bands == 3 || image->Bands == 4) && rgb_profile(image)) {
         transform = float_profile_transform(image);
         if (!transform) {
             vips_error("ImageKit", "%s", "Invalid floating-point RGB profile");
             goto fail;
         }
-        rgb = g_object_ref(image);
+        // Normalize high-precision integer RGBA once, including straight alpha.
+        // The float CMM preserves precision and avoids a second XYZ conversion.
+        if (image->BandFmt == VIPS_FORMAT_USHORT) {
+            if (vips_linear1(image, &rgb, 1.0 / 65535.0, 0, NULL)) {
+                goto fail;
+            }
+        } else {
+            rgb = g_object_ref(image);
+        }
     } else {
         g_autoptr(VipsImage) color = NULL;
         g_autoptr(VipsImage) alpha = NULL;

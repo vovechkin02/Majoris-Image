@@ -357,6 +357,30 @@ static void profile_alpha_reference(void)
     }
 }
 
+/** Exercises unequal 16-bit RGB values and independent alpha without an XYZ raster. */
+static void profile_precision_reference(void)
+{
+    const float pixel[] = {.53125f, .34375f, .12345f, .75f};
+    float samples[32 * 32 * 4];
+    for (unsigned i = 0; i < G_N_ELEMENTS(samples); i += 4) {
+        memcpy(samples + i, pixel, sizeof(pixel));
+    }
+    g_autoptr(GError) error = NULL;
+    g_autoptr(VipsImage) input = vips_image_new_from_memory_copy(samples, sizeof(samples),
+        32, 32, 4, VIPS_FORMAT_FLOAT);
+    input->Type = VIPS_INTERPRETATION_scRGB;
+    g_autoptr(VipsImage) encoded = image_codec_convert_profile(input, "srgb", 16, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(encoded);
+    g_assert_cmpint(encoded->BandFmt, ==, VIPS_FORMAT_USHORT);
+    g_autoptr(VipsImage) restored = image_codec_to_linear(encoded, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(restored);
+    for (unsigned i = 0; i < 4; i++) {
+        g_assert_cmpfloat_with_epsilon(sample(restored, i), pixel[i], .0002);
+    }
+}
+
 static void p3_primary_reference(void)
 {
     GError *error = NULL;
@@ -634,7 +658,7 @@ static void jxl_encode_failures(void)
     }
     g_autoptr(VipsImage) input = constant_image(2, TRUE);
     g_assert_false(image_codec_jxl_encode(input, path, 0, 90, TRUE, &error));
-    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_FAILED);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
     g_clear_error(&error);
     g_assert_false(g_file_test(path, G_FILE_TEST_EXISTS));
     g_assert_false(image_codec_jxl_encode(input, dir, 32, 90, TRUE, &error));
@@ -1270,6 +1294,7 @@ int main(int argc, char **argv)
     g_test_add_func("/imaging/icc-roundtrip", profile_reference);
     g_test_add_func("/imaging/p3-primary-reference", p3_primary_reference);
     g_test_add_func("/imaging/icc-alpha-roundtrip", profile_alpha_reference);
+    g_test_add_func("/imaging/icc-precision-roundtrip", profile_precision_reference);
     g_test_add_func("/imaging/exr-roundtrip", exr_roundtrip);
     g_test_add_func("/imaging/hdr-tiff-roundtrip", hdr_tiff_roundtrip);
     g_test_add_func("/imaging/hdr-gray-tiff-roundtrip", hdr_gray_tiff_roundtrip);

@@ -624,8 +624,10 @@ static double encoded_value(const uint8_t *data, unsigned encoding)
 static bool extended_clut(const uint8_t *data, size_t size, bool emission, bool reflectance)
 {
     bool spectral = emission || reflectance;
-    size_t start = emission ? 36 : reflectance ? 40 : 32;
-    if (size < start || (reflectance && read_u32(data + 12))) {
+    // Both ICC.2 spectral CLUT elements include a 32-bit flags field before
+    // the spectral range. The ordinary extended CLUT has no spectral range.
+    size_t start = spectral ? 40 : 32;
+    if (size < start || (spectral && read_u32(data + 12))) {
         return false;
     }
     unsigned encoding = spectral ? read_u16(data + start - 18) : read_u32(data + 12);

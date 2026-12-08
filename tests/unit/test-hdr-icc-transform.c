@@ -530,6 +530,43 @@ static GByteArray *fixture_bytes(JxlEncoder *encoder)
     return bytes;
 }
 
+/** Extracts an independent map codestream from either encoder framing. */
+static GByteArray *fixture_codestream(GByteArray *bytes)
+{
+    if (bytes->len > 2 && bytes->data[0] == 255 && bytes->data[1] == 10) {
+        return bytes;
+    }
+    const uint8_t signature[] = {0, 0, 0, 12, 'J', 'X', 'L', ' ', 13, 10, 135, 10};
+    assert(bytes->len >= sizeof(signature) && !memcmp(bytes->data, signature, sizeof(signature)));
+    GByteArray *raw = g_byte_array_new();
+    unsigned part = 0;
+    bool last = false;
+    for (size_t offset = sizeof(signature); offset < bytes->len;) {
+        assert(bytes->len - offset >= 8);
+        const uint8_t *box = bytes->data + offset;
+        uint32_t size = ((uint32_t)box[0] << 24) | ((uint32_t)box[1] << 16) |
+            ((uint32_t)box[2] << 8) | box[3];
+        assert(size >= 8 && size <= bytes->len - offset);
+        if (!memcmp(box + 4, "jxlc", 4)) {
+            assert(!raw->len && !last);
+            g_byte_array_append(raw, box + 8, size - 8);
+            last = true;
+        } else if (!memcmp(box + 4, "jxlp", 4)) {
+            assert(size >= 12 && !last);
+            uint32_t index = ((uint32_t)box[8] << 24) | ((uint32_t)box[9] << 16) |
+                ((uint32_t)box[10] << 8) | box[11];
+            assert((index & 0x7fffffff) == part++);
+            g_byte_array_append(raw, box + 12, size - 12);
+            last = (index & 0x80000000) != 0;
+        }
+        offset += size;
+        assert(offset <= bytes->len);
+    }
+    assert(last && raw->len > 2 && raw->data[0] == 255 && raw->data[1] == 10);
+    g_byte_array_unref(bytes);
+    return raw;
+}
+
 /** Exercises a LUT-coded JPEG XL base using an independently assembled ISO bundle. */
 static void check_jxl_lut(void)
 {
@@ -540,7 +577,7 @@ static void check_jxl_lut(void)
     uint8_t *profile = pq_profile();
     const uint16_t gain[] = {65535};
     const uint16_t samples[] = {32768, 32768, 32768};
-    GByteArray *map = fixture_bytes(fixture_encoder(gain, 1, NULL, 0));
+    GByteArray *map = fixture_codestream(fixture_bytes(fixture_encoder(gain, 1, NULL, 0)));
     assert(map->len > 2 && map->data[0] == 255 && map->data[1] == 10);
     for (unsigned mode = 0; mode < 3; mode++) {
         bool hdr_base = mode == 0;
@@ -815,7 +852,7 @@ static void check_extended_mpe(unsigned mode)
 /** Checks spectral-to-colorimetric emission integration at proportional intensities. */
 static void check_spectral_mpe(void)
 {
-    enum { STEPS = 81, ELEMENT = 36 + 9 * STEPS * 4, MPE = 24 + ELEMENT,
+    enum { STEPS = 81, ELEMENT = 40 + 9 * STEPS * 4, MPE = 24 + ELEMENT,
         PROFILE = 236 + MPE };
     uint8_t profile[PROFILE];
     memset(profile, 0, sizeof(profile));
@@ -832,15 +869,15 @@ static void check_spectral_mpe(void)
     memcpy(table, "eclt", 4);
     put16(table + 8, 3);
     put16(table + 10, 3);
-    put16(table + 12, 0x5df0);
-    put16(table + 14, 0x6218);
-    put16(table + 16, STEPS);
-    table[20] = table[21] = table[22] = 2;
+    put16(table + 16, 0x5df0);
+    put16(table + 18, 0x6218);
+    put16(table + 20, STEPS);
+    table[24] = table[25] = table[26] = 2;
     for (unsigned point = 0; point < 9; point++) {
         unsigned bits = (point & 1) + ((point >> 1) & 1) + ((point >> 2) & 1);
         float value = point == 8 ? 1.0f : bits / 3.0f;
         for (unsigned wavelength = 0; wavelength < STEPS; wavelength++) {
-            put_float(table + 36 + 4 * (point * STEPS + wavelength), value);
+            put_float(table + 40 + 4 * (point * STEPS + wavelength), value);
         }
     }
     ImageHdrIccTransform *transform = image_hdr_icc_transform_new(profile, PROFILE, 16);

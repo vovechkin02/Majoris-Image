@@ -26,6 +26,9 @@ See [Priority 8 consumer integration](docs/verification/verification-priority8-c
 for the installed fidelity workflow, release gates, and real-world qualification
 instructions. Native, physical-display, and application-repository qualification
 remain separate evidence requirements.
+The [stabilization Priority 1 report](docs/verification/verification-stabilization-priority1.md)
+records post-Codex regression corrections and the remaining full-build
+qualification. Existing viewing and conversion formats and codecs are retained.
 
 ## Contents
 

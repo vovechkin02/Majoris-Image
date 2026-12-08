@@ -638,15 +638,21 @@ static VipsImage *load_heif(const char *path, int frame, int known_count, GError
         goto done;
     }
     if (color && (color->transfer_characteristics == 16 || color->transfer_characteristics == 18)) {
-        struct heif_mastering_display_colour_volume volume = {0};
-        struct heif_content_light_level light = {0};
         ImageHdrPngMetadata metadata = {0};
-        heif_image_get_mastering_display_colour_volume(decoded, &volume);
-        metadata.has_mdcv = image_codec_heif_unpack_mastering(&volume, metadata.mdcv);
-        image_codec_annotate_static_metadata(image, &metadata);
-        heif_image_get_content_light_level(decoded, &light);
-        image_codec_annotate_content_light(image, light.max_content_light_level,
-                                           light.max_pic_average_light_level);
+        // Canonical independently authored sample descriptions are authoritative
+        // for unedited tracks. Other layouts use the codec's reported metadata.
+        if (!frames->len && image_heif_sequence_metadata_read(path, count, sample_index, &metadata)) {
+            image_codec_annotate_static_metadata(image, &metadata);
+        } else {
+            struct heif_mastering_display_colour_volume volume = {0};
+            struct heif_content_light_level light = {0};
+            heif_image_get_mastering_display_colour_volume(decoded, &volume);
+            metadata.has_mdcv = image_codec_heif_unpack_mastering(&volume, metadata.mdcv);
+            image_codec_annotate_static_metadata(image, &metadata);
+            heif_image_get_content_light_level(decoded, &light);
+            image_codec_annotate_content_light(image, light.max_content_light_level,
+                                               light.max_pic_average_light_level);
+        }
     }
     int loops = infinite ? 0 : (int)repetitions;
     set_timing(image, "libheif-sequence", count, loops,

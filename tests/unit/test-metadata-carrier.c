@@ -93,6 +93,117 @@ static void app1(FILE *file, const uint8_t *data, size_t size)
     assert(fwrite(data, 1, size, file) == size);
 }
 
+/** Encodes one scalar in the selected TIFF byte order. */
+static void tiff_value(uint8_t *data, unsigned width, bool little, uint32_t value)
+{
+    for (unsigned i = 0; i < width; i++) {
+        data[little ? i : width - 1 - i] = (uint8_t)(value >> (8 * i));
+    }
+}
+
+/** Builds a scalar TIFF entry without external profile writers. */
+static void tiff_entry(uint8_t *data, bool little, unsigned tag, unsigned type,
+                       uint32_t value)
+{
+    tiff_value(data, 2, little, tag);
+    tiff_value(data + 2, 2, little, type);
+    tiff_value(data + 4, 4, little, 1);
+    tiff_value(data + 8, type == 3 ? 2 : 4, little, value);
+}
+
+/** Checks generated geometry removal, preserved descriptive offsets and rejection of stale values. */
+static void check_generated_geometry(void)
+{
+    for (unsigned order = 0; order < 2; order++) {
+        bool little = order != 0;
+        uint8_t exif[80] = {'E', 'x', 'i', 'f', 0, 0};
+        uint8_t *tiff = exif + 6;
+        tiff[0] = tiff[1] = little ? 'I' : 'M';
+        tiff_value(tiff + 2, 2, little, 42);
+        tiff_value(tiff + 4, 4, little, 8);
+        tiff_value(tiff + 8, 2, little, 2);
+        tiff_entry(tiff + 10, little, 0x0112, 3, 1);
+        tiff_entry(tiff + 22, little, 0x8769, 4, 38);
+        tiff_value(tiff + 38, 2, little, 2);
+        tiff_entry(tiff + 40, little, 0xa002, 4, 1);
+        tiff_entry(tiff + 52, little, 0xa403, 3, 2);
+        for (unsigned invalid = 0; invalid < 2; invalid++) {
+            tiff_value(tiff + 48, 4, little, invalid ? 17 : 1);
+            FILE *file = fopen("donor.jpg", "wb");
+            assert(file && fputc(255, file) == 255 && fputc(216, file) == 216);
+            app1(file, exif, sizeof(exif));
+            assert(fputc(255, file) == 255 && fputc(218, file) == 218 && !fclose(file));
+            ImageMetadataPayload payload = {0};
+            assert(image_metadata_payload_read("donor.jpg", &payload) == !invalid);
+            if (!invalid) {
+                const uint8_t *clean = payload.exif + 6;
+                assert(payload.exif_size == sizeof(exif));
+                uint8_t expected[12] = {0};
+                tiff_entry(expected, little, 0x8769, 4, 38);
+                assert(clean[8 + (little ? 0 : 1)] == 1);
+                assert(!memcmp(clean + 10, expected, 12));
+                memset(expected, 0, sizeof(expected));
+                tiff_entry(expected, little, 0xa403, 3, 2);
+                assert(clean[38 + (little ? 0 : 1)] == 1);
+                assert(!memcmp(clean + 40, expected, 12));
+            } else {
+                assert(!payload.exif && !payload.xmp);
+            }
+            image_metadata_payload_clear(&payload);
+        }
+    }
+}
+
+/** Checks standard and legacy PNG EXIF donors with generated one-pixel geometry. */
+static void check_png_geometry(void)
+{
+    const uint8_t signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+    const uint8_t ihdr[] = {0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0};
+    const uint8_t exif[] = {'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0,
+        0, 1, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
+    for (unsigned mode = 0; mode < 3; mode++) {
+        FILE *file = fopen("donor.png", "wb");
+        assert(file && fwrite(signature, 1, 8, file) == 8);
+        chunk(file, "IHDR", ihdr, sizeof(ihdr));
+        if (!mode) {
+            chunk(file, "eXIf", exif, sizeof(exif));
+        } else {
+            const char key[] = "Raw profile type exif";
+            char text[128];
+            int length = snprintf(text, sizeof(text), "\nexif\n%zu\n", sizeof(exif));
+            for (unsigned i = 0; i < sizeof(exif); i++) {
+                length += snprintf(text + length, sizeof(text) - length, "%02x", exif[i]);
+            }
+            uint8_t raw[256] = {0};
+            memcpy(raw, key, sizeof(key));
+            if (mode == 1) {
+                memcpy(raw + sizeof(key), text, length);
+                chunk(file, "tEXt", raw, sizeof(key) + length);
+            } else {
+                uLongf compressed = sizeof(raw) - sizeof(key) - 1;
+                assert(compress(raw + sizeof(key) + 1, &compressed,
+                    (const uint8_t *)text, length) == Z_OK);
+                chunk(file, "zTXt", raw, sizeof(key) + 1 + compressed);
+            }
+        }
+        chunk(file, "IDAT", (const uint8_t *)"raster", 6);
+        chunk(file, "IEND", (const uint8_t *)"", 0);
+        assert(!fclose(file));
+        png("target.png", false);
+        uint8_t original[4096], result[4096];
+        size_t original_size = read_file("target.png", original);
+        assert(image_metadata_png_copy("donor.png", "target.png", "temporary"));
+        size_t result_size = read_file("target.png", result);
+        assert(result_size == original_size + sizeof(exif) + 12);
+        assert(!memcmp(result + 37, "eXIf", 4));
+        assert(!memcmp(result + 41, exif, 8));
+        for (unsigned i = 8; i < sizeof(exif); i++) {
+            assert(!result[41 + i]);
+        }
+        assert(!memcmp(result + 33 + sizeof(exif) + 12, original + 33, original_size - 33));
+    }
+}
+
 /** Checks JPEG donor extraction, raw/boxed JXL insertion and duplicate rejection. */
 static void check_jxl(void)
 {
@@ -194,6 +305,8 @@ int main(void)
     assert(mkdtemp(directory) && !chdir(directory));
     check_png();
     check_jxl();
+    check_generated_geometry();
+    check_png_geometry();
     check_heif();
     const char *files[] = {"donor.png", "target.png", "donor.jpg", "target.jxl", "target.avif", "surrogate.png"};
     for (size_t index = 0; index < sizeof(files) / sizeof(files[0]); index++) {

@@ -231,3 +231,245 @@ See [the Core API](../api-2.md) for the conversion planner and metadata limits.
 See the [Stabilization Priority 3 report](verification-stabilization-priority3.md)
 for source-aware precision, explicitly signaled HDR JPEG XL conversion and
 the remaining color and sequence qualification requirements.
+
+
+## Pre-publication README format details (historical)
+
+### Previous format overview
+
+The following matrix summarizes the format families recorded in the worker
+codec catalog and [the detailed API/format matrix](../api-2.md#hdr-and-format-coverage).
+The standard still-image profile requires the read and write codecs in the
+baseline rows below. A missing required codec is an installation or qualification
+failure, not a supported reduced-feature configuration. Format-specific limits
+(e.g. one-bit PBM, 256-pixel ICO, or unavailable HDR representations) remain.
+Gain-map JPEG/HEIF/AVIF and direct PQ/HLG still output are required in the
+standard HDR profile. Timed-sequence output remains a separate scope.
+Inspect individual files for actual capabilities.
+
+| Format / family | Decode | Animation / pages | Encoding and notes |
+| --- | --- | --- | --- |
+| JPEG | Native libvips | Still | JPEG; required gain-map JPEG; lossless 90° turns under strict constraints |
+| PNG / APNG | Native PNG and composited APNG; Glycin for unsupported SDR profiles | Still and animation | PNG/APNG; 8/16-bit SDR and 16-bit Rec.2020 PQ/HLG HDR |
+| GIF / WebP | libvips, optional Glycin | GIF and WebP animation | GIF/WebP still and timed output |
+| TIFF | libvips; HDR ICC CICP | Multipage; regions | Still/multipage SDR, linear HDR and 16-bit PQ/HLG; explicit SDR gray, planar and tiled stills |
+| JPEG 2000 (JP2 / J2K) | Native libvips | Still | 8/16-bit baseline; explicit reversible 8/10/12/16-bit RGB/gray layouts and boxed alpha |
+| JPEG XL (JXL) | libvips / libjxl | Timed integer animation | Still SDR, linear HDR and 16-bit PQ/HLG; bounded gain maps with a compatible libjxl; SDR/PQ/HLG animation |
+| HEIF / HEIC / AVIF | libvips, libheif and sequence codecs | Collections and timed tracks | Still SDR/HDR/gain maps; AVIF/HEIF animation SDR and direct PQ/HLG |
+| OpenEXR | Native OpenEXR | Multipart; regions | OpenEXR floating-point HDR |
+| SVG / SVGZ | librsvg | Rasterized still, scalable | No SVG encoder contract |
+| Camera RAW | LibRaw (camera-dependent) | Embedded preview or development | Export developed pixels through supported encoders |
+| Radiance HDR / RGBE | Native libvips | Still | Linear HDR output, shared-exponent precision |
+| PNM/PBM/PGM/PPM | Native libvips family | Still | PBM 1-bit; PGM/PPM 8/16-bit; PNM writes PPM |
+| PFM | Native libvips family | Still | Linear 32-bit float HDR |
+| BMP / ICO / QOI / TGA / DDS | Required ImageMagick 7 raster adapter | Still; ICO image selection | 8-bit SDR; DDS BC1–BC5 and advanced still profiles below; explicit metadata removal |
+| PAM / Farbfeld | MagickWand PAM; mapped native Farbfeld | Farbfeld regions | PAM 8/16-bit; Farbfeld scanline RGBA16 |
+| PCX / XBM / XPM / WBMP | Required MagickWand raster adapter | Still | PCX 8-bit RGB; XBM/WBMP 1-bit; XPM palette |
+| PSD / PSB | Required MagickWand raster adapter | Flattened composite | 8/16-bit RGB/RGBA SDR; no editable-layer authoring |
+| ICNS | Native icon directory | Selected PNG, JP2 or legacy icon | Single standard-size icon output, including 48×48 legacy RGB/mask |
+| KTX / KTX2 / ASTC | Native texture containers and required astcenc | Still 2D texture | KTX/KTX2 RGBA8, BC1–BC5 and advanced still profiles below; raw ASTC LDR 4x4 |
+| Other recognized raster inputs | Installed decoders | Per-file | Outside the required read/write baseline |
+
+- **RAW family examples:** DNG, CR2/CR3/CRW, NEF/NRW, ARW/SR2, RAF, RW2,
+  ORF, PEF, SRW and MRW; decoding is contingent on camera support.
+- **Color/HDR:** Source precision, actual color management, region support
+  and gain maps are input-specific. `ImageCapabilities` and `ImageProbe`
+  describe what was established for the file.
+- **HDR output:** A floating-point texture does not prove HDR scanout. On
+  GTK 4.18+ with Wayland color management enabled, the view can submit
+  Rec.2100 PQ, compatible extended-linear and HLG textures. SDR wide-gamut
+  content can use Display P3 or linear BT.2020. Unsupported HDR output uses
+  SDR tone mapping, directly into a compatible wide-gamut SDR preference
+  when available. Physical HDR scanout remains unverified.
+  See [HDR presentation](../hdr-presentation.md).
+- **Runtime discovery:** `DecoderRegistry.installed_codecs()` exposes a JSON
+  catalog, `inspect()` probes a particular source, and
+  `thumbnail_mime_types()` lists configured thumbnail families.
+  `EncoderRegistry.installed_encoders()` returns the actual still-export catalog,
+  including separate SDR/HDR availability and supported codec controls. Low-level
+  saver discovery alone does not imply public export support.
+- **Cross-format export:** `EncoderRegistry.encode()` uses original-resolution
+  pixels with any compatible installed export encoder. Native sources retain
+  the original worker route; eligible Glycin-only sources are decoded without
+  preview scaling and passed to the sandboxed encoder through bounded linear
+  RGBA transport. Export-only MIF2 storage converts one row at a time and
+  supports up to 67,108,863 pixels, 16,384 pixels per dimension, and 1 GiB
+  of staged data. Preview limits are unchanged. Supported descriptive
+  metadata is copied and verified separately for SDR JPEG, PNG, TIFF, and
+  WebP; unsupported retention requests fail rather than silently dropping
+  tags. Glycin 1 cannot attest ICC-converted samples; detected embedded ICC
+  inputs are rejected on this fallback export path, and unknown source color
+  requires an explicit output profile. See [fallback export](../api-2.md#full-resolution-cross-format-export).
+  `EncoderRegistry.encode_document()` exports the selected full-resolution
+  page or composited animation frame as a still, subject to decoder support.
+  Native APNG handles independent and partial frames, including 16-bit PQ/HLG; unsupported SDR profiles and metadata-dependent inputs retain the Glycin route.
+- **Animation and sequence export:** `EncoderRegistry.encode_animation()` writes
+  a consecutive, fully composited frame range as GIF, WebP, APNG, AVIF, HEIF or JPEG XL.
+  APNG, AVIF, HEIF and JPEG XL support high-precision and direct PQ/HLG output. Timing may be
+  preserved, rounded to the target timebase, or replaced with a constant delay;
+  loop count is independently configurable. `encode_multipage()` creates an
+  untimed TIFF, ICO/ICNS, HEIF/AVIF item collection, multipart OpenEXR, or
+  DDS/KTX/KTX2 texture array. Collection modes have explicit dimension,
+  precision, color and staging policies; see [image collections](../image-collections.md).
+  The catalog exposes separate animation and multipage availability. APNG and
+  TIFF support up to 1,024 images with bounded scanline encoding; GIF, WebP
+  and AVIF retain the 128-frame assembly limit. Native indexed export avoids
+  redundant previews, and Glycin-routed APNG container export reuses a private
+  forward decoder. `sequence_progress` reports staging and publication.
+  `encode_sequence()` extracts consecutive frames/pages to caller-provided still
+  destinations; `encode_indexed_sequence()` extracts distinct indices in caller order.
+  See [sequence export](../api-2.md#animation-and-sequence-export) for limits,
+  color and metadata policies, and cancellation semantics.
+- **Frame and page selection:** The reusable GTK `ImageFrameSelector` provides
+  playback speed and repeat controls, independently browsable reusable thumbnail
+  slots, resumable elapsed-time indexing, draggable range endpoints, and
+  immutable consecutive or nonconsecutive still selections. The host supplies
+  export settings and destinations.
+- **Direct HDR output:** PNG, JPEG XL, TIFF, HEIF/HEIC and AVIF support
+  Rec.2020 PQ and HLG still-image paths with explicit representation, reference
+  white, output peak cap and gamut policies. PNG and HEIF/AVIF support explicit mastering
+  display and content-light metadata (mDCV/cLLI); HEIF-family output verifies
+  the requested item properties before publication. JPEG XL supports lossless
+  coding of quantized HDR samples; TIFF and PNG store quantized samples losslessly.
+  The fourth-cycle HDR update extends PQ/HLG and gamut policies to TIFF pages
+  and timed direct-HDR exports. Gain-map JPEG, HEIF and AVIF remain available;
+  JPEG XL has a bounded ISO 21496-1 gain-map authoring/reconstruction path when
+  libjxl exposes the bundle API, including bounded compressed gain-map boxes,
+  supported HDR-base renditions, structured alternate RGB color spaces and
+  bounded compressed alternate RGB matrix ICC profiles. Authoring exposes
+  six fixed profiles: SDR-base, PQ HDR-base and Rec.2020 HLG HDR-base,
+  each with a monochrome or RGB gain map. PQ/RGB additions require protocol
+  14; HLG-base additions require protocol 15 and a separate capability.
+  HLG authoring uses a 1000-nit reference display and rejects unrepresentable
+  samples. The original `gain-map` default is unchanged. RGB maps use an independent
+  channel shoulder for the SDR rendition rather than the original shared
+  hue-preserving shoulder.
+  The full build requires the bundle API. Direct PQ/HLG APNG supports explicitly
+  authored global static HDR metadata and opt-in source mastering retention.
+  Direct HDR HEIF/AVIF collections accept caller-supplied static metadata per item
+  and exact mastering retention from native HDR APNG frames or selected HEIF/AVIF
+  items; stale source content-light measurements are never copied automatically.
+  PNG/JPEG XL accept validated matrix ICC colorants with explicit HDR CICP,
+  bounded colorimetric ICC.1 LUTs and standard-PCS ICC.2 matrix/CLUT profiles.
+  PNG gain maps use the bounded Android/Skia carrier described below. Explicit HLG
+  source-display settings are available in recipe version 4; native qualification
+  is required for the new JPEG XL, TIFF and HLG paths.
+  See [HDR export representations](../api-2.md#hdr-export-representations).
+- **Export policies:** `ExportOptions.dynamic_range` selects source-range
+  preservation, SDR, HDR, or the legacy `hdr` switch. `bit_depth=0` chooses
+  the highest supported depth (codec-defined for gain maps). `alpha_mode`
+  can preserve alpha, composite in linear light against a chosen sRGB
+  background, discard alpha, or retain legacy codec behavior. The catalog
+  describes sample types, profile choices and continuous-alpha support.
+  See [export policies](../api-2.md#dynamic-range-precision-and-transparency).
+
+The source-metadata profile adds exact RGB ICC-byte verification for native
+SDR `profile="source"` output, explicit TIFF page-local metadata retention,
+and direct HDR still mastering-display retention between PNG and HEIF/AVIF. Native privacy-filtered
+still exports reuse the bounded metadata allowlist. Unverified Glycin ICC
+output remains rejected rather than relabeled. See
+[metadata preservation](../metadata-preservation.md) for format contracts,
+limitations and worker protocols 11 and 13.
+
+
+
+## Pre-publication README benchmark notes (historical)
+
+### Performance qualification for Glycin/APNG and GTK lifecycles
+
+The optional Glycin path has deterministic 10-, 50-, and 100-frame APNG
+workloads plus a larger 512 × 384 partially updated, composited animation.
+Every APNG frame contributes its geometry, timing and pixels to one output
+fingerprint. The performance suite also measures cancellation-heavy scheduler
+queues and **eight simultaneously loaded ImageView instances**, in both a
+small-preview workload and a high-resolution tiled-TIFF workload, followed by
+normal reference-release and host-memory quiescence. The lifecycle benchmark
+also checks that weak references to all eight viewer objects clear after
+normal release; stable process RSS is not accepted as proof of finalization.
+A completed build or a successful benchmark command is not a performance pass: the qualification
+gate requires independently collected results from a matched earlier source.
+
+First prepare the previous source with the **identical benchmark harness**
+(without modifying its production code), then capture its baseline:
+
+```sh
+python3 tests/release/prepare_baseline.py \
+  --archive /path/to/Majoris-Image\(20261119-051853\).zip \
+  --candidate . --destination /tmp/majoris-image-reference \
+  --report /tmp/majoris-reference-setup.json
+python3 tests/release/qualify_performance.py \
+  --source /tmp/majoris-image-reference \
+  --workdir /tmp/majoris-image-reference-build \
+  --record-baseline /tmp/majoris-image-baseline.json \
+  --output /tmp/majoris-image-reference-status.json
+```
+
+Run the candidate against that baseline on the **same machine and toolchain**:
+
+```sh
+python3 tests/release/qualify_performance.py \
+  --source . --workdir /tmp/majoris-image-candidate-build \
+  --baseline /tmp/majoris-image-baseline.json \
+  --output /tmp/majoris-image-candidate-status.json
+```
+
+Baseline capture records `baseline_recorded`, **not** `passed`. A missing,
+unmatched or noisy baseline cannot pass. The default gate allows no more than
+15% median timing/live-RSS regression, 20% measurement-variability fraction,
+64 MiB additional settled viewer RSS and 128 MiB additional live viewer RSS.
+For memory, the median, p95 and maximum must *each* satisfy the appropriate
+budget. The gate measures Linux `VmHWM` separately from sampled live RSS in
+both preview and tiled-viewer workloads, so temporary decoding peaks cannot
+be hidden between samples. Peak RSS uses the live-memory growth budgets.
+The gate recomputes reported timing **and** memory statistics from independent
+samples and rejects unstable samples or inconsistent summaries as inconclusive;
+all limits are explicit in the comparison report. The gate rejects missing tiled-viewer
+results, missing APNG frame fingerprints, mismatched units and changed
+collector/fixture methodology. Host RSS is not physical GPU memory.
+The gate also records separate APNG color-probe/source-stamp costs, output
+fingerprints and scheduler queue/cancellation/drain timing. It never silently
+changes ICC validation or source freshness to improve benchmark scores.
+
+See [the raw-timing and process-VmHWM qualification correction](../verification/verification-performance-evidence-v1.8.md),
+[the memory high-water and viewer-finalization hardening](../verification/verification-memory-high-water-v1.8.md),
+[the previous qualification gate corrections](../verification/verification-performance-gates-v1.8.md),
+[the next-pass qualification contract](../verification/verification-performance-next-pass-v1.8.md)
+and the [earlier qualification implementation](../verification/verification-performance-qualification-v1.8.md).
+Host RSS under Xvfb does not measure physical GPU memory.
+For extended investigation of elevated post-release tiled-viewer RSS, use
+`tests/benchmarks/diagnose_viewer_memory.py` with a compiled GTK benchmark and
+`--cycles 20 --viewers 8 --mode tiled --xvfb`, or enable
+`--diagnose-viewer-memory` with the matched qualification command. This writes
+per-cycle `/proc/self/status`, `/proc/self/smaps_rollup`, texture-node counts,
+and weak-viewer lifetime evidence without changing the production renderer.
+High RSS is not automatically evidence of a leak; `VmHWM` anomalies are
+reported explicitly and cannot qualify the matched peak-RSS gate. The GPU
+profiler has bounded output, timeout and subprocess-group cleanup safeguards.
+See [the extended memory investigation](../TESTING.md#extended-tiled-viewer-memory-investigation).
+
+For hardware-supported NVIDIA GPU-memory measurements in an actual desktop
+session, use `tests/benchmarks/measure_gpu_memory.py` with the compiled
+`benchmark-viewer-lifecycle` executable and the generated `large.tiff` fixture.
+The profiler now passes its `--mode tiled` setting to the benchmark by default.
+Unsupported drivers and unavailable
+per-process counters are reported as `not_measured`, not as passing results.
+
+
+
+## Pre-publication README scope notes (historical)
+
+### Color-fidelity stabilization update
+
+Wide-gamut SDR sequence conversion now negotiates a common Rec.2020 SDR
+profile where supported, with container-specific color signaling and
+normalized-pixel validation. See [the current verification report](verification-priority1-wide-gamut-sequences.md)
+for coverage and remaining fallback limits.
+
+### Practical scope reduction
+
+The existing viewing and conversion format inventory is retained. Legacy
+capability parsing and BC texture identifiers are consolidated without changing
+pixel processing or the consumer Save As policy. Specialist authoring remains
+compatibility-only under ABI 2. See the
+[verification report](verification-priority2-practical-scope-reduction.md)
+for the source reduction, native checks, and remaining integration qualification.

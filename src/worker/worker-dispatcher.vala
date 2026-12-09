@@ -14,7 +14,8 @@ namespace ImageKit {
                 throw new ImageError.EXPORT ("Invalid normalized sequence settings");
             }
             var transfer = hdr && capability.is_direct_hdr (settings) ?
-                capability.representation (settings) == "hlg" ? 18 : 16 : 13;
+                capability.representation (settings) == "hlg" ? 18 : 16 :
+                settings.profile == "rec2020-sdr" && capability.kind != EncoderKind.TIFF ? 14 : 13;
             if (capability.kind == EncoderKind.TIFF && (settings.has_hdr_metadata () ||
                 settings.retain_hdr_mastering)) {
                 throw new ImageError.EXPORT ("TIFF HDR metadata must be authored in each staged page");
@@ -81,7 +82,16 @@ namespace ImageKit {
             }
             var advanced = EncoderLayouts.uses_advanced_collection (capability, settings, hdr);
             var transfer = hdr && capability.kind != EncoderKind.EXR && !advanced ?
-                capability.representation (settings) == "hlg" ? 18 : 16 : 13;
+                capability.representation (settings) == "hlg" ? 18 : 16 :
+                settings.profile == "rec2020-sdr" ? 14 : 13;
+            if (settings.metadata == "compatible") {
+                ImageNative.write_collection_descriptive (source, output + "." + capability.id,
+                    capability.id, settings.bit_depth, transfer, settings.quality,
+                    settings.mastering_display, settings.mastering_min_nits,
+                    settings.mastering_max_nits, settings.max_cll_nits, settings.max_fall_nits,
+                    settings.retain_hdr_mastering);
+                return;
+            }
             if (settings.has_hdr_metadata () || settings.retain_hdr_mastering) {
                 ImageNative.write_collection_hdr (source, output + "." + capability.id,
                     capability.id, settings.bit_depth, transfer, settings.quality,
@@ -284,7 +294,9 @@ namespace ImageKit {
                     EncoderLayouts.uses_icon_collection_profile (format, request.export_options);
                 if (!(request.export_selection in new string[] { "frame", "page" }) ||
                     edge_argument != "0" || (request.export_options.metadata != "remove-all" &&
-                        !request.export_options.retain_page_metadata) ||
+                        !request.export_options.retain_page_metadata &&
+                        !(request.export_selection == "page" && format.kind == EncoderKind.PNG &&
+                          request.export_options.metadata == "compatible")) ||
                     (!collection_stage &&
                         !(request.export_options.format in new string[] { "png", "tiff", "exr" }))) {
                     throw new ImageError.EXPORT ("Invalid sequence frame request");
@@ -305,7 +317,19 @@ namespace ImageKit {
                 if (request.export_selection == "collection") {
                     write_collection (source, output, request.export_options);
                 } else if (request.export_selection == "sequence") {
-                    write_sequence (source, output, request.export_options);
+                    var settings = request.export_options;
+                    var format = EncoderFormat.lookup (settings.format);
+                    if (format.supports_animation_metadata () && settings.metadata != "remove-all") {
+                        if (!FileUtils.test ("/metadata-source", FileTest.IS_REGULAR)) {
+                            throw new ImageError.EXPORT ("Missing private animation staging stream");
+                        }
+                        write_sequence ("/metadata-source", output, settings);
+                        // Read global tags once, after the codec has verified the entire timeline.
+                        var metadata = FallbackMetadata.read_jxl (source, output, settings.metadata);
+                        metadata.write (output + "." + format.id, settings);
+                    } else {
+                        write_sequence (source, output, settings);
+                    }
                 } else {
                     AnimationWriter.write (source, output, request.export_options);
                 }
@@ -456,7 +480,8 @@ namespace ImageKit {
                 EncoderFormat.MAX_ANIMATION_PIXELS) {
                 throw new ImageError.MEMORY ("Sequence frame exceeds the per-image pixel budget");
             }
-            process_source (operation, source, output, request, edge, probe, prepared);
+            process_source (operation, source, output, request, edge, probe, prepared,
+                sequence_frame);
             if (sequence_frame) {
                 // The manifest and encoded still describe the same decoded frame.
                 FileUtils.set_contents (output, probe.serialize ());
@@ -532,7 +557,7 @@ namespace ImageKit {
         /** Loads the requested source inside the validated worker environment. */
         private void process_source (string operation, string source, string output,
                                      WorkerRequest request, int edge, ImageProbe probe,
-                                     Vips.Image? prepared) throws Error {
+                                     Vips.Image? prepared, bool sequence_frame) throws Error {
             var options = request.options;
             if (request.transform.version == 4 && (probe.animated || probe.timed_sequence ||
                 probe.pages > 1 || probe.gain_map || probe.raw || probe.vector)) {
@@ -615,6 +640,8 @@ namespace ImageKit {
                     }
                     FallbackMetadata? metadata = null;
                     string? donor = null;
+                    var item_stage = sequence_frame && request.export_selection == "page" &&
+                        settings.format == "png" && settings.metadata == "compatible";
                     if (descriptive) {
                         if (!probe.animated && !probe.timed_sequence &&
                             probe.mime in new string[] { "image/heif", "image/heic", "image/avif" }) {
@@ -635,7 +662,13 @@ namespace ImageKit {
                         }
                         if (metadata != null && settings.format in new string[] {
                             "png", "jxl", "heif", "avif", "uhdr" }) {
-                            donor = metadata.prepare_donor (output, settings);
+                            var donor_settings = settings.snapshot ();
+                            if (item_stage) {
+                                // Use the HEIF-compatible EXIF/XMP subset and a canonical
+                                // JPEG donor, then transfer into the private PNG record.
+                                donor_settings.format = "heif";
+                            }
+                            donor = metadata.prepare_donor (output, donor_settings);
                         }
                     }
                     var encoding = settings.snapshot ();
@@ -656,6 +689,10 @@ namespace ImageKit {
                                 settings.metadata);
                             if (before != ImageNative.metadata_color_identity (target)) {
                                 throw new ImageError.EXPORT ("TIFF metadata changed output color or geometry");
+                            }
+                        } else if (item_stage) {
+                            if (donor != null) {
+                                ImageNative.attach_descriptive_metadata (donor, target, "png-item");
                             }
                         } else if (metadata != null) {
                             metadata.write (target, settings, donor);

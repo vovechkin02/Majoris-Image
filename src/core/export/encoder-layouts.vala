@@ -17,6 +17,20 @@ namespace ImageKit {
                 options.compression.substring (0, options.compression.length - suffix.length);
         }
 
+        /** Returns the legacy BC1–BC5 payload selectors in catalog order. */
+        internal static string[] bc_compressions () {
+            return { "bc1", "bc2", "bc3", "bc4", "bc5", "bc4-snorm", "bc5-snorm" };
+        }
+
+        /** Returns all supported SDR BC payload selectors in catalog order. */
+        private static string[] sdr_bc_compressions () {
+            var selectors = bc_compressions ();
+            foreach (var block in new string[] { "bc7-mode6", "bc7-balanced", "bc7-linear" }) {
+                selectors += block;
+            }
+            return selectors;
+        }
+
         /** Returns the geometry selector for a supported texture layout, or an empty string. */
         internal static string texture_layout_name (EncoderFormat format, ExportOptions options) {
             if (!(format.kind in new EncoderKind[] { EncoderKind.DDS, EncoderKind.KTX,
@@ -29,8 +43,7 @@ namespace ImageKit {
                 if (token == layout || token == layout + "-none") {
                     return layout;
                 }
-                foreach (var block in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
-                    "bc4-snorm", "bc5-snorm", "bc7-mode6", "bc7-balanced", "bc7-linear" }) {
+                foreach (var block in sdr_bc_compressions ()) {
                     if (token == layout + "-" + block) {
                         return layout;
                     }
@@ -137,7 +150,7 @@ namespace ImageKit {
         }
 
         /** Returns standardized two-dimensional ASTC footprints. */
-        private static string[] astc_footprints () {
+        internal static string[] astc_footprints () {
             return { "4x4", "5x4", "5x5", "6x5", "6x6", "8x5", "8x6", "8x8",
                 "10x5", "10x6", "10x8", "10x10", "12x10", "12x12" };
         }
@@ -265,8 +278,7 @@ namespace ImageKit {
             if (format.kind != EncoderKind.KTX2) {
                 return "";
             }
-            foreach (var block in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
-                "bc4-snorm", "bc5-snorm" }) {
+            foreach (var block in bc_compressions ()) {
                 if (options.compression == block + "-zlib" ||
                     options.compression == block + "-zstd") {
                     return block;
@@ -335,22 +347,34 @@ namespace ImageKit {
                 return { "none", "deflate", "lzw", "packbits", "zstd", "grayscale",
                     "grayscale-alpha", "planar", "tiled" };
             }
-            if (format.kind == EncoderKind.DDS || format.kind == EncoderKind.KTX) {
-                return { "none", "bc1", "bc2", "bc3", "bc4", "bc5", "bc4-snorm", "bc5-snorm", "bc7-mode6", "bc7-balanced", "bc7-linear",
-                    "generate-mipmaps", "generate-mipmaps-bc1", "generate-mipmaps-bc2",
-                    "generate-mipmaps-bc3", "generate-mipmaps-bc4", "generate-mipmaps-bc5",
-                    "generate-mipmaps-bc4-snorm", "generate-mipmaps-bc5-snorm", "generate-mipmaps-bc7-mode6", "generate-mipmaps-bc7-balanced",
-                    "generate-mipmaps-bc7-linear" };
-            }
-            if (format.kind == EncoderKind.KTX2) {
-                return { "none", "zlib", "zstd", "bc1", "bc2", "bc3", "bc4", "bc5", "bc4-snorm", "bc7-mode6", "bc7-balanced", "bc7-linear",
-                    "bc5-snorm", "generate-mipmaps", "generate-mipmaps-bc1", "generate-mipmaps-bc2",
-                    "generate-mipmaps-bc3", "generate-mipmaps-bc4", "generate-mipmaps-bc5",
-                    "generate-mipmaps-bc4-snorm", "generate-mipmaps-bc5-snorm", "generate-mipmaps-bc7-mode6", "generate-mipmaps-bc7-balanced",
-                    "generate-mipmaps-bc7-linear",
-                    "bc1-zlib", "bc2-zlib", "bc3-zlib", "bc4-zlib", "bc5-zlib",
-                    "bc4-snorm-zlib", "bc5-snorm-zlib", "bc1-zstd", "bc2-zstd", "bc3-zstd",
-                    "bc4-zstd", "bc5-zstd", "bc4-snorm-zstd", "bc5-snorm-zstd", "basis-etc1s", "basis-uastc", "basis-uastc-zstd" };
+            if (supports_advanced_textures (format)) {
+                var ktx2 = format.kind == EncoderKind.KTX2;
+                string[] selectors = ktx2 ? new string[] { "none", "zlib", "zstd" } :
+                    new string[] { "none" };
+                foreach (var block in sdr_bc_compressions ()) {
+                    // Preserve the historical KTX2 ordering of the signed BC5 choice.
+                    if (!ktx2 || block != "bc5-snorm") {
+                        selectors += block;
+                    }
+                }
+                if (ktx2) {
+                    selectors += "bc5-snorm";
+                }
+                selectors += "generate-mipmaps";
+                foreach (var block in sdr_bc_compressions ()) {
+                    selectors += "generate-mipmaps-" + block;
+                }
+                if (ktx2) {
+                    foreach (var suffix in new string[] { "-zlib", "-zstd" }) {
+                        foreach (var block in bc_compressions ()) {
+                            selectors += block + suffix;
+                        }
+                    }
+                    foreach (var block in new string[] { "basis-etc1s", "basis-uastc", "basis-uastc-zstd" }) {
+                        selectors += block;
+                    }
+                }
+                return selectors;
             }
             if (format.kind == EncoderKind.JP2) {
                 return { "none", "deflate", "lzw", "grayscale", "grayscale-alpha", "rgba",
@@ -488,8 +512,7 @@ namespace ImageKit {
             }
             if ((format.kind == EncoderKind.DDS || format.kind == EncoderKind.KTX ||
                 format.kind == EncoderKind.KTX2) && options.lossless &&
-                texture_compression (format, options) in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
-                    "bc4-snorm", "bc5-snorm", "bc7-mode6", "bc7-balanced", "bc7-linear" }) {
+                texture_compression (format, options) in sdr_bc_compressions ()) {
                 throw new ImageError.EXPORT (_("Block-compressed textures cannot guarantee lossless pixels."));
             }
         }

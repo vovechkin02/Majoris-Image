@@ -1,6 +1,7 @@
 """Run a fail-closed ABI 2 qualification for a configured Meson build."""
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -12,6 +13,8 @@ from source_release import source_digest
 
 CORE_TESTS = {
     "Source declaration documentation",
+    "Actual application and physical display evidence policy",
+    "Final publication evidence policy",
     "Performance baseline acceptance policy",
     "Extended viewer-memory diagnostic policy",
     "GPU profiling subprocess safety policy",
@@ -349,6 +352,9 @@ def main(argv: list[str] | None = None) -> int:
         report.write_text(json.dumps({
             "status": "software_qualified", "source_sha256": digest,
             "required_tests_passed": count, "packages": evidence["packages"],
+            "qualification_log_sha256": hashlib.sha256(
+                next(path for path in qualification_logs(build) if path.is_file()).read_bytes()
+            ).hexdigest(),
             "installation_cycles": 2, "performance_workloads": "executed_not_compared",
             "physical_display": "not_measured", "physical_gpu": "not_measured",
             "application_repositories": "not_tested",

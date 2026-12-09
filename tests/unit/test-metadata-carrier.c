@@ -85,6 +85,31 @@ static void check_png(void)
     assert(access("temporary", F_OK) != 0);
 }
 
+/** Checks canonical per-item metadata, absent tags, and malformed chunk rejection. */
+static void check_item_png(void)
+{
+    uint8_t bytes[4096];
+    ImageMetadataPayload payload = {0};
+    png("donor.png", true);
+    png("target.png", false);
+    assert(image_metadata_png_copy("donor.png", "target.png", "temporary"));
+    size_t size = read_file("target.png", bytes);
+    assert(image_metadata_png_item_read(bytes, size, &payload));
+    assert(payload.exif_size == 20 && !memcmp(payload.exif, "Exif\0", 6));
+    assert(payload.xmp_size == 6 && !memcmp(payload.xmp, "<xmp/>", 6));
+    image_metadata_payload_clear(&payload);
+    assert(!image_metadata_png_item_read(bytes, size - 1, &payload));
+    assert(!payload.exif && !payload.xmp);
+    bytes[42] ^= 1;
+    assert(!image_metadata_png_item_read(bytes, size, &payload));
+    assert(!payload.exif && !payload.xmp);
+    png("target.png", false);
+    size = read_file("target.png", bytes);
+    assert(image_metadata_png_item_read(bytes, size, &payload));
+    assert(!payload.exif && !payload.xmp);
+    image_metadata_payload_clear(&payload);
+}
+
 /** Writes a standard APP1 marker. */
 static void app1(FILE *file, const uint8_t *data, size_t size)
 {
@@ -304,6 +329,7 @@ int main(void)
     char directory[] = "/tmp/imagekit-metadata-XXXXXX";
     assert(mkdtemp(directory) && !chdir(directory));
     check_png();
+    check_item_png();
     check_jxl();
     check_generated_geometry();
     check_png_geometry();

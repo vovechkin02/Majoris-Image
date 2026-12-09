@@ -378,6 +378,7 @@ namespace ImageKit {
                     prepared = frame;
                     probe.mime = "image/jxl";
                     probe.loader = "jxl-sequence-native";
+                    probe.color_managed = true;
                     probe.animated = probe.timed_sequence = true;
                     probe.width = frame.width ();
                     probe.height = frame.height ();

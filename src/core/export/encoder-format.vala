@@ -174,7 +174,8 @@ namespace ImageKit {
             var hdr = options.output_hdr (source_hdr);
             var items = kind == EncoderKind.HEIF || kind == EncoderKind.AVIF;
             string[] allowed_profiles = hdr ? (items ? new string[] { "source", "rec2020" } :
-                new string[] { "source", "linear-srgb" }) : new string[] { "source", "srgb" };
+                new string[] { "source", "linear-srgb" }) : items ?
+                new string[] { "source", "srgb", "rec2020-sdr" } : new string[] { "source", "srgb" };
             var advanced = EncoderLayouts.uses_advanced_collection (this, options, hdr);
             var geometry = EncoderLayouts.texture_layout_name (this, options);
             if ((options.measures_hdr_light () && !(items && hdr && is_direct_hdr (options))) ||
@@ -184,7 +185,7 @@ namespace ImageKit {
                 (geometry in new string[] { "mip-chain", "cube-mip-chain", "mip-array",
                     "cube-array-mip-chain" } &&
                     (options.width != 0 || options.height != 0 || options.scale != 1)) ||
-                options.metadata != "remove-all" ||
+                (options.metadata != "remove-all" && !(items && options.metadata == "compatible")) ||
                 (!EncoderLayouts.uses_icon_collection_profile (this, options) && options.compression in new string[] {
                     "generate-mipmaps", "dib", "mono", "jp2", "indexed1", "indexed4",
                     "indexed8", "rle4", "rle8" }) ||
@@ -209,6 +210,12 @@ namespace ImageKit {
                 throw new ImageError.EXPORT ("Incompatible independent collection options");
             }
             resolve (options, source_hdr);
+        }
+
+        /** Identifies native containers with a verified wide-gamut SDR staging contract. */
+        internal bool supports_wide_sdr_sequence () {
+            return kind in new EncoderKind[] { EncoderKind.PNG, EncoderKind.AVIF,
+                EncoderKind.HEIF, EncoderKind.JXL, EncoderKind.TIFF, EncoderKind.WEBP };
         }
 
         /** Identifies the new native sequence writer rather than the legacy strip saver. */
@@ -252,16 +259,21 @@ namespace ImageKit {
             var direct = hdr && is_direct_hdr (options);
             string[] allowed_profiles = hdr ? (pages && !direct ?
                 new string[] { "source", "linear-srgb" } :
-                new string[] { "source", "rec2020" }) : new string[] { "source", "srgb" };
+                new string[] { "source", "rec2020" }) : pages ? profiles (false) :
+                supports_wide_sdr_sequence () ? new string[] { "source", "srgb", "rec2020-sdr" } :
+                new string[] { "source", "srgb" };
             if ((options.measures_hdr_light () && !pages && (kind != EncoderKind.HEIF &&
                 kind != EncoderKind.AVIF && kind != EncoderKind.PNG)) ||
                 (!supports_animation () && !pages) ||
-                (EncoderLayouts.uses_precision_layout (this, options) && !pages) ||
+                (EncoderLayouts.uses_precision_layout (this, options) &&
+                    (!pages || (!hdr && !(options.profile in new string[] { "source", "srgb" })))) ||
                 (hdr && !pages && !supports_direct_hdr ()) ||
                 (kind == EncoderKind.HEIF && options.lossless) ||
                 (hdr && !pages && !is_direct_hdr (options)) ||
                 !(options.profile in allowed_profiles) ||
-                (options.metadata != "remove-all" && !(pages && options.retain_page_metadata)) ||
+                (options.metadata != "remove-all" && !(pages && options.retain_page_metadata) &&
+                    !(!pages && supports_animation_metadata () && options.metadata in new string[] {
+                        "compatible", "remove-gps", "remove-identifying" })) ||
                 (options.retain_hdr_mastering && !((kind == EncoderKind.PNG ||
                     kind == EncoderKind.HEIF || kind == EncoderKind.AVIF || pages) && direct)) ||
                 options.width > MAX_ANIMATION_EDGE || options.height > MAX_ANIMATION_EDGE ||
@@ -279,6 +291,11 @@ namespace ImageKit {
             resolve (options, source_hdr);
         }
 
+        /** Identifies animation carriers with verified container-wide descriptive insertion. */
+        internal bool supports_animation_metadata () {
+            return kind == EncoderKind.PNG || kind == EncoderKind.JXL;
+        }
+
         /** Normalizes one staged image while leaving timing in the container transaction. */
         internal ExportOptions sequence_still_settings (ExportOptions settings,
                                                          ExportOptions resolved, bool pages) {
@@ -291,8 +308,12 @@ namespace ImageKit {
             still.bit_depth = native_pages ? resolved.bit_depth : resolved.bit_depth > 8 ? 16 : 8;
             still.hdr = resolved.hdr;
             still.dynamic_range = resolved.hdr ? "hdr" : "sdr";
-            still.profile = resolved.hdr ? (linear_pages ? "linear-srgb" : "rec2020") :
-                still.retain_page_metadata ? settings.profile : "srgb";
+            still.profile = resolved.hdr ? (linear_pages ? "linear-srgb" : "rec2020") : "srgb";
+            if (!resolved.hdr && (settings.profile == "rec2020-sdr" ||
+                (kind == EncoderKind.TIFF && (settings.profile != "source" ||
+                    still.retain_page_metadata)))) {
+                still.profile = settings.profile;
+            }
             if (pages && EncoderLayouts.uses_named_exr_channels (this, settings)) {
                 still.compression = "grayscale";
             } else if (advanced) {
@@ -301,6 +322,12 @@ namespace ImageKit {
                 still.compression = native_pages ? settings.compression : "deflate";
             }
             still.lossless = false;
+            // Animation metadata is global; only independent HEIF/AVIF items and native
+            // TIFF pages carry descriptive tags in their own staged raster.
+            if (!still.retain_page_metadata && !(pages && (kind == EncoderKind.HEIF ||
+                kind == EncoderKind.AVIF) && settings.metadata == "compatible")) {
+                still.metadata = "remove-all";
+            }
             // JPEG XL tone metadata is global to the final animation, not its staging PNGs.
             still.jxl_min_nits = 0;
             still.jxl_linear_below = 0;
@@ -758,6 +785,13 @@ namespace ImageKit {
                     if (target.is_png_gain_map (settings) || target.is_jxl_gain_map (settings)) {
                         settings.profile = settings.uses_hlg_gain_map_profile () ? "rec2020" : "srgb";
                     }
+                } else if (sequence && target.supports_wide_sdr_sequence () &&
+                    (!pages || target.kind in new EncoderKind[] { EncoderKind.TIFF,
+                        EncoderKind.HEIF, EncoderKind.AVIF }) &&
+                    !EncoderLayouts.uses_precision_layout (target, settings)) {
+                    // A collection can contain different profiles. An unknown or wide-gamut
+                    // animation uses a common Rec.2020 SDR space rather than clipping to sRGB.
+                    settings.profile = pages || source_profile != "srgb" ? "rec2020-sdr" : "srgb";
                 } else if (sequence || media || target.uses_fixed_profile () ||
                     target.kind == EncoderKind.GIF || EncoderLayouts.uses_precision_layout (target, settings) ||
                     EncoderLayouts.uses_extended_jpeg (target, settings)) {
@@ -769,8 +803,10 @@ namespace ImageKit {
             }
             if (settings.metadata == "compatible") {
                 // Keep the descriptive policy separate from the encoder's clean raster.
-                // Sequence staging is metadata-free except for explicitly selected TIFF pages.
-                if (settings.retain_page_metadata) {
+                // Global animation tags and independent item tags use separate paths.
+                if (settings.retain_page_metadata || (sequence &&
+                    ((!pages && target.supports_animation_metadata ()) ||
+                     (pages && (target.kind == EncoderKind.HEIF || target.kind == EncoderKind.AVIF))))) {
                     settings.metadata = "compatible";
                 } else if (!sequence && !media &&
                     target.supports_descriptive_metadata (settings, hdr)) {
@@ -1080,6 +1116,12 @@ namespace ImageKit {
                     supports_incremental_output ());
                 animation.set_int_member ("delay-quantum-ms", kind == EncoderKind.GIF ? 10 : 1);
                 animation.set_string_member ("profile", "srgb");
+                var sequence_profiles = new Json.Array ();
+                sequence_profiles.add_string_element ("srgb");
+                if (supports_wide_sdr_sequence ()) {
+                    sequence_profiles.add_string_element ("rec2020-sdr");
+                }
+                animation.set_array_member ("sdr-profiles", sequence_profiles);
                 animation.set_boolean_member ("direct-hdr", supports_direct_hdr ());
                 animation.set_boolean_member ("direct-hdr-available", supports_direct_hdr () &&
                     direct_available && animation_available &&
@@ -1116,6 +1158,14 @@ namespace ImageKit {
                     kind in new EncoderKind[] { EncoderKind.TIFF, EncoderKind.ICO,
                         EncoderKind.ICNS, EncoderKind.KTX, EncoderKind.KTX2, EncoderKind.DDS });
                 multipage.set_boolean_member ("variable-page-size", variable_page_size ());
+                var page_profiles = new Json.Array ();
+                string[] choices = kind == EncoderKind.TIFF ? profiles (false) :
+                    kind in new EncoderKind[] { EncoderKind.HEIF, EncoderKind.AVIF } ?
+                    new string[] { "srgb", "rec2020-sdr" } : new string[] { "srgb" };
+                foreach (var profile in choices) {
+                    page_profiles.add_string_element (profile);
+                }
+                multipage.set_array_member ("sdr-profiles", page_profiles);
                 multipage.set_boolean_member ("sdr-available",
                     multipage_available && sdr_available);
                 multipage.set_boolean_member ("hdr-available", multipage_available &&
@@ -1319,6 +1369,7 @@ namespace ImageKit {
             root.set_boolean_member ("apng-range", true);
             root.set_boolean_member ("source-metadata", true);
             root.set_boolean_member ("extended-hdr", true);
+            root.set_boolean_member ("sequence-descriptive-metadata", true);
             root.set_boolean_member ("measured-hdr-light", true);
             root.set_boolean_member ("measured-hdr-items", true);
             root.set_boolean_member ("heif-static-hdr", true);

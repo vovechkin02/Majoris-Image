@@ -440,9 +440,15 @@ source-stamp checks, safe publication and cancellation contract.
 | JPEG XL animation | 8/16-bit | 16-bit Rec.2020 PQ or HLG |
 | Multipage TIFF | 8/16-bit | 32-bit linear sRGB float or 16-bit Rec.2020 PQ/HLG |
 
-Set `metadata="remove-all"` for every sequence container. The normalized
-profile is `srgb` for SDR, `rec2020` for direct HDR, and `linear-srgb` for
-floating-point TIFF (`source` selects that normalized profile). HDR AVIF,
+Use `metadata="compatible"` (the fidelity-first default) for global descriptive
+metadata in APNG and JPEG XL animations and independent HEIF/AVIF item metadata.
+APNG and JPEG XL also accept `remove-gps` and `remove-identifying` when the source
+has a known global metadata scope. Timed HEIF/AVIF sources do not donate primary-item
+tags to animations. Other sequence formats retain their existing metadata policies;
+`remove-all` always omits descriptive metadata. The normalized profile is `srgb`
+or compatible `rec2020-sdr` for SDR sequences, `rec2020` for direct HDR, and
+`linear-srgb` for floating-point TIFF. See the current fidelity policy for managed
+TIFF pages. HDR AVIF,
 HEIF and JPEG XL require explicit `hdr_representation="pq"` or `"hlg"`; TIFF
 uses these explicit values for transfer-coded pages and otherwise retains linear HDR. Gain-map sequences
 are not implemented. High-precision AVIF quantizes 16-bit staged samples to
@@ -2321,3 +2327,28 @@ subsequently navigates elsewhere. Use `ExportOptions.for_conversion()` to
 retain dynamic range by default, `fidelity-sdr` only for intentional tone
 mapping, and a compatible format for alpha and precision. See the shared
 consumer regression in `tests/release/test-installed-workflow.vala`.
+
+
+## Fidelity-first SDR sequence color
+
+Ordinary complete-document conversion selects a shared Rec.2020 SDR output
+space for wide-gamut or unknown-color animations when the destination supports
+it (APNG, JPEG XL, WebP, HEIF and AVIF), and for compatible HEIF, AVIF and TIFF
+collections. Explicit sRGB remains available. Native TIFF staging retains the
+page-level ICC mechanism; other supported destinations use a common profile.
+APNG and HEIF/AVIF use explicit BT.2020 SDR color signaling; JPEG XL and WebP
+carry the corresponding ICC profile. The normalized input profile is checked
+before writing. This does not promise unrestricted out-of-Rec.2020 color
+preservation or change the limitations of the destination codec. The
+`sdr-profiles` capability array describes the new choices without replacing
+the legacy `profile` capability field. Generic Glycin 1 ICC fallback remains
+unverified and strict conversion still rejects uncertain pixels.
+
+### Original-resolution fallback crop transport
+
+For verified fallback exports, the normalized crop is selected before the private
+linear pixel stream is written. The worker applies remaining rotation, mirroring,
+straightening and encoding without applying the crop again. Preview resolution does
+not determine export resolution. A selected rectangle may fit the 16,384-pixel
+transport edge limit even if the uncropped source does not. Decoder input limits,
+full-frame transport limits and unverified ICC restrictions remain in force.

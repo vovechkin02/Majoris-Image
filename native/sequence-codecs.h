@@ -3,6 +3,14 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
+#include <lcms2.h>
+
+/** Creates the common Rec.2020 SDR matrix-shaper profile used by sequence staging. */
+cmsHPROFILE image_sequence_rec2020_profile(void);
+
+/** Verifies the decoded ICC matrix and transfer against the common staging profile. */
+bool image_sequence_rec2020_profile_matches(const void *data, size_t size);
 
 #include "sequence-writer.h"
 #include "hdr-metadata.h"

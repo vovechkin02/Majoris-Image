@@ -415,6 +415,31 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
                 assert (page.width == 64 && page.height == 64 && !page.animated);
                 assert (sample (page.preview, 0, 0, 0) > 0.85);
                 assert (sample (collection.preview, 0, 0, 0) < 0.1);
+                if (format in new string[] { "heif", "avif" }) {
+                    var tagged_target = File.new_for_path (target.get_path () + ".tags." + format);
+                    var still_target = File.new_for_path (target.get_path () + ".tags.png");
+                    collection_options.metadata = "compatible";
+                    try {
+                        yield encoder.encode_multipage (first, tagged_target, 0, 2,
+                            collection_options);
+                        var tagged_collection = yield registry.open (new ImageSource (tagged_target));
+                        assert (tagged_collection.page_count == 2 && !tagged_collection.animated);
+                        for (var index = 0; index < 2; index++) {
+                            var tagged_page = yield tagged_collection.open_page (index);
+                            yield encoder.encode_document (tagged_page, still_target,
+                                ExportOptions.for_conversion ("png"));
+                            var tagged_still = yield registry.open (new ImageSource (still_target));
+                            page_parser.load_from_data (tagged_still.metadata.json);
+                            assert (page_parser.get_root ().get_object ().get_string_member (
+                                "creator") == "Creator %d".printf (index + 1));
+                            assert (tagged_still.hdr == hdr);
+                        }
+                    } finally {
+                        FileUtils.unlink (tagged_target.get_path ());
+                        FileUtils.unlink (still_target.get_path ());
+                        collection_options.metadata = "remove-all";
+                    }
+                }
                 if (format == "exr") {
                     foreach (var item in new ImageDocument[] { collection, page }) {
                         page_parser.load_from_data (item.metadata.json);

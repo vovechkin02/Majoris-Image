@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import tarfile
+import zipfile
 
 from package_evidence import PACKAGES, verify
 from source_release import (
@@ -13,6 +14,7 @@ from source_release import (
     ROOT_DIRECTORIES,
     ROOT_FILES,
     create_archive,
+    create_zip,
     source_digest,
     source_files,
 )
@@ -57,6 +59,20 @@ class SourceReleaseTests(unittest.TestCase):
             archive.extractall(destination, filter="data")
         # Tar archives must also retain empty required source directories.
         self.assertEqual(baseline, source_digest(destination))
+
+    def test_clean_reproducible_zip(self) -> None:
+        """Retain Unix modes, normalized directory entries, and exact source bytes in ZIPs."""
+        first = self.work / "first.zip"
+        second = self.work / "second.zip"
+        create_zip(self.root, first)
+        create_zip(self.root, second)
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        with zipfile.ZipFile(first) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.read("src/codec.c"), self.input.read_bytes())
+            self.assertEqual(archive.getinfo("debian/rules").external_attr >> 16 & 0o777, 0o755)
+            self.assertEqual(archive.getinfo("src/codec.c").external_attr >> 16 & 0o777, 0o644)
+            self.assertEqual(archive.getinfo("src/").external_attr >> 16 & 0o777, 0o755)
 
     def test_source_and_mode_changes(self) -> None:
         """Bind the source identity to runtime source, test inputs and executable modes."""

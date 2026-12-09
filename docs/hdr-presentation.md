@@ -141,6 +141,10 @@ Report any blocked configuration or deviation; retain measured evidence
 separately from generated references. A screenshot, EDID claim or GDK texture
 readback cannot substitute for a calibrated physical measurement.
 
+For a source-bound measurement worksheet and target-record validation, see
+[target-system qualification](target-qualification.md). It does not substitute
+for actual instrument measurements or human review.
+
 References:
 - GTK 4.18 release notes: https://gitlab.gnome.org/GNOME/gtk/-/blob/4.18.1/NEWS
 - Wayland protocol: https://wayland.app/protocols/color-management-v1

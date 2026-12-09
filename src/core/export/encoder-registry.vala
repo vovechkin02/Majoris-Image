@@ -107,12 +107,16 @@ namespace ImageKit {
                                                      Cancellable stop, Error original,
                                                      out ImageDocument decoded) throws Error {
             request.preview_size = 0;
+            recipe.validate ();
+            var remaining = recipe.copy ();
+            remaining.crop_x = remaining.crop_y = 0;
+            remaining.crop_width = remaining.crop_height = 1;
             FileIOStream storage;
             var pixels = ImageSource.own_temporary (File.new_tmp (
                 "majoris-image-export-pixels-XXXXXX", out storage));
             try {
                 decoded = yield GlycinFallback.open (staged, request, stop, original,
-                    120, animation, null, false, cursor, storage.output_stream);
+                    120, animation, recipe, false, cursor, storage.output_stream);
                 if (settings.profile == "source") {
                     var parser = new Json.Parser ();
                     parser.load_from_data (decoded.metadata.json);
@@ -136,7 +140,7 @@ namespace ImageKit {
             }
             var buffer_options = new DecodeOptions ();
             buffer_options.source_hdr = decoded.hdr ? 1 : 0;
-            return yield worker.run (pixels.file, "export-staged", recipe, stop, 0,
+            return yield worker.run (pixels.file, "export-staged", remaining, stop, 0,
                 buffer_options, settings, false, null, "none", staged.file);
         }
 #endif
@@ -510,6 +514,16 @@ namespace ImageKit {
                     document.hdr, true, pages, conversion_profile (document), false, document.has_alpha);
             }
             var capability = EncoderFormat.lookup (settings.format);
+            // Only carriers with known global descriptive metadata may supply animation
+            // tags. HEIF/AVIF tracks must not inherit unrelated primary-item metadata.
+            if (!pages && capability.supports_animation_metadata () &&
+                settings.metadata != "remove-all" && !(document.mime_type in new string[] {
+                    "image/apng", "image/png", "image/gif", "image/webp", "image/jxl" })) {
+                if (settings.metadata != "compatible") {
+                    throw new ImageError.EXPORT ("Source has no verified animation metadata scope");
+                }
+                settings.metadata = "remove-all";
+            }
             if (pages) {
                 capability.validate_collection (settings, document.hdr);
                 if (EncoderLayouts.uses_named_exr_channels (capability, settings) &&
@@ -604,8 +618,9 @@ namespace ImageKit {
                 normalized.bit_depth = resolved.bit_depth;
                 normalized.dynamic_range = resolved.hdr ? "hdr" : "sdr";
                 normalized.profile = resolved.hdr ?
-                    (linear_pages ? "linear-srgb" : "rec2020") : "srgb";
-                normalized.metadata = settings.retain_page_metadata ? settings.metadata : "remove-all";
+                    (linear_pages ? "linear-srgb" : "rec2020") :
+                    settings.profile == "source" && capability.kind != EncoderKind.TIFF ? "srgb" : settings.profile;
+                normalized.metadata = settings.metadata;
                 normalized.retain_page_metadata = settings.retain_page_metadata;
                 // TIFF stages are already complete final pages with their own ICC dictionaries.
                 normalized.retain_hdr_mastering = settings.retain_hdr_mastering && !tiff_items;
@@ -630,10 +645,16 @@ namespace ImageKit {
                 }
                 sequence_progress (destination, count, count, "encoding");
                 stop.set_error_if_cancelled ();
-                output = yield worker.run (File.new_for_path (staging), "export-animation",
-                    null, stop, 0, null, normalized, false, null,
-                    collection ? "collection" :
-                        capability.uses_sequence_writer () ? "sequence" : "animation");
+                var selection = collection ? "collection" :
+                    capability.uses_sequence_writer () ? "sequence" : "animation";
+                var global_metadata = !pages && capability.supports_animation_metadata () &&
+                    normalized.metadata != "remove-all";
+                // Keep the original pinned inode as the primary input. The private IAS1
+                // stream is separately bound; no unpinned original path or extra copy is used.
+                output = yield worker.run (global_metadata ? document.source.file :
+                    File.new_for_path (staging), "export-animation", null, stop, 0, null,
+                    normalized, false, global_metadata ? protected_source : null, selection,
+                    global_metadata ? File.new_for_path (staging) : null);
                 yield document.verify_export_source (stop);
                 sequence_progress (destination, count, count, "publishing");
                 yield document.verify_export_source (stop);
@@ -768,6 +789,10 @@ namespace ImageKit {
             parser.load_from_data (yield installed_encoders (stop));
             var root = parser.get_root ().get_object ();
             var format = EncoderFormat.lookup (id);
+            if (settings.metadata != "remove-all" && !settings.retain_page_metadata &&
+                !root.get_boolean_member_with_default ("sequence-descriptive-metadata", false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for sequence descriptive metadata");
+            }
             if (settings.has_jxl_tone_mapping () &&
                 !root.get_boolean_member_with_default ("jxl-tone-metadata", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for JPEG XL tone metadata");

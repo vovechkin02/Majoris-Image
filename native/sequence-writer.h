@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 
 /** Checks whether the compiled sequence writer has the requested codec. */
 bool image_sequence_writer_available(const char *format);
@@ -56,6 +57,7 @@ typedef struct {
     unsigned count;
     unsigned loops;
     unsigned transfer;
+    unsigned primaries;
     bool working_linear;
     bool source_hdr;
     double hlg_peak_nits;
@@ -66,6 +68,8 @@ typedef struct {
     unsigned long long timestamp_us;
     unsigned long long duration_us;
     unsigned char *pixels;
+    unsigned char *icc;
+    size_t icc_size;
 } ImageSequenceFrame;
 
 /** Reads the independent-frame APNG profile without reducing its sample depth. */

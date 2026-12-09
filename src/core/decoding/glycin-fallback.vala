@@ -341,10 +341,19 @@ namespace ImageKit {
                         throw new ImageError.COLOR_PROFILE (
                             "Fallback export cannot verify the ICC-converted color state");
                     }
-                    yield stage_frame (frame, export_storage, gray_icc, qoi_transfer == 1,
-                        job, out width, out height, out depth);
-                    if (width != (int) frame.get_width () || height != (int) frame.get_height ()) {
-                        throw new ImageError.INVALID_RESPONSE ("Incomplete fallback frame staging");
+                    // Apply the original-resolution crop before transport. Rotation and
+                    // mirroring still run in the worker on these exact selected samples.
+                    if (view.crop_x == 0 && view.crop_y == 0 &&
+                        view.crop_width == 1 && view.crop_height == 1) {
+                        yield stage_frame (frame, export_storage, gray_icc, qoi_transfer == 1,
+                            job, out width, out height, out depth);
+                        if (width != (int) frame.get_width () || height != (int) frame.get_height ()) {
+                            throw new ImageError.INVALID_RESPONSE ("Incomplete fallback frame staging");
+                        }
+                    } else {
+                        yield stage_crop (frame, export_storage, view.crop_x, view.crop_y,
+                            view.crop_width, view.crop_height, gray_icc, qoi_transfer == 1,
+                            job, out width, out height, out depth);
                     }
                     // Internal export callers use the document's geometry and provenance only.
                     // Keep a real, bounded sample instead of materializing another full frame.

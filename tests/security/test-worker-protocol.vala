@@ -988,6 +988,13 @@ private void verify_layout_compatibility () {
         for (var index = 0; index < raw_hdr.length; index++) {
             assert (raw_hdr[index] == ktx_hdr[index + 5]);
         }
+        var legacy = EncoderLayouts.compression_options (EncoderFormat.lookup ("dds"));
+        var ktx_options = EncoderLayouts.compression_options (ktx2);
+        assert (legacy.length == 22 && ktx_options.length == 41);
+        assert (legacy[7] == "bc5-snorm" && legacy[11] == "generate-mipmaps");
+        assert (ktx_options[9] == "bc7-mode6" && ktx_options[12] == "bc5-snorm");
+        assert (ktx_options[13] == "generate-mipmaps" && ktx_options[24] == "bc1-zlib");
+        assert (ktx_options[37] == "bc5-snorm-zstd" && ktx_options[40] == "basis-uastc-zstd");
         options.compression = "channels:R,G,B,A";
         var exr = EncoderFormat.lookup ("exr");
         assert (EncoderLayouts.named_exr_channel_count (exr, options) == 4);
@@ -1012,9 +1019,63 @@ private void verify_layout_compatibility () {
     }
 }
 
+/** Validates the optional legacy catalog flags without depending on installed codecs. */
+private void verify_catalog_capabilities () {
+    try {
+        var source = new Json.Object ();
+        source.set_int_member ("version", 1);
+        var entries = new Json.Array ();
+        foreach (var format in EncoderFormat.all ()) {
+            var entry = new Json.Object ();
+            entry.set_string_member ("id", format.id);
+            entry.set_boolean_member ("sdr", false);
+            entry.set_boolean_member ("hdr", false);
+            entries.add_object_element (entry);
+        }
+        source.set_array_member ("encoders", entries);
+        var node = new Json.Node (Json.NodeType.OBJECT);
+        node.set_object (source);
+        var parser = new Json.Parser ();
+        parser.load_from_data (EncoderCatalog.describe (Json.to_string (node, false)));
+        assert (!parser.get_root ().get_object ().get_boolean_member ("png-gain-map-pair"));
+        source.set_boolean_member ("png-gain-map-pair", true);
+        source.set_boolean_member ("png-gain-map-pair-icc", true);
+        source.set_boolean_member ("texture-layouts-v2", true);
+        parser.load_from_data (EncoderCatalog.describe (Json.to_string (node, false)));
+        var catalog = parser.get_root ().get_object ();
+        assert (!catalog.get_boolean_member ("png-gain-map-pair"));
+        assert (!catalog.get_boolean_member ("png-gain-map-pair-icc"));
+        assert (!catalog.get_boolean_member ("texture-layouts-v2"));
+        source.set_boolean_member ("png-gain-map", true);
+        source.set_boolean_member ("texture-layouts", true);
+        parser.load_from_data (EncoderCatalog.describe (Json.to_string (node, false)));
+        var enabled = parser.get_root ().get_object ();
+        assert (enabled.get_boolean_member ("png-gain-map-pair"));
+        assert (enabled.get_boolean_member ("png-gain-map-pair-icc"));
+        assert (enabled.get_boolean_member ("texture-layouts-v2"));
+        source.set_boolean_member ("png-gain-map", false);
+        foreach (var key in new string[] { "bc-signed-textures", "priority2-final-layouts",
+            "heif-sequence-static-hdr", "png-gain-map-pair-icc", "jxl-gain-map-pair-primaries",
+            "uhdr-gain-map-pair", "exr-reference-white" }) {
+            source.set_string_member (key, "true");
+            try {
+                EncoderCatalog.describe (Json.to_string (node, false));
+                assert_not_reached ();
+            } catch (ImageError.INVALID_RESPONSE error) {
+                // Invalid types must fail even when the corresponding parent is disabled.
+            }
+            source.remove_member (key);
+        }
+    } catch (Error error) {
+        stderr.printf ("Catalog capability regression: %s\n", error.message);
+        assert_not_reached ();
+    }
+}
+
 int main () {
     verify_format_inventory ();
     verify_layout_compatibility ();
+    verify_catalog_capabilities ();
     check_protocol_round_trips ();
     verify_failure_round_trips ();
     verify_export_policy_round_trip ();

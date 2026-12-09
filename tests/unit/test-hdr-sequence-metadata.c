@@ -14,9 +14,7 @@
 #include "hdr-metadata.h"
 #include "heif-sequence-metadata.h"
 #include "sequence-writer.h"
-#ifdef IMAGE_CODEC_JXL_SEQUENCE
 #include "sequence-codecs.h"
-#endif
 
 /** Writes a two-pixel normalized HDR PNG fixture without depending on the host codec. */
 static void write_frame_samples(const char *path, int transfer, const char *display,
@@ -31,9 +29,20 @@ static void write_frame_samples(const char *path, int transfer, const char *disp
     png_init_io(png, file);
     png_set_IHDR(png, info, width, height, 16, PNG_COLOR_TYPE_RGB_ALPHA, PNG_INTERLACE_NONE,
                  PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+    if (transfer == 14) {
+        cmsHPROFILE profile = image_sequence_rec2020_profile();
+        cmsUInt32Number size = 0;
+        assert(profile && cmsSaveProfileToMem(profile, NULL, &size));
+        unsigned char *bytes = malloc(size);
+        assert(bytes && cmsSaveProfileToMem(profile, bytes, &size));
+        assert(image_sequence_rec2020_profile_matches(bytes, size));
+        png_set_iCCP(png, info, "Rec.2020 SDR", PNG_COMPRESSION_TYPE_BASE, bytes, size);
+        free(bytes);
+        cmsCloseProfile(profile);
+    }
     png_write_info(png, info);
     const uint8_t color[] = {9, (uint8_t)transfer, 0, 1};
-    if (transfer != 13) {
+    if (transfer != 13 && transfer != 14) {
         png_write_chunk(png, (const png_byte *)"cICP", color, sizeof(color));
     }
     if (display) {
@@ -320,7 +329,7 @@ static void check_jxl_sequence(const char *source, const char *stage, const char
     assert(frame.pixels[0] == 0x7f && frame.pixels[1] == 0xff);
     free(frame.pixels);
     assert(!unlink(target));
-    if (transfer != 13) {
+    if (transfer == 16 || transfer == 18) {
         bool relative = transfer == 18;
         double threshold = relative ? .25 : 100;
         assert(image_sequence_write_jxl_tone(stage, target, 16, transfer, 100,
@@ -394,6 +403,28 @@ static void check_heif_sequence(const char *first, const char *second, const cha
 }
 #endif
 
+/** Checks SDR color signaling, exact staged samples, and rejection of a wrong profile. */
+static void check_wide_sdr_sequence(const char *source, const char *stage, const char *target)
+{
+    write_frame(source, 14, NULL);
+    write_stage(source, source, stage);
+    assert(image_sequence_write(stage, target, "png", 16, 14, 100, true, "deflate"));
+    ImageHdrPngMetadata metadata = {0};
+    assert(image_codec_hdr_png_metadata(target, &metadata));
+    assert(metadata.has_cicp && metadata.cicp[0] == 9 && metadata.cicp[1] == 14);
+    assert(!metadata.has_mdcv && !metadata.has_clli);
+    ImageSequenceFrame frame;
+    assert(image_sequence_read_apng(target, 1, &frame));
+    assert(frame.transfer == 14 && frame.depth == 16 && frame.duration_us == 75000);
+    assert(frame.pixels[0] == 0x7f && frame.pixels[1] == 0xff);
+    free(frame.pixels);
+    assert(!unlink(target));
+    write_frame(source, 13, NULL);
+    write_stage(source, source, stage);
+    assert(!image_sequence_write(stage, target, "png", 16, 14, 100, true, "deflate"));
+    assert(access(target, F_OK) != 0);
+}
+
 /** Runs the APNG HDR metadata transaction checks with isolated temporary files. */
 int main(void)
 {
@@ -405,6 +436,7 @@ int main(void)
     snprintf(second, sizeof(second), "%s/second.png", directory);
     snprintf(stage, sizeof(stage), "%s/stage", directory);
     snprintf(target, sizeof(target), "%s/output.png", directory);
+    check_wide_sdr_sequence(source, stage, target);
     check_sequence(source, stage, target, 16);
     check_sequence(source, stage, target, 18);
     check_source_mastering(source, second, stage, target, 16);
@@ -417,6 +449,7 @@ int main(void)
 #endif
 #ifdef IMAGE_CODEC_JXL_SEQUENCE
     check_jxl_sequence(source, stage, target, 13);
+    check_jxl_sequence(source, stage, target, 14);
     check_jxl_sequence(source, stage, target, 16);
     check_jxl_sequence(source, stage, target, 18);
 #endif

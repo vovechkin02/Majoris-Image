@@ -18,7 +18,7 @@ test(
 )
 protocol_smoke = executable(
   'test-protocol-smoke',
-  ['test-worker-protocol.vala'] + worker_contract,
+  ['test-worker-protocol.vala', '../../src/core/export/encoder-catalog.vala'] + worker_contract,
   dependencies: [gio, json, math],
 )
 test(

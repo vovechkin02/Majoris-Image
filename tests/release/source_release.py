@@ -6,6 +6,8 @@ import hashlib
 import json
 import stat
 import tarfile
+import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT_FILES = (
@@ -66,11 +68,18 @@ def source_digest(root: Path) -> str:
     return digest.hexdigest()
 
 
+def check_destination(root: Path, destination: Path, paths: list[Path]) -> None:
+    """Reject archive destinations that could overwrite or become source inputs."""
+    if destination.resolve() in paths or any(
+        destination.resolve().is_relative_to(root / name) for name in ROOT_DIRECTORIES
+    ):
+        raise ValueError("Archive destination must be outside source inputs")
+
+
 def create_archive(root: Path, destination: Path) -> None:
     """Write a deterministic POSIX tarball from the exact working source."""
     paths = source_files(root)
-    if destination.resolve() in paths or any(destination.resolve().is_relative_to(root / name) for name in ROOT_DIRECTORIES):
-        raise ValueError("Archive destination must be outside source inputs")
+    check_destination(root, destination, paths)
     with destination.open("wb") as stream, gzip.GzipFile(fileobj=stream, filename="", mode="wb", mtime=0) as compressed, tarfile.open(fileobj=compressed, mode="w") as archive:
         for name in ROOT_DIRECTORIES:
             entry = tarfile.TarInfo(name)
@@ -85,19 +94,53 @@ def create_archive(root: Path, destination: Path) -> None:
                 archive.addfile(entry, content)
 
 
+def create_zip(root: Path, destination: Path) -> None:
+    """Write a deterministic ZIP with POSIX regular-file and directory modes."""
+    paths = source_files(root)
+    check_destination(root, destination, paths)
+    with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED,
+                         compresslevel=9) as archive:
+        for name in ROOT_DIRECTORIES:
+            entry = zipfile.ZipInfo(name + "/")
+            entry.create_system = 3
+            entry.external_attr = ((stat.S_IFDIR | 0o755) << 16) | 0x10
+            archive.writestr(entry, b"")
+        for path in paths:
+            entry = zipfile.ZipInfo(path.relative_to(root).as_posix())
+            entry.create_system = 3
+            entry.external_attr = (stat.S_IFREG | source_mode(root, path)) << 16
+            archive.writestr(entry, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED,
+                             compresslevel=9)
+
+
+def publish_archive(root: Path, destination: Path, digest: str, *, zipped: bool) -> None:
+    """Publish a complete archive only if the source identity remains unchanged."""
+    check_destination(root, destination, source_files(root))
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
+        staged = Path(temporary) / "source-archive"
+        writer = create_zip if zipped else create_archive
+        writer(root, staged)
+        if source_digest(root) != digest:
+            raise ValueError("Source changed while creating archive")
+        staged.replace(destination)
+
+
 def main() -> int:
     """Create a clean source archive or print its source fingerprint."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--archive", type=Path)
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--archive", type=Path, help="Create a POSIX tar.gz archive")
+    output.add_argument("--zip", type=Path, help="Create a ZIP retaining Unix modes")
     args = parser.parse_args()
     root = args.source.resolve()
     before = source_digest(root)
-    if args.archive is not None:
-        create_archive(root, args.archive)
-        if source_digest(root) != before:
-            args.archive.unlink(missing_ok=True)
-            parser.error("Source changed while creating archive")
+    destination = args.archive or args.zip
+    if destination is not None:
+        try:
+            publish_archive(root, destination.resolve(), before, zipped=args.zip is not None)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     print(before)
     return 0
 

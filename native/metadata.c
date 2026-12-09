@@ -324,6 +324,16 @@ gboolean image_codec_attach_descriptive_metadata(const char *donor, const char *
     gboolean ok = FALSE;
     if (!strcmp(format, "png")) {
         ok = image_metadata_png_copy(donor, target, temporary);
+    } else if (!strcmp(format, "png-item")) {
+        // Canonicalize the verified JPEG donor into an uncompressed EXIF/XMP PNG
+        // envelope. The collection writer accepts only this private subset.
+        g_autofree char *surrogate = g_strconcat(target, ".item-tags.png", NULL);
+        ImageMetadataPayload payload = {0};
+        ok = image_metadata_payload_read(donor, &payload) &&
+            image_metadata_png_surrogate(&payload, surrogate) &&
+            image_metadata_png_copy(surrogate, target, temporary);
+        remove(surrogate);
+        image_metadata_payload_clear(&payload);
     } else if (!strcmp(format, "jxl")) {
         ImageMetadataPayload payload = {0};
         ok = image_metadata_payload_read(donor, &payload) &&

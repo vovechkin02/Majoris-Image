@@ -803,6 +803,57 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
     assert (Math.fabs (sample_float_channel (disposed.preview, 0, 0) -
         sample_float_channel (wide.preview, 0, 0)) < 0.002);
 
+    var wide_directory = DirUtils.make_tmp ("imagekit-wide-sequence-XXXXXX");
+    var wide_target = File.new_for_path (Path.build_filename (wide_directory, "wide.png"));
+    try {
+        yield new EncoderRegistry ().encode_complete_document (wide, wide_target);
+        var converted = yield registry.open (new ImageSource (wide_target));
+        assert (!converted.hdr && converted.color_managed && converted.frame_count == wide.frame_count);
+        assert (converted.loop_count == wide.loop_count);
+        var tags = new GExiv2.Metadata ();
+        assert (tags.open_path (wide_target.get_path ()));
+        assert (tags.try_get_tag_string ("Exif.Image.Artist") == "ImageKit fixture");
+        assert ("Exif.GPSInfo.GPSLatitude" in tags.get_exif_tags ());
+        for (var index = 0; index < wide.frame_count; index++) {
+            var expected = yield wide.open_frame (index);
+            var actual = yield converted.open_frame (index);
+            assert (actual.frame_duration_us == expected.frame_duration_us);
+            for (var channel = 0; channel < 4; channel++) {
+                assert (Math.fabs (sample_float_channel (actual.preview, 0, channel) -
+                    sample_float_channel (expected.preview, 0, channel)) < 0.01);
+            }
+        }
+        var jxl_target = File.new_for_path (Path.build_filename (wide_directory, "wide.jxl"));
+        try {
+            var jxl_options = ExportOptions.for_conversion ("jxl");
+            jxl_options.lossless = true;
+            yield new EncoderRegistry ().encode_complete_document (wide, jxl_target, jxl_options);
+            var jxl_document = yield registry.open (new ImageSource (jxl_target));
+            assert (jxl_document.frame_count == wide.frame_count &&
+                jxl_document.loop_count == wide.loop_count);
+            yield new EncoderRegistry ().encode_complete_document (jxl_document, wide_target);
+            var round_trip_tags = new GExiv2.Metadata ();
+            assert (round_trip_tags.open_path (wide_target.get_path ()));
+            assert (round_trip_tags.try_get_tag_string ("Exif.Image.Artist") == "ImageKit fixture");
+            assert ("Exif.GPSInfo.GPSLatitude" in round_trip_tags.get_exif_tags ());
+        } finally {
+            FileUtils.unlink (jxl_target.get_path ());
+        }
+        var private_options = ExportOptions.for_conversion ("png");
+        private_options.metadata = "remove-identifying";
+        yield new EncoderRegistry ().encode_complete_document (wide, wide_target, private_options);
+        var private_tags = new GExiv2.Metadata ();
+        assert (private_tags.open_path (wide_target.get_path ()));
+        assert (!("Exif.Image.Artist" in private_tags.get_exif_tags ()));
+        assert (!("Exif.GPSInfo.GPSLatitude" in private_tags.get_exif_tags ()));
+        var private_animation = yield registry.open (new ImageSource (wide_target));
+        assert (private_animation.frame_count == wide.frame_count &&
+            private_animation.loop_count == wide.loop_count);
+    } finally {
+        FileUtils.unlink (wide_target.get_path ());
+        DirUtils.remove (wide_directory);
+    }
+
     var qoi = new ImageSource (File.new_for_path (args[1]));
     var catalog = yield registry.installed_codecs ();
     if (!catalog.contains ("\"operation\":\"glycin\"")) {

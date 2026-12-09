@@ -510,6 +510,11 @@ Glycin build configurations and validate the same files against the same
 manifest. Without supplied samples, the JSON reports `not_measured`; do not
 interpret the synthetic RAW/unit fixtures as a substitute.
 
+For final real-application and physical-display records, follow
+[target-system qualification](target-qualification.md). The matched report
+includes a full candidate source fingerprint and indicates whether the GPU
+workload came from its own candidate build.
+
 ### Physical graphics-memory measurement
 
 Run from a **real X11/Wayland session** on the target Majoris GPU rather than
@@ -1338,3 +1343,11 @@ and all three wide-gamut tone placements), with output fingerprints and raw
 timing samples. See the [Priority 6 performance report](verification/verification-stabilization-priority6.md)
 for the dependency-free paired build procedure. Native microbenchmarks do not
 replace the complete matched application benchmark or physical GPU evidence.
+
+## Final publication evidence
+
+The mandatory `Final publication evidence policy` suite exercises substituted
+source files and modes, omitted test results, package archive substitution,
+placeholder maintainer identities, and mismatched target evidence. These
+synthetic unit tests validate the policy, not actual production artifacts or
+hardware. Follow [release readiness](RELEASE.md) for the final gate.

@@ -72,9 +72,49 @@ static void verify_layout(const char *path, unsigned mode)
     assert(!image_texture_read_page(path, "ktx2", 0, &width, &height, &count));
 }
 
+/** Checks the standardized identifiers for every legacy BC profile in both header paths. */
+static void verify_profile_identifiers(void)
+{
+    const char *profiles[] = {"bc1", "bc2", "bc3", "bc4", "bc4-snorm", "bc5", "bc5-snorm"};
+    const uint32_t expected[][7] = {
+        {72, 75, 78, 80, 81, 83, 84},
+        {0x8c4d, 0x8c4e, 0x8c4f, 0x8dbb, 0x8dbc, 0x8dbd, 0x8dbe},
+        {134, 136, 138, 139, 140, 141, 142},
+    };
+    const char *families[] = {"dds", "ktx", "ktx2"};
+    const long offsets[] = {128, 28, 12};
+    for (unsigned family = 0; family < 3; family++) {
+        for (unsigned profile = 0; profile < 7; profile++) {
+            char format[32];
+            assert(snprintf(format, sizeof(format), "%s-%s", families[family], profiles[profile]) > 0);
+            for (unsigned layered = 0; layered < 2; layered++) {
+                FILE *file = tmpfile();
+                long surfaces[128];
+                assert(file);
+                assert(layered ? image_texture_write_layered_header(file, format, 8, 8, 2, 1, 2, surfaces) :
+                    image_texture_write_array_header(file, format, 8, 8, 2));
+                uint8_t field[4];
+                assert(!fseek(file, offsets[family], SEEK_SET));
+                assert(fread(field, 1, sizeof(field), file) == sizeof(field));
+                uint32_t value = (uint32_t)field[0] | (uint32_t)field[1] << 8 |
+                    (uint32_t)field[2] << 16 | (uint32_t)field[3] << 24;
+                assert(value == expected[family][profile]);
+                assert(!fclose(file));
+            }
+        }
+        FILE *file = tmpfile();
+        char invalid[32];
+        assert(file);
+        assert(snprintf(invalid, sizeof(invalid), "%s-bc1-extra", families[family]) > 0);
+        assert(!image_texture_write_array_header(file, invalid, 8, 8, 2));
+        assert(!fclose(file));
+    }
+}
+
 /** Runs independent KTX2 BC framing checks without generating blocks through a codec. */
 int main(void)
 {
+    verify_profile_identifiers();
     char path[] = "/tmp/imagekit-ktx2-layout-XXXXXX";
     int descriptor = mkstemp(path);
     assert(descriptor >= 0 && !close(descriptor));

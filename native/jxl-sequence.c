@@ -1,5 +1,6 @@
 #include "sequence-codecs.h"
 #include "hdr-transfer.h"
+#include "bridge.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -53,26 +54,68 @@ static bool tick_time(uint64_t ticks, const JxlAnimationHeader *animation, uint6
 }
 
 /** Validates the declared integer SDR/PQ/HLG color contract of a coalesced animation. */
-static bool decode_profile(JxlDecoder *decoder, const JxlBasicInfo *info, unsigned *transfer)
+static bool decode_profile(JxlDecoder *decoder, const JxlBasicInfo *info, ImageSequenceFrame *frame)
 {
     JxlColorEncoding color = {0};
-    if (JxlDecoderGetColorAsEncodedProfile(decoder, JXL_COLOR_PROFILE_TARGET_DATA,
-        &color) != JXL_DEC_SUCCESS || color.color_space != JXL_COLOR_SPACE_RGB ||
-        color.white_point != JXL_WHITE_POINT_D65) {
+    bool structured = JxlDecoderGetColorAsEncodedProfile(decoder, JXL_COLOR_PROFILE_TARGET_DATA,
+        &color) == JXL_DEC_SUCCESS;
+    if (structured && color.color_space == JXL_COLOR_SPACE_RGB &&
+        color.white_point == JXL_WHITE_POINT_D65) {
+        unsigned primaries = color.primaries == JXL_PRIMARIES_SRGB ? 1 :
+            color.primaries == JXL_PRIMARIES_2100 ? 9 : color.primaries == JXL_PRIMARIES_P3 ? 12 : 0;
+        if (primaries && (color.transfer_function == JXL_TRANSFER_FUNCTION_SRGB ||
+            color.transfer_function == JXL_TRANSFER_FUNCTION_LINEAR)) {
+            frame->primaries = primaries;
+            frame->transfer = color.transfer_function == JXL_TRANSFER_FUNCTION_SRGB ? 13 : 8;
+            return true;
+        }
+        if (primaries && info->bits_per_sample == 16 &&
+            (color.transfer_function == JXL_TRANSFER_FUNCTION_PQ ||
+             color.transfer_function == JXL_TRANSFER_FUNCTION_HLG)) {
+            frame->primaries = primaries;
+            frame->transfer = color.transfer_function == JXL_TRANSFER_FUNCTION_PQ ? 16 : 18;
+            return true;
+        }
+    }
+    if (structured && (color.transfer_function == JXL_TRANSFER_FUNCTION_PQ ||
+        color.transfer_function == JXL_TRANSFER_FUNCTION_HLG)) {
         return false;
     }
-    if (color.primaries == JXL_PRIMARIES_SRGB &&
-        color.transfer_function == JXL_TRANSFER_FUNCTION_SRGB) {
-        *transfer = 13;
+    // Check the actual decoder output ICC, not the source profile name or a guessed transfer.
+    size_t size = 0;
+    if (JxlDecoderGetICCProfileSize(decoder, JXL_COLOR_PROFILE_TARGET_DATA, &size) != JXL_DEC_SUCCESS ||
+        !size || size > 4 * 1024 * 1024) {
+        return false;
+    }
+    unsigned char *profile = malloc(size);
+    if (!profile || JxlDecoderGetColorAsICCProfile(decoder, JXL_COLOR_PROFILE_TARGET_DATA,
+        profile, size) != JXL_DEC_SUCCESS) {
+        free(profile);
+        return false;
+    }
+    if (image_sequence_rec2020_profile_matches(profile, size)) {
+        frame->primaries = 9;
+        frame->transfer = 14;
+        free(profile);
         return true;
     }
-    if (color.primaries == JXL_PRIMARIES_2100 && info->bits_per_sample == 16 &&
-        (color.transfer_function == JXL_TRANSFER_FUNCTION_PQ ||
-         color.transfer_function == JXL_TRANSFER_FUNCTION_HLG)) {
-        *transfer = color.transfer_function == JXL_TRANSFER_FUNCTION_PQ ? 16 : 18;
-        return true;
+    // A verified decoder-output RGB ICC can use the existing worker CMM. Do not
+    // infer its primaries from the profile name or accept unhandled HDR signaling.
+    int primaries = 0, transfer = 0;
+    cmsHPROFILE icc = image_codec_hdr_icc_signaling(profile, size, &primaries, &transfer) == 0 ?
+        cmsOpenProfileFromMem(profile, (cmsUInt32Number)size) : NULL;
+    bool ok = icc && cmsGetColorSpace(icc) == cmsSigRgbData &&
+        cmsIsIntentSupported(icc, INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_INPUT);
+    if (icc) {
+        cmsCloseProfile(icc);
     }
-    return false;
+    if (ok) {
+        frame->icc = profile;
+        frame->icc_size = size;
+    } else {
+        free(profile);
+    }
+    return ok;
 }
 
 /** Decodes the coalesced displayed frames and optionally verifies every expected delay. */
@@ -147,7 +190,7 @@ static int decode_animation(const char *path, unsigned index, ImageSequenceFrame
             }
             format.data_type = frame->depth == 16 ? JXL_TYPE_UINT16 : JXL_TYPE_UINT8;
         } else if (event == JXL_DEC_COLOR_ENCODING) {
-            color = decode_profile(decoder, &info, &frame->transfer);
+            color = decode_profile(decoder, &info, frame);
             if (color && frame->transfer == 18) {
                 double gamma;
                 frame->hlg_peak_nits = info.intensity_target == 0 ? 1000 : info.intensity_target;
@@ -242,6 +285,11 @@ done:
         free(frame->pixels);
         frame->pixels = NULL;
     }
+    if (result != 1 || timing) {
+        free(frame->icc);
+        frame->icc = NULL;
+        frame->icc_size = 0;
+    }
     return result;
 }
 
@@ -280,9 +328,10 @@ JxlSequenceWriter *image_jxl_sequence_create_tone(unsigned width, unsigned heigh
     double target = transfer == 16 ? 10000 : transfer == 18 ? 1000 : 203;
     if (!image_codec_jxl_tone_valid(target, minimum, threshold, relative) ||
         (minimum > 0 && !lossless) ||
-        (transfer == 13 && (minimum != 0 || threshold != 0 || relative)) ||
+        ((transfer == 13 || transfer == 14) && (minimum != 0 || threshold != 0 || relative)) ||
         !canvas_size(width, height, depth) || loops > 65535 || quality < 1 || quality > 100 ||
-        (transfer != 13 && transfer != 16 && transfer != 18) || (transfer != 13 && depth != 16)) {
+        (transfer != 13 && transfer != 14 && transfer != 16 && transfer != 18) ||
+        ((transfer == 16 || transfer == 18) && depth != 16)) {
         return NULL;
     }
     JxlSequenceWriter *writer = calloc(1, sizeof(*writer));
@@ -320,13 +369,31 @@ JxlSequenceWriter *image_jxl_sequence_create_tone(unsigned width, unsigned heigh
     info.relative_to_max_display = relative;
     JxlColorEncoding color;
     JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
-    if (transfer != 13) {
+    if (transfer == 16 || transfer == 18) {
         color.primaries = JXL_PRIMARIES_2100;
         color.transfer_function = transfer == 16 ? JXL_TRANSFER_FUNCTION_PQ :
             JXL_TRANSFER_FUNCTION_HLG;
     }
-    if (JxlEncoderSetBasicInfo(writer->encoder, &info) != JXL_ENC_SUCCESS ||
-        JxlEncoderSetColorEncoding(writer->encoder, &color) != JXL_ENC_SUCCESS) {
+    if (JxlEncoderSetBasicInfo(writer->encoder, &info) != JXL_ENC_SUCCESS) {
+        goto fail;
+    }
+    if (transfer == 14) {
+        // JPEG XL has no distinct BT.2020 OETF enum; preserve the precise ICC curve.
+        cmsHPROFILE profile = image_sequence_rec2020_profile();
+        cmsUInt32Number size = 0;
+        unsigned char *data = NULL;
+        bool ok = profile && cmsSaveProfileToMem(profile, NULL, &size) && size > 0 &&
+            size <= 4 * 1024 * 1024 && (data = malloc(size)) != NULL &&
+            cmsSaveProfileToMem(profile, data, &size) &&
+            JxlEncoderSetICCProfile(writer->encoder, data, size) == JXL_ENC_SUCCESS;
+        free(data);
+        if (profile) {
+            cmsCloseProfile(profile);
+        }
+        if (!ok) {
+            goto fail;
+        }
+    } else if (JxlEncoderSetColorEncoding(writer->encoder, &color) != JXL_ENC_SUCCESS) {
         goto fail;
     }
     writer->settings = JxlEncoderFrameSettingsCreate(writer->encoder, NULL);
@@ -410,6 +477,7 @@ bool image_jxl_sequence_finish(JxlSequenceWriter *writer, const char *path, unsi
         ok = decode_animation(path, 0, &actual, count, delays, 0, NULL, 0) == 1 &&
             actual.width == writer->width && actual.height == writer->height &&
             actual.depth == writer->depth && actual.transfer == writer->transfer &&
+            actual.primaries == (writer->transfer == 13 ? 1u : 9u) &&
             actual.count == count && actual.loops == writer->loops;
         if (ok && (writer->minimum != 0 || writer->threshold != 0 || writer->relative)) {
             ok = image_codec_jxl_tone_matches(writer->transfer == 16 ? 10000 : 1000,
@@ -420,6 +488,7 @@ bool image_jxl_sequence_finish(JxlSequenceWriter *writer, const char *path, unsi
                 writer->relative == actual.jxl_relative_to_max_display;
         }
         free(actual.pixels);
+        free(actual.icc);
     }
     return ok;
 }

@@ -520,6 +520,28 @@ static void test_full_resolution(void)
     g_bytes_unref(data.bytes);
     make_frame(&data, &layouts[0], 16385, 1);
     expect_error(frame, loop, 0, NULL, G_IO_ERROR_NO_SPACE);
+    // A crop can fit the transport limit even when the full source does not.
+    g_autoptr(GOutputStream) crop_output = g_memory_output_stream_new_resizable();
+    Result cropped = {.loop = loop};
+    image_glycin_stage_crop_async((GlyFrame *)frame, crop_output, 0.5, 0, 0.5, 1,
+                                  FALSE, FALSE, NULL, complete, &cropped);
+    wait_for_conversion(&cropped);
+    g_assert_no_error(cropped.error);
+    g_assert_cmpint(cropped.width, ==, 8192);
+    g_assert_cmpint(cropped.height, ==, 1);
+    Result expected = {.loop = loop};
+    image_glycin_pixels_profile_async((GlyFrame *)frame, 0, 0.5, 0, 0.5, 1,
+                                      TRUE, FALSE, FALSE, NULL, complete, &expected);
+    wait_for_conversion(&expected);
+    g_assert_no_error(expected.error);
+    gsize crop_bytes = g_bytes_get_size(expected.bytes);
+    GMemoryOutputStream *crop_memory = G_MEMORY_OUTPUT_STREAM(crop_output);
+    const guint8 *crop_payload = g_memory_output_stream_get_data(crop_memory);
+    g_assert_cmpuint(g_memory_output_stream_get_data_size(crop_memory), ==, crop_bytes + 12);
+    g_assert_cmpmem(crop_payload + 12, crop_bytes,
+                    g_bytes_get_data(expected.bytes, NULL), crop_bytes);
+    g_bytes_unref(cropped.bytes);
+    g_bytes_unref(expected.bytes);
     g_bytes_unref(data.bytes);
 }
 

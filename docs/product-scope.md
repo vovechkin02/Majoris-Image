@@ -93,7 +93,7 @@ performance. The legacy export defaults remain ABI-compatible. New consumers sho
 `ExportOptions.for_conversion()` for source-aware cross-format conversion.
 Remaining display, metadata, and interoperability gaps require qualification.
 
-## Priority 3 color correctness
+## Color correctness
 
 Supported PNG CICP declarations are authoritative, including SDR transfers and
 wide-gamut primaries. PNG gamma and chromaticity information is interpreted
@@ -105,8 +105,10 @@ before alpha composition. The fidelity conversion policy chooses a compatible
 RGB output profile if the original device profile cannot be used as an output
 transform. Generic Glycin 1 ICC fallback remains unverified; it must not be
 reported as color managed or used for strict fidelity export without evidence.
+Compatible SDR sequences use common Rec.2020 staging in supported carriers;
+colors outside that gamut and independent per-frame profiles remain limited.
 
-### Monitor presentation (Priority 4)
+### Monitor presentation
 
 The GTK viewer negotiates compatible PQ, extended-linear and HLG HDR texture
 encodings and wide-gamut SDR encodings, including media crop previews. It
@@ -115,13 +117,16 @@ luminance from compositor feedback. See [HDR presentation](hdr-presentation.md)
 and the [Priority 4 verification report](verification/verification-priority4-monitor-presentation.md)
 for supported output profiles and qualification limits.
 
-### Metadata preservation (Priority 5)
+### Metadata preservation
 
 Fidelity still export keeps compatible descriptive metadata independently of
 HDR encoding. Structural tags are regenerated or omitted, and selected TIFF
 and HEIF/AVIF images use page-local metadata rather than borrowing tags from
 another image. Native PNG/JPEG XL metadata insertion preserves the encoded
 raster. Direct HDR HEIF/AVIF and Ultra HDR JPEG use their codec metadata APIs.
+APNG and JPEG XL can retain compatible global descriptive metadata; HEIF/AVIF
+collections retain compatible item-local EXIF/XMP. Crops stage selected
+original-resolution rows without raising full-frame fallback limits.
 Unsupported private fields and container-specific metadata are not a general
 metadata-editing requirement. See [metadata preservation](metadata-preservation.md)
 for specific carrier and privacy restrictions.
@@ -136,7 +141,7 @@ destination format constraints still apply; no additional creative editing tools
 are in scope.
 
 
-### Responsiveness and bounded navigation (Priority 7)
+### Responsiveness and bounded navigation
 
 The control uses source-stamped container timing, bounded indexed previews,
 prepared playback textures and overlapping adjacent-image preloads where
@@ -147,7 +152,7 @@ matched memory/latency qualification remain separate work, not evidence of
 unrestricted sequence performance.
 
 
-### Consumer integration and release qualification (Priority 8)
+### Consumer integration and release qualification
 
 New consumers use `ExportOptions.for_conversion()` for Save As, with explicit
 SDR or alpha-loss policies when needed. The installed workflow exercises
@@ -156,3 +161,16 @@ selected-frame extraction, and cancellation. Release qualification requires
 new current-source test results, installed packages and a licensed,
 independently described real-world corpus. Synthetic tests and corpus
 preflight do not establish actual application or physical HDR monitor behavior.
+
+### Practical specialist reduction
+
+Maintain one validated optional capability reader and shared texture selector
+inventories; do not duplicate compatibility-only policy across ordinary save
+operations. The native legacy BC identifier table serves DDS, KTX and KTX2
+header readers and writers. No existing codec or supported conversion is removed.
+See the [scope reduction verification report](verification/verification-priority2-practical-scope-reduction.md)
+for measured source reduction and qualification limits.
+
+Final publication uses source-bound software, target and exact artifact evidence.
+See [release readiness](RELEASE.md); previous qualification reports do not
+qualify a changed source tree.

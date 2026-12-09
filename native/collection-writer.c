@@ -417,8 +417,8 @@ bool image_collection_write(const char *source, const char *target, const char *
         (lossless && (!strncmp(codec, "dds-bc", 6) || !strncmp(codec, "ktx-bc", 6) ||
                       !strncmp(codec, "ktx2-bc", 7))) ||
         (heif ? (lossless || (depth != 8 && depth != 10 && depth != 12) ||
-            (transfer != 13 && transfer != 16 && transfer != 18) ||
-            (transfer != 13 && depth == 8)) : exr ?
+            (transfer != 13 && transfer != 14 && transfer != 16 && transfer != 18) ||
+            ((transfer == 16 || transfer == 18) && depth == 8)) : exr ?
             (transfer != 13 || (depth != 16 && depth != 32)) : (depth != 8 || transfer != 13))) {
         return false;
     }
@@ -452,20 +452,32 @@ bool image_collection_write_hdr(const char *source, const char *target, const ch
                                 const ImageHdrPngMetadata *expected, bool retain_mastering,
                                 bool measure_light)
 {
+    return expected && image_collection_write_items(source, target, format, depth, transfer,
+        quality, expected, retain_mastering, measure_light, false);
+}
+
+/** Validates item metadata independently of the chosen SDR or HDR color encoding. */
+bool image_collection_write_items(const char *source, const char *target, const char *format,
+                                  int depth, int transfer, int quality,
+                                  const ImageHdrPngMetadata *expected, bool retain_mastering,
+                                  bool measure_light, bool retain_descriptive)
+{
+    bool hdr = transfer == 16 || transfer == 18;
     if (!format || (strcmp(format, "heif") && strcmp(format, "avif")) ||
-        !image_collection_available(format) || (depth != 10 && depth != 12) ||
-        (transfer != 16 && transfer != 18) || quality < 1 || quality > 100 || !expected ||
-        (retain_mastering && expected->has_mdcv) ||
-        (measure_light && expected->has_clli) ||
-        (!measure_light && !retain_mastering && !expected->has_mdcv && !expected->has_clli)) {
+        !image_collection_available(format) || (depth != 8 && depth != 10 && depth != 12) ||
+        (hdr && depth == 8) || (!hdr && transfer != 13 && transfer != 14) ||
+        quality < 1 || quality > 100 || (!expected && (retain_mastering || measure_light)) ||
+        (expected && (!hdr || (retain_mastering && expected->has_mdcv) ||
+            (measure_light && expected->has_clli) || (!measure_light && !retain_mastering &&
+            !expected->has_mdcv && !expected->has_clli)))) {
         return false;
     }
     CollectionInput input;
     if (!image_collection_open(&input, source)) {
         return false;
     }
-    bool ok = image_heif_collection_write(&input, target, !strcmp(format, "avif"),
-        depth, transfer, quality, expected, retain_mastering, measure_light);
+    bool ok = image_heif_collection_write_descriptive(&input, target, !strcmp(format, "avif"),
+        depth, transfer, quality, expected, retain_mastering, measure_light, retain_descriptive);
     image_collection_close(&input);
     if (!ok) {
         remove(target);

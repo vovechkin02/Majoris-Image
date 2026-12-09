@@ -18,6 +18,11 @@ installer also needs the mandatory vendor codec packages in its configured
 trusted apt repositories; a stock Trixie repository alone is not sufficient. The release runner deliberately
 removes and reinstalls packages; do not use it on a production desktop.
 
+Before running the release gate, the release owner must set the authorized,
+monitored maintainer identity in `debian/control` and the current entry in
+`debian/changelog`. The placeholder address cannot qualify publication.
+Change it before testing because it is part of the source fingerprint.
+
 Supply the nine checksum-pinned licensed camera RAW files and independent
 real-world image corpus described in [testing](TESTING.md). Then run:
 
@@ -43,7 +48,8 @@ The build's `meson-logs` directory contains fresh test logs, `debian-package.log
 `installed-cycle-1.log`, `installed-cycle-2.log`, `package-evidence.json` and,
 only after successful software qualification, `release-evidence.json`.
 The latter identifies the source SHA-256, installed package payload inventories,
-package archive hashes, test count and outstanding qualification categories.
+package archive hashes, required test count, exact qualification log hash and
+outstanding qualification categories.
 The successful run copies the exact tested package files and source tarball into
 `release-artifacts`. The protected release CI uploads these alongside logs.
 A successful benchmark run is not a matched performance acceptance decision.
@@ -54,12 +60,15 @@ From an extracted source ZIP or Git checkout on POSIX:
 
 ```sh
 python3 tests/release/source_release.py --archive /tmp/majoris-image-source.tar.gz
+python3 tests/release/source_release.py --zip /tmp/majoris-image-source.zip
 python3 tests/release/check_release_modes.py /tmp/majoris-image-source.tar.gz
 ```
 
 The helper inventories project-owned source directories, documentation,
 fixtures, packaging and build definitions, normalizes archive metadata and
-preserves executable modes. Generated build products, old `.deb` packages,
+preserves executable modes in both TAR and ZIP archives. Archive creation
+stages the output before replacing the destination, and rejects source changes
+during packaging. Generated build products, old `.deb` packages,
 Debian staging trees and Python caches are not source inputs. The full source
 fingerprint includes paths, normalized modes and file content, rather than only
 C and Vala sources. It is independent of Git HEAD and works from a ZIP.
@@ -68,23 +77,48 @@ verification fails rather than silently accepting a non-executable build script.
 The release records are diagnostic evidence, not cryptographic attestations of
 a trusted runner. Keep them with the exact tested packages.
 
-## Current status and publication requirements
+## Current status
 
-The latest historical Codex snapshot reported 85/88 test suites passed and
-three failures: ICC.2 spectral execution, PQ/HLG HEIF sequence metadata and
-Lossless JPEG public export (HDR JPEG XL conversion). Stabilization Priority 3
-changed the corresponding paths; no fresh full Codex run is bundled to confirm
-closure. Do not publish on the strength of the old result. No test is disabled.
-See the [current stabilization report](verification/verification-stabilization-priority7.md).
+The supplied earlier Codex baseline reported 89/89 Meson suites passed, all
+five production Debian packages built, and both installed-consumer cycles
+passed. That historical evidence predates the subsequent wide-gamut sequence,
+metadata, scope and qualification changes. This release candidate has passed
+99 Python policy/regression tests and declaration-documentation coverage;
+the full native and Vala build and actual target qualification have not been
+rerun here. See the [current verification report](verification/verification-priority5-release-cleanup.md).
 
-Full production readiness additionally requires actual consumer application
-integration (Photos, Files and Media repositories), target-system matched
-performance measurements, and calibrated physical HDR and wide-gamut display
-qualification using [the HDR presentation procedure](hdr-presentation.md).
-The headless/GTK sample consumers do not substitute for the complete apps.
-Physical GPU measurements and the matched benchmark process are documented in
-[testing](TESTING.md). Generic Glycin ICC fallback remains limited by upstream
-color-state attestation; some wide-gamut SDR sequences still stage in sRGB.
-These restrictions are not resolved by release tooling. An authorized release
-owner must replace `packages@majoris.invalid` with a monitored maintainer
-address in the Debian control and changelog before distribution.
+Known software limitations include unverified generic Glycin ICC fallback,
+colors outside the common Rec.2020 sequence staging gamut, carrier-dependent
+metadata retention and bounded full-frame fallback exports. See
+[format scope](format-scope.md) and [metadata preservation](metadata-preservation.md).
+
+## Final target and publication checks
+
+Full production readiness requires actual Photos, Files and Media integration,
+matched target performance, calibrated physical HDR and wide-gamut display
+measurements, and physical GPU measurements. Synthetic sample consumers and
+policy tests do not substitute for these observations. Follow
+[target qualification](target-qualification.md) and retain the original
+measurements and observations outside the source tree. After the target check
+passes, review the original evidence and run on the qualified system:
+
+```sh
+python3 tests/release/publication.py release-build /tmp/imagekit-target \
+  /tmp/publication-evidence.json --reviewer 'Authorized reviewer name'
+```
+
+The checker verifies the current source fingerprint, matching software and
+target records, the exact mandatory Meson qualification log, the five package
+archive hashes, the complete tested source TAR including modes, and the
+maintainer identity. It reruns the target evidence validator rather than
+accepting a stale success record. It rejects missing or changed artifacts and
+removes a previous output before validating. The final record is generated
+only after all checks pass. It records the responsible reviewer and does not
+claim to have published, signed, or uploaded anything. The contact syntax check
+cannot verify address ownership or reviewer authority; these remain release
+owner responsibilities.
+
+The release owner must retain the complete original evidence, verify its
+provenance, approve the remaining documented format limits, and publish the
+exact checked artifacts using the organization's distribution/signing process.
+No final evidence has been fabricated for this source archive.

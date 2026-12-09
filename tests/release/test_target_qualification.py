@@ -1,0 +1,183 @@
+"""Test target evidence validation without claiming application or hardware measurements."""
+
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from target_qualification import (
+    DISPLAY_FIELDS, mapped_imagekit_libraries, prepare, read_json, validate,
+)
+
+
+class TargetQualificationTests(unittest.TestCase):
+    """Exercise recorded target evidence using deliberately synthetic test records."""
+
+    def setUp(self) -> None:
+        """Prepare an isolated worksheet with mocked source and installed identities."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        self.root = self.work / "source"
+        self.root.mkdir()
+        self.directory = self.work / "evidence"
+        self.digest = "a" * 64
+        source = patch("target_qualification.source_digest", return_value=self.digest)
+        source.start()
+        self.addCleanup(source.stop)
+        packages = patch("target_qualification.verify_packages")
+        packages.start()
+        self.addCleanup(packages.stop)
+        software = self.work / "software.json"
+        software.write_text(json.dumps({"status": "software_qualified",
+                                        "source_sha256": self.digest,
+                                        "required_tests_passed": 89}))
+        prepare(self.root, software, self.directory)
+        self.record_path = self.directory / "target-record.json"
+        self.record = read_json(self.record_path)
+        (self.directory / "observations.log").write_text("Synthetic unit-test observations only\n")
+
+    def write(self) -> None:
+        """Persist the current synthetic worksheet."""
+        self.record_path.write_text(json.dumps(self.record))
+
+    def complete_record(self) -> None:
+        """Populate all evidence slots using mock measurements for validation tests."""
+        self.record.update(operator="Unit test", session="Synthetic session")
+        for name, app in self.record["applications"].items():
+            filename = f"{name}-runtime.json"
+            app.update(revision="synthetic", binary_sha256="b" * 64,
+                       runtime_evidence=filename)
+            libraries = {"libmajoris-image.so.2": "/usr/lib/libmajoris-image.so.2"}
+            if name != "media":
+                libraries["libmajoris-image-gtk4.so.2"] = "/usr/lib/libmajoris-image-gtk4.so.2"
+            (self.directory / filename).write_text(json.dumps({
+                "application": name, "revision": "synthetic", "pid": 1,
+                "executable": "/usr/bin/synthetic", "binary_sha256": "b" * 64,
+                "source_sha256": self.digest,
+                "software_sha256": self.record["software_sha256"],
+                "mapped_libraries": libraries,
+            }))
+            app["performance"].update(workload="synthetic", sample_ms=[10, 11, 12],
+                                      median_limit_ms=20, peak_rss_mib=100,
+                                      rss_limit_mib=150, evidence="observations.log")
+            for row in app["scenarios"]:
+                row.update(result="passed", notes="Synthetic", evidence="observations.log")
+        for display in self.record["displays"]:
+            display.update(dict.fromkeys(DISPLAY_FIELDS, "Synthetic"))
+            display["measurement_evidence"] = "observations.log"
+            for row in display["scenarios"]:
+                row.update(result="passed", notes="Synthetic", evidence="observations.log")
+            for row in display["measurements"]:
+                hdr = row["file"].startswith(("pq-", "hlg-"))
+                status = ("HDR_SUBMITTED" if hdr and display["mode"] == "hdr" and row["policy"] == "automatic"
+                          else "SDR_TONE_MAPPED" if hdr else "SDR")
+                row.update(presentation_status=status, target=[100, 0.31, 0.33],
+                           measured=[101, 0.31, 0.33], tolerance=[2, 0.01, 0.01])
+        matched = {"candidate_release_source_sha256": self.digest,
+                   "status": "passed_cpu_and_gpu", "cpu_performance_qualification": "passed",
+                   "gpu_candidate_build": True,
+                   "physical_gpu_qualification": {"qualification": "measured", "exit_code": 0,
+                                                  "failure_reason": None, "gpu_samples": 3,
+                                                  "gpu_memory_peak_mib": 50}}
+        (self.directory / "matched.json").write_text(json.dumps(matched))
+        self.record["matched_performance"] = "matched.json"
+        self.write()
+
+    def test_live_library_identity(self) -> None:
+        """Match installed paths and reject substituted or simultaneously loaded builds."""
+        link = self.work / "libmajoris-image.so.2"
+        library = self.work / "libmajoris-image.so.2.0.1"
+        library.write_bytes(b"synthetic library")
+        link.symlink_to(library)
+        maps = f"1000-2000 r-xp 00000000 00:01 1 {library}\n"
+        with patch("target_qualification.command", return_value=str(link)):
+            self.assertEqual(mapped_imagekit_libraries("media", maps), {link.name: str(library)})
+            with self.assertRaisesRegex(ValueError, "does not map installed"):
+                mapped_imagekit_libraries("media", maps.replace(str(library), "/tmp/" + library.name))
+            with self.assertRaisesRegex(ValueError, "Multiple builds"):
+                mapped_imagekit_libraries("media", maps + maps.replace(str(library), "/tmp/" + library.name))
+
+    def test_unfilled_record_is_blocked(self) -> None:
+        """Generated reference patches and blank records cannot qualify a target."""
+        with self.assertRaises(ValueError):
+            validate(self.root, self.directory)
+
+    def test_complete_record(self) -> None:
+        """Complete synthetic evidence passes only the record validator."""
+        self.complete_record()
+        report = validate(self.root, self.directory)
+        self.assertEqual(report["status"], "recorded_target_checks_passed")
+        self.assertEqual(report["measurement_count"], 72)
+        self.assertTrue(report["operator_review_required"])
+        self.assertIn("observations.log", report["attachments"])
+
+    def test_missing_measurement_or_wrong_presentation(self) -> None:
+        """Reject omitted measurements and unexpected HDR fallback."""
+        self.complete_record()
+        rows = self.record["displays"][1]["measurements"]
+        rows[0]["presentation_status"] = "SDR_TONE_MAPPED"
+        self.write()
+        with self.assertRaisesRegex(ValueError, "Unexpected presentation"):
+            validate(self.root, self.directory)
+        rows.pop()
+        self.write()
+        with self.assertRaisesRegex(ValueError, "Missing or duplicate patch"):
+            validate(self.root, self.directory)
+
+    def test_out_of_tolerance_or_nonfinite_measurement(self) -> None:
+        """Reject inaccurate and nonfinite readings instead of trusting a pass label."""
+        self.complete_record()
+        row = self.record["displays"][0]["measurements"][0]
+        for measured in ([150, 0.31, 0.33], [float("nan"), 0.31, 0.33]):
+            with self.subTest(measured=measured):
+                row["measured"] = measured
+                self.write()
+                with self.assertRaises(ValueError):
+                    validate(self.root, self.directory)
+
+    def test_stale_and_substituted_evidence(self) -> None:
+        """Reject changed software evidence, altered patches and out-of-tree attachments."""
+        self.complete_record()
+        self.record["software_sha256"] = "c" * 64
+        self.write()
+        with self.assertRaisesRegex(ValueError, "different software"):
+            validate(self.root, self.directory)
+        # Restore the original software fingerprint from the initial evidence file.
+        self.record["software_sha256"] = hashlib.sha256(
+            (self.directory / "software-evidence.json").read_bytes()).hexdigest()
+        self.complete_record()
+        self.record["applications"]["photos"]["runtime_evidence"] = "../software.json"
+        self.write()
+        with self.assertRaisesRegex(ValueError, "relative"):
+            validate(self.root, self.directory)
+        self.record["applications"]["photos"]["runtime_evidence"] = "photos-runtime.json"
+        self.write()
+        (self.directory / "patches/pq-203-nits.png").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Reference patch changed"):
+            validate(self.root, self.directory)
+
+    def test_application_budget_and_gpu_evidence(self) -> None:
+        """Reject failed app budgets and noncandidate or unmeasured GPU evidence."""
+        self.complete_record()
+        perf = self.record["applications"]["files"]["performance"]
+        perf["median_limit_ms"] = 1
+        self.write()
+        with self.assertRaisesRegex(ValueError, "exceeds recorded budget"):
+            validate(self.root, self.directory)
+        perf["median_limit_ms"] = 20
+        self.write()
+        path = self.directory / "matched.json"
+        matched = read_json(path)
+        for change in ({"gpu_candidate_build": False}, {"candidate_release_source_sha256": "d" * 64},
+                       {"physical_gpu_qualification": {"qualification": "not_measured"}}):
+            with self.subTest(change=change):
+                path.write_text(json.dumps(dict(matched, **change)))
+                with self.assertRaisesRegex(ValueError, "Current matched CPU"):
+                    validate(self.root, self.directory)
+
+
+if __name__ == "__main__":
+    unittest.main()

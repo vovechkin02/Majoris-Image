@@ -19,6 +19,8 @@ void image_metadata_payload_clear(ImageMetadataPayload *payload);
 bool image_metadata_payload_read(const char *path, ImageMetadataPayload *payload);
 /** Reads standard uncompressed JPEG XL EXIF and XML boxes. */
 bool image_metadata_jxl_read(const char *source, ImageMetadataPayload *payload);
+/** Extracts normalized EXIF/XMP from a private staged item PNG without decoding pixels. */
+bool image_metadata_png_item_read(const uint8_t *data, size_t size, ImageMetadataPayload *payload);
 /** Writes a metadata-only PNG surrogate for an independent tag reader. */
 bool image_metadata_png_surrogate(const ImageMetadataPayload *payload, const char *path);
 /** Copies approved descriptive PNG chunks without rewriting any original target chunk. */

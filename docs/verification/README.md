@@ -19,3 +19,7 @@ older implementation notes. Raw `build-*` logs, old packages and dependency
 artifacts from Codex are separated from the production source archive; they
 are not installed or eligible as evidence for a new release run. Consult
 [release readiness](../RELEASE.md) for current qualification.
+
+The [historical format implementation notes](format-scope-implementation-history.md)
+retain the earlier detailed layout milestones. The latest release-cleanup
+verification report is [Priority 5](verification-priority5-release-cleanup.md).

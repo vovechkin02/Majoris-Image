@@ -1,5 +1,6 @@
 #include <unistd.h>
 #include <stdlib.h>
+#include <math.h>
 
 #include <glib/gstdio.h>
 
@@ -53,6 +54,79 @@ void image_codec_tag_linear(VipsImage *image)
     cmsCloseProfile(profile);
 }
 
+/** Creates the common Rec.2020 SDR profile with the inverse BT.2020 OETF. */
+cmsHPROFILE image_sequence_rec2020_profile(void)
+{
+    const double alpha = 1.099;
+    const double beta = 0.018;
+    cmsCIExyY white = {.3127, .3290, 1.0};
+    cmsCIExyYTRIPLE primaries = {{.708, .292, 1}, {.170, .797, 1}, {.131, .046, 1}};
+    double parameters[] = {1.0 / .45, 1.0 / alpha, (alpha - 1.0) / alpha,
+                           1.0 / 4.5, 4.5 * beta};
+    cmsToneCurve *curve = cmsBuildParametricToneCurve(NULL, 4, parameters);
+    if (!curve) {
+        return NULL;
+    }
+    cmsToneCurve *curves[3] = {curve, curve, curve};
+    cmsHPROFILE profile = cmsCreateRGBProfile(&white, &primaries, curves);
+    cmsFreeToneCurve(curve);
+    return profile;
+}
+
+/** Rejects unrelated or LUT-based ICC profiles before copying normalized RGB codes. */
+bool image_sequence_rec2020_profile_matches(const void *data, size_t size)
+{
+    if (!data || size < 132 || size > 4 * 1024 * 1024) {
+        return false;
+    }
+    cmsHPROFILE profile = cmsOpenProfileFromMem(data, (cmsUInt32Number)size);
+    cmsHPROFILE expected = image_sequence_rec2020_profile();
+    bool ok = profile && expected && cmsGetColorSpace(profile) == cmsSigRgbData &&
+        cmsGetPCS(profile) == cmsSigXYZData && cmsIsMatrixShaper(profile) &&
+        !cmsIsTag(profile, cmsSigAToB0Tag) && !cmsIsTag(profile, cmsSigAToB1Tag) &&
+        !cmsIsTag(profile, cmsSigAToB2Tag) && !cmsIsTag(profile, cmsSigBToA0Tag) &&
+        !cmsIsTag(profile, cmsSigBToA1Tag) && !cmsIsTag(profile, cmsSigBToA2Tag) &&
+        !cmsIsTag(profile, cmsSigDToB0Tag) && !cmsIsTag(profile, cmsSigDToB1Tag) &&
+        !cmsIsTag(profile, cmsSigDToB2Tag) && !cmsIsTag(profile, cmsSigDToB3Tag) &&
+        !cmsIsTag(profile, cmsSigBToD0Tag) && !cmsIsTag(profile, cmsSigBToD1Tag) &&
+        !cmsIsTag(profile, cmsSigBToD2Tag) && !cmsIsTag(profile, cmsSigBToD3Tag);
+    const cmsTagSignature colors[] = {cmsSigRedColorantTag, cmsSigGreenColorantTag,
+                                      cmsSigBlueColorantTag, cmsSigMediaWhitePointTag};
+    const cmsTagSignature curves[] = {cmsSigRedTRCTag, cmsSigGreenTRCTag, cmsSigBlueTRCTag};
+    // ICC XYZ values are stored with 16 fractional bits. Allow serialization rounding only.
+    for (unsigned i = 0; ok && i < 4; i++) {
+        const cmsCIEXYZ *a = cmsReadTag(profile, colors[i]);
+        const cmsCIEXYZ *b = cmsReadTag(expected, colors[i]);
+        ok = a && b && fabs(a->X - b->X) <= 0.00004 && fabs(a->Y - b->Y) <= 0.00004 &&
+            fabs(a->Z - b->Z) <= 0.00004;
+    }
+    for (unsigned i = 0; ok && i < 3; i++) {
+        const cmsToneCurve *a = cmsReadTag(profile, curves[i]);
+        const cmsToneCurve *b = cmsReadTag(expected, curves[i]);
+        ok = a && b && cmsIsToneCurveMonotonic(a);
+        for (unsigned sample = 0; ok && sample <= 4096; sample++) {
+            float code = sample / 4096.0f;
+            ok = fabsf(cmsEvalToneCurveFloat(a, code) - cmsEvalToneCurveFloat(b, code)) <= 0.0001f;
+        }
+    }
+    if (profile) {
+        cmsCloseProfile(profile);
+    }
+    if (expected) {
+        cmsCloseProfile(expected);
+    }
+    return ok;
+}
+
+/** Checks the actual ICC attached to a normalized raster. */
+gboolean image_codec_verify_sequence_sdr_profile(VipsImage *image)
+{
+    const void *data = NULL;
+    size_t size = 0;
+    return image && !vips_image_get_blob(image, VIPS_META_ICC_NAME, &data, &size) &&
+        image_sequence_rec2020_profile_matches(data, size);
+}
+
 /** Creates the output ICC profile corresponding to the requested color mode. */
 static cmsHPROFILE make_profile(const char *name)
 {
@@ -68,13 +142,16 @@ static cmsHPROFILE make_profile(const char *name)
         curve = cmsDupToneCurve(cmsReadTag(srgb, cmsSigRedTRCTag));
         cmsCloseProfile(srgb);
     } else if (!strcmp(name, "rec2020-sdr")) {
-        primaries = (cmsCIExyYTRIPLE){{.708, .292, 1}, {.170, .797, 1}, {.131, .046, 1}};
-        // Inverse BT.2020 OETF. LittleCMS type 4 implements the power/linear branches.
-        const double alpha = 1.09929682680944;
-        const double beta = 0.018053968510807;
-        double parameters[] = {1.0 / .45, 1.0 / alpha, (alpha - 1.0) / alpha,
-                               1.0 / 4.5, 4.5 * beta};
-        curve = cmsBuildParametricToneCurve(NULL, 4, parameters);
+        cmsHPROFILE result = image_sequence_rec2020_profile();
+        if (result) {
+            cmsMLU *label = cmsMLUalloc(NULL, 1);
+            if (label) {
+                cmsMLUsetASCII(label, "en", "US", name);
+                cmsWriteTag(result, cmsSigProfileDescriptionTag, label);
+                cmsMLUfree(label);
+            }
+        }
+        return result;
     } else if (!strcmp(name, "adobe-rgb")) {
         primaries = (cmsCIExyYTRIPLE){{.64, .33, 1}, {.21, .71, 1}, {.15, .06, 1}};
         curve = cmsBuildGamma(NULL, 2.19921875);
@@ -626,6 +703,33 @@ gboolean image_codec_write_collection_hdr(const char *source, const char *target
     return TRUE;
 }
 
+/** Encodes independent item tags without changing the static HDR metadata contract. */
+gboolean image_codec_write_collection_descriptive(const char *source, const char *target,
+    const char *format, int depth, int transfer, int quality, const char *display,
+    double minimum, double maximum, int cll, int fall, gboolean retain_mastering,
+    GError **error)
+{
+    ImageHdrPngMetadata expected = {0};
+    gboolean measure_light = cll == -1 && fall == -1;
+    if (!image_codec_hdr_metadata_pack(display, minimum, maximum,
+        measure_light ? 0 : cll, measure_light ? 0 : fall, expected.mdcv, expected.clli)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Invalid collection HDR metadata");
+        return FALSE;
+    }
+    expected.has_mdcv = strcmp(display, "none") != 0;
+    expected.has_clli = !measure_light && cll != 0;
+    gboolean static_metadata = expected.has_mdcv || expected.has_clli ||
+        retain_mastering || measure_light;
+    if (!image_collection_write_items(source, target, format, depth, transfer, quality,
+        static_metadata ? &expected : NULL, retain_mastering, measure_light, true)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Collection descriptive metadata encoding or verification failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /** Wraps owned big-endian sequence samples in a native Vips image with verified timing. */
 static VipsImage *sequence_raster(ImageSequenceFrame *frame, const char *loader)
 {
@@ -642,6 +746,7 @@ static VipsImage *sequence_raster(ImageSequenceFrame *frame, const char *loader)
             frame->depth == 16 ? VIPS_FORMAT_USHORT : VIPS_FORMAT_UCHAR);
     if (!image) {
         free(frame->pixels);
+        free(frame->icc);
         return NULL;
     }
     g_object_set_data_full(G_OBJECT(image), "sequence-pixels", frame->pixels, free);
@@ -653,10 +758,16 @@ static VipsImage *sequence_raster(ImageSequenceFrame *frame, const char *loader)
         frame->transfer == 16 || frame->transfer == 18);
     if (frame->working_linear) {
         vips_image_set_int(image, "majoris-image-working-linear", 1);
+    } else if (frame->icc) {
+        vips_image_set_blob_copy(image, VIPS_META_ICC_NAME, frame->icc, frame->icc_size);
     } else {
         vips_image_set_int(image, "majoris-image-transfer", frame->transfer);
-        vips_image_set_int(image, "majoris-image-primaries", frame->transfer == 13 ? 1 : 9);
+        vips_image_set_int(image, "majoris-image-primaries",
+            frame->primaries ? frame->primaries : frame->transfer == 13 ? 1 : 9);
     }
+    free(frame->icc);
+    frame->icc = NULL;
+    frame->icc_size = 0;
     if (frame->transfer == 18 && frame->hlg_peak_nits > 0) {
         vips_image_set_double(image, "majoris-image-hlg-source-peak", frame->hlg_peak_nits);
     }

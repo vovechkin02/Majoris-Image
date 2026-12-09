@@ -151,7 +151,7 @@ namespace ImageKit {
                 }
                 if (metadata_source != null) {
                     var metadata_path = metadata_source.get_path ();
-                    if (!(operation in new string[] { "export-staged", "export-jxl-pair", "export-png-pair", "export-ultra-pair" }) ||
+                    if (!(operation in new string[] { "export-staged", "export-animation", "export-jxl-pair", "export-png-pair", "export-ultra-pair" }) ||
                         metadata_path == null) {
                         throw new IOError.INVALID_ARGUMENT ("Invalid fallback metadata source");
                     }

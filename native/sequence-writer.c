@@ -112,7 +112,7 @@ static bool check_transfer(const unsigned char *data, size_t size, int transfer)
         }
         const unsigned char *type = data + offset + 4;
         if (!memcmp(type, "IDAT", 4)) {
-            return transfer == 13 ? !found : found;
+            return transfer == 13 ? !found : transfer == 14 || found;
         }
         if (!memcmp(type, "cICP", 4)) {
             const unsigned char *color = type + 4;
@@ -145,7 +145,7 @@ static bool check_record_transfer(FILE *file, size_t size, int transfer)
             break;
         }
         if (!memcmp(type, "IDAT", 4)) {
-            ok = transfer == 13 ? !found : found;
+            ok = transfer == 13 ? !found : transfer == 14 || found;
             break;
         }
         if (!memcmp(type, "cICP", 4)) {
@@ -165,7 +165,7 @@ static bool check_record_transfer(FILE *file, size_t size, int transfer)
 
 /** Validates normalized PNG geometry and configures unmodified RGBA scanlines. */
 static size_t read_png_geometry(png_structp png, png_infop info, PngInput *input,
-                                unsigned depth, Raster *raster, uint64_t *total,
+                                unsigned depth, int transfer, Raster *raster, uint64_t *total,
                                 uint64_t limit)
 {
     png_set_read_fn(png, input, read_png);
@@ -174,6 +174,16 @@ static size_t read_png_geometry(png_structp png, png_infop info, PngInput *input
     png_set_chunk_cache_max(png, 128);
     png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
     png_read_info(png, info);
+    if (transfer == 14) {
+        png_charp name;
+        int compression;
+        png_bytep profile;
+        png_uint_32 size;
+        if (!png_get_iCCP(png, info, &name, &compression, &profile, &size) ||
+            !image_sequence_rec2020_profile_matches(profile, size)) {
+            png_error(png, "Staged SDR pixels require the verified Rec.2020 ICC profile");
+        }
+    }
     raster->width = png_get_image_width(png, info);
     raster->height = png_get_image_height(png, info);
     raster->depth = png_get_bit_depth(png, info);
@@ -218,7 +228,7 @@ static bool decode_png(const unsigned char *data, size_t size, unsigned depth,
         return false;
     }
     PngInput input = {.data = data, .size = size};
-    size_t row_size = read_png_geometry(png, info, &input, depth, raster, total, limit);
+    size_t row_size = read_png_geometry(png, info, &input, depth, transfer, raster, total, limit);
     raster->pixels = malloc(row_size * raster->height);
     if (!raster->pixels) {
         png_error(png, "Sequence raster allocation failed");
@@ -392,7 +402,7 @@ static bool write_apng_png(FILE *output, FILE *record, size_t length,
         goto done;
     }
     PngInput input = {.size = length, .file = record};
-    size_t row_size = read_png_geometry(png, info, &input, depth, &state->raster,
+    size_t row_size = read_png_geometry(png, info, &input, depth, transfer, &state->raster,
                                        total, MAX_INCREMENTAL_PIXELS);
     if (index == 0) {
         *width = state->raster.width;
@@ -998,13 +1008,14 @@ static bool write_sequence(const char *source, const char *target, const char *f
     if ((!jxl && (minimum != 0 || threshold != 0 || relative)) ||
         (tiff_layout && retain_metadata) || (tiff && !tiff_method) || !image_sequence_writer_available(format) ||
         (retain_metadata && !tiff) ||
-        (metadata && (transfer == 13 || (!apng && !avif && !heif))) ||
-        (measure && ((!independent && !apng) || transfer == 13)) ||
-        (retain_mastering && ((!apng && !heif && !avif) || transfer == 13)) ||
+        (metadata && ((transfer == 13 || transfer == 14) || (!apng && !avif && !heif))) ||
+        (measure && ((!independent && !apng) || transfer == 13 || transfer == 14)) ||
+        (retain_mastering && ((!apng && !heif && !avif) || transfer == 13 || transfer == 14)) ||
         (retain_mastering && metadata && metadata->has_mdcv) ||
         quality < 1 || quality > 100 ||
-        !(transfer == 13 || transfer == 16 || transfer == 18) ||
-        ((apng || jxl) && !(depth == 8 || depth == 16)) || (transfer != 13 && depth == 8) ||
+        !(transfer == 13 || transfer == 14 || transfer == 16 || transfer == 18) ||
+        (tiff && transfer == 14) ||
+        ((apng || jxl) && !(depth == 8 || depth == 16)) || ((transfer == 16 || transfer == 18) && depth == 8) ||
         (tiff && (!(depth == 8 || depth == 16 || depth == 32) ||
             (transfer != 13 && (depth != 16 || retain_metadata)))) ||
         (!apng && !tiff && !jxl && !(depth == 8 || depth == 10 || depth == 12)) ||
@@ -1456,20 +1467,20 @@ bool image_sequence_read_apng(const char *path, unsigned index, ImageSequenceFra
             frame->transfer = 13;
         } else if (!memcmp(type, "cICP", 4)) {
             if (!canvas || color || animation || length != 4 || data[0] != 9 ||
-                !(data[1] == 16 || data[1] == 18) || data[2] || data[3] != 1 ||
-                frame->depth != 16) {
+                !(data[1] == 14 || data[1] == 16 || data[1] == 18) || data[2] || data[3] != 1 ||
+                (data[1] != 14 && frame->depth != 16)) {
                 break;
             }
             color = true;
             frame->transfer = data[1];
         } else if (!memcmp(type, "mDCV", 4)) {
-            if (!color || frame->transfer == 13 || animation || mastering || length != 24 ||
+            if (!color || (frame->transfer == 13 || frame->transfer == 14) || animation || mastering || length != 24 ||
                 !image_codec_hdr_valid_mastering(data)) {
                 break;
             }
             mastering = true;
         } else if (!memcmp(type, "cLLI", 4)) {
-            if (!color || frame->transfer == 13 || animation || content_light || length != 8 ||
+            if (!color || (frame->transfer == 13 || frame->transfer == 14) || animation || content_light || length != 8 ||
                 !image_codec_hdr_valid_content_light(data)) {
                 break;
             }

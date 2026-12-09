@@ -42,8 +42,8 @@ HeifSequenceWriter *image_heif_sequence_create(unsigned width, unsigned height, 
         width > HEIF_SEQUENCE_MAX_EDGE || height > HEIF_SEQUENCE_MAX_EDGE ||
         (uint64_t)width * height > HEIF_SEQUENCE_MAX_PIXELS ||
         (depth != 8 && depth != 10 && depth != 12) ||
-        (transfer != 13 && transfer != 16 && transfer != 18) ||
-        (transfer != 13 && depth == 8) || loops > 65535 || quality < 1 || quality > 100) {
+        (transfer != 13 && transfer != 14 && transfer != 16 && transfer != 18) ||
+        ((transfer == 16 || transfer == 18) && depth == 8) || loops > 65535 || quality < 1 || quality > 100) {
         return NULL;
     }
     HeifSequenceWriter *writer = calloc(1, sizeof(*writer));

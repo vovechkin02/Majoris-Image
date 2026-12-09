@@ -69,6 +69,7 @@ class QualificationEvidenceTests(unittest.TestCase):
             "HDR and wide-gamut presentation references", "Descriptive metadata carrier integrity",
             "Original-resolution crop and geometry fidelity", "Bounded APNG container timing",
             "Release qualification evidence policy",
+            "Actual application and physical display evidence policy",
         } <= CORE_TESTS)
         self.assertIn("Consumer HDR crop and selected-frame export", GTK_TESTS)
 

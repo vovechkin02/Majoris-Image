@@ -2,6 +2,7 @@
 #include "collection-writer.h"
 #include "heif-hdr-metadata.h"
 #include "hdr-transfer.h"
+#include "metadata-heif.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,7 @@ typedef struct {
     uint32_t width, height;
     bool alpha;
     ImageHdrPngMetadata metadata;
+    ImageMetadataPayload descriptive;
 } ItemInfo;
 
 /** Encodes one normalized PNG raster as an independent HEVC or AV1 image item. */
@@ -81,7 +83,7 @@ static bool encode_item(struct heif_context *context, struct heif_encoder *encod
         goto done;
     }
     ok = heif_context_encode_image(context, image, encoder, options, &handle).code ==
-        heif_error_Ok;
+        heif_error_Ok && image_metadata_heif_add(context, handle, &expected->descriptive);
 done:
     if (handle) {
         heif_image_handle_release(handle);
@@ -94,7 +96,7 @@ done:
 
 /** Reopens the item collection and checks all independent images and their color signals. */
 static bool verify_items(const char *path, uint32_t count, const ItemInfo *items,
-                         int depth, int transfer, bool verify_metadata)
+                         int depth, int transfer, bool verify_metadata, bool verify_descriptive)
 {
     struct heif_context *context = heif_context_alloc();
     heif_item_id ids[MAX_COLLECTION_IMAGES], primary;
@@ -118,6 +120,9 @@ static bool verify_items(const char *path, uint32_t count, const ItemInfo *items
             heif_decode_image(handle, &image, heif_colorspace_RGB,
                 depth == 8 ? heif_chroma_interleaved_RGB : heif_chroma_interleaved_RRGGBB_BE,
                 NULL).code == heif_error_Ok;
+        if (ok && verify_descriptive) {
+            ok = image_metadata_heif_verify(handle, &items[i].descriptive);
+        }
         if (ok && verify_metadata) {
             const ImageHdrPngMetadata *metadata = &items[i].metadata;
             ok = image_codec_heif_verify_hdr_metadata(handle,
@@ -161,6 +166,15 @@ bool image_heif_collection_write(CollectionInput *input, const char *target, boo
                         const ImageHdrPngMetadata *expected, bool retain_mastering,
                         bool measure_light)
 {
+    return image_heif_collection_write_descriptive(input, target, avif, depth, transfer,
+        quality, expected, retain_mastering, measure_light, false);
+}
+
+/** Encodes and verifies independent items with optional descriptive payload retention. */
+bool image_heif_collection_write_descriptive(CollectionInput *input, const char *target, bool avif,
+    int depth, int transfer, int quality, const ImageHdrPngMetadata *expected,
+    bool retain_mastering, bool measure_light, bool retain_descriptive)
+{
     if (!input || !target || input->count < 2 || input->count > MAX_COLLECTION_IMAGES ||
         (measure_light && (!expected || expected->has_clli ||
             (transfer != 16 && transfer != 18)))) {
@@ -172,6 +186,7 @@ bool image_heif_collection_write(CollectionInput *input, const char *target, boo
     struct heif_encoding_options *options = heif_encoding_options_alloc();
     ItemInfo items[MAX_COLLECTION_IMAGES] = {{0}};
     uint64_t total = 0;
+    size_t descriptive_bytes = 0;
     bool ok = context && profile && options &&
         heif_context_get_encoder_for_format(context, avif ? heif_compression_AV1 :
             heif_compression_HEVC, &encoder).code == heif_error_Ok &&
@@ -190,7 +205,12 @@ bool image_heif_collection_write(CollectionInput *input, const char *target, boo
         uint32_t length;
         unsigned char *data = image_collection_next(input, &length);
         CollectionRaster raster = {0};
-        if (data && expected) {
+        if (data && retain_descriptive) {
+            ok = image_metadata_png_item_read(data, length, &items[i].descriptive);
+            descriptive_bytes += items[i].descriptive.exif_size + items[i].descriptive.xmp_size;
+            ok = ok && descriptive_bytes <= 16u * 1024u * 1024u;
+        }
+        if (ok && data && expected) {
             FILE *record = fmemopen(data, length, "rb");
             ok = record && image_codec_hdr_png_metadata_record(record, length,
                 &items[i].metadata) && image_codec_hdr_match_item_metadata(
@@ -222,8 +242,12 @@ bool image_heif_collection_write(CollectionInput *input, const char *target, boo
         heif_context_free(context);
     }
     struct stat status;
-    return ok && !stat(target, &status) && status.st_size > 0 &&
+    ok = ok && !stat(target, &status) && status.st_size > 0 &&
         status.st_size <= 268435456 && verify_items(target, input->count, items, depth, transfer,
-            expected != NULL);
+            expected != NULL, retain_descriptive);
+    for (uint32_t i = 0; i < input->count; i++) {
+        image_metadata_payload_clear(&items[i].descriptive);
+    }
+    return ok;
 }
 

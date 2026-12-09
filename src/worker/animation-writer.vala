@@ -14,7 +14,8 @@ namespace ImageKit {
                 throw new ImageError.CODEC_MISSING (
                     "Timed encoding or verification is unavailable");
             }
-            if (settings.bit_depth != 8 || settings.profile != "srgb" ||
+            var wide = capability.kind == EncoderKind.WEBP && settings.profile == "rec2020-sdr";
+            if (settings.bit_depth != 8 || (!wide && settings.profile != "srgb") ||
                 settings.dynamic_range != "sdr" || settings.width != 0 || settings.height != 0 ||
                 settings.scale != 1 || settings.alpha_mode != "legacy") {
                 throw new ImageError.EXPORT ("Animation frames must already be normalized");
@@ -50,7 +51,10 @@ namespace ImageKit {
                 if (total_pixels > EncoderFormat.MAX_ANIMATION_PIXELS) {
                     throw new ImageError.MEMORY ("Animation output exceeds the total pixel budget");
                 }
-                frames[index] = rgba (frame);
+                if (wide && !ImageNative.verify_sequence_sdr_profile (frame)) {
+                    throw new ImageError.COLOR_PROFILE ("Invalid staged WebP color profile");
+                }
+                frames[index] = rgba (frame, wide);
                 delays[index] = (int) delay;
             }
             if (input.read_bytes (1).get_size () != 0) {
@@ -66,11 +70,17 @@ namespace ImageKit {
             var target = output + "." + capability.id;
             if (capability.kind == EncoderKind.WEBP) {
                 ImageProcessor.check (strip.write_to_file (target, "Q", settings.quality,
-                    "lossless", settings.lossless, "strip", true, null));
+                    "lossless", settings.lossless, "strip", !wide, null));
             } else {
                 ImageProcessor.check (strip.write_to_file (target, "strip", true, null));
             }
             verify_timeline (target, frames[0].width (), frames[0].height (), delays, (int) loops);
+            if (wide) {
+                var encoded = Vips.Image.from_file (target, "fail_on", 2, null);
+                if (encoded == null || !ImageNative.verify_sequence_sdr_profile (encoded)) {
+                    throw new ImageError.COLOR_PROFILE ("Encoded WebP lost its wide-gamut profile");
+                }
+            }
         }
 
         /** Stages one bounded PNG and inspects its lazy raster before pixel evaluation. */
@@ -124,7 +134,7 @@ namespace ImageKit {
         }
 
         /** Normalizes mixed opaque and transparent frames without changing RGB samples. */
-        private static Vips.Image rgba (Vips.Image frame) throws Error {
+        private static Vips.Image rgba (Vips.Image frame, bool retain_profile) throws Error {
             Vips.Image result = frame;
             if (frame.bands () == 3) {
                 Vips.Image black, opaque, alpha, joined;
@@ -137,9 +147,9 @@ namespace ImageKit {
             }
             Vips.Image tagged;
             ImageProcessor.check (Vips.copy (result, out tagged, "interpretation", 22, null));
-            // The normalized PNGs already use sRGB. Do not copy per-frame container metadata.
+            // Keep only the verified common ICC for wide-gamut WebP.
             foreach (var field in tagged.fields ()) {
-                if (field == "icc-profile-data" || field == "n-pages" || field == "page-height" ||
+                if ((!retain_profile && field == "icc-profile-data") || field == "n-pages" || field == "page-height" ||
                     field == "delay" || field == "loop") {
                     tagged.remove (field);
                 }

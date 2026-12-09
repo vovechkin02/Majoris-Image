@@ -289,6 +289,11 @@ gboolean image_codec_write_collection_hdr(const char *source, const char *target
     const char *format, int depth, int transfer, int quality, const char *display,
     double minimum, double maximum, int cll, int fall, gboolean retain_mastering,
     GError **error);
+/** Writes independent HEIF/AVIF descriptive tags with optional HDR metadata. */
+gboolean image_codec_write_collection_descriptive(const char *source, const char *target,
+    const char *format, int depth, int transfer, int quality, const char *display,
+    double minimum, double maximum, int cll, int fall, gboolean retain_mastering,
+    GError **error);
 /**
  * image_codec_probe_apng:
  * @source: PNG filename.
@@ -848,6 +853,9 @@ gboolean image_codec_transfer_tiff_metadata(const char *source, int page, const 
 gboolean image_codec_retain_hdr_mastering(const char *source, const char *target, GError **error);
 /** Verifies the encoded output retained the requested exact RGB ICC bytes. */
 gboolean image_codec_verify_source_icc(VipsImage *image, const char *target, GError **error);
+
+/** Checks that the encoded raster carries the normalized Rec.2020 SDR profile. */
+gboolean image_codec_verify_sequence_sdr_profile(VipsImage *image);
 /** Encodes a sequence with optional selected TIFF page metadata retention. */
 gboolean image_codec_write_sequence_metadata(const char *source, const char *target,
     const char *format, int depth, int transfer, int quality, gboolean lossless,

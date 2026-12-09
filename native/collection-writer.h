@@ -56,6 +56,11 @@ bool image_collection_write_hdr(const char *source, const char *target, const ch
                                 int depth, int transfer, int quality,
                                 const ImageHdrPngMetadata *expected, bool retain_mastering,
                                 bool measure_light);
+/** Writes independent items with bounded descriptive tags and optional static HDR metadata. */
+bool image_collection_write_items(const char *source, const char *target, const char *format,
+                                  int depth, int transfer, int quality,
+                                  const ImageHdrPngMetadata *expected, bool retain_mastering,
+                                  bool measure_light, bool retain_descriptive);
 /** Checks availability of the image-item encoder and decoder for the selected codec. */
 bool image_heif_collection_available(bool avif);
 /** Encodes independent HEIF/AVIF items from the shared input stream. */
@@ -63,6 +68,10 @@ bool image_heif_collection_write(CollectionInput *input, const char *target, boo
                                  int depth, int transfer, int quality,
                                  const ImageHdrPngMetadata *expected, bool retain_mastering,
                                 bool measure_light);
+/** Encodes independent items and optionally verifies their descriptive payloads. */
+bool image_heif_collection_write_descriptive(CollectionInput *input, const char *target, bool avif,
+    int depth, int transfer, int quality, const ImageHdrPngMetadata *expected,
+    bool retain_mastering, bool measure_light, bool retain_descriptive);
 /** Recognizes a bounded named-plane OpenEXR collection selector. */
 bool image_exr_channels_available(const char *selector);
 /** Assembles independent grayscale FLOAT records into new named OpenEXR channels. */

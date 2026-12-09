@@ -1,4 +1,16 @@
 test(
+  'Final publication evidence policy',
+  python,
+  args: [meson.project_source_root() / 'tests/release/test_publication.py'],
+  suite: 'unit',
+)
+test(
+  'Actual application and physical display evidence policy',
+  python,
+  args: [meson.project_source_root() / 'tests/release/test_target_qualification.py'],
+  suite: 'unit',
+)
+test(
   'Clean source and package qualification policy',
   python,
   args: [meson.project_source_root() / 'tests/release/test_source_release.py'],

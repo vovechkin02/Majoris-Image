@@ -1,9 +1,8 @@
 # Format-aware metadata and ICC preservation
 
-Cycle 3, Priority 7 extends the existing encoder Facade and its isolated
-worker. All exports retain the existing source pin, cancellation, private
-staging and atomic publication. The new source metadata policies are explicit;
-no image-sidecar or video metadata authoring is introduced.
+ImageKit retains compatible descriptive and color metadata without introducing
+metadata authoring. Export keeps source pinning, cancellation, private staging
+and atomic publication. See [release readiness](RELEASE.md) for qualification.
 
 ## Native ICC and fallback color
 
@@ -22,9 +21,7 @@ Glycin 1 does not attest its ICC-converted output color state. Tagged or
 unverified-transfer fallback exports are still rejected, including at the
 worker's staged-export boundary; attaching an original ICC to unknown converted
 pixels would be incorrect. Untagged and explicitly supported sRGB/QOI fallback
-contracts remain. Native RGB ICC preservation has source implementation and
-expanded tests, but the full LittleCMS/libvips/worker build was not available
-for runtime verification in this implementation environment.
+contracts remain. Native RGB ICC preservation is covered by regression tests; current-source qualification is required.
 
 ## Descriptive and privacy metadata
 
@@ -150,15 +147,23 @@ authoring and retention.
 The `heif-static-hdr` worker fact enables the new HEIF/AVIF authoring and
 retention paths; older workers do not advertise them.
 
-## Outstanding work
+## Sequence and collection descriptive metadata
 
-Full native build and installed ABI/GIR verification, verified ICC fallback
-for arbitrary Glycin-only input, arbitrary ICC/HDR profile handling, general
-per-frame metadata, descriptive metadata on full HEIF/AVIF and EXR collection output,
-other HDR container static/dynamic metadata, maker notes and arbitrary private metadata remain
-outstanding. Except for the documented HDR and TIFF retention policies,
-animation and collection writers continue to require metadata removal. Native ICC and full privacy-path integration are not
-claimed as executed in this environment. See the verification report.
+APNG and JPEG XL animation conversion can retain compatible global descriptive
+metadata and supported explicit privacy policies. HEIF/AVIF independent
+collections attach and verify each item's own compatible EXIF/XMP payload;
+TIFF retains page-local metadata. Structural dimensions, orientation and
+stale thumbnails are not copied as descriptive tags. Metadata is not inherited
+from an unrelated item. The final carrier is verified before publication.
+
+## Outstanding limitations
+
+Generic Glycin ICC color-state verification, WebP animation descriptive
+metadata, timed HEIF/AVIF descriptive track metadata, additional collection
+carriers, arbitrary frame-local tags, proprietary maker notes and dynamic HDR
+metadata remain limited. Unsupported metadata is not silently promised by the
+strict retention policies. See [current release readiness](RELEASE.md) for
+fresh native, installed and target qualification requirements.
 
 ### APNG sequence-wide HDR metadata
 

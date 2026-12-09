@@ -24,257 +24,80 @@ namespace ImageKit {
                 encoders.get_node_type () != Json.NodeType.ARRAY) {
                 throw new ImageError.INVALID_RESPONSE ("Unsupported encoder catalog schema");
             }
-            var advanced_textures = object.get_member ("advanced-still-textures");
-            if (advanced_textures != null && advanced_textures.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid advanced texture capability");
-            }
-            var supports_advanced_textures = advanced_textures != null &&
-                advanced_textures.get_boolean ();
-            var bptc_modes = object.get_member ("bptc-all-mode-decode");
-            if (bptc_modes != null && bptc_modes.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid BPTC decoder capability");
-            }
-            var supports_bptc_modes = supports_advanced_textures && bptc_modes != null &&
-                bptc_modes.get_boolean ();
-            var advanced_collections = object.get_member ("advanced-texture-collections");
-            if (advanced_collections != null && advanced_collections.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid advanced texture collection capability");
-            }
-            var supports_advanced_collections = supports_advanced_textures &&
-                advanced_collections != null && advanced_collections.get_boolean ();
-            var compressed_ktx = object.get_member ("ktx2-collection-zlib");
-            var zstd_ktx = object.get_member ("ktx2-zstd");
-            var tiff_packbits = object.get_member ("tiff-packbits");
-            var tiff_zstd = object.get_member ("tiff-zstd");
-            var bc_data = object.get_member ("bc-data-textures");
-            var bc_signed = object.get_member ("bc-signed-textures");
-            var texture_layouts = object.get_member ("texture-layouts");
-            var texture_layouts_v2 = object.get_member ("texture-layouts-v2");
-            var cube_arrays = object.get_member ("texture-cube-arrays");
-            var bc_supercompression = object.get_member ("ktx2-bc-supercompression");
-            var generated_mipmaps = object.get_member ("generated-mipmaps");
-            var parity_closure = object.get_member ("priority2-parity-closure");
-            if (parity_closure != null && parity_closure.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid parity closure capability");
-            }
-            var supports_parity_closure = parity_closure != null && parity_closure.get_boolean ();
-            var advanced_profiles = object.get_member ("priority2-advanced-profiles");
-            if (advanced_profiles != null && advanced_profiles.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid advanced profile capability");
-            }
-            var supports_advanced_profiles = advanced_profiles != null && advanced_profiles.get_boolean ();
-            var specialist_layouts = object.get_member ("priority2-specialist-layouts");
-            if (specialist_layouts != null && specialist_layouts.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid specialist codec capability");
-            }
-            var supports_specialist_layouts = specialist_layouts != null && specialist_layouts.get_boolean ();
-            var final_layouts = object.get_member ("priority2-final-layouts");
-            if (final_layouts != null && final_layouts.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid final layout capability");
-            }
-            var supports_final_layouts = final_layouts != null && final_layouts.get_boolean ();
-            var generated_bc_mipmaps = object.get_member ("generated-bc-mipmaps");
-            var jp2_precision_layouts = object.get_member ("jp2-precision-layouts");
-            var jp2_lossy_layouts = object.get_member ("jp2-lossy-precision-layouts");
-            var tiff_sample_layouts = object.get_member ("tiff-sample-layouts");
-            var tiff_linear_layouts = object.get_member ("tiff-linear-sample-layouts");
-            var tiff_linear_gray = object.get_member ("tiff-linear-gray-layouts");
-            var tiff_collection_layouts = object.get_member ("tiff-collection-layouts");
-            var bmp_bitfields = object.get_member ("bmp-bitfield-variants");
-            var pam_gray = object.get_member ("pam-gray");
-            var bc_ktx = object.get_member ("ktx-bc");
-            var bc_ktx2 = object.get_member ("ktx2-bc");
-            var bc2 = object.get_member ("dds-bc2");
-            var bc_collections = object.get_member ("dds-bc-collections");
-            var jp2_icon = object.get_member ("icns-jp2");
-            var icns_indexed = object.get_member ("icns-indexed");
-            var legacy_icons = object.get_member ("legacy-icon-variants");
-            var rgb565 = object.get_member ("bmp-rgb565");
-            var bmp_rle = object.get_member ("bmp-rle");
-            var indexed = object.get_member ("indexed-bitmap-variants");
-            if ((generated_mipmaps != null && generated_mipmaps.get_value_type () != typeof (bool)) ||
-                (generated_bc_mipmaps != null && generated_bc_mipmaps.get_value_type () != typeof (bool)) ||
-                (jp2_precision_layouts != null && jp2_precision_layouts.get_value_type () != typeof (bool)) ||
-                (jp2_lossy_layouts != null && jp2_lossy_layouts.get_value_type () != typeof (bool)) ||
-                (tiff_sample_layouts != null && tiff_sample_layouts.get_value_type () != typeof (bool)) ||
-                (tiff_linear_layouts != null && tiff_linear_layouts.get_value_type () != typeof (bool)) ||
-                (tiff_linear_gray != null && tiff_linear_gray.get_value_type () != typeof (bool)) ||
-                (tiff_collection_layouts != null &&
-                    tiff_collection_layouts.get_value_type () != typeof (bool)) ||
-                (bmp_bitfields != null && bmp_bitfields.get_value_type () != typeof (bool)) ||
-                (pam_gray != null && pam_gray.get_value_type () != typeof (bool)) ||
-                (compressed_ktx != null && compressed_ktx.get_value_type () != typeof (bool)) ||
-                (zstd_ktx != null && zstd_ktx.get_value_type () != typeof (bool)) ||
-                (tiff_packbits != null && tiff_packbits.get_value_type () != typeof (bool)) ||
-                (tiff_zstd != null && tiff_zstd.get_value_type () != typeof (bool)) ||
-                (bc_data != null && bc_data.get_value_type () != typeof (bool)) ||
-                (bc_signed != null && bc_signed.get_value_type () != typeof (bool)) ||
-                (texture_layouts != null && texture_layouts.get_value_type () != typeof (bool)) ||
-                (texture_layouts_v2 != null && texture_layouts_v2.get_value_type () != typeof (bool)) ||
-                (cube_arrays != null && cube_arrays.get_value_type () != typeof (bool)) ||
-                (bc_supercompression != null &&
-                    bc_supercompression.get_value_type () != typeof (bool)) ||
-                (bc_ktx != null && bc_ktx.get_value_type () != typeof (bool)) ||
-                (bc_ktx2 != null && bc_ktx2.get_value_type () != typeof (bool)) ||
-                (bc2 != null && bc2.get_value_type () != typeof (bool)) ||
-                (bc_collections != null && bc_collections.get_value_type () != typeof (bool)) ||
-                (jp2_icon != null && jp2_icon.get_value_type () != typeof (bool)) ||
-                (icns_indexed != null && icns_indexed.get_value_type () != typeof (bool)) ||
-                (legacy_icons != null && legacy_icons.get_value_type () != typeof (bool)) ||
-                (rgb565 != null && rgb565.get_value_type () != typeof (bool)) ||
-                (bmp_rle != null && bmp_rle.get_value_type () != typeof (bool)) ||
-                (indexed != null && indexed.get_value_type () != typeof (bool))) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid still variant capability");
-            }
-            var supports_cube_arrays = cube_arrays != null && cube_arrays.get_boolean ();
-            var supports_bc_supercompression = bc_supercompression != null &&
-                bc_supercompression.get_boolean ();
-            var supports_generated_mipmaps = generated_mipmaps != null && generated_mipmaps.get_boolean ();
-            var supports_generated_bc_mipmaps = supports_generated_mipmaps &&
-                generated_bc_mipmaps != null && generated_bc_mipmaps.get_boolean ();
-            var supports_jp2_lossy_layouts = jp2_lossy_layouts != null &&
-                jp2_lossy_layouts.get_boolean ();
-            var supports_jp2_precision_layouts = jp2_precision_layouts != null &&
-                jp2_precision_layouts.get_boolean ();
-            var supports_tiff_linear_gray = tiff_linear_gray != null && tiff_linear_gray.get_boolean ();
-            var supports_tiff_collection_layouts = tiff_collection_layouts != null &&
-                tiff_collection_layouts.get_boolean ();
-            var supports_tiff_linear_layouts = tiff_linear_layouts != null &&
-                tiff_linear_layouts.get_boolean ();
-            var supports_tiff_sample_layouts = tiff_sample_layouts != null &&
-                tiff_sample_layouts.get_boolean ();
-            var supports_bmp_bitfields = bmp_bitfields != null && bmp_bitfields.get_boolean ();
-            var supports_pam_gray = pam_gray != null && pam_gray.get_boolean ();
-            var supports_ktx_zlib = compressed_ktx != null && compressed_ktx.get_boolean ();
-            var supports_ktx_zstd = zstd_ktx != null && zstd_ktx.get_boolean ();
-            var supports_tiff_packbits = tiff_packbits != null && tiff_packbits.get_boolean ();
-            var supports_tiff_zstd = tiff_zstd != null && tiff_zstd.get_boolean ();
-            var supports_bc_data = bc_data != null && bc_data.get_boolean ();
-            var supports_texture_layouts = texture_layouts != null && texture_layouts.get_boolean ();
-            var supports_texture_layouts_v2 = supports_texture_layouts &&
-                texture_layouts_v2 != null && texture_layouts_v2.get_boolean ();
-            var supports_bc_signed = supports_bc_data && bc_signed != null &&
-                bc_signed.get_boolean ();
-            var supports_ktx_bc = bc_ktx != null && bc_ktx.get_boolean ();
-            var supports_ktx2_bc = bc_ktx2 != null && bc_ktx2.get_boolean ();
-            var supports_bc2 = bc2 != null && bc2.get_boolean ();
-            var supports_bc_collections = bc_collections != null && bc_collections.get_boolean ();
-            var supports_icns_indexed = icns_indexed != null && icns_indexed.get_boolean ();
-            var supports_icns_jp2 = jp2_icon != null && jp2_icon.get_boolean ();
-            var supports_legacy_icons = legacy_icons != null && legacy_icons.get_boolean ();
-            var supports_rgb565 = rgb565 != null && rgb565.get_boolean ();
-            var supports_bmp_rle = bmp_rle != null && bmp_rle.get_boolean ();
-            var supports_indexed = indexed != null && indexed.get_boolean ();
-            var incremental = object.get_member ("incremental-sequence");
-            if (incremental != null && incremental.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid incremental sequence capability");
-            }
-            var supports_incremental = incremental != null && incremental.get_boolean ();
-            var extended_hdr = object.get_member ("extended-hdr");
-            if (extended_hdr != null && extended_hdr.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid extended HDR capability");
-            }
-            var supports_extended_hdr = extended_hdr != null && extended_hdr.get_boolean ();
-            var measured_light = object.get_member ("measured-hdr-light");
-            if (measured_light != null && measured_light.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid HDR measurement capability");
-            }
-            var measured_items = object.get_member ("measured-hdr-items");
-            if (measured_items != null && measured_items.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid HDR item measurement capability");
-            }
-            var extended_sequence = object.get_member ("extended-sequence-hdr");
-            if (extended_sequence != null && extended_sequence.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid extended sequence HDR capability");
-            }
-            var supports_extended_sequence = supports_extended_hdr && extended_sequence != null &&
-                extended_sequence.get_boolean ();
-            var avif_light = object.get_member ("avif-sequence-content-light");
-            if (avif_light != null && avif_light.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid AVIF content-light capability");
-            }
-            var avif_frame_hdr = object.get_member ("avif-sequence-frame-hdr");
-            if (avif_frame_hdr != null && avif_frame_hdr.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid AVIF frame HDR capability");
-            }
-            var apng_static = object.get_member ("apng-static-hdr");
-            if (apng_static != null && apng_static.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid APNG static HDR capability");
-            }
-            var apng_mastering = object.get_member ("apng-source-mastering");
-            if (apng_mastering != null && apng_mastering.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid APNG mastering capability");
-            }
-            var heif_sequence_hdr = object.get_member ("heif-sequence-static-hdr");
-            if (heif_sequence_hdr != null && heif_sequence_hdr.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid HEIF sequence HDR capability");
-            }
-            var heif_collection_hdr = object.get_member ("heif-collection-static-hdr");
-            if (heif_collection_hdr != null &&
-                heif_collection_hdr.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid HEIF collection HDR capability");
-            }
-            var apng_range = object.get_member ("apng-range");
-            if (apng_range != null && apng_range.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid APNG range capability");
-            }
-            var source_metadata = object.get_member ("source-metadata");
-            if (source_metadata != null && source_metadata.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid source metadata capability");
-            }
-            var supports_source_metadata = source_metadata != null && source_metadata.get_boolean ();
-            var heif_static_hdr = object.get_member ("heif-static-hdr");
-            if (heif_static_hdr != null && heif_static_hdr.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid HEIF static HDR capability");
-            }
-            var supports_heif_static_hdr = supports_extended_hdr && heif_static_hdr != null &&
-                heif_static_hdr.get_boolean ();
-            var tiff_static_hdr = object.get_member ("tiff-icc-static-hdr");
-            if (tiff_static_hdr != null && tiff_static_hdr.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid TIFF ICC HDR metadata capability");
-            }
-            var supports_tiff_static_hdr = supports_extended_hdr && tiff_static_hdr != null &&
-                tiff_static_hdr.get_boolean ();
-            var png_gain_map = object.get_member ("png-gain-map");
-            if (png_gain_map != null && png_gain_map.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid PNG gain-map capability");
-            }
-            var supports_png_gain_map = png_gain_map != null && png_gain_map.get_boolean ();
-            var png_pair = object.get_member ("png-gain-map-pair");
-            if (png_pair != null && png_pair.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid PNG rendition pair capability");
-            }
-            var supports_png_pair = supports_png_gain_map && png_pair != null &&
-                png_pair.get_boolean ();
-            var jxl_gain_map = object.get_member ("jxl-gain-map");
-            if (jxl_gain_map != null && jxl_gain_map.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid JPEG XL gain-map capability");
-            }
-            var supports_jxl_gain_map = jxl_gain_map != null && jxl_gain_map.get_boolean ();
-            var jxl_profiles = object.get_member ("jxl-gain-map-profiles");
-            if (jxl_profiles != null && jxl_profiles.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE (
-                    "Invalid JPEG XL gain-map profile capability");
-            }
-            var supports_jxl_profiles = supports_jxl_gain_map && jxl_profiles != null &&
-                jxl_profiles.get_boolean ();
-            var jxl_hlg = object.get_member ("jxl-gain-map-hlg");
-            if (jxl_hlg != null && jxl_hlg.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid JPEG XL HLG gain-map capability");
-            }
-            var supports_jxl_hlg = supports_jxl_profiles && jxl_hlg != null &&
-                jxl_hlg.get_boolean ();
-            var jxl_pair = object.get_member ("jxl-gain-map-pair");
-            if (jxl_pair != null && jxl_pair.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid JPEG XL rendition pair capability");
-            }
-            var supports_jxl_pair = supports_jxl_hlg && jxl_pair != null && jxl_pair.get_boolean ();
-            foreach (var carrier in new string[] { "uhdr", "heif", "avif" }) {
-                var capability = object.get_member (carrier + "-gain-map-pair");
-                if (capability != null && capability.get_value_type () != typeof (bool)) {
-                    throw new ImageError.INVALID_RESPONSE ("Invalid Ultra HDR pair capability");
-                }
-            }
+            var advanced_textures = read_capability (object, "advanced-still-textures");
+            var bptc_modes = read_capability (object, "bptc-all-mode-decode");
+            var supports_bptc_modes = advanced_textures && bptc_modes;
+            var advanced_collections = read_capability (object, "advanced-texture-collections");
+            var supports_advanced_collections = advanced_textures &&
+                advanced_collections;
+            var compressed_ktx = read_capability (object, "ktx2-collection-zlib");
+            var zstd_ktx = read_capability (object, "ktx2-zstd");
+            var tiff_packbits = read_capability (object, "tiff-packbits");
+            var tiff_zstd = read_capability (object, "tiff-zstd");
+            var bc_data = read_capability (object, "bc-data-textures");
+            var bc_signed = read_capability (object, "bc-signed-textures");
+            var texture_layouts = read_capability (object, "texture-layouts");
+            var texture_layouts_v2 = read_capability (object, "texture-layouts-v2");
+            var cube_arrays = read_capability (object, "texture-cube-arrays");
+            var bc_supercompression = read_capability (object, "ktx2-bc-supercompression");
+            var generated_mipmaps = read_capability (object, "generated-mipmaps");
+            var parity_closure = read_capability (object, "priority2-parity-closure");
+            var advanced_profiles = read_capability (object, "priority2-advanced-profiles");
+            var specialist_layouts = read_capability (object, "priority2-specialist-layouts");
+            var final_layouts = read_capability (object, "priority2-final-layouts");
+            var generated_bc_mipmaps = read_capability (object, "generated-bc-mipmaps");
+            var jp2_precision_layouts = read_capability (object, "jp2-precision-layouts");
+            var jp2_lossy_layouts = read_capability (object, "jp2-lossy-precision-layouts");
+            var tiff_sample_layouts = read_capability (object, "tiff-sample-layouts");
+            var tiff_linear_layouts = read_capability (object, "tiff-linear-sample-layouts");
+            var tiff_linear_gray = read_capability (object, "tiff-linear-gray-layouts");
+            var tiff_collection_layouts = read_capability (object, "tiff-collection-layouts");
+            var bmp_bitfields = read_capability (object, "bmp-bitfield-variants");
+            var pam_gray = read_capability (object, "pam-gray");
+            var bc_ktx = read_capability (object, "ktx-bc");
+            var bc_ktx2 = read_capability (object, "ktx2-bc");
+            var bc2 = read_capability (object, "dds-bc2");
+            var bc_collections = read_capability (object, "dds-bc-collections");
+            var jp2_icon = read_capability (object, "icns-jp2");
+            var icns_indexed = read_capability (object, "icns-indexed");
+            var legacy_icons = read_capability (object, "legacy-icon-variants");
+            var rgb565 = read_capability (object, "bmp-rgb565");
+            var bmp_rle = read_capability (object, "bmp-rle");
+            var indexed = read_capability (object, "indexed-bitmap-variants");
+            var supports_generated_bc_mipmaps = generated_mipmaps &&
+                generated_bc_mipmaps;
+            var supports_texture_layouts_v2 = texture_layouts &&
+                texture_layouts_v2;
+            var supports_bc_signed = bc_data && bc_signed;
+            var incremental = read_capability (object, "incremental-sequence");
+            var extended_hdr = read_capability (object, "extended-hdr");
+            var measured_light = read_capability (object, "measured-hdr-light");
+            var measured_items = read_capability (object, "measured-hdr-items");
+            var extended_sequence = read_capability (object, "extended-sequence-hdr");
+            var supports_extended_sequence = extended_hdr && extended_sequence;
+            var avif_light = read_capability (object, "avif-sequence-content-light");
+            var avif_frame_hdr = read_capability (object, "avif-sequence-frame-hdr");
+            var apng_static = read_capability (object, "apng-static-hdr");
+            var apng_mastering = read_capability (object, "apng-source-mastering");
+            var heif_sequence_hdr = read_capability (object, "heif-sequence-static-hdr");
+            var heif_collection_hdr = read_capability (object, "heif-collection-static-hdr");
+            var apng_range = read_capability (object, "apng-range");
+            var source_metadata = read_capability (object, "source-metadata");
+            var sequence_metadata = read_capability (object, "sequence-descriptive-metadata");
+            var heif_static_hdr = read_capability (object, "heif-static-hdr");
+            var supports_heif_static_hdr = extended_hdr && heif_static_hdr;
+            var tiff_static_hdr = read_capability (object, "tiff-icc-static-hdr");
+            var supports_tiff_static_hdr = extended_hdr && tiff_static_hdr;
+            var png_gain_map = read_capability (object, "png-gain-map");
+            var png_pair = read_capability (object, "png-gain-map-pair");
+            var supports_png_pair = png_gain_map && png_pair;
+            var jxl_gain_map = read_capability (object, "jxl-gain-map");
+            var jxl_profiles = read_capability (object, "jxl-gain-map-profiles");
+            var supports_jxl_profiles = jxl_gain_map && jxl_profiles;
+            var jxl_hlg = read_capability (object, "jxl-gain-map-hlg");
+            var supports_jxl_hlg = supports_jxl_profiles && jxl_hlg;
+            var jxl_pair = read_capability (object, "jxl-gain-map-pair");
+            var supports_jxl_pair = supports_jxl_hlg && jxl_pair;
             var entries = encoders.get_array ();
             var formats = EncoderFormat.all ();
             if (entries.get_length () != formats.length) {
@@ -329,11 +152,11 @@ namespace ImageKit {
                 var description = format.describe (sdr.get_boolean (), hdr.get_boolean (),
                     animation != null && animation.get_boolean (),
                     direct != null && direct.get_boolean (),
-                    multipage != null && multipage.get_boolean (), supports_incremental,
-                    supports_extended_hdr, supports_source_metadata, supports_extended_sequence,
-                    supports_heif_static_hdr, supports_jxl_gain_map, supports_jxl_profiles,
-                    supports_jxl_hlg, supports_png_gain_map, supports_tiff_static_hdr);
-                if (EncoderLayouts.supports_advanced_textures (format) && !supports_advanced_textures) {
+                    multipage != null && multipage.get_boolean (), incremental,
+                    extended_hdr, source_metadata, supports_extended_sequence,
+                    supports_heif_static_hdr, jxl_gain_map, supports_jxl_profiles,
+                    supports_jxl_hlg, png_gain_map, supports_tiff_static_hdr);
+                if (EncoderLayouts.supports_advanced_textures (format) && !advanced_textures) {
                     var hdr_mode = description.get_object_member ("hdr");
                     hdr_mode.set_boolean_member ("available", false);
                     hdr_mode.set_boolean_member ("implemented", false);
@@ -372,12 +195,12 @@ namespace ImageKit {
                 }
                 var collection = description.get_object_member ("multipage");
                 if (format.kind == EncoderKind.EXR) {
-                    collection.set_boolean_member ("named-float-channels", supports_parity_closure &&
+                    collection.set_boolean_member ("named-float-channels", parity_closure &&
                         collection.get_boolean_member ("available"));
                 }
                 if (format.kind in new EncoderKind[] { EncoderKind.ICO, EncoderKind.ICNS }) {
                     var icon_profiles = new Json.Array ();
-                    if (supports_final_layouts && collection.get_boolean_member ("available")) {
+                    if (final_layouts && collection.get_boolean_member ("available")) {
                         foreach (var token in format.kind == EncoderKind.ICO ?
                             new string[] { "dib", "indexed1", "indexed4", "indexed8" } :
                             new string[] { "mono", "jp2", "indexed4", "indexed8" }) {
@@ -388,15 +211,15 @@ namespace ImageKit {
                 }
                 if (format.kind in new EncoderKind[] { EncoderKind.DDS, EncoderKind.KTX,
                     EncoderKind.KTX2 }) {
-                    collection.set_boolean_member ("cubemap", supports_texture_layouts &&
+                    collection.set_boolean_member ("cubemap", texture_layouts &&
                         collection.get_boolean_member ("available"));
-                    collection.set_boolean_member ("mip-chain", supports_texture_layouts &&
+                    collection.set_boolean_member ("mip-chain", texture_layouts &&
                         collection.get_boolean_member ("available"));
                     var expanded_layouts = supports_texture_layouts_v2 &&
                         collection.get_boolean_member ("available");
                     collection.set_boolean_member ("cube-mip-chain", expanded_layouts);
                     collection.set_boolean_member ("cube-array", expanded_layouts &&
-                        supports_cube_arrays);
+                        cube_arrays);
                     var advanced_available = supports_advanced_collections &&
                         collection.get_boolean_member ("available");
                     collection.set_boolean_member ("advanced-texture-collections", advanced_available);
@@ -417,52 +240,52 @@ namespace ImageKit {
                             }
                         }
                     }
-                    if (supports_advanced_profiles && advanced_available) {
+                    if (advanced_profiles && advanced_available) {
                         hdr_layouts.add_string_element ("bc6h-ufloat-balanced");
                         hdr_layouts.add_string_element ("bc6h-sfloat-balanced");
                     }
                     collection.set_array_member ("hdr-layout-compression-options", hdr_layouts);
                     var layout_compression = new Json.Array ();
                     if (expanded_layouts) {
-                        foreach (var block in new string[] { "none", "bc1", "bc2", "bc3",
-                            "bc4", "bc5", "bc4-snorm", "bc5-snorm" }) {
+                        layout_compression.add_string_element ("none");
+                        foreach (var block in EncoderLayouts.bc_compressions ()) {
                             layout_compression.add_string_element (block);
                         }
                     }
                     if (advanced_available) {
                         layout_compression.add_string_element ("bc7-mode6");
                     }
-                    if (supports_specialist_layouts && format.kind == EncoderKind.KTX2 && expanded_layouts) {
+                    if (specialist_layouts && format.kind == EncoderKind.KTX2 && expanded_layouts) {
                         foreach (var block in new string[] { "basis-etc1s", "basis-uastc", "basis-uastc-zstd" }) {
                             layout_compression.add_string_element (block);
                         }
                     }
-                    if (supports_advanced_profiles && advanced_available) {
+                    if (advanced_profiles && advanced_available) {
                         layout_compression.add_string_element ("bc7-balanced");
                         foreach (var block in EncoderLayouts.astc_sdr_compressions (format)) {
                             layout_compression.add_string_element (block);
                         }
                     }
-                    if (supports_parity_closure && advanced_available) {
+                    if (parity_closure && advanced_available) {
                         layout_compression.add_string_element ("bc7-linear");
                     }
                     collection.set_array_member ("layout-compression-options", layout_compression);
                 }
                 if (format.kind == EncoderKind.DDS) {
-                    collection.set_boolean_member ("block-compression", supports_bc_collections &&
+                    collection.set_boolean_member ("block-compression", bc_collections &&
                         collection.get_boolean_member ("available"));
                 }
                 if (format.kind == EncoderKind.KTX) {
-                    collection.set_boolean_member ("block-compression", supports_ktx_bc &&
+                    collection.set_boolean_member ("block-compression", bc_ktx &&
                         collection.get_boolean_member ("available"));
-                    if (!supports_ktx_bc) {
+                    if (!bc_ktx) {
                         var mode = description.get_object_member ("sdr");
                         var compression = new Json.Array ();
                         compression.add_string_element ("none");
-                        if (supports_generated_mipmaps) {
+                        if (generated_mipmaps) {
                             compression.add_string_element ("generate-mipmaps");
                         }
-                        if (supports_advanced_textures) {
+                        if (advanced_textures) {
                             compression.add_string_element ("bc7-mode6");
                         }
                         mode.set_array_member ("compression-options", compression);
@@ -473,16 +296,16 @@ namespace ImageKit {
                     }
                 }
                 if (format.kind == EncoderKind.KTX2) {
-                    collection.set_boolean_member ("block-compression", supports_ktx2_bc &&
+                    collection.set_boolean_member ("block-compression", bc_ktx2 &&
                         collection.get_boolean_member ("available"));
-                    if (!supports_ktx2_bc) {
+                    if (!bc_ktx2) {
                         var mode = description.get_object_member ("sdr");
                         var original = mode.get_array_member ("compression-options");
                         var filtered = new Json.Array ();
                         for (uint option = 0; option < original.get_length (); option++) {
                             var token = original.get_string_element (option);
                             if (!token.has_prefix ("bc") ||
-                                (supports_advanced_textures && token == "bc7-mode6")) {
+                                (advanced_textures && token == "bc7-mode6")) {
                                 filtered.add_string_element (token);
                             }
                         }
@@ -492,9 +315,9 @@ namespace ImageKit {
                         mode.remove_member ("bc2-alpha-bits");
                         mode.remove_member ("bc3-continuous-alpha");
                     }
-                    collection.set_boolean_member ("bc-supercompression", supports_bc_supercompression &&
+                    collection.set_boolean_member ("bc-supercompression", bc_supercompression &&
                         collection.get_boolean_member ("available"));
-                    if (!supports_bc_supercompression) {
+                    if (!bc_supercompression) {
                         var mode = description.get_object_member ("sdr");
                         var original = mode.get_array_member ("compression-options");
                         var filtered = new Json.Array ();
@@ -508,14 +331,14 @@ namespace ImageKit {
                         }
                         mode.set_array_member ("compression-options", filtered);
                     }
-                    collection.set_boolean_member ("zlib-compression", supports_ktx_zlib &&
+                    collection.set_boolean_member ("zlib-compression", compressed_ktx &&
                         collection.get_boolean_member ("available"));
-                    collection.set_boolean_member ("zstd-compression", supports_ktx_zstd &&
+                    collection.set_boolean_member ("zstd-compression", zstd_ktx &&
                         collection.get_boolean_member ("available"));
                 }
-                if ((format.kind == EncoderKind.KTX2 && !supports_ktx_zstd) ||
-                    (format.kind == EncoderKind.DDS && !supports_bc2) ||
-                    (format.kind == EncoderKind.ICNS && !supports_icns_jp2)) {
+                if ((format.kind == EncoderKind.KTX2 && !zstd_ktx) ||
+                    (format.kind == EncoderKind.DDS && !bc2) ||
+                    (format.kind == EncoderKind.ICNS && !jp2_icon)) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
                     var filtered = new Json.Array ();
@@ -532,16 +355,16 @@ namespace ImageKit {
                         mode.remove_member ("bc2-alpha-bits");
                     }
                 }
-                if ((!supports_legacy_icons && (format.kind == EncoderKind.ICO ||
+                if ((!legacy_icons && (format.kind == EncoderKind.ICO ||
                     format.kind == EncoderKind.ICNS)) ||
-                    (!supports_rgb565 && format.kind == EncoderKind.BMP)) {
+                    (!rgb565 && format.kind == EncoderKind.BMP)) {
                     var compression = new Json.Array ();
                     description.get_object_member ("sdr").set_array_member (
                         "compression-options", compression);
                     description.get_object_member ("sdr").remove_member ("rgb565-lossy");
                     description.get_object_member ("sdr").remove_member ("mono-binary-samples-only");
                 }
-                if (!supports_icns_indexed && format.kind == EncoderKind.ICNS) {
+                if (!icns_indexed && format.kind == EncoderKind.ICNS) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
                     var filtered = new Json.Array ();
@@ -555,7 +378,7 @@ namespace ImageKit {
                     mode.remove_member ("indexed-fixed-palette-only");
                     mode.remove_member ("indexed-mini-binary-alpha");
                 }
-                if (!supports_indexed && (format.kind == EncoderKind.BMP ||
+                if (!indexed && (format.kind == EncoderKind.BMP ||
                     format.kind == EncoderKind.ICO)) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
@@ -570,7 +393,7 @@ namespace ImageKit {
                     mode.remove_member ("indexed-exact-palette-only");
                     mode.remove_member ("indexed-binary-alpha");
                 }
-                if (format.kind == EncoderKind.BMP && !supports_bmp_rle) {
+                if (format.kind == EncoderKind.BMP && !bmp_rle) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
                     var filtered = new Json.Array ();
@@ -582,14 +405,14 @@ namespace ImageKit {
                     }
                     mode.set_array_member ("compression-options", filtered);
                 }
-                if ((!supports_bc_data || !supports_bc_signed) && (format.kind == EncoderKind.DDS ||
+                if ((!bc_data || !supports_bc_signed) && (format.kind == EncoderKind.DDS ||
                     format.kind == EncoderKind.KTX || format.kind == EncoderKind.KTX2)) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
                     var filtered = new Json.Array ();
                     for (uint option = 0; option < original.get_length (); option++) {
                         var token = original.get_string_element (option);
-                        if ((supports_bc_data || (token != "bc4" && token != "bc5")) &&
+                        if ((bc_data || (token != "bc4" && token != "bc5")) &&
                             (supports_bc_signed || (token != "bc4-snorm" && token != "bc5-snorm"))) {
                             filtered.add_string_element (token);
                         }
@@ -603,23 +426,23 @@ namespace ImageKit {
                     var filtered = new Json.Array ();
                     for (uint option = 0; option < original.get_length (); option++) {
                         var token = original.get_string_element (option);
-                        if ((!supports_generated_mipmaps && token == "generate-mipmaps") ||
+                        if ((!generated_mipmaps && token == "generate-mipmaps") ||
                             (!supports_generated_bc_mipmaps && token.has_prefix ("generate-mipmaps-")) ||
-                            (!supports_bmp_bitfields && token in new string[] { "rgb555", "bgra" }) ||
-                            (!supports_pam_gray && token in new string[] { "grayscale", "grayscale-alpha" })) {
+                            (!bmp_bitfields && token in new string[] { "rgb555", "bgra" }) ||
+                            (!pam_gray && token in new string[] { "grayscale", "grayscale-alpha" })) {
                             continue;
                         }
                         filtered.add_string_element (token);
                     }
                     mode.set_array_member ("compression-options", filtered);
                     if (format.kind == EncoderKind.BMP) {
-                        mode.set_boolean_member ("bgra-alpha", supports_bmp_bitfields &&
+                        mode.set_boolean_member ("bgra-alpha", bmp_bitfields &&
                             mode.get_boolean_member ("available"));
                     } else if (format.kind == EncoderKind.PAM) {
-                        mode.set_boolean_member ("exact-gray-samples", supports_pam_gray &&
+                        mode.set_boolean_member ("exact-gray-samples", pam_gray &&
                             mode.get_boolean_member ("available"));
                     } else {
-                        mode.set_boolean_member ("generated-mipmaps", supports_generated_mipmaps &&
+                        mode.set_boolean_member ("generated-mipmaps", generated_mipmaps &&
                             mode.get_boolean_member ("available"));
                     }
                 }
@@ -630,13 +453,13 @@ namespace ImageKit {
                         var filtered = new Json.Array ();
                         for (uint option = 0; option < original.get_length (); option++) {
                             var token = original.get_string_element (option);
-                            if ((token != "packbits" || supports_tiff_packbits) &&
-                                (token != "zstd" || supports_tiff_zstd) &&
-                                (supports_tiff_sample_layouts || !(token in new string[] {
+                            if ((token != "packbits" || tiff_packbits) &&
+                                (token != "zstd" || tiff_zstd) &&
+                                (tiff_sample_layouts || !(token in new string[] {
                                     "grayscale", "grayscale-alpha", "planar", "tiled" })) &&
-                                (range != "hdr" || supports_tiff_linear_layouts ||
+                                (range != "hdr" || tiff_linear_layouts ||
                                     !(token in new string[] { "planar", "tiled" })) &&
-                                (range != "hdr" || supports_tiff_linear_gray ||
+                                (range != "hdr" || tiff_linear_gray ||
                                     !(token in new string[] { "grayscale", "grayscale-alpha" }))) {
                                 filtered.add_string_element (token);
                             }
@@ -646,11 +469,11 @@ namespace ImageKit {
                 }
                 if (format.kind == EncoderKind.JP2 || format.kind == EncoderKind.J2K) {
                     var mode = description.get_object_member ("sdr");
-                    mode.set_boolean_member ("precision-layouts", supports_jp2_precision_layouts &&
+                    mode.set_boolean_member ("precision-layouts", jp2_precision_layouts &&
                         mode.get_boolean_member ("available"));
-                    mode.set_boolean_member ("lossy-precision-layouts", supports_jp2_lossy_layouts &&
+                    mode.set_boolean_member ("lossy-precision-layouts", jp2_lossy_layouts &&
                         mode.get_boolean_member ("available"));
-                    if (!supports_jp2_precision_layouts) {
+                    if (!jp2_precision_layouts) {
                         var depths = new Json.Array ();
                         depths.add_int_element (8);
                         depths.add_int_element (16);
@@ -665,12 +488,12 @@ namespace ImageKit {
                 if (format.kind == EncoderKind.KTX2) {
                     foreach (var range in new string[] { "sdr", "hdr" }) {
                         description.get_object_member (range).set_boolean_member (
-                            "level-supercompression", supports_final_layouts);
+                            "level-supercompression", final_layouts);
                     }
                     description.get_object_member ("multipage").set_boolean_member (
-                        "level-supercompression", supports_final_layouts);
+                        "level-supercompression", final_layouts);
                 }
-                if (!supports_final_layouts) {
+                if (!final_layouts) {
                     foreach (var range in new string[] { "sdr", "hdr" }) {
                         var mode = description.get_object_member (range);
                         var original = mode.get_array_member ("compression-options");
@@ -686,7 +509,7 @@ namespace ImageKit {
                         mode.set_array_member ("compression-options", filtered);
                     }
                 }
-                if (!supports_specialist_layouts) {
+                if (!specialist_layouts) {
                     foreach (var range in new string[] { "sdr", "hdr" }) {
                         var mode = description.get_object_member (range);
                         var original = mode.get_array_member ("compression-options");
@@ -711,7 +534,7 @@ namespace ImageKit {
                         description.get_object_member ("sdr").set_array_member ("bit-depths", depths);
                     }
                 }
-                if (!supports_parity_closure) {
+                if (!parity_closure) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
                     var filtered = new Json.Array ();
@@ -723,7 +546,7 @@ namespace ImageKit {
                     }
                     mode.set_array_member ("compression-options", filtered);
                 }
-                if (!supports_advanced_profiles) {
+                if (!advanced_profiles) {
                     foreach (var range in new string[] { "sdr", "hdr" }) {
                         var mode = description.get_object_member (range);
                         var original = mode.get_array_member ("compression-options");
@@ -760,25 +583,25 @@ namespace ImageKit {
                     supports_tiff_static_hdr && supports_extended_sequence &&
                     collection.get_boolean_member_with_default ("direct-hdr-available", false);
                 var item_metadata = tiff_item_metadata || ((format.kind == EncoderKind.HEIF ||
-                    format.kind == EncoderKind.AVIF) && supports_source_metadata &&
+                    format.kind == EncoderKind.AVIF) && source_metadata &&
                     supports_extended_sequence && supports_heif_static_hdr &&
-                    heif_collection_hdr != null && heif_collection_hdr.get_boolean () &&
+                    heif_collection_hdr &&
                     collection.get_boolean_member_with_default ("hdr-available", false));
                 collection.set_boolean_member ("static-hdr-metadata", item_metadata);
                 collection.set_boolean_member ("source-mastering-retention", item_metadata &&
-                    supports_source_metadata);
+                    source_metadata);
                 collection.set_boolean_member ("measured-hdr-light", item_metadata &&
-                    (tiff_item_metadata ? measured_light != null && measured_light.get_boolean () :
-                        measured_items != null && measured_items.get_boolean ()));
+                    (tiff_item_metadata ? measured_light :
+                        measured_items));
                 if (format.kind == EncoderKind.HEIF || format.kind == EncoderKind.AVIF) {
                     collection.set_boolean_member ("extended-hdr-policies", item_metadata);
                 }
                 if (format.kind == EncoderKind.HEIF || format.kind == EncoderKind.AVIF) {
                     var sequence = description.get_object_member ("animation");
-                    var frame_metadata = supports_source_metadata && supports_extended_sequence &&
+                    var frame_metadata = source_metadata && supports_extended_sequence &&
                         (format.kind == EncoderKind.HEIF ?
-                            heif_sequence_hdr != null && heif_sequence_hdr.get_boolean () :
-                            avif_frame_hdr != null && avif_frame_hdr.get_boolean ()) &&
+                            heif_sequence_hdr :
+                            avif_frame_hdr) &&
                         sequence.get_boolean_member_with_default ("hdr-available", false);
                     sequence.set_boolean_member ("static-hdr-metadata", frame_metadata);
                     sequence.set_boolean_member ("source-mastering-retention", frame_metadata);
@@ -787,115 +610,112 @@ namespace ImageKit {
             }
             var catalog = new Json.Object ();
             catalog.set_int_member ("version", 1);
-            catalog.set_boolean_member ("incremental-sequence", supports_incremental);
-            catalog.set_boolean_member ("tiff-packbits", supports_tiff_packbits);
-            catalog.set_boolean_member ("tiff-zstd", supports_tiff_zstd);
-            catalog.set_boolean_member ("bc-data-textures", supports_bc_data);
+            catalog.set_boolean_member ("incremental-sequence", incremental);
+            catalog.set_boolean_member ("tiff-packbits", tiff_packbits);
+            catalog.set_boolean_member ("tiff-zstd", tiff_zstd);
+            catalog.set_boolean_member ("bc-data-textures", bc_data);
             catalog.set_boolean_member ("bc-signed-textures", supports_bc_signed);
-            catalog.set_boolean_member ("texture-layouts", supports_texture_layouts);
-            catalog.set_boolean_member ("advanced-still-textures", supports_advanced_textures);
+            catalog.set_boolean_member ("texture-layouts", texture_layouts);
+            catalog.set_boolean_member ("advanced-still-textures", advanced_textures);
             catalog.set_boolean_member ("bptc-all-mode-decode", supports_bptc_modes);
             catalog.set_boolean_member ("advanced-texture-collections", supports_advanced_collections);
             catalog.set_boolean_member ("texture-layouts-v2", supports_texture_layouts_v2);
-            catalog.set_boolean_member ("texture-cube-arrays", supports_cube_arrays);
-            catalog.set_boolean_member ("ktx2-bc-supercompression", supports_bc_supercompression);
-            catalog.set_boolean_member ("generated-mipmaps", supports_generated_mipmaps);
+            catalog.set_boolean_member ("texture-cube-arrays", cube_arrays);
+            catalog.set_boolean_member ("ktx2-bc-supercompression", bc_supercompression);
+            catalog.set_boolean_member ("generated-mipmaps", generated_mipmaps);
             catalog.set_boolean_member ("generated-bc-mipmaps", supports_generated_bc_mipmaps);
-            catalog.set_boolean_member ("priority2-parity-closure", supports_parity_closure);
-            catalog.set_boolean_member ("priority2-advanced-profiles", supports_advanced_profiles);
-            catalog.set_boolean_member ("priority2-specialist-layouts", supports_specialist_layouts);
-            catalog.set_boolean_member ("priority2-final-layouts", supports_final_layouts);
-            catalog.set_boolean_member ("jp2-precision-layouts", supports_jp2_precision_layouts);
-            catalog.set_boolean_member ("jp2-lossy-precision-layouts", supports_jp2_lossy_layouts);
-            catalog.set_boolean_member ("tiff-sample-layouts", supports_tiff_sample_layouts);
-            catalog.set_boolean_member ("tiff-linear-sample-layouts", supports_tiff_linear_layouts);
-            catalog.set_boolean_member ("tiff-linear-gray-layouts", supports_tiff_linear_gray);
-            catalog.set_boolean_member ("tiff-collection-layouts", supports_tiff_collection_layouts);
-            catalog.set_boolean_member ("bmp-bitfield-variants", supports_bmp_bitfields);
-            catalog.set_boolean_member ("pam-gray", supports_pam_gray);
-            catalog.set_boolean_member ("ktx2-bc", supports_ktx2_bc);
-            catalog.set_boolean_member ("bmp-rle", supports_bmp_rle);
-            catalog.set_boolean_member ("icns-indexed", supports_icns_indexed);
-            catalog.set_boolean_member ("apng-range", apng_range != null && apng_range.get_boolean ());
-            catalog.set_boolean_member ("extended-hdr", supports_extended_hdr);
+            catalog.set_boolean_member ("priority2-parity-closure", parity_closure);
+            catalog.set_boolean_member ("priority2-advanced-profiles", advanced_profiles);
+            catalog.set_boolean_member ("priority2-specialist-layouts", specialist_layouts);
+            catalog.set_boolean_member ("priority2-final-layouts", final_layouts);
+            catalog.set_boolean_member ("jp2-precision-layouts", jp2_precision_layouts);
+            catalog.set_boolean_member ("jp2-lossy-precision-layouts", jp2_lossy_layouts);
+            catalog.set_boolean_member ("tiff-sample-layouts", tiff_sample_layouts);
+            catalog.set_boolean_member ("tiff-linear-sample-layouts", tiff_linear_layouts);
+            catalog.set_boolean_member ("tiff-linear-gray-layouts", tiff_linear_gray);
+            catalog.set_boolean_member ("tiff-collection-layouts", tiff_collection_layouts);
+            catalog.set_boolean_member ("bmp-bitfield-variants", bmp_bitfields);
+            catalog.set_boolean_member ("pam-gray", pam_gray);
+            catalog.set_boolean_member ("ktx2-bc", bc_ktx2);
+            catalog.set_boolean_member ("bmp-rle", bmp_rle);
+            catalog.set_boolean_member ("icns-indexed", icns_indexed);
+            catalog.set_boolean_member ("apng-range", apng_range);
+            catalog.set_boolean_member ("sequence-descriptive-metadata", sequence_metadata);
+            catalog.set_boolean_member ("extended-hdr", extended_hdr);
             catalog.set_boolean_member ("heif-static-hdr", supports_heif_static_hdr);
             catalog.set_boolean_member ("tiff-icc-static-hdr", supports_tiff_static_hdr);
             catalog.set_boolean_member ("extended-sequence-hdr", supports_extended_sequence);
-            catalog.set_boolean_member ("measured-hdr-light", supports_extended_hdr &&
-                measured_light != null && measured_light.get_boolean ());
+            catalog.set_boolean_member ("measured-hdr-light", extended_hdr &&
+                measured_light);
             catalog.set_boolean_member ("avif-sequence-content-light", supports_extended_sequence &&
-                avif_light != null && avif_light.get_boolean ());
+                avif_light);
             catalog.set_boolean_member ("avif-sequence-frame-hdr", supports_extended_sequence &&
-                supports_source_metadata && avif_frame_hdr != null && avif_frame_hdr.get_boolean ());
+                source_metadata && avif_frame_hdr);
             catalog.set_boolean_member ("apng-static-hdr", supports_extended_sequence &&
-                apng_static != null && apng_static.get_boolean ());
-            catalog.set_boolean_member ("apng-source-mastering", supports_source_metadata &&
-                supports_extended_sequence && apng_mastering != null &&
-                apng_mastering.get_boolean ());
-            catalog.set_boolean_member ("heif-sequence-static-hdr", supports_source_metadata &&
-                supports_extended_sequence && heif_sequence_hdr != null &&
-                heif_sequence_hdr.get_boolean ());
+                apng_static);
+            catalog.set_boolean_member ("apng-source-mastering", source_metadata &&
+                supports_extended_sequence && apng_mastering);
+            catalog.set_boolean_member ("heif-sequence-static-hdr", source_metadata &&
+                supports_extended_sequence && heif_sequence_hdr);
             catalog.set_boolean_member ("measured-hdr-items", supports_extended_sequence &&
-                supports_source_metadata && supports_heif_static_hdr &&
-                heif_collection_hdr != null && heif_collection_hdr.get_boolean () &&
-                measured_items != null && measured_items.get_boolean ());
-            catalog.set_boolean_member ("heif-collection-static-hdr", supports_source_metadata &&
+                source_metadata && supports_heif_static_hdr &&
+                heif_collection_hdr &&
+                measured_items);
+            catalog.set_boolean_member ("heif-collection-static-hdr", source_metadata &&
                 supports_extended_sequence && supports_heif_static_hdr &&
-                heif_collection_hdr != null && heif_collection_hdr.get_boolean ());
-            catalog.set_boolean_member ("png-gain-map", supports_png_gain_map);
+                heif_collection_hdr);
+            catalog.set_boolean_member ("png-gain-map", png_gain_map);
             catalog.set_boolean_member ("png-gain-map-pair", supports_png_pair);
             foreach (var carrier in new string[] { "uhdr", "heif", "avif" }) {
                 var flag = carrier + "-gain-map-pair";
-                var available = object.get_boolean_member_with_default (flag, false);
+                var available = read_capability (object, flag);
                 catalog.set_boolean_member (flag, available);
-                var gamut = object.get_member (flag + "-primaries");
-                if (gamut != null && gamut.get_value_type () != typeof (bool)) {
-                    throw new ImageError.INVALID_RESPONSE ("Invalid Ultra HDR rendition gamut capability");
-                }
-                catalog.set_boolean_member (flag + "-primaries", available && gamut != null &&
-                    gamut.get_boolean ());
+                var gamut = read_capability (object, flag + "-primaries");
+                catalog.set_boolean_member (flag + "-primaries", available && gamut);
             }
-            catalog.set_boolean_member ("jxl-gain-map", supports_jxl_gain_map);
+            catalog.set_boolean_member ("jxl-gain-map", jxl_gain_map);
             catalog.set_boolean_member ("jxl-gain-map-profiles", supports_jxl_profiles);
             catalog.set_boolean_member ("jxl-gain-map-hlg", supports_jxl_hlg);
             catalog.set_boolean_member ("jxl-gain-map-pair", supports_jxl_pair);
             foreach (var carrier in new string[] { "png", "jxl" }) {
-                var flag = carrier + "-gain-map-pair-primaries";
-                var capability = object.get_member (flag);
-                if (capability != null && capability.get_value_type () != typeof (bool)) {
-                    throw new ImageError.INVALID_RESPONSE ("Invalid explicit rendition primaries capability");
-                }
-                catalog.set_boolean_member (flag, (carrier == "png" ? supports_png_pair :
-                    supports_jxl_pair) && capability != null && capability.get_boolean ());
+                describe_pair_flag (object, catalog, carrier, "-primaries",
+                    carrier == "png" ? supports_png_pair : supports_jxl_pair);
             }
             foreach (var carrier in new string[] { "png", "jxl" }) {
                 foreach (var suffix in new string[] { "-icc", "-icc-hdr" }) {
-                    var flag = carrier + "-gain-map-pair" + suffix;
-                    var capability = object.get_member (flag);
-                    if (capability != null && capability.get_value_type () != typeof (bool)) {
-                        throw new ImageError.INVALID_RESPONSE ("Invalid custom rendition ICC capability");
-                    }
-                    catalog.set_boolean_member (flag, (carrier == "png" ? supports_png_pair :
-                        supports_jxl_pair) && capability != null && capability.get_boolean ());
+                    describe_pair_flag (object, catalog, carrier, suffix,
+                        carrier == "png" ? supports_png_pair : supports_jxl_pair);
                 }
             }
-            var exr_white = object.get_member ("exr-reference-white");
-            if (exr_white != null && exr_white.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid OpenEXR reference-white capability");
+            foreach (var flag in new string[] { "exr-reference-white", "jxl-tone-metadata" }) {
+                catalog.set_boolean_member (flag, read_capability (object, flag));
             }
-            catalog.set_boolean_member ("exr-reference-white", exr_white != null &&
-                exr_white.get_boolean ());
-            var jxl_tone = object.get_member ("jxl-tone-metadata");
-            if (jxl_tone != null && jxl_tone.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid JPEG XL tone-metadata capability");
-            }
-            catalog.set_boolean_member ("jxl-tone-metadata", jxl_tone != null &&
-                jxl_tone.get_boolean ());
-            catalog.set_boolean_member ("source-metadata", supports_source_metadata);
+            catalog.set_boolean_member ("source-metadata", source_metadata);
             catalog.set_array_member ("encoders", result);
             var node = new Json.Node (Json.NodeType.OBJECT);
             node.set_object (catalog);
             return Json.to_string (node, false);
+        }
+
+        /** Reads an optional worker flag without accepting non-Boolean JSON values. */
+        private static bool read_capability (Json.Object object, string key) throws Error {
+            var node = object.get_member (key);
+            if (node == null) {
+                return false;
+            }
+            if (node.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid encoder capability: %s", key);
+            }
+            return node.get_boolean ();
+        }
+
+        /** Validates an independent rendition option even when its parent is unavailable. */
+        private static void describe_pair_flag (Json.Object source, Json.Object catalog,
+                                                string carrier, string suffix,
+                                                bool available) throws Error {
+            var flag = carrier + "-gain-map-pair" + suffix;
+            var capability = read_capability (source, flag);
+            catalog.set_boolean_member (flag, available && capability);
         }
     }
 }

@@ -338,54 +338,51 @@ static uint32_t ktx_base_format(uint32_t format)
     return is_bc_single(format) ? 0x1903 : is_bc_data(format) ? 0x8227 : 0x1908;
 }
 
+/** One shared mapping for legacy BC selectors and their standardized container identifiers. */
+typedef struct {
+    const char *selector;
+    uint32_t dxgi, gl, vk;
+} BcProfile;
+
+static const BcProfile bc_profiles[] = {
+    {"bc1", 72, 0x8c4d, 134},
+    {"bc2", 75, 0x8c4e, 136},
+    {"bc3", 78, 0x8c4f, 138},
+    {"bc4", 80, 0x8dbb, 139},
+    {"bc4-snorm", 81, 0x8dbc, 140},
+    {"bc5", 83, 0x8dbd, 141},
+    {"bc5-snorm", 84, 0x8dbe, 142},
+};
+
+/** Resolves an exact codec suffix, without accepting unknown layouts or prefixes. */
+static const BcProfile *bc_profile(const char *selector)
+{
+    for (size_t index = 0; index < sizeof(bc_profiles) / sizeof(bc_profiles[0]); index++) {
+        if (!strcmp(selector, bc_profiles[index].selector)) {
+            return &bc_profiles[index];
+        }
+    }
+    return NULL;
+}
+
 /** Maps explicit KTX 1 compressed formats to the shared BC decoder identifiers. */
 static uint32_t ktx_bc_format(uint32_t internal)
 {
-    switch (internal) {
-    case 0x8c4d:
-        return 72;
-    case 0x8c4e:
-        return 75;
-    case 0x8c4f:
-        return 78;
-    case 0x8dbb:
-        return 80;
-    case 0x8dbc:
-        return 81;
-    case 0x8dbd:
-        return 83;
-    case 0x8dbe:
-        return 84;
-    default:
-        return 0;
+    for (size_t index = 0; index < sizeof(bc_profiles) / sizeof(bc_profiles[0]); index++) {
+        if (internal == bc_profiles[index].gl) {
+            return bc_profiles[index].dxgi;
+        }
     }
+    return 0;
 }
 
 /** Maps an explicit KTX output selector to the shared block format. */
 static uint32_t ktx_bc_internal(const char *format)
 {
-    if (!strcmp(format, "ktx-bc1") || !strcmp(format, "ktx2-bc1")) {
-        return 0x8c4d;
-    }
-    if (!strcmp(format, "ktx-bc2") || !strcmp(format, "ktx2-bc2")) {
-        return 0x8c4e;
-    }
-    if (!strcmp(format, "ktx-bc3") || !strcmp(format, "ktx2-bc3")) {
-        return 0x8c4f;
-    }
-    if (!strcmp(format, "ktx-bc4") || !strcmp(format, "ktx2-bc4")) {
-        return 0x8dbb;
-    }
-    if (!strcmp(format, "ktx-bc5") || !strcmp(format, "ktx2-bc5")) {
-        return 0x8dbd;
-    }
-    if (!strcmp(format, "ktx-bc4-snorm") || !strcmp(format, "ktx2-bc4-snorm")) {
-        return 0x8dbc;
-    }
-    if (!strcmp(format, "ktx-bc5-snorm") || !strcmp(format, "ktx2-bc5-snorm")) {
-        return 0x8dbe;
-    }
-    return 0;
+    const char *selector = !strncmp(format, "ktx-", 4) ? format + 4 :
+        !strncmp(format, "ktx2-", 5) ? format + 5 : NULL;
+    const BcProfile *profile = selector ? bc_profile(selector) : NULL;
+    return profile ? profile->gl : 0;
 }
 
 /** Resolves a single-level KTX2 BC selector and its outer lossless compressor. */
@@ -411,24 +408,23 @@ bool image_texture_supercompressed_bc(const char *format, char payload[24], bool
 /** Maps supported Vulkan BC formats to the shared BC decoder identifiers. */
 static uint32_t ktx2_bc_format(uint32_t vk_format)
 {
-    switch (vk_format) {
-    case 134:
-        return 72;
-    case 136:
-        return 75;
-    case 138:
-        return 78;
-    case 139:
-        return 80;
-    case 140:
-        return 81;
-    case 141:
-        return 83;
-    case 142:
-        return 84;
-    default:
-        return 0;
+    for (size_t index = 0; index < sizeof(bc_profiles) / sizeof(bc_profiles[0]); index++) {
+        if (vk_format == bc_profiles[index].vk) {
+            return bc_profiles[index].dxgi;
+        }
     }
+    return 0;
+}
+
+/** Maps a shared BC identifier to its Vulkan format, or the existing RGBA8 default. */
+static uint32_t ktx2_vk_format(uint32_t dxgi)
+{
+    for (size_t index = 0; index < sizeof(bc_profiles) / sizeof(bc_profiles[0]); index++) {
+        if (dxgi == bc_profiles[index].dxgi) {
+            return bc_profiles[index].vk;
+        }
+    }
+    return 43;
 }
 
 /** Builds a Khronos basic descriptor for a supported BC block format. */
@@ -840,9 +836,7 @@ static bool write_ktx_header_mode(FILE *file, bool version2, uint32_t width, uin
         uint32_t offset = align_level(descriptor_end, alignment);
         uint8_t padding[16] = {0};
         memcpy(header, ktx2_magic, 12);
-        write_le(header + 12, bc_format == 72 ? 134 : bc_format == 75 ? 136 :
-            bc_format == 78 ? 138 : bc_format == 80 ? 139 : bc_format == 81 ? 140 :
-            bc_format == 83 ? 141 : bc_format == 84 ? 142 : 43, 4);
+        write_le(header + 12, ktx2_vk_format(bc_format), 4);
         write_le(header + 16, 1, 4);
         write_le(header + 20, width, 4);
         write_le(header + 24, height, 4);
@@ -1148,28 +1142,8 @@ static uint32_t dds_dxgi(const char *format)
     if (!strcmp(format, "dds")) {
         return 29; // R8G8B8A8_UNORM_SRGB
     }
-    if (!strcmp(format, "dds-bc1")) {
-        return 72; // BC1_UNORM_SRGB
-    }
-    if (!strcmp(format, "dds-bc2")) {
-        return 75; // BC2_UNORM_SRGB
-    }
-    if (!strcmp(format, "dds-bc3")) {
-        return 78; // BC3_UNORM_SRGB
-    }
-    if (!strcmp(format, "dds-bc4")) {
-        return 80; // BC4_UNORM
-    }
-    if (!strcmp(format, "dds-bc5")) {
-        return 83; // BC5_UNORM
-    }
-    if (!strcmp(format, "dds-bc4-snorm")) {
-        return 81; // BC4_SNORM
-    }
-    if (!strcmp(format, "dds-bc5-snorm")) {
-        return 84; // BC5_SNORM
-    }
-    return 0;
+    const BcProfile *profile = !strncmp(format, "dds-", 4) ? bc_profile(format + 4) : NULL;
+    return profile ? profile->dxgi : 0;
 }
 
 /** Calculates one exact stored layer length for supported DXGI formats. */
@@ -1773,8 +1747,7 @@ bool image_texture_write_layered_header(FILE *file, const char *format, uint32_t
     uint32_t dfd_offset = 80 + 24 * levels;
     uint32_t position = dfd_offset + (uint32_t)descriptor_size;
     memcpy(header, ktx2_magic, 12);
-    write_le(header + 12, bc == 72 ? 134 : bc == 75 ? 136 : bc == 78 ? 138 :
-        bc == 80 ? 139 : bc == 81 ? 140 : bc == 83 ? 141 : bc == 84 ? 142 : 43, 4);
+    write_le(header + 12, ktx2_vk_format(bc), 4);
     write_le(header + 16, 1, 4);
     write_le(header + 20, width, 4);
     write_le(header + 24, height, 4);

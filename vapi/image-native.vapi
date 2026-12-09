@@ -253,6 +253,11 @@ namespace ImageNative {
     public bool write_collection_hdr (string source, string target, string format, int depth,
         int transfer, int quality, string display, double minimum, double maximum,
         int cll, int fall, bool retain_mastering) throws GLib.Error;
+    /** Writes independent HEIF/AVIF descriptive tags with optional HDR metadata. */
+    [CCode (cname = "image_codec_write_collection_descriptive")]
+    public bool write_collection_descriptive (string source, string target, string format,
+        int depth, int transfer, int quality, string display, double minimum, double maximum,
+        int cll, int fall, bool retain_mastering) throws GLib.Error;
     /** Inspects PNG animation controls beyond the MIME sniff prefix. */
     [CCode (cname = "image_codec_probe_apng")]
     public int probe_apng (string source, out int count, out int loops, out int transfer,
@@ -345,6 +350,8 @@ namespace ImageNative {
     /** Verifies exact source ICC bytes in the encoded output. */
     [CCode (cname = "image_codec_verify_source_icc")]
     public bool verify_source_icc (Vips.Image image, string target) throws GLib.Error;
+    [CCode (cname = "image_codec_verify_sequence_sdr_profile")]
+    public bool verify_sequence_sdr_profile (Vips.Image image);
     /** Assembles a sequence with optional TIFF page-local metadata. */
     /** Assembles a direct HDR JPEG XL animation with verified global tone metadata. */
     [CCode (cname = "image_codec_write_jxl_sequence_tone")]

@@ -32,11 +32,15 @@ def project_source_digest(root: Path) -> str:
 def run_matched(archive: Path, source: Path, workdir: Path, samples: int,
                 raw_fixtures: Path | None, require_gpu: bool) -> dict:
     """Build and compare two sources, retaining explicit coverage status per stage."""
+    from source_release import source_digest
+
     result = {
         "status": "blocked", "baseline_archive": str(archive),
         "baseline_archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
         "candidate_source": str(source),
         "candidate_source_sha256": project_source_digest(source),
+        "candidate_release_source_sha256": source_digest(source),
+        "gpu_candidate_build": False,
         "raw_qualification": "not_measured",
         "physical_gpu_qualification": "not_measured",
     }
@@ -177,12 +181,18 @@ def main() -> int:
                 fixture = build / "tests/large.tiff"
             if benchmark is not None and fixture is not None:
                 qualify_gpu(result, benchmark, fixture, workdir / "gpu-telemetry.json")
+                # Explicit binaries are useful for diagnostics but have no build provenance.
+                result["gpu_candidate_build"] = args.gpu_executable is None
         if (args.diagnose_viewer_memory and
                 result["status"] in ("passed_cpu_only", "passed_cpu_and_gpu")):
             qualify_viewer_diagnostics(
                 result, workdir / "candidate-build/build-glycin-enabled",
                 workdir, args.diagnostic_cycles,
             )
+        from source_release import source_digest
+
+        if result["candidate_release_source_sha256"] != source_digest(source):
+            raise ValueError("Candidate source changed during matched qualification")
         if args.require_gpu and result["status"] != "passed_cpu_and_gpu":
             result["status"] = "blocked"
             result["reason"] = "Physical GPU telemetry unavailable or not qualified"

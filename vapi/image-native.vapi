@@ -319,6 +319,10 @@ namespace ImageNative {
     public bool verify_source_icc (Vips.Image image, string target) throws GLib.Error;
     [CCode (cname = "image_codec_verify_sequence_sdr_profile")]
     public bool verify_sequence_sdr_profile (Vips.Image image);
+    /** Saves an animation with its verified Rec.2020 SDR ICC and no descriptive tags. */
+    [CCode (cname = "image_codec_write_wide_webp_animation")]
+    public bool write_wide_webp_animation (Vips.Image image, string target, int quality,
+        bool lossless) throws GLib.Error;
     /** Assembles a sequence with optional TIFF page-local metadata. */
     /** Assembles a direct HDR JPEG XL animation with verified global tone metadata. */
     [CCode (cname = "image_codec_write_jxl_sequence_tone")]

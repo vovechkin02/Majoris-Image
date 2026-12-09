@@ -489,7 +489,7 @@ namespace ImageKit {
 
         /** Plans the same container profile and metadata policy used for complete-document export. */
         private static ExportOptions plan_container_conversion (ImageDocument document,
-                                                               ExportOptions settings, bool pages)
+                                                               owned ExportOptions settings, bool pages)
                                                                throws Error {
             if (settings.uses_conversion_policy ()) {
                 settings.validate ();

@@ -68,9 +68,12 @@ namespace ImageKit {
             strip.set_int ("loop", (int) loops);
             strip.set_array_int ("delay", delays);
             var target = output + "." + capability.id;
-            if (capability.kind == EncoderKind.WEBP) {
+            if (wide) {
+                ImageNative.write_wide_webp_animation (strip, target, settings.quality,
+                    settings.lossless);
+            } else if (capability.kind == EncoderKind.WEBP) {
                 ImageProcessor.check (strip.write_to_file (target, "Q", settings.quality,
-                    "lossless", settings.lossless, "strip", !wide, null));
+                    "lossless", settings.lossless, "strip", true, null));
             } else {
                 ImageProcessor.check (strip.write_to_file (target, "strip", true, null));
             }

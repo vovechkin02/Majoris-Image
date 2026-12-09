@@ -859,6 +859,9 @@ gboolean image_codec_verify_source_icc(VipsImage *image, const char *target, GEr
 
 /** Checks that the encoded raster carries the normalized Rec.2020 SDR profile. */
 gboolean image_codec_verify_sequence_sdr_profile(VipsImage *image);
+/** Saves an animation with its verified Rec.2020 SDR ICC and no descriptive tags. */
+gboolean image_codec_write_wide_webp_animation(VipsImage *image, const char *target,
+    int quality, gboolean lossless, GError **error);
 /** Encodes a sequence with optional selected TIFF page metadata retention. */
 gboolean image_codec_write_sequence_metadata(const char *source, const char *target,
     const char *format, int depth, int transfer, int quality, gboolean lossless,

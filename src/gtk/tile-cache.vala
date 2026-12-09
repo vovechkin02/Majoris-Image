@@ -13,22 +13,12 @@ namespace ImageKit {
                                             int turns, bool flipped_x, bool flipped_y,
                                             double angle = 0) {
             TileBounds result = { double.MAX, double.MAX, -double.MAX, -double.MAX };
-            var radians = angle * Math.PI / 180;
-            var cosine = Math.cos (radians);
-            var sine = Math.sin (radians);
-            for (int i = 0; i < 4; i++) {
-                double x = (i % 2 == 0 ? 0 : width) - center_x;
-                double y = (i < 2 ? 0 : height) - center_y;
-                var rotated_x = cosine * x + sine * y;
-                y = -sine * x + cosine * y;
-                x = rotated_x;
-                for (int turn = 0; turn < turns; turn++) {
-                    double old_x = x;
-                    x = y;
-                    y = -old_x;
-                }
-                x = ((flipped_x ? -x : x) - offset_x) / scale;
-                y = ((flipped_y ? -y : y) - offset_y) / scale;
+            var transform = ViewportTransform (center_x, center_y, offset_x, offset_y,
+                scale, turns, flipped_x, flipped_y);
+            for (var index = 0; index < 4; index++) {
+                double x, y;
+                transform.to_image (index % 2 == 0 ? 0 : width, index < 2 ? 0 : height,
+                    out x, out y, angle);
                 result.left = double.min (result.left, x);
                 result.top = double.min (result.top, y);
                 result.right = double.max (result.right, x);

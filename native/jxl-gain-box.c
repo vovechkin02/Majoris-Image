@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #include <brotli/decode.h>
 
 #define MAX_BOX_BYTES (32u * 1024u * 1024u)
@@ -16,7 +18,7 @@ static uint8_t *decompress_box(const uint8_t *input, size_t length, size_t *size
 {
     BrotliDecoderState *decoder = BrotliDecoderCreateInstance(NULL, NULL, NULL);
     size_t capacity = INITIAL_BUFFER_BYTES;
-    uint8_t *buffer = malloc(capacity);
+    uint8_t *buffer = g_try_malloc(capacity);
     size_t used = 0;
     if (!decoder || !buffer) {
         goto fail;
@@ -37,7 +39,7 @@ static uint8_t *decompress_box(const uint8_t *input, size_t length, size_t *size
             break;
         }
         capacity *= 2;
-        uint8_t *larger = realloc(buffer, capacity);
+        uint8_t *larger = g_try_realloc(buffer, capacity);
         if (!larger) {
             break;
         }
@@ -47,7 +49,7 @@ fail:
     if (decoder) {
         BrotliDecoderDestroyInstance(decoder);
     }
-    free(buffer);
+    g_free(buffer);
     return NULL;
 }
 
@@ -110,7 +112,7 @@ int image_codec_jxl_gain_box(const uint8_t *data, size_t length,
     }
     return *payload ? 1 : 0;
 fail:
-    free(*owned);
+    g_free(*owned);
     *owned = NULL;
     *payload = NULL;
     *payload_size = 0;

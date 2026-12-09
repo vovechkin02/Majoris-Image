@@ -422,7 +422,7 @@ static bool linearize(const ColorSpace *space, double rgb[3])
         } else if (space->gamma) {
             rgb[c] = pow(code, space->gamma);
         } else if (space->transfer == 16) {
-            rgb[c] = image_codec_pq_to_linear(code) / 203;
+            rgb[c] = image_codec_pq_to_linear(code) / IMAGE_WORKING_WHITE_NITS;
         } else if (space->transfer == 18) {
             rgb[c] = image_codec_hlg_to_linear(code);
         } else {

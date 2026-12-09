@@ -43,7 +43,8 @@ typedef enum {
     IMAGE_PRESENTATION_HLG_SDR = 6,
     IMAGE_PRESENTATION_P3_TONE_MAPPED = 7,
     IMAGE_PRESENTATION_BT2020_TONE_MAPPED = 8,
-    IMAGE_PRESENTATION_HLG_TONE_MAPPED = 9
+    IMAGE_PRESENTATION_HLG_TONE_MAPPED = 9,
+    IMAGE_PRESENTATION_SRGB_TONE_MAPPED = 10
 } ImagePresentationEncoding;
 
 /** Converts bounded packed working pixels into the requested texture encoding. */

@@ -1,10 +1,12 @@
+#include "tiff-layout.h"
+
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <tiffio.h>
 
-#include "tiff-layout.h"
+#include <glib.h>
+
+#include <tiffio.h>
 
 #define TIFF_LAYOUT_PIXEL_LIMIT (32ULL * 1024 * 1024)
 #define TIFF_LAYOUT_FLOAT_PIXEL_LIMIT (16ULL * 1024 * 1024)
@@ -64,7 +66,7 @@ static bool write_rows(TIFF *file, const uint8_t *pixels, uint32_t width, uint32
 {
     unsigned planes = planar ? channels : 1;
     unsigned row_channels = planar ? 1 : channels;
-    uint8_t *row = malloc((size_t)width * row_channels * bytes);
+    uint8_t *row = g_try_malloc((size_t)width * row_channels * bytes);
     if (!row) {
         return false;
     }
@@ -91,7 +93,7 @@ static bool write_rows(TIFF *file, const uint8_t *pixels, uint32_t width, uint32
             valid = TIFFWriteScanline(file, row, y, (uint16_t)plane) >= 0;
         }
     }
-    free(row);
+    g_free(row);
     return valid;
 }
 
@@ -101,7 +103,7 @@ static bool write_tiles(TIFF *file, const uint8_t *pixels, uint32_t width, uint3
 {
     size_t stride = TIFF_LAYOUT_TILE_EDGE * bands * bytes;
     size_t tile_size = stride * TIFF_LAYOUT_TILE_EDGE;
-    uint8_t *tile = malloc(tile_size);
+    uint8_t *tile = g_try_malloc(tile_size);
     if (!tile) {
         return false;
     }
@@ -118,7 +120,7 @@ static bool write_tiles(TIFF *file, const uint8_t *pixels, uint32_t width, uint3
             valid = TIFFWriteTile(file, tile, x, y, 0, 0) >= 0;
         }
     }
-    free(tile);
+    g_free(tile);
     return valid;
 }
 

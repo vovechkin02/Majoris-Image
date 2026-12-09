@@ -94,7 +94,8 @@ private float crop_sample (PixelBuffer pixels, int x, int y, int channel) {
 }
 
 /** Verifies that viewport orientation and crop edits describe the original image, not its preview. */
-private async void verify_crop_export (Gtk.Box parent, File source, File animation) throws Error {
+private async void verify_crop_export (Gtk.Box parent, File source, File animation, File pages)
+    throws Error {
     var crop = new ImageCropView ();
     parent.append (crop);
     try {
@@ -111,16 +112,32 @@ private async void verify_crop_export (Gtk.Box parent, File source, File animati
         assert (crop.get_crop (out x, out y, out width, out height));
         assert (width == 16 && height == 16 && x == 4 && y == 0);
         crop.constrain_ratio (0);
-        crop.set_crop (3, 4, 10, 6);
+        crop.set_region (PixelRegion (3, 4, 10, 6));
+        crop.set_guide (CropGuide.CENTER);
+        assert (crop.crop_guide == CropGuide.CENTER && crop.guide_mode == "center");
+        crop.set_guide_mode ("quarters");
+        assert (crop.crop_guide == CropGuide.QUARTERS);
         view.zoom_to (32);
         view.pan_by (32, -24);
         view.rotate_clockwise ();
         view.flip_horizontal ();
         assert (crop.get_crop (out x, out y, out width, out height));
         assert (x == 3 && y == 4 && width == 10 && height == 6);
+        var typed_crop = crop.capture_crop ();
+        assert (typed_crop.document == document && typed_crop.width == 6 &&
+            typed_crop.height == 10 && typed_crop.rotation == CropRotation.CLOCKWISE_90 &&
+            typed_crop.flip_x && !typed_crop.flip_y);
+        var typed_pixels = yield typed_crop.render_pixels ();
+        assert (typed_pixels.width == 6 && typed_pixels.height == 10);
         var base_recipe = new RenderOptions ();
         base_recipe.nearest_neighbor = true;
         crop.set_straightening (2.5);
+        try {
+            crop.capture_crop ();
+            assert_not_reached ();
+        } catch (ImageError.UNSUPPORTED error) {
+            assert (error.message.length > 0);
+        }
         var edited = crop.create_recipe (base_recipe);
         assert (edited.turns == 1 && edited.flip_x && !edited.flip_y);
         assert (edited.angle == 2.5 && edited.nearest_neighbor && base_recipe.angle == 0);
@@ -131,12 +148,13 @@ private async void verify_crop_export (Gtk.Box parent, File source, File animati
         } catch (IOError.INVALID_ARGUMENT error) {
             // An invalid rectangle leaves the current selection unchanged.
         }
-        var recipe = crop.create_recipe ();
         var target = File.new_for_path (Path.build_filename (Environment.get_tmp_dir (),
             "crop-export.png"));
+        var typed_options = new ConversionOptions (ImageFormat.PNG);
+        typed_options.metadata_policy = MetadataPolicy.REMOVE;
+        yield typed_crop.export_to (target, typed_options);
         var options = new ExportOptions ();
         options.metadata = "remove-all";
-        yield new EncoderRegistry ().encode_document (document, target, options, recipe);
         var exported = yield new DecoderRegistry ().open (new ImageSource (target));
         assert (exported.width == 6 && exported.height == 10);
         // CW rotation followed by display-horizontal flip transposes the selected rectangle.
@@ -193,10 +211,34 @@ private async void verify_crop_export (Gtk.Box parent, File source, File animati
         // The selected source is captured with its frame index, not the original animation.
         yield view.load_file (animation);
         yield view.seek_frame (1);
-        var frame_edit = crop.capture_edit ();
+        var frame_edit = crop.capture_crop ();
         assert (frame_edit.document.frame == 1);
         yield view.seek_frame (2);
         assert (frame_edit.document.frame == 1 && view.selected_document.frame == 2);
+        yield view.load_file (pages);
+        assert (view.page_count == 2 && crop.has_selection);
+        crop.set_region (PixelRegion (0, 0, 1, 1));
+        var page_crop = crop.capture_crop ();
+        var page_cancel = new Cancellable ();
+        ulong handler = view.notify["state"].connect (() => {
+            if (view.state == ViewState.LOADING) {
+                page_cancel.cancel ();
+            }
+        });
+        try {
+            yield view.set_page (1, page_cancel);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert (view.selected_document == page_crop.document);
+            var retained = crop.get_region ();
+            assert (retained.width == 1 && retained.height == 1);
+        } finally {
+            view.disconnect (handler);
+        }
+        yield view.set_page (1);
+        var next = crop.get_region ();
+        assert (next.width == view.image_width && next.height == view.image_height);
+        assert (page_crop.document.page == 0 && view.selected_document.page == 1);
         view.clear ();
         assert (!crop.has_selection);
         yield verify_media_crop (crop, source, target.get_parent ());
@@ -337,13 +379,15 @@ private async void verify_frame_selector (Gtk.Box parent, File animation, File v
         yield wait_for ("bounded frame thumbnails", () => thumbnails_ready (strip));
         view.configure_playback (2, "repeat");
         assert (view.playback_rate == 2 && view.playback_loop == "repeat");
+        assert (view.playback_loop_mode == PlaybackLoopMode.REPEAT && view.frame_count == 3);
         try {
             view.configure_playback (0, "source");
             assert_not_reached ();
         } catch (IOError.INVALID_ARGUMENT error) {
             assert (view.playback_rate == 2);
         }
-        view.configure_playback (1, "source");
+        view.set_playback (1, PlaybackLoopMode.SOURCE);
+        assert (view.playback_loop == "source" && view.playback_loop_mode == PlaybackLoopMode.SOURCE);
         bool scan_done = false;
         bool scan_canceled = false;
         selector.prepare_timeline.begin (null, (object, result) => {
@@ -538,8 +582,33 @@ async void verify_view_lifecycle_and_navigation (ImageView view, ImageView other
     }
 
     view.visible = false;
-    yield view.load_file (png);
+    var stream = yield png.read_async (Priority.DEFAULT, null);
+    yield view.load_stream (stream);
+    assert (!stream.is_closed ());
+    yield stream.close_async (Priority.DEFAULT, null);
     assert (view.state == ViewState.READY && view.image_width == 24);
+    var opened = view.document;
+    yield view.load_document (opened);
+    assert (view.document == opened && view.state == ViewState.READY);
+    uint8[] encoded;
+    FileUtils.get_data (png.get_path (), out encoded);
+    yield view.load_bytes (new Bytes (encoded));
+    assert (view.state == ViewState.READY && view.image_width == 24);
+    bool staged_canceled = false;
+    view.load_bytes.begin (new Bytes (encoded), null, null, (object, result) => {
+        try {
+            view.load_bytes.end (result);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            staged_canceled = true;
+        } catch (Error error) {
+            assert_not_reached ();
+        }
+    });
+    view.clear ();
+    yield wait_for ("superseded staged image", () => staged_canceled);
+    assert (view.state == ViewState.EMPTY && view.document == null);
+    yield view.load_file (png);
     assert (!view.animated && !view.playing);
     yield view.load_file (File.new_for_path (webp_path));
     assert (view.document.mime_type == "image/webp" && !view.animated && !view.playing);
@@ -588,6 +657,28 @@ async void verify_view_lifecycle_and_navigation (ImageView view, ImageView other
     assert (view.current_page == 0 && other.image_width == 24);
     yield view.set_page (1);
     assert (view.current_page == 1 && view.state == ViewState.READY);
+    var selected = view.selected_document;
+    try {
+        yield view.set_page (view.page_count);
+        assert_not_reached ();
+    } catch (IOError.INVALID_ARGUMENT error) {
+        assert (view.state == ViewState.READY && view.selected_document == selected);
+    }
+    var page_cancel = new Cancellable ();
+    ulong cancel_handler = view.notify["state"].connect (() => {
+        if (view.state == ViewState.LOADING) {
+            page_cancel.cancel ();
+        }
+    });
+    try {
+        yield view.set_page (0, page_cancel);
+        assert_not_reached ();
+    } catch (IOError.CANCELLED error) {
+        assert (view.state == ViewState.READY && view.current_page == 1);
+        assert (view.selected_document == selected);
+    } finally {
+        view.disconnect (cancel_handler);
+    }
     view.rotate_clockwise ();
     view.flip_horizontal ();
     view.actual_size ();
@@ -741,7 +832,7 @@ async void verify_view_lifecycle_and_navigation (ImageView view, ImageView other
     // Loading and disposing multiple independent viewers must release their
     // documents, metadata and textures without retaining parented widgets.
     var parent = (Gtk.Box) view.get_parent ();
-    yield verify_crop_export (parent, png, File.new_for_path (animations[0]));
+    yield verify_crop_export (parent, png, File.new_for_path (animations[0]), tiff);
     yield verify_frame_selector (parent, File.new_for_path (animations[0]),
         File.new_for_path (animations[1]), tiff,
         File.new_for_path (Path.build_filename (Path.get_dirname (animations[0]),

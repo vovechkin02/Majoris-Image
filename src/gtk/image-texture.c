@@ -172,6 +172,9 @@ GBytes *image_presentation_prepare_finish(GAsyncResult *result, GError **error)
 GdkTexture *image_texture_new_presentation(GBytes *bytes, int width, int height, gsize stride,
     int encoding)
 {
+    if (encoding == IMAGE_PRESENTATION_SRGB_TONE_MAPPED) {
+        return image_texture_new(bytes, width, height, stride);
+    }
     if (encoding == IMAGE_PRESENTATION_PQ) {
         return image_texture_new_pq(bytes, width, height, stride);
     }

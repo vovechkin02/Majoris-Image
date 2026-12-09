@@ -98,6 +98,21 @@ def check_builder() -> None:
     recipe.props.version = 3
     recipe.props.straighten_crop = True
     assert recipe.copy().props.straighten_crop
+    ImageKitGtk.ImageCanvas.register_type()
+    canvas = Gtk.Builder.new_from_string(
+        "<interface><object class='ImageKitCanvas' id='canvas'/>"
+        "</interface>", -1
+    ).get_object("canvas")
+    assert isinstance(canvas, ImageKitGtk.ImageCanvas)
+    assert canvas.props.buffer is None and canvas.props.show_transparency
+    assert canvas.get_accessible_role() == Gtk.AccessibleRole.IMG
+    assert callable(ImageKit.MutablePixelBuffer.snapshot)
+    assert callable(ImageKit.ImageConverter.convert_pixels)
+    assert callable(ImageKit.ImageConverter.convert_pixels_finish)
+    assert callable(ImageKitGtk.ImageCropView.capture_crop)
+    assert callable(ImageKit.ThumbnailGenerator.generate_desktop)
+    assert ImageKit.PixelFormat.RGBA8
+    assert len(ImageKit.FormatRegistry().output_formats()) == 34
 
 
 def check_thumbnail() -> None:

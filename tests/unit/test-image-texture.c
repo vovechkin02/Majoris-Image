@@ -181,6 +181,20 @@ static void test_prepared_color_states(void)
         gdk_color_state_unref(state);
         g_bytes_unref(result.bytes);
     }
+    ConversionResult working = {loop, NULL, NULL};
+    image_presentation_prepare_async(bytes, IMAGE_PRESENTATION_SRGB_TONE_MAPPED, NULL,
+        converted, &working);
+    g_main_loop_run(loop);
+    g_assert_no_error(working.error);
+    g_assert_nonnull(working.bytes);
+    float mapped[4];
+    memcpy(mapped, g_bytes_get_data(working.bytes, NULL), sizeof mapped);
+    g_autoptr(GdkTexture) sdr = image_texture_new_presentation(working.bytes, 1, 1,
+        sizeof mapped, IMAGE_PRESENTATION_SRGB_TONE_MAPPED);
+    assert_float_rgba_and_color_state(sdr, gdk_color_state_get_srgb_linear(), mapped);
+    g_assert_cmpfloat_with_epsilon(mapped[0], 1.6 / 2.6, .00005);
+    g_assert_cmpfloat(mapped[3], ==, input[3]);
+    g_bytes_unref(working.bytes);
     ConversionResult bright = {loop, NULL, NULL};
     image_presentation_prepare_with_tone_async(bytes, IMAGE_PRESENTATION_P3_TONE_MAPPED,
         IMAGE_TONE_BRIGHT, NULL, converted, &bright);

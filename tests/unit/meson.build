@@ -83,6 +83,13 @@ hdr_presentation_test = executable(
 )
 test('HDR and wide-gamut presentation references', hdr_presentation_test, suite: 'unit')
 
+tone_map_test = executable(
+  'test-tone-map',
+  'test-tone-map.c',
+  dependencies: native_api,
+)
+test('Shared worker SDR tone mapping', tone_map_test, suite: 'unit')
+
 custom_pair_fixtures = [
   meson.project_source_root() / 'tests/fixtures/custom-rgb-gamma.icc',
   meson.project_source_root() / 'tests/fixtures/custom-rgb-pq.icc',
@@ -93,7 +100,7 @@ hdr_icc_pair_test = executable(
   ['test-hdr-icc-pair.c', '../../native/hdr-icc-pair.c', '../../native/hdr-icc-matrix.c',
    '../../native/hdr-transfer.c', '../../native/gain-map.c'],
   include_directories: include_directories('../../native'),
-  dependencies: math,
+  dependencies: [math, gio],
   c_args: ['-DIMAGE_CODEC_TEST_FIXTURES=1'],
 )
 test('Custom ICC gain-map SDR PQ and HLG endpoints', hdr_icc_pair_test,
@@ -122,7 +129,7 @@ hdr_icc_multiplex_test = executable(
    '../../native/hdr-icc-multiplex.c',
    '../../native/hdr-icc-mpe.c', '../../native/hdr-icc-pcs.c', '../../native/material-tiff.c'],
   include_directories: include_directories('../../native'),
-  dependencies: [math, dependency('libtiff-4', version: '>=4.5')],
+  dependencies: [math, gio, dependency('libtiff-4', version: '>=4.5')],
 )
 test('ICC.2 material channel composition', hdr_icc_multiplex_test, suite: 'unit')
 
@@ -177,6 +184,7 @@ icc_decode_budget_test = executable(
   'test-icc-decode-budget',
   ['test-icc-decode-budget.c', '../../native/icc-decode-budget.c'],
   include_directories: include_directories('../../native'),
+  dependencies: gio,
 )
 test('ICC decoder allocation budget', icc_decode_budget_test, suite: 'unit')
 
@@ -184,7 +192,7 @@ jxl_gain_box_test = executable(
   'test-jxl-gain-box',
   ['test-jxl-gain-box.c', '../../native/jxl-gain-box.c'],
   include_directories: include_directories('../../native'),
-  dependencies: [dependency('libbrotlidec'), dependency('libbrotlienc')],
+  dependencies: [gio, dependency('libbrotlidec'), dependency('libbrotlienc')],
 )
 test('JPEG XL gain-box framing and expansion budget', jxl_gain_box_test, suite: 'unit')
 
@@ -218,7 +226,7 @@ heif_sequence_metadata_test = executable(
   ['test-heif-sequence-metadata.c', '../../native/heif-sequence-metadata.c',
    '../../native/hdr-metadata.c'],
   include_directories: include_directories('../../native'),
-  dependencies: [math, dependency('libpng'), dependency('zlib')],
+  dependencies: [gio, math, dependency('libpng'), dependency('zlib')],
 )
 test('HEIF independent sequence HDR sample descriptions', heif_sequence_metadata_test, suite: 'unit')
 
@@ -457,7 +465,7 @@ metadata_carrier_test = executable(
   'test-metadata-carrier',
   ['test-metadata-carrier.c', '../../native/metadata-carrier.c', '../../native/metadata-heif.c'],
   include_directories: include_directories('../../native'),
-  dependencies: [dependency('zlib'), dependency('libheif')],
+  dependencies: [gio, dependency('zlib'), dependency('libheif')],
   c_args: ['-D_POSIX_C_SOURCE=200809L'],
 )
 test('Descriptive metadata carrier integrity', metadata_carrier_test, suite: 'unit')
@@ -476,3 +484,10 @@ staged_input_test = executable(
   include_directories: include_directories('../../native'),
 )
 test('Shared binary fields and IAS1 staging', staged_input_test, suite: 'unit')
+
+worker_operation_test = executable(
+  'test-worker-operation',
+  ['test-worker-operation.vala', '../../src/worker/worker-operation.vala'],
+  dependencies: gio,
+)
+test('Typed worker operation compatibility', worker_operation_test, suite: 'unit')

@@ -325,7 +325,8 @@ JxlSequenceWriter *image_jxl_sequence_create_tone(unsigned width, unsigned heigh
     unsigned transfer, unsigned loops, int quality, bool lossless, double minimum,
     double threshold, bool relative)
 {
-    double target = transfer == 16 ? 10000 : transfer == 18 ? 1000 : 203;
+    double target = transfer == 16 ? IMAGE_PQ_PEAK_NITS : transfer == 18 ? IMAGE_HLG_PEAK_NITS :
+        IMAGE_WORKING_WHITE_NITS;
     if (!image_codec_jxl_tone_valid(target, minimum, threshold, relative) ||
         (minimum > 0 && !lossless) ||
         ((transfer == 13 || transfer == 14) && (minimum != 0 || threshold != 0 || relative)) ||

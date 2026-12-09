@@ -20,6 +20,18 @@ namespace ImageKit {
          */
         public async Bytes generate_page (ImageSource source, int edge, int page,
                                           Cancellable? cancel = null) throws Error {
+            return yield generate_internal (source, edge, page, true, cancel);
+        }
+
+        /** Generates a PNG without reading or writing the private preview cache. */
+        public async Bytes generate_uncached (ImageSource source, int edge,
+                                               Cancellable? cancel = null) throws Error {
+            return yield generate_internal (source, edge, 0, false, cancel);
+        }
+
+        /** Shares validation, isolated decoding and publication between thumbnail consumers. */
+        private async Bytes generate_internal (ImageSource source, int edge, int page,
+                                                bool use_cache, Cancellable? cancel) throws Error {
             if (edge < 1 || edge > 1024 || page < 0) {
                 throw new IOError.INVALID_ARGUMENT ("Invalid thumbnail size or page");
             }
@@ -32,7 +44,7 @@ namespace ImageKit {
             OperationProfile.record ("source-stamp", started);
             var directory = File.new_for_path (Path.build_filename (Environment.get_user_cache_dir (), "majoris-image", "thumbnails-v2"));
             File? saved = null;
-            if (key != "" && DirUtils.create_with_parents (directory.get_path (), 0700) == 0) {
+            if (use_cache && key != "" && DirUtils.create_with_parents (directory.get_path (), 0700) == 0) {
                 var cache_key = Checksum.compute_for_string (ChecksumType.SHA256,
                     "%s:%d:%d".printf (key, edge, page));
                 saved = directory.get_child (cache_key + ".png");
@@ -55,7 +67,7 @@ namespace ImageKit {
                         stop.set_error_if_cancelled ();
                         var wait = new TimeoutSource (25);
                         wait.set_callback (() => {
-                            generate_page.callback ();
+                            generate_internal.callback ();
                             return Source.REMOVE;
                         });
                         wait.attach (MainContext.get_thread_default ());
@@ -105,10 +117,11 @@ namespace ImageKit {
                     throw new ImageError.INVALID_RESPONSE ("Invalid PNG thumbnail");
                 }
 
+                if (key != "" && key != (yield source.stamp (stop))) {
+                    throw new ImageError.SOURCE_CHANGED ("Image changed during thumbnail generation");
+                }
+                stop.set_error_if_cancelled ();
                 if (saved != null) {
-                    if (key != (yield source.stamp (stop))) {
-                        throw new ImageError.SOURCE_CHANGED ("Image changed during thumbnail generation");
-                    }
                     try {
                         yield publish (saved.get_path (), png, stop);
                     } catch (IOError.CANCELLED e) {

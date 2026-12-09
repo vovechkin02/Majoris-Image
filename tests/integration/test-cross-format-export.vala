@@ -460,17 +460,34 @@ private async void verify_fidelity_conversion () throws Error {
         assert (cropped.width == 8 && cropped.height == 8);
         assert (Math.fabs (sample_channel (cropped.preview, 0) - 2.0) < 0.025);
         assert (Math.fabs (sample_channel (cropped.preview, 3) - 0.5) < 0.005);
+        var converter = new ImageConverter ();
+        var typed_jpeg = converter.plan (source, new ConversionOptions (ImageFormat.JPEG));
+        assert (typed_jpeg.format == ImageFormat.ULTRA_HDR_JPEG &&
+            typed_jpeg.dynamic_range == ImageDynamicRange.HDR &&
+            typed_jpeg.sample_depth == SampleDepth.AUTOMATIC);
+        var incompatible = new ConversionOptions (ImageFormat.PNG);
+        incompatible.color_space = ConversionColorSpace.SRGB;
+        try {
+            converter.plan (source, incompatible);
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            assert (error.message.length > 0);
+        }
         FileUtils.set_contents (webp.get_path (), "unchanged");
         try {
-            yield encoder.encode_document (source, webp);
+            yield converter.convert_document (source, webp, new ConversionOptions (ImageFormat.WEBP));
             assert_not_reached ();
         } catch (ImageError.EXPORT error) {
             string contents;
             FileUtils.get_contents (webp.get_path (), out contents);
             assert (contents == "unchanged");
         }
-        var sdr = ExportOptions.for_destination (webp, true);
-        yield encoder.encode_document (source, webp, sdr, crop);
+        var sdr = new ConversionOptions (ImageFormat.WEBP);
+        sdr.dynamic_range = DynamicRangePolicy.SDR;
+        sdr.color_space = ConversionColorSpace.SRGB;
+        var plan = converter.plan (source, sdr);
+        assert (plan.format == ImageFormat.WEBP && plan.dynamic_range == ImageDynamicRange.SDR);
+        yield converter.convert_crop (source, webp, sdr, PixelRegion (4, 4, 8, 8));
         var converted = yield decoder.open (new ImageSource (webp));
         assert (!converted.hdr && converted.has_alpha && converted.bit_depth == 8);
         assert (converted.width == 8 && converted.height == 8);

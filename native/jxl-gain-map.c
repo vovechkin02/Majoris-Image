@@ -325,7 +325,7 @@ static gboolean linear_base_pixel(const GainMapRaster *base, size_t offset, int 
             linear[channel] = pow(code, 1 / base->color.gamma);
             break;
         case JXL_TRANSFER_FUNCTION_PQ:
-            linear[channel] = image_codec_pq_to_linear(code) / 203.0;
+            linear[channel] = image_codec_pq_to_linear(code) / IMAGE_WORKING_WHITE_NITS;
             break;
         case JXL_TRANSFER_FUNCTION_HLG:
             linear[channel] = image_codec_hlg_to_linear(code);
@@ -505,7 +505,7 @@ VipsImage *image_codec_jxl_gain_map_read(const char *path, GError **error)
         return NULL;
     }
 #ifndef IMAGE_CODEC_JXL_GAIN_MAP
-    free(owned);
+    g_free(owned);
     g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                         "JPEG XL gain-map bundle API is unavailable");
     return NULL;
@@ -583,7 +583,7 @@ VipsImage *image_codec_jxl_gain_map_read(const char *path, GError **error)
 done:
     image_icc_pair_clear(&matrix_profile);
     image_hdr_icc_transform_free(transform);
-    free(owned);
+    g_free(owned);
     clear_raster(&base);
     clear_raster(&map);
     if (!result && (!error || !*error)) {
@@ -811,7 +811,7 @@ static bool alternate_icc(const uint8_t *icc, size_t icc_size, bool hdr_base,
         samples[i] = (cmsUInt16Number)lround(fmin(1, fmax(0, light)) * UINT16_MAX);
     }
     cmsToneCurve *curve = cmsBuildTabulatedToneCurve16(NULL, G_N_ELEMENTS(samples), samples);
-    cmsCIEXYZ luminance = {0, hdr_base ? 203 : 10000, 0};
+    cmsCIEXYZ luminance = {0, hdr_base ? IMAGE_WORKING_WHITE_NITS : 10000, 0};
     const uint8_t cicp[] = {'c', 'i', 'c', 'p', 0, 0, 0, 0, 2, 16, 0, 1};
     bool ok = curve && cmsWriteTag(profile, cmsSigRedTRCTag, curve) &&
         cmsWriteTag(profile, cmsSigGreenTRCTag, curve) &&

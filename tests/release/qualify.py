@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from package_evidence import maintainer
 from package_evidence import verify as verify_packages
 from source_release import source_digest
 from verify_image_corpus import verify_manifest
@@ -22,6 +23,7 @@ CORE_TESTS = {
     "GPU profiling subprocess safety policy",
     "RAW fixture and physical GPU preflight policy",
     "Private decoder routing compatibility",
+    "Typed worker operation compatibility",
     "Glycin source precision reconciliation",
     "HDR display and ISO gain-map references",
     "HDR and wide-gamut presentation references",
@@ -29,6 +31,7 @@ CORE_TESTS = {
     "Bounded APNG container timing",
     "Shared binary fields and IAS1 staging",
     "Original-resolution crop and geometry fidelity",
+    "Mutable pixel storage and snapshots",
     "Release qualification evidence policy",
     "Clean source and package qualification policy",
     "Real-world corpus preflight policy",
@@ -101,6 +104,7 @@ GTK_TESTS = {
     "Photos public full-quality workflow",
     "GtkBuilder view loading",
     "GTK view lifecycle and navigation",
+    "GTK canvas pixel presentation and lifecycle",
     "GTK viewer readiness and load errors",
     "Consumer HDR crop and selected-frame export",
 }
@@ -194,6 +198,10 @@ def verify_release_inputs(root: Path, build: Path, parser: argparse.ArgumentPars
         parser.error("Meson build is configured for a different source tree")
     # The installed phase is planned, not asserted to have already passed.
     options = verify_profile(info, "release", True, parser)
+    try:
+        maintainer(root)
+    except (OSError, ValueError) as error:
+        parser.error(f"Release maintainer preflight failed: {error}")
     raw_root = Path(options["raw_fixtures"])
     corpus = Path(options["image_corpus"])
     if not raw_root.is_absolute() or not corpus.is_absolute():
@@ -359,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
             configured = json.loads((info / "meson-info.json").read_text(encoding="utf-8"))
             if Path(configured["directories"]["source"]).resolve() != root:
                 raise ValueError("Meson build is configured for a different source tree")
+            maintainer(root)
             digest = source_digest(root)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             parser.error(f"Invalid package qualification evidence: {error}")

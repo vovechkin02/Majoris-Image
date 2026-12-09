@@ -1,12 +1,14 @@
 project(
   'majoris-image',
   ['c', 'cpp', 'vala'],
-  version: '2.0.1',
+  version: '0.1.9',
   license: 'GPL-3.0-or-later',
   meson_version: '>=1.4',
   default_options: ['c_std=gnu11', 'cpp_std=c++17', 'warning_level=1'],
 )
 
+# The product version restarts at 0.1; installed ABI 2 consumers retain their version contract.
+abi_library_version = '2.8.0'
 pkg = import('pkgconfig')
 c_compiler = meson.get_compiler('c')
 add_project_arguments('-DGETTEXT_PACKAGE="majoris-image"', language: 'c')

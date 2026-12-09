@@ -1,30 +1,13 @@
-# Majoris Image
+# Majoris-Image
 
-**Version:** 2.0.1 · **Public API/ABI:** 2 · **Worker protocol:** 1  
-**Platform:** Debian 13 (Trixie) / Majoris OS · **License:** GPL-3.0-or-later
+**Product version:** 0.1.9 · **Installed API/ABI:** 2 (additive library version 2.8.0)  
+**Platform:** Debian 13 (Trixie) / Majoris OS · **License:** GPL-3.0-or-later  
+**Status:** Priority 10 production qualification candidate; build, runtime and target evidence pending.
 
-**Status:** Release candidate; current-source native, package and target qualification pending.
-
-Majoris Image is an embeddable, sandboxed image-processing framework for
-applications such as Majoris Photos and Files. **ImageKit** is its headless
-GObject Core for probing, decoding, rendering, exporting and thumbnails;
-**ImageKitGtk** supplies a reusable GTK4 image viewer (`ImageKitView`) and
-non-destructive crop surface (`ImageKitCropView`).
-Applications do not need to implement their own image decode pipelines.
-ImageKit is a fidelity-first image control, not a photographic editor. Its
-pixel operations are limited to presentation, format conversion and basic
-geometry. Creative adjustments and filters are not supported. Independent
-HDR rendition assembly and automatic DDS/KTX/KTX2 mipmap generation have
-been retired; existing image decoding and ordinary conversion remain supported.
-See the [migration contract](docs/api-2.md#independent-hdr-rendition-pairs)
-and [product scope](docs/product-scope.md) for the compatibility policy. See the
-[release readiness guide](docs/RELEASE.md) and
-[target-system qualification](docs/target-qualification.md) for the current software,
-package, physical-display and consumer qualification requirements. The
-[historical verification index](docs/verification/README.md) retains earlier
-implementation reports without treating them as current release evidence. The mandatory [consumer codec conversion matrix](docs/TESTING.md#ordinary-codec-conversion-matrix)
-qualifies the ordinary Save As workflow across the existing encoder catalog;
-matched performance qualification checks decoded output as well as timing.
+Majoris-Image is a reusable GTK4 image component with a headless GLib/GObject
+core. It is intended for Photos, Files, Paintbrush, and other consumers that
+need correct image display, conversion, rectangular crop, desktop thumbnails,
+and mutable pixel access. The library is not an editor.
 
 ## Contents
 
@@ -42,30 +25,42 @@ matched performance qualification checks decoded output as well as timing.
 
 ## Features
 
-- Still images, multipage documents, animated images and supported RAW
-  cameras, with capability negotiation per input file.
-- High-depth and float RGBA processing; HDR input, ICC/CICP interpretation
-  where supported, and color-managed SDR tone mapping.
-- Source-precision checks that reconcile independent animation and color
-  probe metadata before accepting Glycin fallback output.
-- Region rendering, zoom, pan, rotation, flipping, progressive viewport
-  tiles and a bounded cache in the optional GTK4 viewer.
-- Compatible global EXIF/XMP retention in APNG, JPEG XL and WebP animation conversion,
-  and verified item-local descriptive metadata in HEIF/AVIF collections.
-- Original-resolution fallback crop staging writes selected rows rather than
-  transporting the entire source raster. Export-only fallback staging accepts
-  edges up to 32,768 pixels within the unchanged total pixel and 1 GiB budgets.
-- Built-in image thumbnailing and a freedesktop desktop thumbnailer.
-- Non-destructive render recipes and image export, including Ultra
-  HDR gain maps in the full profile and **lossless JPEG quarter-turn export** in 2.0.1.
-- Read-only isolated workers using Bubblewrap, bounded input/output and
-  cancellation; compatible headless operation.
+- GTK4 image viewing, pan, zoom, fit, basic orientation and native animation
+  or page navigation; compatible SDR/HDR presentation and SDR fallback.
+- Original-resolution rectangular crop selection, exact pixel extraction and typed export.
+- Typed, fidelity-first conversion of selected stills and compatible complete
+  documents. Source HDR is retained unless SDR conversion is explicitly requested.
+- Color-managed SDR PNG thumbnails for all supported readers, through the
+  direct library API and the registered desktop thumbnailer. Files and desktop
+  consumers can use the shared desktop cache through their normal thumbnail
+  infrastructure; the executable no longer populates a duplicate private cache.
+- Immutable canonical float32 linear-sRGB pixels, six mutable packed storage formats,
+  validated region operations, dirty notifications, and sandboxed image processing.
+- GTK4 ImageCanvas with original-pixel input, mutable raster presentation, pixel-aligned
+  zoom, transparency, optional grid, and incremental visible-region updates.
+- Shared automatic SDR tone-mapping kernel for previews, thumbnails, exports
+  and wide-gamut GTK presentation; no display-dependent export decisions.
 
-**Important:** The supported release requires its declared codec inventory. Decoder availability depends on the installed codec libraries,
-Glycin loaders, and optional build features. An advertised format family does
-not guarantee that every file variant or animation track can be decoded.
+**Scope boundary:** No drawing tools, layers, undo stack, filters, creative
+adjustments, mastering, vector/RAW authoring, media playback or animation
+construction in the new API. Mutable pixel storage and the GTK `ImageCanvas`
+are implemented; the host application owns every drawing operation. Existing
+ABI 2 specialist interfaces remain for legacy consumers during migration and
+are not supported entry points for new applications. See the
+[scope and retirement contract](docs/product-scope.md).
 
 ## Supported image formats
+
+Use `ImageKit.FormatRegistry` for typed discovery. `output_formats()` lists
+all 34 defined output identities. `installed_outputs()` returns installed
+SDR, HDR, direct HDR, gain-map, animation and collection capability flags.
+`installed_inputs()` returns reader capabilities by MIME type, including
+input-only RAW and vector sources. These are installed capabilities, not a
+guarantee that a particular image can be converted without information loss.
+`infer_output()` resolves destination aliases without accessing the file.
+The legacy JSON catalogs remain available to ABI 2 consumers. Desktop
+thumbnail registration uses the same validated reader capability records.
+
 
 The full release retains the 34 existing export identifiers and all existing
 readers, including historical and texture formats. The table summarizes ordinary
@@ -110,26 +105,6 @@ without verified decoded color state is rejected for strict fidelity export.
 See [HDR presentation](docs/hdr-presentation.md), [metadata preservation](docs/metadata-preservation.md)
 and [the detailed API](docs/api-2.md).
 
-## Image and media ownership
-
-ImageKit owns still rasters, vector rasterization, developed RAW images,
-multipage image containers, image-native animation (GIF, APNG, WebP and timed
-image sequences), image transformations and image encoding. A separate media
-library owns audiovisual tracks, video containers and video-backed frame
-extraction. Android/Samsung Motion Photos and Apple Live Photo image/video
-pairs require application-level coordination: ImageKit handles the primary
-still; Media handles embedded or paired video. `MotionPhoto.discover()` locates
-recognized embedded byte ranges, including linked Extended XMP and validated
-HEIF/AVIF `mpvd` directories. `MotionPhoto.read_still_identifier()` reads Apple's
-still-side ContentIdentifier, `pair_live_photo()` compares it with Media's verified
-video identifier, `pair()` accepts explicitly matched companions, and
-`stage_video()` creates a private `MediaClip`. `MediaFrame`
-exchanges decoded, color-managed still samples with ImageKit rendering and export.
-`MediaFrameSource` stages larger canonical rows into private file-backed storage
-(up to 1 GiB, including 8K UHD input) without increasing `PixelBuffer` limits.
-No video decoder or playback dependency is added. See [format scope](docs/format-scope.md)
-and [image/media interoperability](docs/media-interoperability.md).
-
 ## Requirements and dependencies
 
 **Build target:** Debian 13, Meson **1.4 or later**, Vala, a C/C++ toolchain,
@@ -149,7 +124,7 @@ older TurboJPEG or a transcoder-only libktx build. See the
 [verification report](docs/verification/verification-post-codex-priority2-specialist-codecs.md).
 The full build requires libuhdr >= 2.0.2 with HEIF/AVIF container support
 (`UHDR_ENABLE_HEIF=ON` upstream), in addition to the native HEVC/AV1 plugins.
-Glycin 1, libavif >= 1.1, libjxl >= 0.11 and libheif >= 1.23.7 with the
+Glycin 1 (required by default), libavif >= 1.1, libjxl >= 0.11 and libheif >= 1.23.7 with the
 image-sequence API are required by their respective full profiles. Use current
 Debian 13 security updates for libheif. See [animation codec scope](docs/animation-codecs.md).
 
@@ -183,8 +158,8 @@ meson compile -C build
 meson install -C build
 ```
 
-The commands use the project's feature defaults; Meson reports which optional
-libraries were detected. `meson install` may require suitable permissions for
+The full build requires Glycin, the native codec inventory, gain maps, and image
+sequences by default. Reduced diagnostic configurations are not full releases. `meson install` may require suitable permissions for
 the chosen prefix. Build on a Linux filesystem when packaging for Debian.
 
 ### Headless Core
@@ -216,7 +191,8 @@ meson compile -C build-headless
 dpkg-buildpackage -us -uc -b
 ```
 
-The packages include `libmajoris-image2`, `libmajoris-image-gtk4-2`,
+Debian uses epoch `1:0.1.9` so upgrades from the reference 2.0.1 package remain
+monotonic. The source product version is `0.1.9`. The packages include `libmajoris-image2`, `libmajoris-image-gtk4-2`,
 `libmajoris-image-dev`, `majoris-image-worker` and
 `majoris-image-thumbnailer`. The full profile needs a Majoris-provided or compatible Debian 13 backport
 of libuhdr >= 2.0.2, built with HEIF/AVIF support; the Debian package index
@@ -238,238 +214,195 @@ source fingerprint. The source and package procedure is described in
 
 ## Quick start
 
-For ordinary Save As operations, use `EncoderRegistry.encode_document(document,
-destination)` or `CropEdit.export_still(destination)`. Destination-based
-fidelity defaults preserve HDR, precision, color and alpha where representable.
-`ExportOptions.for_destination()` allows explicit SDR conversion, compositing
-and other compatible settings. See [the public API](docs/api-2.md).
+These are Vala snippets for asynchronous consumer methods. Use `ImageKit`
+for both Core and GTK Vala types. All I/O and conversion methods propagate
+errors and accept `GLib.Cancellable`; GTK controls belong to the GTK main context.
 
-### Open an image from Vala (headless)
+### View an image
 
 ```vala
-using GLib;
-using ImageKit;
-
-async ImageDocument open_image (File file, Cancellable? cancellable = null) throws Error {
-    var registry = new DecoderRegistry ();
-    var source = new ImageSource (file);
-    return yield registry.open (source, null, cancellable);
-}
+var view = new ImageKit.ImageView ();
+yield view.load_file (source_file, null, cancellable);
+view.fit_to_view ();
 ```
 
-Compile applications using the installed `majoris-image-1` Vala package and
-`pkg-config` metadata. For input without a filename, use
-`yield ImageSource.from_stream (...)` or `yield ImageSource.from_bytes (...)`.
+Use `load_stream()`, `load_bytes()` or `load_document()` for other inputs.
+The stream is read from its current position and remains caller-owned. A newer
+load supersedes older staging, decoding and presentation requests. For native
+animation, use `frame_count`, `seek_frame()`, `set_playback()` and the typed
+`playback_loop_mode`; for collections, use `page_count` and `set_page()`.
+Invalid or canceled page selection retains the prior image if the new page
+has not been committed. `widget_to_image()` and `image_to_widget()` map pixel
+edges through the same zoom, pan and orientation geometry as rendering.
+ImageView contains no application toolbar or file dialogs. HDR submission
+status remains distinct from verified physical HDR scanout.
 
 ### Convert or save an image
 
 ```vala
-var encoder = new ImageKit.EncoderRegistry ();
-var document = yield new ImageKit.DecoderRegistry ().open (
-    new ImageKit.ImageSource (source_file));
-// Save the selected still using the destination extension, preserving fidelity.
-yield encoder.encode_document (document, destination);
-// Alternatively, keep all animation frames or collection pages.
-yield encoder.encode_complete_document (document, sequence_destination);
+var source = new ImageKit.ImageSource (source_file);
+var options = new ImageKit.ConversionOptions (ImageKit.ImageFormat.JPEG_XL);
+var converter = new ImageKit.ImageConverter ();
+yield converter.convert (source, destination_file, options, cancellable);
+
+// Explicitly permit HDR-to-SDR mapping for an SDR output.
+var sdr = new ImageKit.ConversionOptions (ImageKit.ImageFormat.PNG);
+sdr.dynamic_range = ImageKit.DynamicRangePolicy.SDR;
+yield converter.convert (source, sdr_destination_file, sdr, cancellable);
 ```
 
-The destination extension is resolved against the existing encoder catalog.
-Missing or unsupported extensions fail unless explicit export settings supply a
-format. To intentionally convert HDR to SDR, create
-`ExportOptions.for_destination(destination, true)`. To composite transparency,
-call `settings.set_composite_background(red, green, blue)` with encoded sRGB
-components in the range 0–1. Explicit `ExportOptions` retain their previous
-behavior. No default conversion silently flattens a whole animation or drops HDR.
+Use `convert_document()` for the selected frame/page, or
+`convert_complete_document()` for a compatible entire sequence/collection.
+`convert_source(source, destination, options, ConversionScope.COMPLETE)` probes
+and converts a complete source without requiring an existing document.
+`plan(document, options, scope)` returns the negotiated format, range, sample
+depth and image count without publishing. It is not an installed-codec or
+pixel-fidelity guarantee. `convert_pixels()` saves canonical immutable pixels
+without borrowing source metadata, including snapshots of mutable rasters.
 
-### Embed the GTK4 viewer
+For explicit SDR color conversion, set `color_space` to a supported standard
+space such as `ConversionColorSpace.SRGB` or `DISPLAY_P3`. The default `SOURCE`
+negotiates a compatible source-aware profile; it does not promise identical ICC
+bytes. `CompressionPolicy.LOSSY` requests an ordinary quality-controlled lossy
+mode; `LOSSLESS` requests encoder losslessness, not reversible color conversion.
+`ConversionOptions.for_destination()` resolves supported filename aliases;
+Ultra HDR JPEG can be selected explicitly. Unsupported fidelity requirements
+fail before publication rather than silently discarding HDR or alpha.
 
-Register the type before loading a GtkBuilder XML definition:
+### Crop an image
 
 ```vala
-ImageKit.ImageView.register_type ();
+var crop = new ImageKit.ImageCropView ();
+yield crop.image_view.load_file (source_file, null, cancellable);
+crop.set_guide (ImageKit.CropGuide.THIRDS);
+crop.set_region (ImageKit.PixelRegion (0, 0, 64, 64));
+var selection = crop.capture_crop ();
+var options = new ImageKit.ConversionOptions (ImageKit.ImageFormat.PNG);
+yield selection.export_to (destination_file, options, cancellable);
 ```
 
-```xml
-<object class="ImageKitView" id="viewer">
-  <property name="fit-mode">contain</property>
-  <property name="scroll-zoom-mode">control</property>
-  <property name="allow-zoom">true</property>
-  <property name="allow-pan">true</property>
-</object>
+The example requires an image at least 64 pixels in both dimensions. The
+rectangle uses EXIF-oriented original-image pixel edges; capture includes the
+view's quarter-turn and mirror orientation, not zoom, pan, or display HDR
+fallback. The captured selection retains the original frame or page. Use
+`selection.render_pixels()` for exact canonical pixels, or
+`selection.render_preview(edge)` for a bounded preview. Exact materialization
+is limited to 16,384 pixels per edge and 16,777,216 total pixels; larger
+selections should use direct export, subject to codec and worker limits.
+Headless consumers can construct `ImageCrop(document, region)` or use
+`ImageConverter.convert_crop()` without creating a GTK widget. The legacy
+straightening, auto-trim and media-edit APIs remain outside the 0.1 scope.
+
+### Manipulate pixels and export
+
+```vala
+var buffer = new ImageKit.MutablePixelBuffer (640, 480,
+    ImageKit.PixelFormat.RGBA8, ImageKit.ImageDynamicRange.SDR);
+var red = ImageKit.PixelColor (1.0f, 0.0f, 0.0f, 1.0f);
+buffer.fill_region (ImageKit.PixelRegion (20, 20, 100, 60), red);
+var snapshot = buffer.snapshot (cancellable);
+var options = new ImageKit.ConversionOptions (ImageKit.ImageFormat.PNG);
+yield new ImageKit.ImageConverter ().convert_pixels (snapshot,
+    buffer.dynamic_range, destination_file, options, cancellable);
 ```
 
-Load through `yield view.load_file (file)` on the GTK main context. Files-like
-scroll containers should use `ScrollZoomMode.CONTROL`; Photos-like viewing
-can use the `ALWAYS` default. Use `set_document()` or `set_texture()` when
-content has already been prepared. Use `yield view.export_still(destination)`
-to save the presented frame or page with its rotation and mirroring, not the
-screen texture. For cropping, capture the original-image selection and call
-`yield edit.export_still(destination)` on the returned `CropEdit`.
+`MutablePixelBuffer` supports RGB8, RGBA8, RGB16, RGBA16, RGBA16F and
+RGBA32F. Integer RGB uses sRGB transfer encoding; floating-point RGB and
+`PixelColor` use linear sRGB. Alpha is straight and linear. HDR requires
+floating-point storage and an explicit HDR range; no tone mapping happens
+in mutable storage. `read_region()` returns immutable packed bytes;
+`write_region()` commits a validated rectangular replacement, with optional
+row padding. `write_region_if_current()` rejects stale staged writes.
+`snapshot_region()` produces canonical pixels for a dirty tile without copying
+the whole raster. `changed` reports committed rectangles. All mutable access
+is single-owner/context and synchronous; large copies and conversions must
+not block GTK's main loop. See [mutable pixel API](docs/api-0.1.md#mutable-pixel-storage-priority-7).
 
-**Uninstalled demo:** The worker is resolved from Meson's configured libexec
-directory when installed. For an in-tree run, supply its absolute path:
+### Display a mutable image canvas
 
-```sh
-MAJORIS_IMAGE_WORKER="$PWD/build/src/worker/majoris-image-worker" \
-  build/examples/majoris-image-demo
+```vala
+var canvas = new ImageKit.ImageCanvas ();
+canvas.buffer = buffer;
+canvas.show_pixel_grid = true;
+canvas.pointer_input.connect ((phase, x, y, inside, pressure, modifiers, tool) => {
+    if (inside && phase == ImageKit.CanvasPointerPhase.BEGIN) {
+        // The host decides which operation to apply to these original-pixel coordinates.
+    }
+});
 ```
 
-Consult the [consumer integration guide](docs/consumer-integration.md),
-[`examples/`](examples/) and [the complete widget guide](docs/api-2.md)
-for C, GtkBuilder, GI and Vala integration details, gestures and accessibility.
+The canvas subscribes to `MutablePixelBuffer.changed`; writes automatically
+invalidate intersecting visible textures. It supports fit, physical actual size,
+explicit zoom, pan, pixel hit testing, alpha visualization, keyboard and
+middle-button navigation, and primary mouse/touch/stylus contact. GTK/GDK device
+tool and pressure information is delivered when available. Canvas display
+policy does not change original pixels or export. Use immutable snapshots and
+`ImageConverter.convert_pixels()` to save, as in the preceding example.
+The `majoris-image-canvas-example` build target demonstrates host-controlled pixel
+replacement. See the [canvas API](docs/api-0.1.md#imagecanvas-priority-8) for input, lifetime,
+resource and rendering contracts.
+
+### Generate desktop thumbnails
+
+```vala
+var generator = new ImageKit.ThumbnailGenerator ();
+var png = yield generator.generate_desktop (
+    new ImageKit.ImageSource (source_file), ImageKit.ThumbnailSize.LARGE,
+    cancellable);
+```
+
+`png` is immutable `GLib.Bytes`. The desktop cache owner publishes it. For an
+arbitrary-size private application preview, call `generate(source, edge)`.
+The registered command `majoris-image-thumbnailer INPUT OUTPUT EDGE` produces
+an uncached PNG at the caller-provided output path. `ImageView` is used for
+full-size, potentially HDR previews rather than the SDR thumbnail cache.
 
 ## Public API reference
 
-The **Vala namespace is `ImageKit`**, the public C symbol prefix is
-`image_kit_`, the Core GI namespace is `ImageKit-2.0`, and GTK introspection
-uses `ImageKitGtk-2.0`. Public GObject types are exported through the
-versioned development package; **do not use worker/internal classes** as an
-application API. This is a human-oriented index of the current declared
-public methods. For parameter and error contracts, consult
-[the API 2 guide](docs/api-2.md) and installed generated headers, VAPI and GIR.
+| Type | Responsibility |
+| --- | --- |
+| `ImageSource`, `DecoderRegistry`, `ImageDocument` | Open, inspect and navigate existing images |
+| `ImageView` | GTK viewing and presentation |
+| `ImageCanvas`, `CanvasPointerPhase` | Interactive mutable-raster presentation and typed pointer contact |
+| `ImageCropView`, `ImageCrop`, `PixelRegion`, `CropRotation`, `CropGuide` | Original-pixel rectangular crop capture, preview, extraction and export |
+| `ImageConverter`, `ConversionOptions`, `ConversionPlan` | Typed still, crop, pixel and whole-document conversion |
+| `ImageFormat`, `DynamicRangePolicy`, `AlphaPolicy`, `MetadataPolicy`, `CompressionPolicy`, `SampleDepth`, `ConversionColorSpace`, `ConversionScope`, `ImageDynamicRange` | Closed sets of options |
+| `PixelBuffer` | Immutable float32 RGBA linear-sRGB samples |
+| `MutablePixelBuffer`, `PixelFormat`, `PixelColor` | Typed pixel storage, access, mutation and independent snapshots |
+| `ThumbnailGenerator`, `ThumbnailSize` | Bounded PNG thumbnails and desktop size presets |
+| `PlaybackLoopMode`, `FitMode`, `PresentationPolicy`, `PresentationStatus` | Typed GTK behavior and presentation |
 
-### Core: sources, decoding and documents
-
-| Public type | Public operations | Role |
-| --- | --- | --- |
-| `ImageSource` | `ImageSource(File)`, `from_stream(InputStream, Cancellable?)`, `from_bytes(Bytes, Cancellable?)` | Own or stage image input (stream limit: 1 GiB) |
-| `DecoderRegistry` | `register_backend(DecoderBackend)`, `installed_codecs(Cancellable?)`, `thumbnail_mime_types(Cancellable?)`, `inspect(ImageSource, Cancellable?)`, `open(ImageSource, DecodeOptions?, Cancellable?)`, `render(ImageSource, RenderOptions, int edge, ...)` | Select a decoder and inspect, open or directly render a source |
-| `DecoderBackend` | `id`, `executable`, `capabilities`, `mime_types`, `accepts(string mime, Bytes signature)` | Extensible registered-worker selection contract (Strategy) |
-| `ImageDocument` | `open_page(int, Cancellable?)`, `open_frame(int, Cancellable?)`, `render_preview(bool tone_map, Cancellable?)`, `render_region(int x, int y, int width, int height, int edge, ...)` | Image/page/frame navigation and float pixel processing |
-| `ImageProbe` | Public properties, including dimensions, depth, `mime`, `loader`, `capabilities` and metadata flags | Result of `inspect()`; supports per-input capability negotiation |
-| `PixelBuffer` | `PixelBuffer(int width, int height, Bytes bytes)`; `width`, `height`, `stride`, `bytes` | Linear-sRGB, straight-alpha float32 RGBA storage |
-| `ImageMetadata` | `json` | Structured image metadata |
-| `MotionPhoto` | `discover()`, `read_still_identifier()`, `pair_live_photo()`, `pair()`, `verify_sources()`, `stage_video()` | Source-stamped still and encoded companion relationship |
-| `MediaClip` | `file`, `length` | Lifetime-owned private companion file for Media |
-| `MediaFrame` | `MediaFrame(PixelBuffer, bool hdr, int64 timestamp_us, int64 duration_us)` | Canonical decoded still with source timing and dynamic range |
-| `MediaFrameSource` | `from_stream(InputStream, int width, int height, bool hdr, ...)` | File-backed canonical frame, bounded to 1 GiB including header |
-| `DecoderRegistry` | `render_media_frame()`, `render_media_source()` | Process a decoded still or render a bounded file-backed preview |
-
-`ImageDocument` additionally exposes `preview`, `metadata`, frame and page
-counts, RAW status, decoder identity, HDR/color-management diagnostics and
-capabilities. `PixelBuffer` has **16 bytes per pixel** (four 32-bit floats),
-so its tightly packed stride is `width × 16`.
-
-### Core: options, export, thumbnails and preloading
-
-| Public type | Public operations | Role |
-| --- | --- | --- |
-| `DecodeOptions` | `copy()`; page, preview, RAW, region and required-capability properties | Request decoder behavior |
-| `RenderOptions` | `validate()`, `serialize()`, `deserialize(string)`, `copy()` | Non-destructive image recipe and transformations |
-| `ExportOptions` | `for_conversion(format)`, `for_destination(File, bool convert_to_sdr=false)`, `set_composite_background(red, green, blue)`, `validate()`; format, dimensions, bit depth, dynamic range, alpha mode, background RGB, quality, profile, metadata and lossless properties | Export policy |
-| `EncoderRegistry` | `installed_encoders(Cancellable?)`, `encode(ImageSource, File destination, ExportOptions?, RenderOptions?, Cancellable?)`, `encode_document(ImageDocument, File, ExportOptions?, RenderOptions?, Cancellable?)` | Discover installed export capabilities, validate and publish a still output |
-| `EncoderRegistry` | `plan_complete_document(ImageDocument, ExportOptions)` | Inspect negotiated whole-document profile, precision and metadata policy before export |
-| `EncoderRegistry` | `encode_complete_document(ImageDocument, File, ExportOptions?, Cancellable?)` | Preserve an entire still, animation or multipage collection; never silently flatten |
-| `EncoderRegistry` | `encode_animation(ImageDocument, File, int first_frame, int frame_count, ExportOptions?, RenderOptions?, Cancellable?)`, `encode_sequence(ImageDocument, int first_index, File[], ExportOptions, RenderOptions?, Cancellable?)` | Timed GIF/WebP/APNG/AVIF/HEIF/JPEG XL conversion and consecutive still extraction |
-| `EncoderRegistry` | `encode_multipage(ImageDocument, File, int first_index, int page_count, ExportOptions?, RenderOptions?, Cancellable?)` | Assemble independent image collections |
-| `EncoderRegistry` | `sequence_progress(File, int completed, int total, string phase)` | Track range staging and successful publication |
-| `EncoderRegistry` | `encode_media_frame()`, `encode_media_source()` | Export an in-memory or file-backed decoded media frame using the still-image pipeline |
-| `ThumbnailService` | `generate(ImageSource, int edge, Cancellable?)`, `generate_page(ImageSource, int edge, int page, Cancellable?)` | Cached PNG thumbnails, maximum edge 1024 |
-| `PreloadManager` | Constructors (default or `with_registry`), `open(ImageSource, DecodeOptions?, Cancellable?)`, `preload(ImageSource[], DecodeOptions?)`, `clear()` | Bounded adjacent-image previews |
-
-The public `ImageCapabilities` flags include `STILL`, `ANIMATION`,
-`MULTI_IMAGE`, `HIGH_DEPTH`, `HDR`, `REGION`, `THUMBNAIL`,
-`EMBEDDED_PREVIEW`, `METADATA`, `ENCODE`, `VECTOR`, `GAIN_MAP` and
-`COLOR_MANAGED`. `RawState` describes RAW preview/development states.
-
-**Lossless JPEG:** `ExportOptions.format = "jpeg"` and `lossless = true`
-request a TurboJPEG coefficient-domain quarter-turn. Only compatible
-`RenderOptions.turns` transformations are accepted; incompatible options,
-untransformable edge blocks and metadata changes are rejected rather than
-silently using a lossy fallback. See
-[2.0.1 lossless-JPEG verification](docs/verification/verification-files-lossless-jpeg.md).
-
-### GTK: image viewer, crop surface, and frame selector
-
-| Public type | Public operations | Role |
-| --- | --- | --- |
-| `ImageView` | `register_type()`, `load_file()`, `load_source()`, `set_document()`, `set_texture()`, `clear()` | Create and update the reusable image widget |
-| `ImageView` | `set_page()`, `play()`, `pause()`, `step_frame()`, `seek_frame()` | Pages and animations |
-| `ImageView` | `zoom_to()`, `zoom_in()`, `zoom_out()`, `fit_to_view()`, `actual_size()`, `pan_by()` | Viewport and scale |
-| `ImageView` | `rotate_clockwise()`, `rotate_counterclockwise()`, `flip_horizontal()`, `flip_vertical()`, `reset_view()` | Non-destructive view transforms |
-| `ImageView` | `export_still()` | Save the displayed frame/page with view orientation from original pixels |
-| `ImageView` | `transformed` signal | Notifies hosts of transform changes |
-| `ImageCropView` | `register_type()`, `image_view`, `get_crop()`, `set_crop()` | Reusable pixel-accurate crop surface |
-| `ImageCropView` | `constrain_ratio()`, `constrain_original_ratio()`, `reset_crop()` | Aspect-ratio constraints and reset |
-| `ImageCropView` | `set_straightening()`, `set_auto_trim()`, `get_output_size()` | Live rotation and safe, ratio-preserving output trimming |
-| `ImageCropView` | `set_guide_mode()`, `show_guides`, `touch_navigation` | Composition guides and touch crop/navigation modes |
-| `ImageCropView` | `capture_edit()`, `create_recipe()`, `cancel_edit()` | Non-destructive selected-document capture and recipe creation |
-| `CropEdit` | `document`, `create_recipe()`, `render_preview()`, `export_still()` | Retained frame/page and exact-recipe preview/export |
-| `ImageDocument` | `render_edit()` | Original-source bounded edit preview |
-| `ImageCropView` | `load_media_frame()`, `load_media_source()`, `cancel_media_load()`, `capture_media_edit()` | Crop a validated media frame in original pixel coordinates |
-| `MediaEdit` | `create_recipe()`, `render_preview()`, `export_still()` | Retained original media transport and recipe |
-| `ImageCropView` | `crop_changed`, `apply_requested`, `cancel_requested` | Host workflow and change notifications |
-| `ImageFrameSelector` | `register_type()`, `image_view`, `selected_document` | Frame/page selector with bounded filmstrip |
-| `ImageFrameSelector` | `select_index()`, `cancel_selection()`, `request_save()` | Async navigation and captured save requests |
-| `ImageFrameSelector` | `prepare_timeline()`, `extend_timeline()`, `seek_timestamp()`, `indexed_frame_count`, `indexed_duration_us` | Resumable decoder-timed elapsed navigation |
-| `ImageFrameSelector` | `browse_index()`, `thumbnail_index` | Independently browse bounded thumbnail slots |
-| `ImageFrameSelector` | `set_index_selected()`, `clear_indices()`, `capture_indices()`, `request_indices_save()` | Independent still selection in inclusion order |
-| `IndexedSelection` | `get_index()`, `count`, `export_stills()` | Immutable independent still selection |
-| `EncoderRegistry` | `encode_indexed_sequence()` | Export independent stills in explicit order |
-| `ImageFrameSelector` | `set_range()`, `capture_range()`, `request_range_save()` | Inclusive range selection and export requests |
-| `ImageFrameSelector` | `save_requested(ImageDocument)`, `range_save_requested(SequenceSelection)` | Host-owned still and range workflows |
-| `SequenceSelection` | `document`, `first_index`, `count`, `animated` | Immutable range snapshot |
-| `ImageView` | `configure_playback()`, `playback_rate`, `playback_loop` | Preview-only speed and repeat preferences |
-
-Key properties include `state`, `document`, `selected_document`, dimensions, current page/frame,
-`metadata`, `decoder`, `warning`, `error_message`, `hdr_source`,
-`presentation_policy`, `presentation_status`, `presentation_diagnostic`,
-`animated`, `playing`, `fit_mode`, `scroll_zoom_mode`, `zoom`,
-`accessible_description`, `allow_zoom`, `allow_pan`, `nearest_neighbor`,
-`minimum_zoom` and `maximum_zoom`.
-
-For animations, `ImageView.document` remains the initial document;
-`ImageView.selected_document` follows the frame actually presented. Save the
-captured selection through `EncoderRegistry.encode_document()`, or call
-`ImageView.export_still()` while the intended frame is displayed. Neither
-operation saves the initial animation document in place of that selection. See [the API guide](docs/api-2.md#frame-and-page-selection-surface)
-for the reusable selector, cancellation, and save integration.
-
-Relevant enum types are `ViewState`, `FitMode`, `ScrollZoomMode`,
-`PresentationPolicy` and `PresentationStatus`. The public type names and enum
-values remain stable despite declaration-file reorganizations.
-
-**Compatibility:** Core and GTK use SONAME 2. ABI 1 consumers need their
-original matching worker/package set or a coordinated upgrade. Worker
-requests retain existing wire keys, including legacy British-spelled
-identifiers where already standardized. Legacy requests use version 1;
-explicit export policies use version 2 and selected-image exports use
-version 3. Timed animation assembly uses version 4, explicit HDR policies use
-version 5, version-3 crop recipes use version 6, and extended sequence assembly uses version 7; extended HDR policies use version 8. Older workers fail closed
-instead of ignoring these settings. Install Core and worker together.
-
-## Performance and animation
-
-Glycin-routed APNG playback uses an optional document-owned forward cursor
-when available; rewinds, concurrent requests and source changes use a safe
-independent decode. Worker admissions use a stable priority queue while retaining
-the four-job cap and interactive reservation. See
-[`docs/architecture.md`](docs/architecture.md) and the
-[performance closure report](docs/verification/verification-performance-closure-v1.8.md)
-for design constraints and validation requirements.
+Vala namespace `ImageKit`; C prefix `image_kit_`; pkg-config and VAPI names
+`majoris-image-1`, `majoris-image-gtk4-1`; headers `majoris-image.h` and
+`majoris-image-gtk4.h`. GI namespaces are `ImageKit-2.0` and `ImageKitGtk-2.0`.
+The development package installs headers, VAPI and GIR; runtime packages install
+SONAME 2 libraries and generated typelibs when introspection is enabled.
+See [0.1 API](docs/api-0.1.md) for new code and the
+[ABI 2 reference](docs/api-2.md) for legacy compatibility only.
 
 ## Architecture and source layout
 
-| Directory | Purpose |
-| --- | --- |
-| `src/core/` | Headless image model and shared policy |
-| `src/core/decoding/` | Decoder selection, probing and Glycin conversion |
-| `src/core/execution/` | Worker IPC, scheduling and validated outputs |
-| `src/core/export/` | Encoding and secure native/remote publication |
-| `src/core/interop/` | Motion-photo descriptors and decoded frame exchange |
-| `src/core/thumbnail/` | Thumbnail generation and validation |
-| `src/gtk/` | GTK view, presentation, tile cache and animations |
-| `src/worker/` | Sandboxed worker operations |
-| `native/` | Native codec and pixel/color bridge |
-| `src/thumbnail/` | Desktop thumbnailer executable |
-| `tests/` | Isolated unit, integration, security, benchmarks and release qualification |
-| `docs/verification/` | Historical verification evidence |
+The Vala worker decodes operation identities once at the command boundary. The
+Vala desktop MIME registration tool shares the validated decoder catalog with
+Core, and retains the reproducible baseline and installed plugin modes. Native
+code remains for codec bindings, bounded binary parsers, pixel kernels and
+security-sensitive Linux file operations. See the [native ownership and
+migration record](docs/native-boundaries.md) for remaining justified boundaries.
 
-See [architecture and GoF design decisions](docs/architecture.md). The
-architecture uses Strategy for registered worker selection, Facade for
-consumer operations, GObject Observer signals and component composition. It
-does not introduce additional GoF object hierarchies where they would add no
-substitutability or lifecycle benefit.
+| Path | Responsibility |
+| --- | --- |
+| `src/core/` | Headless sources, documents, pixel model, typed conversion, thumbnailing |
+| `src/gtk/` | Image presentation, crop and canvas interaction, viewport and animation |
+| `src/worker/` | Isolated decoding, encoding and pixel processing |
+| `src/thumbnail/` | Desktop thumbnailer and MIME registration |
+| `native/`, `vapi/` | Native codec integration and Vala bindings |
+| `tests/`, `examples/` | Verification and representative consumers |
+| `docs/`, `debian/` | Current contracts, historical evidence, and package definitions |
+
+Core has no GTK dependency. New orchestration uses Vala; necessary handwritten
+C must follow GLib conventions. The native codec implementations are retained
+from the reference until measured, equivalent replacements are qualified.
+See [architecture](docs/architecture.md).
 
 ## Security, resources and compatibility
 
@@ -514,28 +447,26 @@ desktop. See the [platform qualification guide](docs/TESTING.md#matched-debian-a
 **Do not interpret included historical verification reports as passing tests
 for a newly reorganized source archive.** Build, ABI baseline comparison,
 GIR/VAPI checks and installed-consumer verification must be repeated against
-this revision. Formal release still requires an authorized Debian maintainer
+this revision. Installed checks now exercise the typed Core API and ImageCanvas
+at normal and HiDPI scales. Actual Paintbrush and stylus tests are required for
+target qualification, alongside Photos, Files and Media. Formal release still requires an authorized Debian maintainer
 contact and any applicable target-platform qualification.
 
 ## Documentation and contribution
 
-- [Consumer integration for Photos, Files and Media](docs/consumer-integration.md)
-- [Detailed public API and format capabilities](docs/api-2.md)
+- [0.1 API and scope](docs/api-0.1.md)
+- [Product scope and migration](docs/product-scope.md)
+- [Format contract](docs/format-scope.md)
+- [Consumer integration](docs/consumer-integration.md)
 - [Architecture and GoF design record](docs/architecture.md)
-- [Tests, fixtures, benchmarks and release procedures](docs/TESTING.md)
-- [Historical verification reports](docs/verification/README.md)
-- [Majoris engineering standards v1.8](docs/engineering-standards-v1.8.md)
+- [Tests and qualification](docs/TESTING.md)
+- [Engineering standards v1.8](docs/engineering-standards-v1.8.md)
 - [Contributing guidelines](CONTRIBUTING.md)
+- [Historical verification reports](docs/verification/README.md)
 
-Contribute according to the shared standards. Follow the Vala `var` inference
-policy, keep public ABI and protocol stable, avoid stylistic rewrites of
-unrelated code, and verify any source moves in all Meson targets.
-
-### Performance qualification for Glycin/APNG and GTK lifecycles
-
-Use the [current benchmark and lifecycle instructions](docs/TESTING.md#benchmarks)
-and [physical GPU qualification](docs/TESTING.md#matched-debian-and-physical-gpu-qualification-v18).
-Historical timing and memory results are not measurements of this revision.
+Follow the Vala `var` policy, GLib conventions, declaration-level documentation,
+American English and the responsibility-based GoF policy. Do not expand the
+new API to cover specialist authoring or add duplicative codec pipelines.
 
 ## License
 

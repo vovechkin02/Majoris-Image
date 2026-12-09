@@ -26,18 +26,14 @@ private async void verify_orientation (DecoderRegistry decoder, EncoderRegistry 
         var width = orientation < 4 ? 3 : 2;
         var height = orientation < 4 ? 2 : 3;
         assert (document.width == width && document.height == height);
-        var recipe = new RenderOptions ();
-        recipe.crop_x = (double) (width - 2) / width;
-        recipe.crop_y = (double) (height - 1) / height;
-        recipe.crop_width = 2.0 / width;
-        recipe.crop_height = 1.0 / height;
-        recipe.turns = -3;
-        recipe.flip_y = true;
-        var pixels = yield document.render_edit (recipe, 16);
+        var crop = new ImageCrop (document, PixelRegion (width - 2, height - 1, 2, 1),
+            CropRotation.CLOCKWISE_90, false, true);
+        assert (crop.width == 1 && crop.height == 2);
+        var pixels = yield crop.render_pixels ();
         assert (pixels.width == 1 && pixels.height == 2);
-        var settings = ExportOptions.for_conversion ("png");
-        settings.metadata = "remove-all";
-        yield encoder.encode_document (document, destination, settings, recipe);
+        var settings = new ConversionOptions (ImageFormat.PNG);
+        settings.metadata_policy = MetadataPolicy.REMOVE;
+        yield crop.export_to (destination, settings);
         var restored = yield decoder.open (new ImageSource (destination));
         assert (restored.width == 1 && restored.height == 2);
         for (var row = 0; row < 2; row++) {
@@ -80,17 +76,16 @@ private async void verify_precision (DecoderRegistry decoder, EncoderRegistry en
     var document = yield decoder.open (new ImageSource (input), request);
     assert (document.width == 17 && document.height == 13 && document.hdr == hdr);
     assert (document.bit_depth == 16 && document.has_alpha && document.preview.width == 3);
-    var recipe = new RenderOptions ();
-    recipe.crop_x = 12.0 / 17;
-    recipe.crop_y = 7.0 / 13;
-    recipe.crop_width = 5.0 / 17;
-    recipe.crop_height = 6.0 / 13;
-    recipe.turns = 1;
-    recipe.flip_x = true;
-    var rendered = yield document.render_edit (recipe, 32);
+    var crop = new ImageCrop (document, PixelRegion (12, 7, 5, 6),
+        CropRotation.CLOCKWISE_90, true);
+    assert (crop.dynamic_range == (hdr ? ImageDynamicRange.HDR : ImageDynamicRange.SDR));
+    assert (crop.width == 6 && crop.height == 5);
+    var rendered = yield crop.render_pixels ();
     assert (rendered.width == 6 && rendered.height == 5);
-    var settings = ExportOptions.for_conversion ("tiff");
-    yield encoder.encode_document (document, output, settings, recipe);
+    var preview = yield crop.render_preview (3);
+    assert (preview.width == 3 && preview.height <= 3);
+    var settings = new ConversionOptions (ImageFormat.TIFF);
+    yield crop.export_to (output, settings);
     var restored = yield decoder.open (new ImageSource (output));
     assert (restored.width == 6 && restored.height == 5 && restored.hdr == hdr);
     assert (restored.has_alpha && restored.bit_depth == (hdr ? 32 : 16));
@@ -109,6 +104,73 @@ private async void verify_precision (DecoderRegistry decoder, EncoderRegistry en
                 assert (Math.fabs (exported - actual) < 0.0002);
             }
         }
+    }
+}
+
+/** Exercises exact crops wider than the normal preview ceiling, bounds and cancellation. */
+private async void verify_exact_crop (DecoderRegistry decoder, File input, File output)
+    throws Error {
+    var values = new float[5002 * 32 * 4];
+    for (var row = 0; row < 32; row++) {
+        for (var column = 0; column < 5002; column++) {
+            var index = (row * 5002 + column) * 4;
+            values[index] = (float) (column % 2);
+            values[index + 3] = 1.0f;
+        }
+    }
+    var bytes = new uint8[values.length * 4];
+    Memory.copy (bytes, values, bytes.length);
+    var pixels = new PixelBuffer (5002, 32, new Bytes (bytes));
+    var converter = new ImageConverter ();
+    var options = new ConversionOptions (ImageFormat.PNG);
+    yield converter.convert_pixels (pixels, ImageDynamicRange.SDR, input, options);
+    var request = new DecodeOptions ();
+    request.preview_size = 512;
+    var document = yield decoder.open (new ImageSource (input), request);
+    var crop = new ImageCrop (document, PixelRegion (1, 0, 5000, 32));
+    var exact = yield crop.render_pixels ();
+    assert (exact.width == 5000 && exact.height == 32);
+    assert (sample (exact, 0, 0, 0) > 0.99 && sample (exact, 4999, 0, 0) < 0.01);
+    yield crop.export_to (output, new ConversionOptions (ImageFormat.TIFF));
+    var restored = yield decoder.open (new ImageSource (output), request);
+    assert (restored.width == 5000 && restored.height == 32);
+    try {
+        new ImageCrop (document, PixelRegion (int.MAX, 0, 1, 1));
+        assert_not_reached ();
+    } catch (IOError.INVALID_ARGUMENT error) {
+        assert (error.message.length > 0);
+    }
+    try {
+        new ImageCrop (document, PixelRegion (0, 0, 1, 1), (CropRotation) 99);
+        assert_not_reached ();
+    } catch (IOError.INVALID_ARGUMENT error) {
+        assert (error.message.length > 0);
+    }
+    var stop = new Cancellable ();
+    stop.cancel ();
+    try {
+        yield crop.render_pixels (stop);
+        assert_not_reached ();
+    } catch (IOError.CANCELLED error) {
+        assert (error.message.length > 0);
+    }
+    var before = yield output.load_bytes_async (null, null);
+    try {
+        yield crop.export_to (output, new ConversionOptions (ImageFormat.TIFF), stop);
+        assert_not_reached ();
+    } catch (IOError.CANCELLED error) {
+        assert (error.message.length > 0);
+    }
+    var after = yield output.load_bytes_async (null, null);
+    assert (before.compare (after) == 0);
+    // A captured crop may outlive its viewer, but must not read a changed source.
+    yield converter.convert_pixels (new PixelBuffer (1, 1, new Bytes (new uint8[16])),
+        ImageDynamicRange.SDR, input, options);
+    try {
+        yield crop.render_pixels ();
+        assert_not_reached ();
+    } catch (ImageError.SOURCE_CHANGED error) {
+        assert (error.message.length > 0);
     }
 }
 
@@ -190,6 +252,7 @@ private async void verify (string fixture) throws Error {
         yield verify_orientation (decoder, encoder, Path.get_dirname (fixture), oriented);
         yield verify_precision (decoder, encoder, input, output, false);
         yield verify_precision (decoder, encoder, input, output, true);
+        yield verify_exact_crop (decoder, input, output);
         yield verify_rotation (decoder, encoder, output);
     } finally {
         foreach (var file in new File[] { input, output, oriented }) {

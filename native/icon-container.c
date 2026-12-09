@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #include "icon-container.h"
 #include "icon-jpeg2000.h"
 #include "icon-legacy.h"
@@ -125,8 +127,8 @@ static bool read_legacy(MagickWand *wand, FILE *file, unsigned width, unsigned h
                         uint32_t mask_offset, bool packed_mask)
 {
     size_t pixels = (size_t)width * height;
-    unsigned char *rgba = malloc(pixels * 4);
-    unsigned char *mask = mask_offset ? malloc(pixels) : NULL;
+    unsigned char *rgba = g_try_malloc(pixels * 4);
+    unsigned char *mask = mask_offset ? g_try_malloc(pixels) : NULL;
     size_t mask_length = packed_mask ? pixels / 8 : pixels;
     bool success = rgba && (!mask_offset || (mask && !fseek(file, mask_offset, SEEK_SET) &&
         fread(mask, 1, mask_length, file) == mask_length));
@@ -144,8 +146,8 @@ static bool read_legacy(MagickWand *wand, FILE *file, unsigned width, unsigned h
         MagickConstituteImage(wand, width, height, "RGBA", CharPixel, rgba) != MagickFalse &&
         MagickSetImageColorspace(wand, sRGBColorspace) != MagickFalse &&
         MagickSetImageDepth(wand, 8) != MagickFalse;
-    free(mask);
-    free(rgba);
+    g_free(mask);
+    g_free(rgba);
     return success;
 }
 
@@ -257,11 +259,11 @@ bool image_icon_read(MagickWand *wand, const char *path, int page, size_t *pages
                 }
                 if (jp2_entry) {
                     size_t blob_length = chunk - 8;
-                    uint8_t *data = malloc(blob_length);
+                    uint8_t *data = g_try_malloc(blob_length);
                     bool valid = data && !fseek(file, offset + 8, SEEK_SET) &&
                         fread(data, 1, blob_length, file) == blob_length &&
                         image_icon_jp2_probe(data, blob_length, size);
-                    free(data);
+                    g_free(data);
                     if (!valid) {
                         goto done;
                     }
@@ -285,12 +287,12 @@ bool image_icon_read(MagickWand *wand, const char *path, int page, size_t *pages
     if (!selected_length || fseek(file, selected_offset, SEEK_SET)) {
         goto done;
     }
-    unsigned char *blob = malloc(selected_length);
+    unsigned char *blob = g_try_malloc(selected_length);
     if (!blob) {
         goto done;
     }
     if (fread(blob, 1, selected_length, file) != selected_length) {
-        free(blob);
+        g_free(blob);
         goto done;
     }
     if (selected_mono) {
@@ -311,7 +313,7 @@ bool image_icon_read(MagickWand *wand, const char *path, int page, size_t *pages
         MagickGetImageHeight(wand) == selected_size) {
         success = true;
     }
-    free(blob);
+    g_free(blob);
 done:
     fclose(file);
     return success;
@@ -428,7 +430,7 @@ bool image_icon_write_jp2(MagickWand *wand, const char *path)
     size_t size = 0;
     uint8_t *blob = image_icon_jp2_encode(wand, (unsigned)width, &size);
     bool success = write_modern_icon(path, type, blob, size);
-    free(blob);
+    g_free(blob);
     return success;
 }
 

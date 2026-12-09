@@ -1,5 +1,17 @@
 [CCode (gir_namespace = "ImageKitGtk", gir_version = "2.0")]
 namespace ImageKit {
+    /** Optional visual crop grid; guides never change output pixels. */
+    public enum CropGuide {
+        /** A three-by-three grid. */
+        THIRDS,
+        /** A four-by-four grid. */
+        QUARTERS,
+        /** Golden-ratio guide positions. */
+        GOLDEN_RATIO,
+        /** Horizontal and vertical center lines. */
+        CENTER
+    }
+
     /**
      * Interactive, non-destructive crop surface using an ImageView for image presentation.
      * All selections are whole-pixel edges of the EXIF-oriented original image. Use on the
@@ -35,6 +47,12 @@ namespace ImageKit {
             private set;
             default = "thirds";
         }
+        /** Strongly typed composition guide; visibility is controlled by show_guides. */
+        public CropGuide crop_guide {
+            get {
+                return selected_guide;
+            }
+        }
         /** Automatically trim empty rotation corners while retaining the selected ratio. */
         public bool auto_trim {
             get;
@@ -54,6 +72,8 @@ namespace ImageKit {
         private uint media_revision;
         private Cancellable? media_work;
 
+        private CropGuide selected_guide = CropGuide.THIRDS;
+        private ImageDocument? observed_document;
         private CropRegion selection;
         private CropRegion drag_start;
         private int source_width;
@@ -166,7 +186,8 @@ namespace ImageKit {
         /** Sets exact original-image pixel edges, rejecting invalid or unavailable geometry. */
         public void set_crop (int x, int y, int width, int height) throws Error {
             var requested = CropRegion (x, y, width, height);
-            if (!has_selection || !requested.valid (source_width, source_height)) {
+            if (!has_selection || image_view.state != ViewState.READY ||
+                !requested.valid (source_width, source_height)) {
                 throw new IOError.INVALID_ARGUMENT ("Crop must be inside the original image");
             }
             if (aspect_ratio != 0) {
@@ -177,7 +198,21 @@ namespace ImageKit {
             }
             require_trim_geometry (requested, straighten_angle, auto_trim);
             dragging = false;
+            image_view.pause ();
             publish_crop (requested);
+        }
+
+        /** Returns the selected original-image rectangle or fails if no image is ready. */
+        public PixelRegion get_region () throws Error {
+            if (!has_selection) {
+                throw new IOError.INVALID_ARGUMENT ("No image is available for cropping");
+            }
+            return PixelRegion (selection.x, selection.y, selection.width, selection.height);
+        }
+
+        /** Sets a typed original-image rectangle using the existing crop validation. */
+        public void set_region (PixelRegion region) throws Error {
+            set_crop (region.x, region.y, region.width, region.height);
         }
 
         /** Changes the output aspect ratio and fits the current selection within its old bounds. */
@@ -247,13 +282,53 @@ namespace ImageKit {
             }
         }
 
-        /** Selects a supported composition grid, independently of the crop recipe. */
-        public void set_guide_mode (string mode) throws Error {
-            if (!(mode in new string[] { "thirds", "quarters", "golden-ratio", "center" })) {
-                throw new IOError.INVALID_ARGUMENT ("Unknown crop guide mode");
+        /** Selects a supported composition grid without string-based configuration. */
+        public void set_guide (CropGuide guide) throws Error {
+            string token;
+            switch (guide) {
+                case CropGuide.THIRDS:
+                    token = "thirds";
+                    break;
+                case CropGuide.QUARTERS:
+                    token = "quarters";
+                    break;
+                case CropGuide.GOLDEN_RATIO:
+                    token = "golden-ratio";
+                    break;
+                case CropGuide.CENTER:
+                    token = "center";
+                    break;
+                default:
+                    throw new IOError.INVALID_ARGUMENT ("Unknown crop guide mode");
             }
-            guide_mode = mode;
-            queue_draw ();
+            if (selected_guide != guide) {
+                freeze_notify ();
+                selected_guide = guide;
+                guide_mode = token;
+                notify_property ("crop-guide");
+                thaw_notify ();
+                queue_draw ();
+            }
+        }
+
+        /** Translates the legacy guide token at the ABI boundary. */
+        public void set_guide_mode (string mode) throws Error {
+            switch (mode) {
+                case "thirds":
+                    set_guide (CropGuide.THIRDS);
+                    break;
+                case "quarters":
+                    set_guide (CropGuide.QUARTERS);
+                    break;
+                case "golden-ratio":
+                    set_guide (CropGuide.GOLDEN_RATIO);
+                    break;
+                case "center":
+                    set_guide (CropGuide.CENTER);
+                    break;
+                default:
+                    throw new IOError.INVALID_ARGUMENT ("Unknown crop guide mode");
+            }
         }
 
         /** Rejects rectangles too small to trim safely at the current angle. */
@@ -378,11 +453,30 @@ namespace ImageKit {
             return new MediaEdit (media_frame, media_source, create_recipe (base_recipe));
         }
 
-        /** Captures the displayed frame/page and an independent editing recipe together. */
+        /** Captures the displayed original rectangle and orthogonal orientation. */
+        public ImageCrop capture_crop () throws Error {
+            var document = selected_crop_document ();
+            if (straighten_angle != 0) {
+                throw new ImageError.UNSUPPORTED (
+                    "Rectangular crop does not support arbitrary straightening");
+            }
+            int rotation;
+            bool flip_x, flip_y;
+            image_view.crop_orientation (out rotation, out flip_x, out flip_y);
+            return new ImageCrop (document, get_region (), (CropRotation) rotation,
+                flip_x, flip_y);
+        }
+
+        /** Captures the displayed frame/page and an independent legacy editing recipe together. */
         public CropEdit capture_edit (RenderOptions? base_recipe = null) throws Error {
+            return new CropEdit (selected_crop_document (), create_recipe (base_recipe));
+        }
+
+        /** Pauses playback and validates that the displayed selection has original pixels. */
+        private ImageDocument selected_crop_document () throws Error {
             image_view.pause ();
             var document = image_view.selected_document;
-            if (loading_media || !has_selection || image_view.state != ViewState.READY ||
+            if (disposed || loading_media || !has_selection || image_view.state != ViewState.READY ||
                 document == null ||
                 document.width != source_width || document.height != source_height ||
                 (document.timed_sequence && !document.animated) ||
@@ -390,7 +484,7 @@ namespace ImageKit {
                 (!document.animated && document.page != image_view.current_page)) {
                 throw new IOError.INVALID_ARGUMENT ("No exportable image selection is ready");
             }
-            return new CropEdit (document, create_recipe (base_recipe));
+            return document;
         }
 
         /**
@@ -459,6 +553,14 @@ namespace ImageKit {
                 return;
             }
             dragging = false;
+            var document = image_view.document;
+            if (image_view.state == ViewState.LOADING && document != null &&
+                document == observed_document && has_selection) {
+                // Page navigation retains the previous image until the request succeeds.
+                media_work?.cancel ();
+                queue_draw ();
+                return;
+            }
             int rotation;
             bool flip_x, flip_y;
             image_view.crop_orientation (out rotation, out flip_x, out flip_y);
@@ -469,7 +571,9 @@ namespace ImageKit {
             previous_flip_x = flip_x;
             previous_flip_y = flip_y;
             var generation = image_view.get_document_generation ();
-            var source_changed = observed_generation != generation;
+            var source_changed = document != observed_document ||
+                (document == null && observed_generation != generation);
+            observed_document = document;
             observed_generation = generation;
             if (source_changed) {
                 media_work?.cancel ();
@@ -568,12 +672,18 @@ namespace ImageKit {
         /** Claims primary drags over the image and captures stable starting geometry. */
         private void begin_drag (double x, double y) {
             dragging = false;
-            if (!has_selection) {
+            if (!has_selection || image_view.state != ViewState.READY) {
+                crop_drag.set_state (Gtk.EventSequenceState.DENIED);
                 return;
             }
             double origin_x, origin_y, scale;
             int width, height;
             image_view.crop_viewport (out origin_x, out origin_y, out scale, out width, out height);
+            if (!scale.is_finite () || scale <= 0 || width < 1 || height < 1 ||
+                !x.is_finite () || !y.is_finite ()) {
+                crop_drag.set_state (Gtk.EventSequenceState.DENIED);
+                return;
+            }
             var device = crop_drag.get_device ();
             touch_input = device != null && device.get_source () == Gdk.InputSource.TOUCHSCREEN;
             if (touch_input && touch_navigation) {
@@ -589,6 +699,7 @@ namespace ImageKit {
             var radius = (touch_input ? TOUCH_HIT_RADIUS : HANDLE_HIT_RADIUS) / scale;
             if (px < -radius || py < -radius || px > width + radius ||
                 py > height + radius) {
+                crop_drag.set_state (Gtk.EventSequenceState.DENIED);
                 return;
             }
             if (!crop_drag.set_state (Gtk.EventSequenceState.CLAIMED)) {
@@ -610,7 +721,7 @@ namespace ImageKit {
 
         /** Updates the selection from pointer offsets, without scheduling a decode or export. */
         private void update_drag (double dx, double dy) {
-            if (!dragging) {
+            if (!dragging || !dx.is_finite () || !dy.is_finite ()) {
                 return;
             }
             double origin_x, origin_y, scale;
@@ -621,16 +732,8 @@ namespace ImageKit {
             dy /= drag_scale;
             CropRegion region;
             if (new_selection) {
-                var start_x = (int) Math.round (anchor_x.clamp (0, width));
-                var start_y = (int) Math.round (anchor_y.clamp (0, height));
-                var end_x = (int) Math.round ((anchor_x + dx).clamp (0, width));
-                var end_y = (int) Math.round ((anchor_y + dy).clamp (0, height));
-                var left = int.min (int.min (start_x, end_x), width - 1);
-                var top = int.min (int.min (start_y, end_y), height - 1);
-                var extent_x = int.max (end_x, start_x) - int.min (end_x, start_x);
-                var extent_y = int.max (end_y, start_y) - int.min (end_y, start_y);
-                region = CropRegion (left, top, int.max (1, extent_x),
-                    int.max (1, extent_y)).fit (aspect_ratio);
+                region = CropRegion.from_drag (anchor_x, anchor_y, anchor_x + dx,
+                    anchor_y + dy, width, height, aspect_ratio);
             } else if (horizontal_handle == 0 && vertical_handle == 0) {
                 region = drag_start.move (dx, dy, width, height);
             } else {
@@ -648,8 +751,9 @@ namespace ImageKit {
 
         /** Handles keyboard movement, resizing, pan, zoom and commit/cancel requests. */
         private bool handle_key (uint key, Gdk.ModifierType modifiers) {
-            if (!has_selection || (modifiers & (Gdk.ModifierType.ALT_MASK |
-                Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.META_MASK)) != 0) {
+            if (!has_selection || image_view.state != ViewState.READY ||
+                (modifiers & (Gdk.ModifierType.ALT_MASK |
+                    Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.META_MASK)) != 0) {
                 return false;
             }
             var control = (modifiers & Gdk.ModifierType.CONTROL_MASK) != 0;
@@ -714,6 +818,7 @@ namespace ImageKit {
             double origin_x, origin_y, scale;
             int width, height;
             image_view.crop_viewport (out origin_x, out origin_y, out scale, out width, out height);
+            image_view.pause ();
             var region = orient (selection);
             if ((modifiers & Gdk.ModifierType.SHIFT_MASK) != 0) {
                 region = region.resize (dx != 0 ? 1 : 0, dy != 0 ? 1 : 0, dx, dy,
@@ -752,14 +857,14 @@ namespace ImageKit {
                 return;
             }
             double[] positions;
-            switch (guide_mode) {
-                case "quarters":
+            switch (selected_guide) {
+                case CropGuide.QUARTERS:
                     positions = { 0.25, 0.5, 0.75 };
                     break;
-                case "golden-ratio":
+                case CropGuide.GOLDEN_RATIO:
                     positions = { 0.38196601125, 0.61803398875 };
                     break;
-                case "center":
+                case CropGuide.CENTER:
                     positions = { 0.5 };
                     break;
                 default:
@@ -876,6 +981,7 @@ namespace ImageKit {
                 media_work?.cancel ();
                 media_frame = null;
                 media_source = null;
+                observed_document = null;
                 dragging = false;
                 image_view.disconnect (transform_handler);
                 image_view.disconnect (state_handler);

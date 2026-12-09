@@ -193,7 +193,7 @@ if heif_sequence
   if meson.can_run_host_binaries()
     heif_hdr_probe = c_compiler.run(
       files('../tests/support/heif-static-hdr-probe.c')[0],
-      dependencies: [heif, math, dependency('zlib')],
+      dependencies: [gio, heif, math, dependency('zlib')],
       args: native_c_args + [
         '-D_POSIX_C_SOURCE=200809L',
         '-I' + meson.current_source_dir(),

@@ -30,13 +30,6 @@ namespace ImageKit {
             return result;
         }
 
-        /** Computes a per-sample quotient for the requested image bands. */
-        internal Vips.Image divide (Vips.Image a, Vips.Image b) throws Error {
-            Vips.Image result;
-            ImageProcessor.check (Vips.divide (a, b, out result, null));
-            return result;
-        }
-
         /** Extracts the requested channel range from a float image. */
         internal Vips.Image extract_bands (Vips.Image image, int first, int count = 1) throws Error {
             Vips.Image result;
@@ -48,14 +41,6 @@ namespace ImageKit {
         internal Vips.Image join_bands (Vips.Image a, Vips.Image b) throws Error {
             Vips.Image result;
             ImageProcessor.check (Vips.bandjoin (a, b, out result, null));
-            return result;
-        }
-
-        /** Computes luminance from image channels for subsequent tonal processing. */
-        internal Vips.Image luma (Vips.Image rgb) throws Error {
-            Vips.Image result;
-            var matrix = Vips.Image.matrix (3, 1, { 0.2126, 0.7152, 0.0722 });
-            ImageProcessor.check (Vips.recomb (rgb, out result, matrix, null));
             return result;
         }
 
@@ -78,11 +63,6 @@ namespace ImageKit {
         /** Computes the per-sample minimum for float image operands. */
         internal Vips.Image minimum (Vips.Image a, Vips.Image b) throws Error {
             return scale_offset (subtract (add (a, b), absolute (subtract (a, b))), 0.5);
-        }
-
-        /** Computes the per-sample maximum for float image operands. */
-        internal Vips.Image maximum (Vips.Image a, Vips.Image b) throws Error {
-            return scale_offset (add (add (a, b), absolute (subtract (a, b))), 0.5);
         }
     }
 }

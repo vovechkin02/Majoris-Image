@@ -3,8 +3,10 @@
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import tempfile
+from email.utils import parseaddr
 from pathlib import Path
 
 from source_release import source_digest
@@ -13,6 +15,28 @@ PACKAGES = {
     "libmajoris-image2", "libmajoris-image-gtk4-2", "libmajoris-image-dev",
     "majoris-image-worker", "majoris-image-thumbnailer",
 }
+
+
+def maintainer(root: Path) -> str:
+    """Validate the release contact and the current Debian changelog signer."""
+    control = (root / "debian/control").read_text(encoding="utf-8")
+    changelog = (root / "debian/changelog").read_text(encoding="utf-8")
+    field = re.search(r"^Maintainer: (.+)$", control, re.MULTILINE)
+    signer = re.search(r"^ -- (.+?)  .+$", changelog, re.MULTILINE)
+    if field is None or signer is None:
+        raise ValueError("Missing Debian maintainer or changelog signer")
+    name, address = parseaddr(field.group(1))
+    domain = address.rpartition("@")[2].lower()
+    if (
+        not name
+        or not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", address)
+        or domain in {"example.com", "example.org", "example.net"}
+        or domain.endswith((".invalid", ".example", ".test", ".localhost"))
+    ):
+        raise ValueError("Supply a monitored, authorized Debian maintainer address before qualification")
+    if parseaddr(signer.group(1)) != (name, address):
+        raise ValueError("Current Debian changelog signer must match the authorized maintainer")
+    return field.group(1)
 
 
 def command(*args: str) -> str:

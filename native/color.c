@@ -150,7 +150,7 @@ static int linear_generate(VipsRegion *out, void *sequence, void *a, void *b, gb
             double rgb[3];
             for (int c = 0; c < 3; c++) {
                 double value = src[c] / ctx->divisor;
-                rgb[c] = ctx->transfer == 16   ? image_codec_pq_to_linear(value) / 203.0
+                rgb[c] = ctx->transfer == 16   ? image_codec_pq_to_linear(value) / IMAGE_WORKING_WHITE_NITS
                          : ctx->transfer == 18 ? image_codec_hlg_to_linear(CLAMP(value, 0, 1))
                          : image_codec_sdr_transfer_decode(value, ctx->transfer);
             }
@@ -163,7 +163,7 @@ static int linear_generate(VipsRegion *out, void *sequence, void *a, void *b, gb
                     }
                     double gamma = ctx->custom_hlg ? ctx->hlg_gamma : 1.2;
                     double peak = ctx->custom_hlg ? ctx->hlg_peak_nits : 1000;
-                    ootf = (gamma == 1 ? 1 : pow(fmax(0, light), gamma - 1)) * peak / 203;
+                    ootf = (gamma == 1 ? 1 : pow(fmax(0, light), gamma - 1)) * peak / IMAGE_WORKING_WHITE_NITS;
                 } else if (ctx->custom_hlg) {
                     if (!image_codec_hlg_display_scale_configured(rgb, ctx->primaries,
                             ctx->hlg_peak_nits, ctx->hlg_gamma, &ootf)) {
@@ -458,10 +458,10 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
     ctx->custom_hlg = custom_hlg;
     ctx->hlg_peak_nits = peak_nits;
     ctx->hlg_gamma = gamma;
-    double white_nits = 203;
+    double white_nits = IMAGE_WORKING_WHITE_NITS;
     if (vips_image_get_typeof(image, "majoris-image-linear-white-nits") &&
         !vips_image_get_double(image, "majoris-image-linear-white-nits", &white_nits)) {
-        ctx->luminance_scale = white_nits / 203.0;
+        ctx->luminance_scale = white_nits / IMAGE_WORKING_WHITE_NITS;
     }
     int code_max = 0;
     if (encoded && vips_image_get_typeof(image, "majoris-image-code-max") &&
@@ -524,4 +524,77 @@ VipsImage *image_codec_to_linear_hlg(VipsImage *image, double peak_nits, double 
                                      GError **error)
 {
     return to_linear(image, TRUE, peak_nits, gamma, error);
+}
+
+/** Evaluates SDR output on demand using the same bounded kernel as GTK presentation. */
+static int tone_map_generate(VipsRegion *output, void *sequence, void *input,
+                             void *context, gboolean *stop)
+{
+    (void)input;
+    (void)stop;
+    VipsRegion *source = sequence;
+    const int mode = GPOINTER_TO_INT(context);
+    VipsRect area = output->valid;
+    if (vips_region_prepare(source, &area)) {
+        return -1;
+    }
+    const int bands = output->im->Bands;
+    for (int y = area.top; y < VIPS_RECT_BOTTOM(&area); y++) {
+        const float *src = (const float *)VIPS_REGION_ADDR(source, area.left, y);
+        float *dst = (float *)VIPS_REGION_ADDR(output, area.left, y);
+        for (int x = 0; x < area.width; x++, src += bands, dst += bands) {
+            const double rgb[] = {src[0], src[1], src[2]};
+            double mapped[3];
+            if (!image_codec_tone_map_rgb(rgb, 1, mode, mapped)) {
+                vips_error("ImageKit", "%s", "Invalid HDR tone-mapping sample");
+                return -1;
+            }
+            for (int channel = 0; channel < 3; channel++) {
+                dst[channel] = (float)mapped[channel];
+            }
+            if (bands == 4) {
+                dst[3] = src[3];
+            }
+        }
+    }
+    return 0;
+}
+
+/** Creates a lazy SDR image without modifying the source or its straight alpha. */
+VipsImage *image_codec_tone_map(VipsImage *image, int mode, GError **error)
+{
+    if (!image || mode < 0 || mode > 2) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Invalid tone-mapping input or mode");
+        return NULL;
+    }
+    g_autoptr(VipsImage) linear = image_codec_to_linear(image, error);
+    if (!linear) {
+        return NULL;
+    }
+    if (linear->BandFmt != VIPS_FORMAT_FLOAT || (linear->Bands != 3 && linear->Bands != 4)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Expected float32 RGB or RGBA working samples");
+        return NULL;
+    }
+    g_autoptr(VipsImage) result = vips_image_new();
+    if (vips_image_pipelinev(result, VIPS_DEMAND_STYLE_THINSTRIP, linear, NULL)) {
+        goto fail;
+    }
+    result->Type = VIPS_INTERPRETATION_scRGB;
+    g_object_set_data_full(G_OBJECT(result), "imagekit-tone-map-input", g_object_ref(linear),
+                           g_object_unref);
+    vips_image_set_int(result, "majoris-image-working-linear", 1);
+    vips_image_set_int(result, "majoris-image-tone-mapped", 1);
+    vips_image_set_int(result, "majoris-image-hdr", 0);
+    if (vips_image_generate(result, vips_start_one, tone_map_generate, vips_stop_one,
+                            linear, GINT_TO_POINTER(mode))) {
+        goto fail;
+    }
+    return g_steal_pointer(&result);
+fail:
+    g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Cannot prepare SDR image: %s",
+                vips_error_buffer());
+    vips_error_clear();
+    return NULL;
 }

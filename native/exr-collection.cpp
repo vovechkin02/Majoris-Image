@@ -25,6 +25,7 @@
 #include <OpenEXR/ImfTiledOutputPart.h>
 #include <OpenEXR/ImfPartType.h>
 
+#include "working-color.h"
 namespace Exr = OPENEXR_IMF_NAMESPACE;
 
 namespace
@@ -307,7 +308,7 @@ bool image_exr_channels_write(const char *source, const char *target, const char
         Exr::Header header(width, height);
         header.compression() = Exr::ZIP_COMPRESSION;
         header.insert("chromaticities", Exr::ChromaticitiesAttribute(Exr::Chromaticities()));
-        header.insert("whiteLuminance", Exr::FloatAttribute(203.0f));
+        header.insert("whiteLuminance", Exr::FloatAttribute(IMAGE_WORKING_WHITE_NITS));
         std::vector<std::vector<float>> rows(names.size(), std::vector<float>(width));
         Exr::FrameBuffer output_frame;
         for (size_t index = 0; index < names.size(); index++) {

@@ -29,19 +29,68 @@ automatic texture mip generation are historical, not current API contracts.
 Ordinary single-source HDR conversion, existing texture level decoding and
 supplied-level collection conversion continue to require regression coverage.
 
+## Native consolidation (0.1 Priority 9)
+
+The required `Typed worker operation compatibility` test exercises the actual
+operation enum, every existing protocol token, rejection of noncanonical
+spellings and the export/ICC policy groups. Desktop thumbnail registration
+integration additionally rejects invalid modes and missing templates; existing
+baseline, native, Glycin and system comparisons remain required. The existing
+ICC budget, metadata carrier, HEIF sequence, JPEG XL gain-box and icon tests
+cover the migrated allocation families. See [native boundaries](native-boundaries.md).
+
+## Mutable GTK canvas (0.1 Priority 8)
+
+`GTK canvas pixel presentation and lifecycle` exercises GtkBuilder, rendered
+texture readback, dirty-region isolation, coalesced writes, sampling margins,
+transparent pixels, viewport round trips, physical actual-size alignment,
+source replacement, unmap/remap, and HDR fallback without source mutation.
+The existing X11 input tests at scales 1 and 2 also cover primary contact,
+middle-button pan, source-replacement cancellation and no implicit writes.
+The existing HDR presentation and GDK texture tests include the in-memory
+sRGB tone-mapped encoding. Hardware stylus pressure and physical HDR output
+remain target qualification requirements. See the
+[0.1.7 verification report](verification/verification-0.1.7-image-canvas.md).
+
+## Mutable pixel storage (0.1 Priority 7)
+
+`Mutable pixel storage and snapshots` exercises the public Vala bindings for
+all six layouts, sRGB quantization, half-float subnormals and ties-to-even,
+straight alpha, packed/padded rows, range rejection, atomic invalid-region
+rollback, stale revision rejection, reentrancy, snapshot independence and
+cancellation. The existing consumer codec matrix now also exports a compact
+SDR and floating-point HDR mutable raster and reimports original pixels.
+These compiled cases require the normal target build. See
+[0.1.6 verification](verification/verification-0.1.6-mutable-pixels.md).
+
+## Typed rectangular crop (0.1 Priority 6)
+
+The existing `Original-resolution crop and geometry fidelity` integration
+suite exercises `ImageCrop` for all eight EXIF orientations, SDR/HDR sample
+precision and alpha, a small preview, exact extraction beyond the 4096-pixel
+preview limit, original-resolution export, invalid geometry, cancellation,
+and changed-source rejection. The GTK integration suite covers typed capture,
+orientation, guide changes, retained frame/page identity and canceled page
+navigation. Existing X11 input coverage also checks start-corner anchoring of
+constrained new selections. Legacy arbitrary-angle tests remain for ABI 2.
+
+Run the existing registered integration suites in a full target build; the
+new source assertions are not evidence of a passing compiled run. See the
+[0.1.5 verification report](verification/verification-0.1.5-rectangular-crop.md).
+
 ## Ordinary codec conversion matrix
 
 `Consumer codec conversion matrix` is a required Core integration suite, not
-another specialist layout test. It queries the installed encoder catalog and
+another specialist layout test. It queries the typed installed output catalog and
 requires 34 successful ordinary conversions in a full build (33 in a reduced
 build that explicitly lacks Ultra HDR). Each catalog entry gets one crop
-conversion through the default destination-based `encode_document` API, using
+conversion through the typed `ImageConverter.convert_crop()` API, using
 an independently generated 128 × 128 asymmetric SDR raster or an HDR PNG
-constructed from known linear samples. A 16-pixel source preview cannot supply
+constructed from known linear samples via `ImageConverter.convert_pixels()`. A 16-pixel source preview cannot supply
 the original 64 × 64 crop. Reopen the output and check format identity,
 geometry, still-image identity, dynamic range, opaque alpha, interior numerical
 pixels, and representative declared precision. Source bytes must remain intact.
-JPEG destinations select Ultra HDR automatically for the HDR-only case. The
+The typed plan and execution both select Ultra HDR automatically for the HDR-only JPEG case. The
 existing detailed alpha, color, metadata, sequence, precision and specialist
 compatibility regressions remain registered; this matrix does not duplicate
 all source/destination combinations or replace real-image qualification.
@@ -1408,3 +1457,38 @@ source files and modes, omitted test results, package archive substitution,
 placeholder maintainer identities, and mismatched target evidence. These
 synthetic unit tests validate the policy, not actual production artifacts or
 hardware. Follow [release readiness](RELEASE.md) for the final gate.
+
+### Priority 4 viewer regression coverage
+
+The existing GTK viewer integration test covers stream ownership, encoded byte
+loading, opened-document loading, invalid page selection, cancellation before
+page publication, and typed playback state. The existing X11 input test checks
+public coordinate round trips at both configured device scales, under zoom,
+pan, all quarter turns and mirror combinations, without another test window.
+Tile coverage continues to exercise the shared viewport transform, including
+outer crop rotation. These checks require the target GTK build and test runner;
+source-level checks are not a substitute for execution.
+
+
+## Production candidate checks (0.1.9)
+
+Run the release-policy unit tests and source-documentation check without native
+build dependencies:
+
+```sh
+python3 -m unittest discover -s tests/release -p 'test_*.py'
+python3 tests/release/check_source_docs.py
+```
+
+These checks include negative cases for incomplete release and application
+evidence. They do not compile or run the native code. On the provisioned
+release runner, follow [release readiness](RELEASE.md). The installed consumer
+runner compiles the public typed Core tests, canvas rendering test and C widget
+input test against installed VAPI and headers. The Vala and C canvas tests run
+at scales 1 and 2. The shared installed HDR crop/frame workflow also exercises
+snapshot export and explicit SDR conversion. The protected package gate runs
+these installed checks in both clean installation cycles.
+
+For publication, [target qualification](target-qualification.md) additionally
+requires actual Paintbrush use and physical stylus observations; mocked input
+or policy tests do not satisfy this requirement.

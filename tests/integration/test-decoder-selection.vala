@@ -806,7 +806,11 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
     var wide_directory = DirUtils.make_tmp ("imagekit-wide-sequence-XXXXXX");
     var wide_target = File.new_for_path (Path.build_filename (wide_directory, "wide.png"));
     try {
-        yield new EncoderRegistry ().encode_complete_document (wide, wide_target);
+        var converter = new ImageConverter ();
+        var options = new ConversionOptions (ImageFormat.PNG);
+        var plan = converter.plan (wide, options, ConversionScope.COMPLETE);
+        assert (plan.image_count == wide.frame_count && plan.scope == ConversionScope.COMPLETE);
+        yield converter.convert_source (wide.source, wide_target, options, ConversionScope.COMPLETE);
         var converted = yield registry.open (new ImageSource (wide_target));
         assert (!converted.hdr && converted.color_managed && converted.frame_count == wide.frame_count);
         assert (converted.loop_count == wide.loop_count);

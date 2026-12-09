@@ -3,4 +3,5 @@ examples/demo.vala
 examples/demo.ui
 examples/demo.gresource.xml
 examples/files-preview.vala
+examples/image-canvas.vala
 examples/photos-viewer.vala

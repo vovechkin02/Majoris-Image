@@ -12,10 +12,11 @@
 #include <libxml/tree.h>
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <glib.h>
 
 #define MAX_MEDIA_BYTES INT64_C(1073741824)
 #define MAX_BOXES 65536
@@ -429,8 +430,8 @@ static int extend_xmp(ExtendedXmp *extension, const unsigned char *data, size_t 
         return 0;
     }
     if (!extension->data) {
-        extension->data = malloc(total);
-        extension->coverage = calloc(total, 1);
+        extension->data = g_try_malloc(total);
+        extension->coverage = g_try_malloc0_n(total, 1);
         if (!extension->data || !extension->coverage) {
             return 0;
         }
@@ -735,7 +736,7 @@ static int heif_metadata(FILE *file, int64_t limit, MotionTags *tags, char *iden
                 break;
             }
             budget -= size;
-            unsigned char *data = malloc(size);
+            unsigned char *data = g_try_malloc(size);
             ok = data && heif_image_handle_get_metadata(handle, ids[index], data).code ==
                 heif_error_Ok;
             if (ok && xmp) {
@@ -750,7 +751,7 @@ static int heif_metadata(FILE *file, int64_t limit, MotionTags *tags, char *iden
                     strcpy(identifier, value);
                 }
             }
-            free(data);
+            g_free(data);
         }
     }
     if (handle) {
@@ -904,8 +905,8 @@ int image_motion_probe(const char *path, int64_t *offset, int64_t *length,
         int64_t end = jpeg_end(file, total, &tags, &extension, NULL);
         int xmp_ok = end >= 0 && finish_xmp(&tags, &extension) &&
             (!tags.modern || !(tags.seen & 32) || tags.version == 1);
-        free(extension.data);
-        free(extension.coverage);
+        g_free(extension.data);
+        g_free(extension.coverage);
         if (!xmp_ok) {
             end = -1;
         }

@@ -430,6 +430,41 @@ static void move_crop_pointer(Input *input, GtkWidget *crop, double x, double y)
     flush_events(input);
 }
 
+/**
+ * verify_view_coordinates:
+ * @view: allocated image view containing a 160-pixel square texture
+ *
+ * Verifies source pixel-edge projection through zoom, pan, rotation and mirroring.
+ */
+static void verify_view_coordinates(ImageKitView *view)
+{
+    image_kit_image_view_reset_view(view);
+    image_kit_image_view_zoom_to(view, 8.0, -1, -1);
+    image_kit_image_view_pan_by(view, 34.0, -20.0);
+    for (guint turn = 0; turn < 4; turn++) {
+        for (guint mirror = 0; mirror < 4; mirror++) {
+            gdouble x;
+            gdouble y;
+            gdouble image_x;
+            gdouble image_y;
+            g_assert_true(image_kit_image_view_image_to_widget(view, 47.5, 81.25, &x, &y));
+            g_assert_true(image_kit_image_view_widget_to_image(view, x, y, &image_x, &image_y));
+            g_assert_cmpfloat_with_epsilon(image_x, 47.5, 0.000001);
+            g_assert_cmpfloat_with_epsilon(image_y, 81.25, 0.000001);
+            image_kit_image_view_flip_horizontal(view);
+            if (mirror % 2 == 0) {
+                image_kit_image_view_flip_vertical(view);
+            }
+        }
+        image_kit_image_view_rotate_clockwise(view);
+    }
+    image_kit_image_view_reset_view(view);
+    gdouble x;
+    gdouble y;
+    g_assert_false(image_kit_image_view_image_to_widget(view, -1.0, 0.0, &x, &y));
+    g_assert_false(image_kit_image_view_widget_to_image(view, -10000.0, -10000.0, &x, &y));
+}
+
 /** Verifies actual crop-handle and keyboard input at the runner's logical scale. */
 static void verify_crop_input(Display *display)
 {
@@ -457,6 +492,7 @@ static void verify_crop_input(Display *display)
     g_assert_true(gtk_widget_get_mapped(widget));
     g_assert_cmpint(gtk_widget_get_width(GTK_WIDGET(view)), >=, 160);
     g_assert_cmpint(gtk_widget_get_height(GTK_WIDGET(view)), >=, 160);
+    verify_view_coordinates(view);
     g_autoptr(GError) error = NULL;
     image_kit_image_crop_view_set_crop(crop, 20, 30, 80, 60, &error);
     g_assert_no_error(error);
@@ -498,6 +534,27 @@ static void verify_crop_input(Display *display)
     g_assert_cmpint(x, ==, 21);
     g_assert_cmpint(y, ==, 31);
 
+    // Start a constrained new selection outside the old one, dragging backwards.
+    image_kit_image_view_reset_view(view);
+    image_kit_image_crop_view_constrain_ratio(crop, 1, &error);
+    g_assert_no_error(error);
+    zoom = image_kit_image_view_get_zoom(view);
+    origin_x = (gtk_widget_get_width(GTK_WIDGET(view)) - 160 * zoom) / 2;
+    origin_y = (gtk_widget_get_height(GTK_WIDGET(view)) - 160 * zoom) / 2;
+    move_crop_pointer(&input, widget, origin_x + 140 * zoom, origin_y + 140 * zoom);
+    XTestFakeButtonEvent(display, 1, True, CurrentTime);
+    flush_events(&input);
+    move_crop_pointer(&input, widget, origin_x + 110 * zoom, origin_y + 120 * zoom);
+    XTestFakeButtonEvent(display, 1, False, CurrentTime);
+    flush_events(&input);
+    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
+    g_assert_cmpint(width, ==, height);
+    g_assert_cmpint(ABS(width - 20), <=, 1);
+    g_assert_cmpint(ABS(x + width - 140), <=, 1);
+    g_assert_cmpint(ABS(y + height - 140), <=, 1);
+    image_kit_image_crop_view_constrain_ratio(crop, 0, &error);
+    g_assert_no_error(error);
+
     // Drag a handle in screen coordinates after a 30-degree live rotation.
     image_kit_image_view_reset_view(view);
     image_kit_image_crop_view_set_crop(crop, 20, 30, 80, 60, &error);
@@ -531,6 +588,116 @@ static void verify_crop_input(Display *display)
     gtk_window_destroy(window);
 }
 
+/** Records primary contact phases without adding a drawing tool to the test. */
+typedef struct {
+    guint begins;
+    guint updates;
+    guint ends;
+    guint cancels;
+    double begin_x;
+    double begin_y;
+} CanvasInput;
+
+/** Verifies that the widget forwards real input in raster coordinates and normalized pressure. */
+static void record_canvas_input(ImageKitCanvas *canvas, ImageKitCanvasPointerPhase phase,
+                                double x, double y, gboolean inside, double pressure,
+                                GdkModifierType modifiers, GdkDeviceToolType tool,
+                                CanvasInput *input)
+{
+    (void)canvas;
+    (void)modifiers;
+    (void)tool;
+    g_assert_cmpfloat(pressure, >=, 0);
+    g_assert_cmpfloat(pressure, <=, 1);
+    switch (phase) {
+    case IMAGE_KIT_CANVAS_POINTER_PHASE_BEGIN:
+        g_assert_true(inside);
+        input->begins++;
+        input->begin_x = x;
+        input->begin_y = y;
+        break;
+    case IMAGE_KIT_CANVAS_POINTER_PHASE_UPDATE:
+        input->updates++;
+        break;
+    case IMAGE_KIT_CANVAS_POINTER_PHASE_END:
+        input->ends++;
+        break;
+    case IMAGE_KIT_CANVAS_POINTER_PHASE_CANCEL:
+        input->cancels++;
+        break;
+    default:
+        break;
+    }
+}
+
+/** Exercises mouse contact, source replacement cancellation and non-mutating pan at both scales. */
+static void verify_canvas_input(Display *display)
+{
+    g_autoptr(GError) error = NULL;
+    g_autoptr(ImageKitMutablePixelBuffer) buffer = image_kit_mutable_pixel_buffer_new(
+        160, 160, IMAGE_KIT_PIXEL_FORMAT_RGBA8, IMAGE_KIT_IMAGE_DYNAMIC_RANGE_SDR, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(buffer);
+    ImageKitCanvas *canvas = image_kit_image_canvas_new();
+    GtkWidget *widget = GTK_WIDGET(canvas);
+    image_kit_image_canvas_set_buffer(canvas, buffer);
+    gtk_test_accessible_assert_role(GTK_ACCESSIBLE(canvas), GTK_ACCESSIBLE_ROLE_IMG);
+    GtkWindow *window = GTK_WINDOW(gtk_window_new());
+    gtk_window_set_title(window, "GTK canvas input test");
+    gtk_window_set_default_size(window, 640, 480);
+    gtk_window_set_child(window, widget);
+    CanvasInput events = {0};
+    g_signal_connect(canvas, "pointer-input", G_CALLBACK(record_canvas_input), &events);
+    gtk_window_present(window);
+    Input input = {display, window};
+    gint64 deadline = g_get_monotonic_time() + LAYOUT_TIMEOUT_MS * G_TIME_SPAN_MILLISECOND;
+    while ((!gtk_widget_get_mapped(widget) || gtk_widget_get_width(widget) < 160 ||
+            gtk_widget_get_height(widget) < 160) && g_get_monotonic_time() < deadline) {
+        flush_events(&input);
+    }
+    g_assert_true(gtk_widget_get_mapped(widget));
+    double x, y, end_x, end_y;
+    g_assert_true(image_kit_image_canvas_image_to_widget(canvas, 60, 70, &x, &y));
+    g_assert_true(image_kit_image_canvas_image_to_widget(canvas, 90, 100, &end_x, &end_y));
+    move_crop_pointer(&input, widget, x, y);
+    XTestFakeButtonEvent(display, 1, True, CurrentTime);
+    flush_events(&input);
+    move_crop_pointer(&input, widget, end_x, end_y);
+    XTestFakeButtonEvent(display, 1, False, CurrentTime);
+    flush_events(&input);
+    g_assert_cmpuint(events.begins, ==, 1);
+    g_assert_cmpuint(events.updates, >=, 1);
+    g_assert_cmpuint(events.ends, ==, 1);
+    g_assert_cmpfloat_with_epsilon(events.begin_x, 60, 1.0);
+    g_assert_cmpfloat_with_epsilon(events.begin_y, 70, 1.0);
+    // Middle-button navigation never starts a primary contact or writes pixels.
+    image_kit_image_canvas_zoom_to(canvas, 8, -1, -1);
+    double center_x = gtk_widget_get_width(widget) / 2.0;
+    double center_y = gtk_widget_get_height(widget) / 2.0;
+    g_assert_true(image_kit_image_canvas_image_to_widget(canvas, 80, 80, &x, &y));
+    move_crop_pointer(&input, widget, center_x, center_y);
+    XTestFakeButtonEvent(display, 2, True, CurrentTime);
+    flush_events(&input);
+    move_crop_pointer(&input, widget, center_x + 32, center_y);
+    XTestFakeButtonEvent(display, 2, False, CurrentTime);
+    flush_events(&input);
+    g_assert_true(image_kit_image_canvas_image_to_widget(canvas, 80, 80, &end_x, &end_y));
+    g_assert_cmpfloat_with_epsilon(end_x - x, 32, 1.0);
+    g_assert_cmpuint(events.begins, ==, 1);
+    g_assert_cmpuint(image_kit_mutable_pixel_buffer_get_revision(buffer), ==, 0);
+    // Removing a source during contact must produce CANCEL, not an orphaned END.
+    move_crop_pointer(&input, widget, center_x, center_y);
+    XTestFakeButtonEvent(display, 1, True, CurrentTime);
+    flush_events(&input);
+    g_assert_cmpuint(events.begins, ==, 2);
+    image_kit_image_canvas_set_buffer(canvas, NULL);
+    XTestFakeButtonEvent(display, 1, False, CurrentTime);
+    flush_events(&input);
+    g_assert_cmpuint(events.cancels, ==, 1);
+    g_assert_cmpuint(events.ends, ==, 1);
+    gtk_window_destroy(window);
+}
+
 int main(void)
 {
     if (!gtk_init_check() || !GDK_IS_X11_DISPLAY(gdk_display_get_default())) {
@@ -550,5 +717,7 @@ int main(void)
     verify_input_routing_and_zoom(display);
     image_kit_image_crop_view_register_type();
     verify_crop_input(display);
+    image_kit_image_canvas_register_type();
+    verify_canvas_input(display);
     return 0;
 }

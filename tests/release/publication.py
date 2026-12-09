@@ -2,35 +2,15 @@
 
 import argparse
 import json
-import re
 import subprocess
 import tarfile
 import tempfile
-from email.utils import parseaddr
 from pathlib import Path
 
-from package_evidence import PACKAGES, command
+from package_evidence import PACKAGES, command, maintainer
 from qualify import CORE_TESTS, GTK_TESTS, RELEASE_TESTS, read_test_results
 from source_release import ROOT_DIRECTORIES, source_digest, source_files, source_mode
 from target_qualification import read_json, require, sha256, text, validate
-
-
-def maintainer(root: Path) -> str:
-    """Require an authorized contact to be supplied consistently before qualification."""
-    control = (root / "debian/control").read_text(encoding="utf-8")
-    changelog = (root / "debian/changelog").read_text(encoding="utf-8")
-    field = re.search(r"^Maintainer: (.+)$", control, re.MULTILINE)
-    signer = re.search(r"^ -- (.+?)  .+$", changelog, re.MULTILINE)
-    require(field is not None and signer is not None, "Missing Debian maintainer or changelog signer")
-    name, address = parseaddr(field.group(1))
-    domain = address.rpartition("@")[2].lower()
-    require(bool(name and re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", address))
-            and domain not in {"example.com", "example.org", "example.net"}
-            and not domain.endswith((".invalid", ".example", ".test", ".localhost")),
-            "Supply a monitored, authorized Debian maintainer address before qualification")
-    require(parseaddr(signer.group(1)) == (name, address),
-            "Current Debian changelog signer must match the authorized maintainer")
-    return field.group(1)
 
 
 def verify_source_archive(root: Path, path: Path) -> None:

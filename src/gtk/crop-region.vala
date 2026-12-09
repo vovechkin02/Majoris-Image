@@ -20,9 +20,7 @@ namespace ImageKit {
 
         /** Checks positive extents and containment without overflowing edge arithmetic. */
         public bool valid (int image_width, int image_height) {
-            return x >= 0 && y >= 0 && width > 0 && height > 0 &&
-                width <= image_width && height <= image_height &&
-                x <= image_width - width && y <= image_height - height;
+            return PixelRegion (x, y, width, height).is_within (image_width, image_height);
         }
 
         /** Compares the exact selected pixel rectangle. */
@@ -87,6 +85,25 @@ namespace ImageKit {
             }
             return CropRegion (x + (width - fitted_width) / 2,
                 y + (height - fitted_height) / 2, fitted_width, fitted_height);
+        }
+
+        /** Creates a whole-pixel rectangle anchored at the starting drag corner. */
+        public static CropRegion from_drag (double start_x, double start_y, double end_x,
+                                           double end_y, int image_width, int image_height,
+                                           double ratio) {
+            var x0 = (int) Math.round (start_x.clamp (0, image_width));
+            var y0 = (int) Math.round (start_y.clamp (0, image_height));
+            var x1 = (int) Math.round (end_x.clamp (0, image_width));
+            var y1 = (int) Math.round (end_y.clamp (0, image_height));
+            var left = int.min (int.min (x0, x1), image_width - 1);
+            var top = int.min (int.min (y0, y1), image_height - 1);
+            var width = int.max (1, int.max (x1, x0) - int.min (x1, x0));
+            var height = int.max (1, int.max (y1, y0) - int.min (y1, y0));
+            var bounds = CropRegion (left, top, width, height);
+            var fitted = bounds.fit (ratio);
+            fitted.x = end_x < start_x ? left + bounds.width - fitted.width : left;
+            fitted.y = end_y < start_y ? top + bounds.height - fitted.height : top;
+            return fitted;
         }
 
         /** Moves a selection without changing its dimensions or leaving the image. */

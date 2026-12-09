@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 /** Adds metadata via libheif so item offsets and relationships remain consistent. */
 bool image_metadata_heif_add(struct heif_context *context,
     const struct heif_image_handle *handle, const ImageMetadataPayload *payload)
@@ -49,7 +51,7 @@ bool image_metadata_heif_verify(const struct heif_image_handle *handle,
         if (!size || size > 1048576) {
             return false;
         }
-        uint8_t *bytes = malloc(size);
+        uint8_t *bytes = g_try_malloc(size);
         if (!bytes) {
             return false;
         }
@@ -62,7 +64,7 @@ bool image_metadata_heif_verify(const struct heif_image_handle *handle,
                 !memcmp(bytes, payload->xmp, size);
             xmp = true;
         }
-        free(bytes);
+        g_free(bytes);
         if (!ok) {
             return false;
         }
@@ -95,7 +97,7 @@ bool image_metadata_heif_read(const struct heif_image_handle *handle,
             ok = false;
             break;
         }
-        uint8_t *bytes = malloc(size);
+        uint8_t *bytes = g_try_malloc(size);
         ok = bytes && heif_image_handle_get_metadata(handle, ids[index], bytes).code == heif_error_Ok;
         if (ok && exif) {
             uint32_t offset = size >= 4 ? ((uint32_t)bytes[0] << 24) |
@@ -103,7 +105,7 @@ bool image_metadata_heif_read(const struct heif_image_handle *handle,
             ok = size >= 12 && offset <= size - 12;
             if (ok) {
                 payload->exif_size = size - 4 - offset + 6;
-                payload->exif = malloc(payload->exif_size);
+                payload->exif = g_try_malloc(payload->exif_size);
                 ok = payload->exif != NULL;
                 if (ok) {
                     memcpy(payload->exif, "Exif\0", 6);
@@ -115,7 +117,7 @@ bool image_metadata_heif_read(const struct heif_image_handle *handle,
             payload->xmp_size = size;
             bytes = NULL;
         }
-        free(bytes);
+        g_free(bytes);
     }
     if (!ok) {
         image_metadata_payload_clear(payload);

@@ -27,8 +27,8 @@ namespace ImageKit {
         if (encoding == PresentationEncoding.WORKING) {
             return texture_for_pixels (buffer);
         }
-        var tone = tone_mode == "highlights" ? 1 : tone_mode == "bright" ? 2 : 0;
-        var bytes = yield prepare_presentation (buffer.bytes, (int) encoding, tone, stop);
+        var tone = ToneMappingMode.for_decode (tone_mode);
+        var bytes = yield prepare_presentation (buffer.bytes, (int) encoding, (int) tone, stop);
         stop.set_error_if_cancelled ();
         var texture = create_presentation_texture (bytes, buffer.width, buffer.height, buffer.stride,
             (int) encoding);

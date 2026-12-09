@@ -19,6 +19,7 @@ worker_sources = files(
   'metadata-reader.vala',
   'tone-mapper.vala',
   'worker-dispatcher.vala',
+  'worker-operation.vala',
 )
 
 if get_option('worker_profiling')

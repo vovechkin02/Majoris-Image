@@ -47,29 +47,7 @@ static bool tone_map_linear(const float pixel[4], int primaries, ImagePresentati
     if (!image_codec_hdr_convert_primaries(rgb, 1, primaries, result)) {
         return false;
     }
-    double luminance = primaries == 12 ?
-        .22897456 * result[0] + .69173852 * result[1] + .07928691 * result[2] :
-        .26270021 * result[0] + .67799807 * result[1] + .05930172 * result[2];
-    luminance = fmax(0, luminance);
-    double placement = tone == IMAGE_TONE_HIGHLIGHTS ? .9 : tone == IMAGE_TONE_BRIGHT ? 2.4 : 1.6;
-    double ratio = placement / (1 + placement * luminance);
-    double mapped = luminance * ratio;
-    double chroma[3];
-    double scale = 1;
-    for (unsigned channel = 0; channel < 3; channel++) {
-        chroma[channel] = result[channel] * ratio - mapped;
-        // A channel already within the mapped bounds cannot reduce scale.
-        // Divide only for excursions; the original compression is unchanged.
-        if (chroma[channel] > 0 && chroma[channel] > 1 - mapped) {
-            scale = fmin(scale, (1 - mapped) / chroma[channel]);
-        } else if (chroma[channel] < 0 && chroma[channel] < -mapped) {
-            scale = fmin(scale, -mapped / chroma[channel]);
-        }
-    }
-    for (unsigned channel = 0; channel < 3; channel++) {
-        result[channel] = fmin(1, fmax(0, mapped + scale * chroma[channel]));
-    }
-    return true;
+    return image_codec_tone_map_rgb(result, primaries, (int)tone, result);
 }
 
 /** Converts packed straight-alpha reference-white samples to a declared output encoding. */
@@ -81,7 +59,7 @@ bool image_presentation_convert_with_tone(const void *input, void *output, size_
     unsigned char *target = output;
     if (!source || !target || !size || size > MAX_PRESENTATION_BYTES ||
         size % (4 * sizeof(float)) || encoding < IMAGE_PRESENTATION_PQ ||
-        encoding > IMAGE_PRESENTATION_HLG_TONE_MAPPED || tone < IMAGE_TONE_AUTOMATIC ||
+        encoding > IMAGE_PRESENTATION_SRGB_TONE_MAPPED || tone < IMAGE_TONE_AUTOMATIC ||
         tone > IMAGE_TONE_BRIGHT) {
         return false;
     }
@@ -101,8 +79,8 @@ bool image_presentation_convert_with_tone(const void *input, void *output, size_
         case IMAGE_PRESENTATION_PQ:
         case IMAGE_PRESENTATION_HLG:
             converted = image_codec_hdr_codes_policy(pixel,
-                encoding == IMAGE_PRESENTATION_PQ ? 16 : 18, 203,
-                encoding == IMAGE_PRESENTATION_PQ ? 10000 : 1000, "compress", codes);
+                encoding == IMAGE_PRESENTATION_PQ ? 16 : 18, IMAGE_WORKING_WHITE_NITS,
+                encoding == IMAGE_PRESENTATION_PQ ? IMAGE_PQ_PEAK_NITS : IMAGE_HLG_PEAK_NITS, "compress", codes);
             break;
         case IMAGE_PRESENTATION_HLG_SDR: {
             double bounded[3];
@@ -110,6 +88,9 @@ bool image_presentation_convert_with_tone(const void *input, void *output, size_
                 image_codec_hdr_hlg_encode_rec2020(bounded, codes);
             break;
         }
+        case IMAGE_PRESENTATION_SRGB_TONE_MAPPED:
+            converted = tone_map_linear(pixel, 1, tone, codes);
+            break;
         case IMAGE_PRESENTATION_P3_TONE_MAPPED:
         case IMAGE_PRESENTATION_BT2020_TONE_MAPPED:
             converted = tone_map_linear(pixel,
@@ -123,7 +104,7 @@ bool image_presentation_convert_with_tone(const void *input, void *output, size_
         }
         default:
             converted = convert_linear(pixel, encoding == IMAGE_PRESENTATION_P3 ? 12 : 9,
-                encoding == IMAGE_PRESENTATION_LINEAR ? 10000.0 / 203 : 1, codes);
+                encoding == IMAGE_PRESENTATION_LINEAR ? IMAGE_PQ_PEAK_NITS / IMAGE_WORKING_WHITE_NITS : 1, codes);
             break;
         }
         if (!converted) {
@@ -202,12 +183,12 @@ int image_presentation_classify(const ImageOutputDescription *description)
         if (description->transfer == 16) {
             // PQ's absolute transfer is fixed. The compositor handles target-volume mapping.
             return !description->has_luminance ||
-                (description->reference == 203 && description->maximum == 10000) ? 2 : 0;
+                (description->reference == IMAGE_WORKING_WHITE_NITS && description->maximum == IMAGE_PQ_PEAK_NITS) ? 2 : 0;
         }
         if (description->transfer == 18) {
             // GTK's CICP color state cannot express a custom HLG reference display.
             return !description->has_luminance ||
-                (description->reference == 203 && description->maximum == 1000) ? 4 : 0;
+                (description->reference == IMAGE_WORKING_WHITE_NITS && description->maximum == IMAGE_HLG_PEAK_NITS) ? 4 : 0;
         }
         if (description->transfer == 8) {
             // A reference-relative extended-linear encoding needs actual advertised headroom.

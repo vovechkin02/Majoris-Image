@@ -470,6 +470,12 @@ namespace ImageKit {
             return yield render_selected_edit (transform, edge, tone_map, true, cancel);
         }
 
+        /** Renders an exact validated crop with no preview scaling and verified source identity. */
+        internal async PixelBuffer render_crop_pixels (RenderOptions transform,
+                                                       Cancellable? cancel) throws Error {
+            return yield render_selected_edit (transform, 0, false, true, cancel);
+        }
+
         /** Keeps region previews and full edit previews on their appropriate source route. */
         private async PixelBuffer render_selected_edit (RenderOptions transform, int edge,
             bool tone_map, bool require_identity, Cancellable? cancel) throws Error {
@@ -495,7 +501,7 @@ namespace ImageKit {
                     new ImageError.UNSUPPORTED ("Glycin could not re-decode this region"), 120,
                     animated ? probe : null);
                 yield verify_source (stop);
-                if (fallback.width > edge || fallback.height > edge) {
+                if (edge > 0 && (fallback.width > edge || fallback.height > edge)) {
                     throw new ImageError.INVALID_RESPONSE ("Edit preview exceeded its requested edge");
                 }
                 return fallback;
@@ -504,7 +510,7 @@ namespace ImageKit {
             try {
                 var pixels = yield WorkerClient.read_pixels (output, stop);
                 yield verify_source (stop);
-                if (pixels.width > edge || pixels.height > edge) {
+                if (edge > 0 && (pixels.width > edge || pixels.height > edge)) {
                     throw new ImageError.INVALID_RESPONSE ("Edit preview exceeded its requested edge");
                 }
                 return pixels;

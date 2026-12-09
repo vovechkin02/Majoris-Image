@@ -19,6 +19,34 @@ static void neutral_reference(ImagePresentationEncoding encoding, float luminanc
     assert(output[3] == input[3]);
 }
 
+/** Checks the shared working-space curve without GTK or libvips dependencies. */
+static void verify_working_curve(void)
+{
+    const double placements[] = {1.6, .9, 2.4};
+    const double neutral[] = {2, 2, 2};
+    const double saturated[] = {3, -.2, .5};
+    const double malformed[] = {NAN, 0, 0};
+    double output[3];
+    for (int mode = 0; mode < 3; mode++) {
+        assert(image_codec_tone_placement(mode) == placements[mode]);
+        assert(image_codec_tone_map_rgb(neutral, 1, mode, output));
+        double expected = 2 * placements[mode] / (1 + 2 * placements[mode]);
+        for (unsigned channel = 0; channel < 3; channel++) {
+            assert(fabs(output[channel] - expected) < 1e-12);
+        }
+        assert(image_codec_tone_map_rgb(saturated, 1, mode, output));
+        double luminance = .2126 * saturated[0] + .7152 * saturated[1] + .0722 * saturated[2];
+        expected = luminance * placements[mode] / (1 + luminance * placements[mode]);
+        assert(fabs(.2126 * output[0] + .7152 * output[1] + .0722 * output[2] - expected) < 1e-12);
+        for (unsigned channel = 0; channel < 3; channel++) {
+            assert(output[channel] >= 0 && output[channel] <= 1);
+        }
+    }
+    assert(!image_codec_tone_map_rgb(malformed, 1, 0, output));
+    assert(!image_codec_tone_map_rgb(neutral, 99, 0, output));
+    assert(!image_codec_tone_map_rgb(neutral, 1, 3, output));
+}
+
 /** Checks cancellation at the start of conversion. */
 static bool canceled(void *data)
 {
@@ -111,6 +139,19 @@ static void verify_tone_mapping(void)
     assert(output[3] == neutral[3]);
     assert(!image_presentation_convert_with_tone(neutral, output, sizeof neutral,
         IMAGE_PRESENTATION_P3_TONE_MAPPED, 100, NULL, NULL));
+    // Canvas working-space fallback must use the same curve, not merely relabel HDR.
+    const float extended[] = {3, -.2f, .5f, .375f};
+    const double rgb[] = {extended[0], extended[1], extended[2]};
+    double reference[3];
+    assert(image_codec_tone_map_rgb(rgb, 1, IMAGE_TONE_AUTOMATIC, reference));
+    assert(image_presentation_convert_rgba(extended, output, sizeof extended,
+        IMAGE_PRESENTATION_SRGB_TONE_MAPPED, NULL, NULL));
+    for (unsigned channel = 0; channel < 3; channel++) {
+        assert(fabs(output[channel] - reference[channel]) < .000001);
+    }
+    assert(output[3] == extended[3]);
+    assert(!image_presentation_convert_rgba(extended, output, sizeof extended,
+        IMAGE_PRESENTATION_SRGB_TONE_MAPPED, canceled, output));
     assert(!image_presentation_convert_rgba(neutral, output, sizeof neutral,
         IMAGE_PRESENTATION_P3_TONE_MAPPED, canceled, output));
 }
@@ -197,6 +238,8 @@ static void verify_optimized_compression(void)
 /** Exercises transfer accuracy, wide-gamut conversion, validation and cancellation. */
 int main(void)
 {
+    verify_working_curve();
+    neutral_reference(IMAGE_PRESENTATION_SRGB_TONE_MAPPED, 2, 3.2 / 4.2);
     neutral_reference(IMAGE_PRESENTATION_PQ, 1, .580689);
     neutral_reference(IMAGE_PRESENTATION_PQ, 1000.f / 203, .751827);
     neutral_reference(IMAGE_PRESENTATION_LINEAR, 1, 1);

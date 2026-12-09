@@ -8,7 +8,7 @@ option(
 option(
   'glycin',
   type: 'feature',
-  value: 'auto',
+  value: 'enabled',
   description: 'Enable headless Glycin fallback and GTK animation',
 )
 option(

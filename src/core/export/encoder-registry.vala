@@ -155,17 +155,26 @@ namespace ImageKit {
         public async void encode_media_frame (MediaFrame frame, File destination,
                                              ExportOptions? options = null, RenderOptions? transform = null,
                                              Cancellable? cancel = null) throws Error {
-            var settings = (options ?? ExportOptions.for_destination (destination)).snapshot ();
+            var settings = options ?? ExportOptions.for_destination (destination);
+            yield encode_pixels (frame.pixels, frame.hdr, destination, settings, transform, cancel);
+        }
+
+        /** Shares the existing isolated canonical-pixel export path with ordinary image buffers. */
+        internal async void encode_pixels (PixelBuffer pixels, bool hdr, File destination,
+                                           ExportOptions options, RenderOptions? transform,
+                                           Cancellable? cancel) throws Error {
+            var settings = options.snapshot ();
             if (settings.uses_conversion_policy ()) {
                 settings.validate ();
                 settings = EncoderFormat.lookup (settings.format).plan_conversion (settings,
-                    frame.hdr, false, false, "srgb", true, true);
+                    hdr, false, false, "srgb", true, true);
             }
             var recipe = validate_media_export (settings, transform);
             var stop = cancel ?? new Cancellable ();
+            stop.set_error_if_cancelled ();
             yield require_export_profile (settings, stop);
-            var input = yield WorkerClient.stage_pixels (frame.pixels, stop);
-            yield encode_media_input (input, frame.hdr, destination, settings, recipe, stop, false);
+            var input = yield WorkerClient.stage_pixels (pixels, stop);
+            yield encode_media_input (input, hdr, destination, settings, recipe, stop, false);
         }
 
         /** Retired independent rendition authoring; use ordinary HDR image conversion instead. */
@@ -229,7 +238,7 @@ namespace ImageKit {
             settings.validate ();
             var capability = EncoderFormat.lookup (settings.format);
             if (settings.metadata != "remove-all" || settings.has_sequence_policy () ||
-                capability.is_coefficient_export (settings) || settings.reference_white_nits != 203) {
+                capability.is_coefficient_export (settings) || settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS) {
                 throw new ImageError.EXPORT (
                     "Media-frame export requires removed metadata and 203-nit reference white");
             }
@@ -489,13 +498,13 @@ namespace ImageKit {
 
         /** Plans the same container profile and metadata policy used for complete-document export. */
         private static ExportOptions plan_container_conversion (ImageDocument document,
-                                                               owned ExportOptions settings, bool pages)
+                                                               ExportOptions settings, bool pages)
                                                                throws Error {
             if (settings.uses_conversion_policy ()) {
                 settings.validate ();
                 if (pages && document.mime_type == "image/tiff" && !document.animated &&
                     settings.metadata == "compatible" && !settings.retain_hdr_mastering &&
-                    EncoderFormat.lookup (settings.format).kind == EncoderKind.TIFF &&
+                    EncoderFormat.lookup (settings.format).kind == ImageFormat.TIFF &&
                     !EncoderFormat.lookup (settings.format).is_direct_hdr (settings)) {
                     settings.retain_page_metadata = true;
                 }
@@ -578,12 +587,12 @@ namespace ImageKit {
                 document.mime_type != "image/tiff")) {
                 throw new ImageError.EXPORT ("Page metadata retention requires a TIFF page source");
             }
-            var heif_items = pages && (capability.kind == EncoderKind.HEIF ||
-                capability.kind == EncoderKind.AVIF);
+            var heif_items = pages && (capability.kind == ImageFormat.HEIF ||
+                capability.kind == ImageFormat.AVIF);
             var apng_mastering = document.animated && document.decoder in new string[] {
                 "apng-native", "libheif-sequence", "libavif-sequence"
             };
-            var tiff_items = pages && capability.kind == EncoderKind.TIFF;
+            var tiff_items = pages && capability.kind == ImageFormat.TIFF;
             var item_mastering = !document.animated &&
                 (document.decoder == "libheif-collection" || document.mime_type == "image/tiff");
             if (settings.retain_hdr_mastering && (!document.hdr ||
@@ -592,8 +601,8 @@ namespace ImageKit {
             }
             var collection = pages && capability.uses_collection_writer ();
             var resolved = capability.resolve (settings, document.hdr);
-            var linear_pages = pages && (capability.kind == EncoderKind.TIFF ||
-                capability.kind == EncoderKind.EXR ||
+            var linear_pages = pages && (capability.kind == ImageFormat.TIFF ||
+                capability.kind == ImageFormat.OPEN_EXR ||
                 EncoderLayouts.uses_advanced_collection (capability, settings, resolved.hdr)) &&
                 !capability.is_direct_hdr (settings);
             transform?.validate ();
@@ -604,7 +613,7 @@ namespace ImageKit {
                 throw new ImageError.EXPORT ("Invalid animation loop count");
             }
             validate_range (first, count, document.animated ? document.frame_count :
-                document.page_count, 2, capability.kind == EncoderKind.ICNS ? 7 :
+                document.page_count, 2, capability.kind == ImageFormat.ICNS ? 7 :
                     capability.sequence_image_limit ());
             if (!pages && ((int64) document.width * document.height >
                 capability.animation_frame_pixel_limit () ||
@@ -647,10 +656,10 @@ namespace ImageKit {
                 var normalized = new ExportOptions ();
                 normalized.format = capability.id;
                 normalized.bit_depth = resolved.bit_depth;
-                normalized.dynamic_range = resolved.hdr ? "hdr" : "sdr";
+                normalized.set_range_mode (resolved.hdr ? ExportRangeMode.HDR : ExportRangeMode.SDR);
                 normalized.profile = resolved.hdr ?
                     (linear_pages ? "linear-srgb" : "rec2020") :
-                    settings.profile == "source" && capability.kind != EncoderKind.TIFF ? "srgb" : settings.profile;
+                    settings.profile == "source" && capability.kind != ImageFormat.TIFF ? "srgb" : settings.profile;
                 normalized.metadata = settings.metadata;
                 normalized.retain_page_metadata = settings.retain_page_metadata;
                 // TIFF stages are already complete final pages with their own ICC dictionaries.
@@ -732,13 +741,13 @@ namespace ImageKit {
                 EncoderLayouts.uses_named_exr_channels (format, settings)) {
                 throw new ImageError.EXPORT ("Texture layouts and named channels require collection export");
             }
-            var tiff_metadata = format.kind == EncoderKind.TIFF &&
+            var tiff_metadata = format.kind == ImageFormat.TIFF &&
                 (settings.has_hdr_metadata () || settings.retain_hdr_mastering);
             var jxl_tone = settings.has_jxl_tone_mapping ();
-            var exr_white = format.kind == EncoderKind.EXR && settings.reference_white_nits != 203;
+            var exr_white = format.kind == ImageFormat.OPEN_EXR && settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS;
             var advanced_texture = EncoderLayouts.supports_advanced_textures (format) &&
                 (settings.compression == "bc7-mode6" || settings.output_hdr (false) ||
-                    settings.dynamic_range == "preserve");
+                    settings.range_mode () == ExportRangeMode.PRESERVE);
             var precision_layout = EncoderLayouts.uses_precision_layout (format, settings);
             var parity_closure = EncoderLayouts.needs_parity_closure (format, settings);
             var advanced_profiles = EncoderLayouts.needs_advanced_profiles (format, settings);
@@ -749,7 +758,7 @@ namespace ImageKit {
                 settings.compression in new string[] { "rgb555", "bgra" };
             var pam_gray = settings.format == "pam" &&
                 settings.compression in new string[] { "grayscale", "grayscale-alpha" };
-            var tiff_extended = format.kind == EncoderKind.TIFF &&
+            var tiff_extended = format.kind == ImageFormat.TIFF &&
                 settings.compression in new string[] { "packbits", "zstd" };
             var bc_data = settings.format in new string[] { "dds", "ktx", "ktx2" } &&
                 settings.compression in new string[] { "bc4", "bc5" };
@@ -784,11 +793,11 @@ namespace ImageKit {
             if (!needs_variant) {
                 return;
             }
-            var linear_tiff_layout = format.kind == EncoderKind.TIFF &&
-                precision_layout && (settings.output_hdr (false) || settings.dynamic_range == "preserve");
+            var linear_tiff_layout = format.kind == ImageFormat.TIFF &&
+                precision_layout && (settings.output_hdr (false) || settings.range_mode () == ExportRangeMode.PRESERVE);
             var linear_gray = linear_tiff_layout &&
                 settings.compression in new string[] { "grayscale", "grayscale-alpha" };
-            unowned string precision_capability = format.kind == EncoderKind.TIFF ?
+            unowned string precision_capability = format.kind == ImageFormat.TIFF ?
                 (linear_gray ? "tiff-linear-gray-layouts" :
                     linear_tiff_layout ? "tiff-linear-sample-layouts" : "tiff-sample-layouts") :
                 (settings.lossless ? "jp2-precision-layouts" : "jp2-lossy-precision-layouts");
@@ -829,7 +838,7 @@ namespace ImageKit {
                 !root.get_boolean_member_with_default ("jxl-tone-metadata", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for JPEG XL tone metadata");
             }
-            if (pages && id == "exr" && settings.reference_white_nits != 203 &&
+            if (pages && id == "exr" && settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS &&
                 !root.get_boolean_member_with_default ("exr-reference-white", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for OpenEXR reference white");
             }

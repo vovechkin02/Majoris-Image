@@ -33,9 +33,10 @@ Depends: ${shlibs:Depends}, ${misc:Depends}
 Breaks: libmajoris-image-gtk4-1 (>= 2.0.0~)
 Replaces: libmajoris-image-gtk4-1 (>= 2.0.0~)
 Recommends: glycin-loaders
-Description: reusable Majoris Image GTK4 widget
- ImageKitView presents images with zoom, pan, rotation, page navigation
- and optional Glycin animation. Applications can construct it with GtkBuilder.
+Description: reusable Majoris Image GTK4 controls
+ Provides image viewing, rectangular cropping and mutable raster presentation
+ with zoom, navigation and color-managed SDR/HDR rendering. Applications
+ can construct the controls with GtkBuilder.
 
 Package: majoris-image-worker
 Architecture: any

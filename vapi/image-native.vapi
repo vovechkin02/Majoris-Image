@@ -247,6 +247,9 @@ namespace ImageNative {
     public bool gain_map_encoder_available (int format);
     [CCode (cname = "image_codec_to_linear")]
     public Vips.Image to_linear (Vips.Image image) throws GLib.Error;
+    /** Uses the shared, demand-driven SDR tone-mapping pixel kernel. */
+    [CCode (cname = "image_codec_tone_map")]
+    public Vips.Image tone_map (Vips.Image image, int mode) throws GLib.Error;
     /** Interprets original HLG samples with an explicit reference display. */
     [CCode (cname = "image_codec_to_linear_hlg")]
     public Vips.Image to_linear_hlg (Vips.Image image, double peak_nits, double gamma)
@@ -258,8 +261,6 @@ namespace ImageNative {
     public string raw_info (string source);
     [CCode (cname = "image_codec_raw_preview")]
     public bool raw_preview (string source, string target) throws GLib.Error;
-    [CCode (cname = "image_codec_worker_path")]
-    public unowned string worker_path ();
     [CCode (cname = "image_codec_tag_srgb")]
     public void tag_srgb (Vips.Image image);
     [CCode (cname = "image_codec_annotate_heif")]
@@ -319,10 +320,6 @@ namespace ImageNative {
     public bool verify_source_icc (Vips.Image image, string target) throws GLib.Error;
     [CCode (cname = "image_codec_verify_sequence_sdr_profile")]
     public bool verify_sequence_sdr_profile (Vips.Image image);
-    /** Saves an animation with its verified Rec.2020 SDR ICC and no descriptive tags. */
-    [CCode (cname = "image_codec_write_wide_webp_animation")]
-    public bool write_wide_webp_animation (Vips.Image image, string target, int quality,
-        bool lossless) throws GLib.Error;
     /** Assembles a sequence with optional TIFF page-local metadata. */
     /** Assembles a direct HDR JPEG XL animation with verified global tone metadata. */
     [CCode (cname = "image_codec_write_jxl_sequence_tone")]

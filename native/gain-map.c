@@ -10,8 +10,6 @@
 #define GAIN_MAP_AUTHOR_STOPS 6.0
 #define GAIN_MAP_PAIR_OFFSET (1.0 / 512.0)
 #define GAIN_MAP_PAIR_RANGE 16.0
-#define GAIN_MAP_WORKING_WHITE_NITS 203.0
-#define GAIN_MAP_PQ_PEAK_NITS 10000.0
 #define GAIN_MAP_MAX_GAMMA 16.0
 #define GAIN_MAP_MIN_GAMMA (1.0 / GAIN_MAP_MAX_GAMMA)
 #define GAIN_MAP_DENOMINATOR 65536u
@@ -194,7 +192,7 @@ static bool pair_base_codes(const double values[3], int transfer, uint16_t base[
                 1.055 * pow(value, 1 / 2.4) - .055;
         } else if (transfer == 16) {
             codes[channel] = image_codec_hdr_pq_encode(values[channel] *
-                                                      GAIN_MAP_WORKING_WHITE_NITS);
+                                                      IMAGE_WORKING_WHITE_NITS);
         }
         base[channel] = (uint16_t)lround(fmin(1, fmax(0, codes[channel])) * UINT16_MAX);
         double code = base[channel] / (double)UINT16_MAX;
@@ -202,7 +200,7 @@ static bool pair_base_codes(const double values[3], int transfer, uint16_t base[
             decoded[channel] = code <= .04045 ? code / 12.92 :
                 pow((code + .055) / 1.055, 2.4);
         } else if (transfer == 16) {
-            decoded[channel] = image_codec_pq_to_linear(code) / GAIN_MAP_WORKING_WHITE_NITS;
+            decoded[channel] = image_codec_pq_to_linear(code) / IMAGE_WORKING_WHITE_NITS;
         } else {
             decoded[channel] = image_codec_hlg_to_linear(code);
         }
@@ -225,7 +223,7 @@ bool image_codec_gain_map_author_quantized_pair(const double sdr[3], const doubl
     }
     uint16_t result[3];
     double maximum = 0;
-    double limit = GAIN_MAP_PQ_PEAK_NITS / GAIN_MAP_WORKING_WHITE_NITS;
+    double limit = IMAGE_PQ_PEAK_NITS / IMAGE_WORKING_WHITE_NITS;
     for (unsigned c = 0; c < 3; c++) {
         if (!isfinite(sdr[c]) || sdr[c] < 0 || sdr[c] > 1 ||
             !isfinite(hdr[c]) || hdr[c] < 0 || hdr[c] > limit ||
@@ -268,7 +266,7 @@ bool image_codec_gain_map_author_pair_primaries(const double sdr[3], const doubl
         !image_codec_hdr_convert_primaries(hdr, 1, primaries, high)) {
         return false;
     }
-    double limit = GAIN_MAP_PQ_PEAK_NITS / GAIN_MAP_WORKING_WHITE_NITS;
+    double limit = IMAGE_PQ_PEAK_NITS / IMAGE_WORKING_WHITE_NITS;
     for (unsigned channel = 0; channel < 3; channel++) {
         if (low[channel] < -0.000001 || low[channel] > 1.000001 ||
             high[channel] < -0.000001 || high[channel] > limit + .000001) {
@@ -301,7 +299,7 @@ bool image_codec_gain_map_author_pair(const double sdr[3], const double hdr[3], 
     for (unsigned channel = 0; channel < 3; channel++) {
         if (!isfinite(sdr[channel]) || sdr[channel] < 0 || sdr[channel] > 1 ||
             !isfinite(hdr[channel]) || hdr[channel] < 0 ||
-            hdr[channel] > GAIN_MAP_PQ_PEAK_NITS / GAIN_MAP_WORKING_WHITE_NITS) {
+            hdr[channel] > IMAGE_PQ_PEAK_NITS / IMAGE_WORKING_WHITE_NITS) {
             return false;
         }
     }
@@ -321,7 +319,7 @@ bool image_codec_gain_map_author_pixel(const double rgb[3], bool hdr_base,
     double maximum = 0;
     for (unsigned channel = 0; channel < 3; channel++) {
         if (!isfinite(rgb[channel]) || rgb[channel] < 0 ||
-            rgb[channel] > GAIN_MAP_PQ_PEAK_NITS / GAIN_MAP_WORKING_WHITE_NITS) {
+            rgb[channel] > IMAGE_PQ_PEAK_NITS / IMAGE_WORKING_WHITE_NITS) {
             return false;
         }
         maximum = fmax(maximum, rgb[channel]);
@@ -330,7 +328,7 @@ bool image_codec_gain_map_author_pixel(const double rgb[3], bool hdr_base,
         double boost = 1 + (channels == 1 ? maximum : rgb[channel]);
         double code;
         if (hdr_base) {
-            code = image_codec_hdr_pq_encode(rgb[channel] * GAIN_MAP_WORKING_WHITE_NITS);
+            code = image_codec_hdr_pq_encode(rgb[channel] * IMAGE_WORKING_WHITE_NITS);
         } else {
             double value = rgb[channel] / boost;
             code = value <= .0031308 ? 12.92 * value :
@@ -436,13 +434,13 @@ bool image_codec_gain_map_ultra_samples_primaries(const float sdr[4], const floa
     for (unsigned channel = 0; channel < 3; channel++) {
         double epsilon = primaries == 1 ? 0 : 1e-6;
         if (low[channel] < -epsilon || low[channel] > 1 + epsilon ||
-            high[channel] < -epsilon || high[channel] > 10000.0 / 203 + epsilon) {
+            high[channel] < -epsilon || high[channel] > IMAGE_PQ_PEAK_NITS / IMAGE_WORKING_WHITE_NITS + epsilon) {
             return false;
         }
         double value = fmax(0, fmin(1, low[channel]));
         double code = value <= .0031308 ? 12.92 * value : 1.055 * pow(value, 1 / 2.4) - .055;
         base[channel] = (uint8_t)lround(code * 255);
-        linear_hdr[channel] = (float)fmax(0, fmin(10000.0 / 203, high[channel]));
+        linear_hdr[channel] = (float)fmax(0, fmin(IMAGE_PQ_PEAK_NITS / IMAGE_WORKING_WHITE_NITS, high[channel]));
     }
     base[3] = 255;
     linear_hdr[3] = 1;

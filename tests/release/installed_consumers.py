@@ -22,6 +22,7 @@ SYSTEM_PYTHON = "/usr/bin/python3"
 TOOL_TIMEOUT_SECONDS = 60
 GTK_TIMEOUT_SECONDS = 25
 WORKFLOW_TIMEOUT_SECONDS = 180
+CANVAS_TIMEOUT_SECONDS = 60
 STRESS_PREVIEW_TIMEOUT_SECONDS = 120
 STRESS_SELECTION_COUNT = 96
 STRESS_THUMBNAIL_ROUNDS = 12
@@ -68,7 +69,7 @@ def run(
 def check_headless(env: dict[str, str]) -> None:
     """Builds and exercises a Core-only consumer without pulling in GTK dependencies."""
     for package in (CORE_PACKAGE, GTK_PACKAGE):
-        run(env, "pkg-config", "--atleast-version=2.0.1", package)
+        run(env, "pkg-config", "--atleast-version=2.8.0", package)
     core_libdir = Path(
         run(env, "pkg-config", "--variable=libdir", CORE_PACKAGE, capture=True).strip()
     )
@@ -94,6 +95,16 @@ def check_headless(env: dict[str, str]) -> None:
         "headless",
     )
     run(env, "./headless", "open", FIXTURES / "rgb16.png")
+    run(
+        env, "valac", "--pkg", CORE_PACKAGE, "-X", "-lm",
+        TESTS / "integration/test-mutable-pixel-buffer.vala", "-o", "pixel-check",
+    )
+    run(env, "./pixel-check")
+    run(
+        env, "valac", "--pkg", CORE_PACKAGE,
+        TESTS / "integration/test-typed-component.vala", "-o", "typed-check",
+    )
+    run(env, "./typed-check", FIXTURES / "rgb16.png", timeout=WORKFLOW_TIMEOUT_SECONDS)
     linked = run(env, "ldd", "./headless", capture=True)
     leaked = [
         line for line in linked.splitlines() if re.search(r"libgtk|libgdk-", line)
@@ -160,6 +171,8 @@ def check_gtk(env: dict[str, str], large: Path) -> None:
         "valac",
         "--pkg",
         GTK_PACKAGE,
+        "-X",
+        "-lm",
         RELEASE / "test-installed-workflow.vala",
         "-o",
         "workflow",
@@ -168,6 +181,36 @@ def check_gtk(env: dict[str, str], large: Path) -> None:
         env, "xvfb-run", "-a", "./workflow", png, animation,
         timeout=WORKFLOW_TIMEOUT_SECONDS,
     )
+
+
+def check_canvas(env: dict[str, str]) -> None:
+    """Exercise actual raster presentation using the installed VAPI and shared libraries."""
+    run(
+        env,
+        "valac",
+        "--pkg",
+        GTK_PACKAGE,
+        "-X",
+        "-lm",
+        TESTS / "integration/test-image-canvas.vala",
+        "-o",
+        "canvas-check",
+    )
+    flags = run(
+        env, "pkg-config", "--cflags", "--libs", GTK_PACKAGE, "gtk4-x11", "xtst", "x11",
+        capture=True,
+    )
+    run(
+        env, "cc", TESTS / "integration/test-widget-interaction.c",
+        *shlex.split(flags), "-o", "input-check",
+    )
+    for scale in ("1", "2"):
+        display_env = dict(env, GDK_BACKEND="x11", GDK_SCALE=scale, G_DEBUG="fatal-criticals")
+        display = ("xvfb-run", "-a", "-s", "-screen 0 1920x1200x24")
+        run(display_env, *display, "./canvas-check", timeout=CANVAS_TIMEOUT_SECONDS)
+        run(dict(display_env, GTK_A11Y="test"), *display, "./input-check",
+            timeout=CANVAS_TIMEOUT_SECONDS)
+    print("Installed canvas presentation, lifecycle and C input passed at scale 1 and 2")
 
 
 def check_stress(env: dict[str, str]) -> None:
@@ -304,12 +347,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             check_headless(env)
             check_gtk(env, args.large_tiff)
+            check_canvas(env)
             if env.get("MAJORIS_TEST_STRESS") == "1":
                 check_stress(env)
             check_introspection_and_thumbnail(env)
             print(
                 "Installed headless, Vala GTK, C GtkBuilder, introspection, "
-                "Photos export and thumbnail consumers passed"
+                "Photos export, canvas and thumbnail consumers passed"
             )
     except subprocess.CalledProcessError as error:
         if error.output:

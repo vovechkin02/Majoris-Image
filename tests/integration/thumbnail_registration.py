@@ -76,6 +76,24 @@ def main() -> int:
             result.read(target)
             return set(result["Thumbnailer Entry"]["MimeType"].rstrip(";").split(";"))
 
+        invalid = root / "invalid.thumbnailer"
+        for selected in ("NATIVE", "native ", "unknown", ""):
+            response = subprocess.run(
+                [generator, template, invalid, desktop["TryExec"], selected],
+                env=clean_env,
+                capture_output=True,
+                check=False,
+                timeout=10,
+            )
+            assert response.returncode != 0 and not invalid.exists()
+        response = subprocess.run(
+            [generator, root / "missing-template", invalid, desktop["TryExec"], "baseline"],
+            env=clean_env,
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+        assert response.returncode != 0 and not invalid.exists()
         native = run_generator("native.thumbnailer", "native", clean_env)
         glycin = run_generator("simulated.thumbnailer", "glycin", clean_env)
         assert glycin - native == {"image/x-majoris-test"}
@@ -136,6 +154,9 @@ def main() -> int:
             if mime in ("image/qoi", "image/x-exr"):
                 assert png[25] == 6  # RGB with alpha
             print(f"{mime}: {width}x{height} SDR thumbnail")
+        assert not (Path(tmp) / "majoris-image" / "thumbnails-v2").exists(), (
+            "The desktop thumbnailer must not populate the private preview cache"
+        )
     return 0
 
 

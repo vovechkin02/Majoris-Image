@@ -4,9 +4,10 @@
 #include "heif-sequence-metadata.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+
+#include <glib.h>
 
 #include <libheif/heif.h>
 #include <libheif/heif_security.h>
@@ -46,7 +47,7 @@ HeifSequenceWriter *image_heif_sequence_create(unsigned width, unsigned height, 
         ((transfer == 16 || transfer == 18) && depth == 8) || loops > 65535 || quality < 1 || quality > 100) {
         return NULL;
     }
-    HeifSequenceWriter *writer = calloc(1, sizeof(*writer));
+    HeifSequenceWriter *writer = g_try_malloc0_n(1, sizeof(*writer));
     if (!writer) {
         return NULL;
     }
@@ -372,5 +373,5 @@ void image_heif_sequence_free(HeifSequenceWriter *writer)
     if (writer->profile) {
         heif_nclx_color_profile_free(writer->profile);
     }
-    free(writer);
+    g_free(writer);
 }

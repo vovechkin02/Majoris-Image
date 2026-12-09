@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#include <glib.h>
+
 #include <zlib.h>
 
 #include "icon-container.h"
@@ -69,7 +72,7 @@ static void jp2_icon_roundtrip(const char *path)
     assert(!image_icon_jp2_probe(blob, length, EDGE * 2));
     ClearMagickWand(wand);
     assert(!image_icon_jp2_decode(wand, blob, length / 2, EDGE));
-    free(blob);
+    g_free(blob);
     ClearMagickWand(wand);
     assert(MagickConstituteImage(wand, EDGE, EDGE, "RGBA", CharPixel, pixels));
     assert(image_icon_write_jp2(wand, path));

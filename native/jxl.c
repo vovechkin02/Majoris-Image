@@ -121,14 +121,14 @@ gboolean image_codec_jxl_encode_tone(VipsImage *image, const char *path, int dep
         }
     }
     info.uses_original_profile = JXL_TRUE;
-    info.intensity_target = 203 * peak;
+    info.intensity_target = IMAGE_WORKING_WHITE_NITS * peak;
     if ((minimum > 0 && (!lossless || depth != 32)) ||
         !image_codec_jxl_tone_valid(info.intensity_target, minimum, threshold, relative)) {
         goto fail;
     }
     if (minimum > 0) {
         for (size_t i = 0; i < size / sizeof(float); i += linear->Bands) {
-            double light = 203 * (.2126 * samples[i] + .7152 * samples[i + 1] +
+            double light = IMAGE_WORKING_WHITE_NITS * (.2126 * samples[i] + .7152 * samples[i + 1] +
                 .0722 * samples[i + 2]);
             if (light < minimum) {
                 goto fail;

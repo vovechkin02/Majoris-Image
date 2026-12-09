@@ -3,6 +3,67 @@
 #include <math.h>
 #include <string.h>
 
+/** Returns the shared curve parameter without changing historical decode fallback. */
+double image_codec_tone_placement(int mode)
+{
+    switch (mode) {
+    case 1:
+        return 0.9;
+    case 2:
+        return 2.4;
+    default:
+        return 1.6;
+    }
+}
+
+/** Applies the reference Reinhard curve and neutral-axis gamut compression. */
+bool image_codec_tone_map_rgb(const double rgb[3], int primaries, int mode, double output[3])
+{
+    if (!rgb || !output || mode < 0 || mode > 2) {
+        return false;
+    }
+    double luminance;
+    switch (primaries) {
+    case 1:
+        luminance = .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+        break;
+    case 9:
+        luminance = .26270021 * rgb[0] + .67799807 * rgb[1] + .05930172 * rgb[2];
+        break;
+    case 12:
+        luminance = .22897456 * rgb[0] + .69173852 * rgb[1] + .07928691 * rgb[2];
+        break;
+    default:
+        return false;
+    }
+    if (!isfinite(luminance)) {
+        return false;
+    }
+    for (unsigned channel = 0; channel < 3; channel++) {
+        if (!isfinite(rgb[channel])) {
+            return false;
+        }
+    }
+    luminance = fmax(0, luminance);
+    const double placement = image_codec_tone_placement(mode);
+    const double ratio = placement / (1 + placement * luminance);
+    const double mapped = luminance * ratio;
+    double chroma[3];
+    double scale = 1;
+    for (unsigned channel = 0; channel < 3; channel++) {
+        chroma[channel] = rgb[channel] * ratio - mapped;
+        if (chroma[channel] > 0 && chroma[channel] > 1 - mapped) {
+            scale = fmin(scale, (1 - mapped) / chroma[channel]);
+        } else if (chroma[channel] < 0 && chroma[channel] < -mapped) {
+            scale = fmin(scale, -mapped / chroma[channel]);
+        }
+    }
+    for (unsigned channel = 0; channel < 3; channel++) {
+        output[channel] = fmin(1, fmax(0, mapped + scale * chroma[channel]));
+    }
+    return true;
+}
+
 /** Decodes a normalized SDR transfer value without changing its RGB primaries. */
 double image_codec_sdr_transfer_decode(double value, int transfer)
 {
@@ -30,7 +91,7 @@ double image_codec_hdr_pq_encode(double nits)
 {
     const double m1 = 2610.0 / 16384, m2 = 2523.0 / 32;
     const double c1 = 3424.0 / 4096, c2 = 2413.0 / 128, c3 = 2392.0 / 128;
-    double p = pow(nits / 10000, m1);
+    double p = pow(nits / IMAGE_PQ_PEAK_NITS, m1);
     return pow((c1 + c2 * p) / (1 + c3 * p), m2);
 }
 
@@ -40,7 +101,7 @@ double image_codec_pq_to_linear(double v)
     const double m1 = 2610.0 / 16384, m2 = 2523.0 / 32, c1 = 3424.0 / 4096, c2 = 2413.0 / 128,
                  c3 = 2392.0 / 128;
     double p = pow((v < 0 ? 0 : v > 1 ? 1 : v), 1 / m2);
-    return pow(fmax(p - c1, 0) / (c2 - c3 * p), 1 / m1) * 10000;
+    return pow(fmax(p - c1, 0) / (c2 - c3 * p), 1 / m1) * IMAGE_PQ_PEAK_NITS;
 }
 
 /** Converts an HLG transfer value into linear light. */
@@ -65,8 +126,8 @@ static double luminance(const double values[3])
 /** Inverts the reference-display OOTF and applies the shared HLG OETF. */
 bool image_codec_hdr_hlg_encode_rec2020(const double rgb[3], double codes[3])
 {
-    const double peak_nits = 1000.0;
-    const double white_nits = 203.0;
+    const double peak_nits = IMAGE_HLG_PEAK_NITS;
+    const double white_nits = IMAGE_WORKING_WHITE_NITS;
     const double gamma = 1.2;
     const double tolerance = 0.000001;
     if (!rgb || !codes) {
@@ -103,7 +164,7 @@ double image_codec_hlg_display_scale(const double scene[3], int primaries)
     } else {
         light = luminance(scene);
     }
-    return pow(fmax(0, light), .2) * 1000.0 / 203.0;
+    return pow(fmax(0, light), .2) * IMAGE_HLG_PEAK_NITS / IMAGE_WORKING_WHITE_NITS;
 }
 
 /** Resolves the BT.2100 peak-derived gamma or an explicit supported override. */
@@ -142,7 +203,7 @@ bool image_codec_hlg_display_scale_configured(const double scene[3], int primari
     } else {
         light = luminance(scene);
     }
-    *scale = (gamma == 1 ? 1 : pow(light, gamma - 1)) * peak_nits / 203.0;
+    *scale = (gamma == 1 ? 1 : pow(light, gamma - 1)) * peak_nits / IMAGE_WORKING_WHITE_NITS;
     return true;
 }
 
@@ -318,7 +379,7 @@ bool image_hdr_light_add(ImageHdrLightMeasurement *measurement, const double cod
     }
     double value = fmax(light[0], fmax(light[1], light[2]));
     if (transfer == 18) {
-        value *= image_codec_hlg_display_scale(light, 9) * 203.0;
+        value *= image_codec_hlg_display_scale(light, 9) * IMAGE_WORKING_WHITE_NITS;
     }
     value = fmin(transfer == 16 ? 10000 : 1000, value);
     if (!isfinite(value) || value < 0) {

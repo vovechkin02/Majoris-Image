@@ -1,0 +1,203 @@
+using ImageKit;
+
+/** Verifies destination aliases, typed options and the original-pixel rectangle contract. */
+private void verify_options () throws Error {
+    assert (ToneMappingMode.from_token ("automatic") == ToneMappingMode.AUTOMATIC);
+    assert (ToneMappingMode.from_token ("highlights") == ToneMappingMode.HIGHLIGHTS);
+    assert (ToneMappingMode.from_token ("bright") == ToneMappingMode.BRIGHT);
+    assert (ToneMappingMode.from_token ("invalid") == ToneMappingMode.INVALID);
+    assert (ToneMappingMode.for_decode ("invalid") == ToneMappingMode.AUTOMATIC);
+    assert (ConversionOptions.for_destination (File.new_for_path ("test.jpg")).format ==
+        ImageFormat.JPEG);
+    assert (ConversionOptions.for_destination (File.new_for_path ("test.apng")).format ==
+        ImageFormat.PNG);
+    assert (ConversionOptions.for_destination (File.new_for_path ("test.J2K")).format ==
+        ImageFormat.JPEG_2000_CODESTREAM);
+    assert (ConversionOptions.for_destination (File.new_for_path ("test.heic")).format ==
+        ImageFormat.HEIF);
+    var options = new ConversionOptions (ImageFormat.PNG);
+    assert (options.dynamic_range == DynamicRangePolicy.PRESERVE);
+    assert (options.alpha_policy == AlphaPolicy.PRESERVE);
+    assert (options.sample_depth == SampleDepth.AUTOMATIC);
+    options.validate ();
+    options.quality = 0;
+    try {
+        options.validate ();
+        assert_not_reached ();
+    } catch (ImageError.EXPORT error) {
+        assert (error.message.length > 0);
+    }
+    options.quality = 90;
+    options.alpha_policy = AlphaPolicy.COMPOSITE;
+    options.background = CompositeColor (2, 0, 0);
+    try {
+        options.validate ();
+        assert_not_reached ();
+    } catch (ImageError.EXPORT error) {
+        assert (error.message.length > 0);
+    }
+    options.background = CompositeColor (1, 0, 0);
+    options.validate ();
+    options.color_space = ConversionColorSpace.DISPLAY_P3;
+    options.validate ();
+    options.compression = CompressionPolicy.LOSSY;
+    try {
+        options.validate ();
+        assert_not_reached ();
+    } catch (ImageError.EXPORT error) {
+        assert (error.message.length > 0);
+    }
+    var lossy = new ConversionOptions (ImageFormat.WEBP);
+    lossy.compression = CompressionPolicy.LOSSY;
+    lossy.validate ();
+    assert (PixelRegion (0, 0, 8, 8).is_within (8, 8));
+    assert (!PixelRegion (int.MAX, 0, 1, 1).is_within (8, 8));
+    assert (!PixelRegion (0, 0, 0, 1).is_within (8, 8));
+}
+
+/** Verifies discovery and desktop MIME registration against the installed worker. */
+private async void verify_registry () throws Error {
+    var registry = new FormatRegistry ();
+    var identities = registry.output_formats ();
+    assert (identities.length == 34);
+    var outputs = yield registry.installed_outputs ();
+    assert (outputs.length == identities.length);
+    for (var index = 0; index < outputs.length; index++) {
+        var output = outputs[index];
+        assert (output.format == identities[index]);
+        assert (output.extension.length > 0 && output.mime_type.length > 0);
+        // Ultra HDR shares JPEG's extension but retains a distinct output identity.
+        if (output.format != ImageFormat.ULTRA_HDR_JPEG) {
+            var inferred = registry.infer_output (File.new_for_path ("test." + output.extension));
+            assert (inferred == output.format);
+        }
+        if (output.format == ImageFormat.PNG) {
+            assert ((output.capabilities & OutputCapability.SDR) != 0);
+            assert ((output.capabilities & OutputCapability.SDR_ALPHA) != 0);
+            assert ((output.capabilities & OutputCapability.DIRECT_HDR) != 0);
+        }
+    }
+    var inputs = yield registry.installed_inputs ();
+    var decoder = new DecoderRegistry ();
+    var thumbnail_mimes = yield decoder.thumbnail_mime_types ();
+    var seen = new HashTable<string, InputFormatInfo> (str_hash, str_equal);
+    foreach (var input in inputs) {
+        assert (!seen.contains (input.mime_type));
+        seen.insert (input.mime_type, input);
+        assert ((input.capabilities & ImageCapabilities.ENCODE) == 0);
+        assert ((input.mime_type in thumbnail_mimes) ==
+            ((input.capabilities & ImageCapabilities.THUMBNAIL) != 0));
+    }
+    assert (seen.contains ("image/png"));
+    assert (seen.contains ("image/svg+xml"));
+    assert (seen.contains ("image/x-adobe-dng"));
+    var stop = new Cancellable ();
+    stop.cancel ();
+    try {
+        yield registry.installed_outputs (stop);
+        assert_not_reached ();
+    } catch (IOError.CANCELLED error) {
+        assert (error.message.length > 0);
+    }
+    try {
+        yield registry.installed_inputs (stop);
+        assert_not_reached ();
+    } catch (IOError.CANCELLED error) {
+        assert (error.message.length > 0);
+    }
+}
+
+/** Exercises the typed facade through real decoding, crop export and thumbnail generation. */
+private async void verify_component (string input_path) throws Error {
+    verify_options ();
+    yield verify_registry ();
+    var directory = DirUtils.make_tmp ("majoris-typed-XXXXXX");
+    var destination = File.new_for_path (Path.build_filename (directory, "crop.png"));
+    try {
+        var decoder = new DecoderRegistry ();
+        var source = new ImageSource (File.new_for_path (input_path));
+        var document = yield decoder.open (source);
+        var converter = new ImageConverter ();
+        var options = new ConversionOptions (ImageFormat.PNG);
+        options.dynamic_range = DynamicRangePolicy.SDR;
+        options.metadata_policy = MetadataPolicy.REMOVE;
+        var plan = converter.plan (document, options);
+        assert (plan.format == ImageFormat.PNG && plan.image_count == 1 &&
+            plan.dynamic_range == ImageDynamicRange.SDR);
+        var width = int.min (document.width, 16);
+        var height = int.min (document.height, 12);
+        yield converter.convert_crop (document, destination, options,
+            PixelRegion (0, 0, width, height));
+        var cropped = yield decoder.open (new ImageSource (destination));
+        assert (cropped.width == width && cropped.height == height && !cropped.hdr);
+        try {
+            yield converter.convert_crop (document, destination, options,
+                PixelRegion (int.MAX, 0, 1, 1));
+            assert_not_reached ();
+        } catch (IOError.INVALID_ARGUMENT error) {
+            assert (error.message.length > 0);
+        }
+        var unchanged = yield decoder.open (new ImageSource (destination));
+        assert (unchanged.width == width && unchanged.height == height);
+        var before = yield destination.load_bytes_async (null, null);
+        var canceled = new Cancellable ();
+        canceled.cancel ();
+        try {
+            yield converter.convert_source (source, destination, options,
+                ConversionScope.COMPLETE, canceled);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert (error.message.length > 0);
+        }
+        var after = yield destination.load_bytes_async (null, null);
+        assert (before.compare (after) == 0);
+        var lossy = new ConversionOptions (ImageFormat.WEBP);
+        lossy.compression = CompressionPolicy.LOSSY;
+        lossy.quality = 75;
+        lossy.dynamic_range = DynamicRangePolicy.SDR;
+        lossy.color_space = ConversionColorSpace.SRGB;
+        var webp = File.new_for_path (Path.build_filename (directory, "converted.webp"));
+        try {
+            yield converter.convert_source (source, webp, lossy, ConversionScope.COMPLETE);
+            var converted = yield decoder.open (new ImageSource (webp));
+            assert (converted.mime_type == "image/webp" && !converted.hdr);
+            assert (converted.width == document.width && converted.height == document.height);
+        } finally {
+            FileUtils.unlink (webp.get_path ());
+        }
+        var generator = new ThumbnailGenerator ();
+        var thumbnail = yield generator.generate_desktop (source, ThumbnailSize.NORMAL);
+        assert (thumbnail.get_size () > 8);
+        var stop = new Cancellable ();
+        stop.cancel ();
+        try {
+            yield generator.generate_desktop (source, ThumbnailSize.LARGE, stop);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert (error.message.length > 0);
+        }
+    } finally {
+        FileUtils.unlink (destination.get_path ());
+        DirUtils.remove (directory);
+    }
+}
+
+/** Runs the public Vala binding integration check on a generated raster fixture. */
+int main (string[] args) {
+    if (args.length != 2) {
+        return 2;
+    }
+    var loop = new MainLoop ();
+    var status = 0;
+    verify_component.begin (args[1], (obj, result) => {
+        try {
+            verify_component.end (result);
+        } catch (Error error) {
+            stderr.printf ("%s\n", error.message);
+            status = 1;
+        }
+        loop.quit ();
+    });
+    loop.run ();
+    return status;
+}

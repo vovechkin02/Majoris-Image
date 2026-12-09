@@ -1,16 +1,16 @@
-#include "binary-fields.h"
 #include "hdr-icc-pair.h"
 
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
+#include "binary-fields.h"
 #include "gain-map.h"
 #include "hdr-transfer.h"
 
 #define CURVE_ENTRIES 65536u
 #define MAX_PAIR_PROFILE_BYTES (1024u * 1024u)
-#define WORKING_WHITE_NITS 203.0
 
 /** Reads a signed fixed-point ICC parameter. */
 static double fixed(const uint8_t *p)
@@ -147,7 +147,7 @@ bool image_icc_pair_init(ImageIccPairProfile *result, const uint8_t *profile,
     if (!profile_curves(profile, size, transfer, curves, lengths)) {
         return false;
     }
-    candidate.tables = malloc(3 * CURVE_ENTRIES * sizeof(double));
+    candidate.tables = g_try_malloc_n(3 * CURVE_ENTRIES, sizeof(double));
     if (!candidate.tables) {
         return false;
     }
@@ -175,14 +175,14 @@ bool image_icc_pair_init(ImageIccPairProfile *result, const uint8_t *profile,
     return true;
 }
 
-/** Releases the borrowed-profile-independent curve storage. */
+/** Releases the GLib-owned, borrowed-profile-independent curve storage. */
 void image_icc_pair_clear(ImageIccPairProfile *profile)
 {
     if (profile) {
         if (profile->destroy) {
             profile->destroy(profile->context);
         }
-        free(profile->tables);
+        g_free(profile->tables);
         memset(profile, 0, sizeof(*profile));
     }
 }
@@ -236,7 +236,7 @@ bool image_icc_pair_decode(const ImageIccPairProfile *profile, const uint16_t co
     for (unsigned c = 0; c < 3; c++) {
         double code = codes[c] / (double)UINT16_MAX;
         native[c] = profile->transfer == 13 ? profile->tables[c * CURVE_ENTRIES + codes[c]] :
-            profile->transfer == 16 ? image_codec_pq_to_linear(code) / WORKING_WHITE_NITS :
+            profile->transfer == 16 ? image_codec_pq_to_linear(code) / IMAGE_WORKING_WHITE_NITS :
             image_codec_hlg_to_linear(code);
     }
     if (profile->transfer == 18) {
@@ -262,7 +262,7 @@ bool image_icc_pair_author(const ImageIccPairProfile *profile, const double sdr[
         !image_codec_hdr_apply_matrix(profile->inverse, hdr, high)) {
         return false;
     }
-    double limit = (profile->transfer == 18 ? 1000 : 10000) / WORKING_WHITE_NITS;
+    double limit = (profile->transfer == 18 ? 1000 : 10000) / IMAGE_WORKING_WHITE_NITS;
     for (unsigned c = 0; c < 3; c++) {
         if (low[c] < -1e-6 || low[c] > 1.000001 || high[c] < -1e-6 || high[c] > limit + 1e-6) {
             return false;
@@ -320,7 +320,7 @@ bool image_icc_pair_author(const ImageIccPairProfile *profile, const double sdr[
             codes[c] = nearest_code(profile->tables + c * CURVE_ENTRIES, low[c]);
         } else if (profile->transfer == 16) {
             codes[c] = (uint16_t)lround(image_codec_hdr_pq_encode(high[c] *
-                WORKING_WHITE_NITS) * UINT16_MAX);
+                IMAGE_WORKING_WHITE_NITS) * UINT16_MAX);
         } else {
             double scene = high[c] * factor;
             if (!isfinite(scene) || scene > 1.000001) {

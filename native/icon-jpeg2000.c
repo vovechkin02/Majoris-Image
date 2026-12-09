@@ -2,6 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #include "icon-jpeg2000.h"
 
 #define JP2_ICON_EDGE_LIMIT 1024U
@@ -51,7 +53,7 @@ static bool extend_buffer(IconJp2Buffer *buffer, size_t end)
         while (capacity < end) {
             capacity *= 2;
         }
-        uint8_t *output = realloc(buffer->output, capacity);
+        uint8_t *output = g_try_realloc(buffer->output, capacity);
         if (!output) {
             return false;
         }
@@ -164,7 +166,7 @@ static bool import_image(MagickWand *wand, const opj_image_t *image, unsigned ed
     }
     size_t pixels = (size_t)edge * edge;
     unsigned output_channels = gray ? (alpha ? 2 : 1) : channels;
-    uint16_t *samples = malloc(pixels * output_channels * sizeof(*samples));
+    uint16_t *samples = g_try_malloc(pixels * output_channels * sizeof(*samples));
     if (!samples) {
         return false;
     }
@@ -190,7 +192,7 @@ static bool import_image(MagickWand *wand, const opj_image_t *image, unsigned ed
         valid = image->icc_profile_buf && MagickSetImageProfile(wand, "icc", image->icc_profile_buf,
             image->icc_profile_len) != MagickFalse;
     }
-    free(samples);
+    g_free(samples);
     return valid;
 }
 
@@ -261,7 +263,7 @@ uint8_t *image_icon_jp2_encode(MagickWand *wand, unsigned edge, size_t *length)
     }
     opj_image_t *image = opj_image_create(4, components, OPJ_CLRSPC_SRGB);
     size_t pixels = (size_t)edge * edge;
-    uint8_t *samples = malloc(pixels * 4);
+    uint8_t *samples = g_try_malloc(pixels * 4);
     bool valid = image && samples && MagickExportImagePixels(wand, 0, 0, edge, edge,
         "RGBA", CharPixel, samples) != MagickFalse;
     if (valid) {
@@ -273,7 +275,7 @@ uint8_t *image_icon_jp2_encode(MagickWand *wand, unsigned edge, size_t *length)
             }
         }
     }
-    free(samples);
+    g_free(samples);
     IconJp2Buffer buffer = {0};
     opj_stream_t *stream = valid ? create_stream(&buffer) : NULL;
     opj_codec_t *codec = valid ? opj_create_compress(OPJ_CODEC_JP2) : NULL;
@@ -301,7 +303,7 @@ uint8_t *image_icon_jp2_encode(MagickWand *wand, unsigned edge, size_t *length)
         opj_image_destroy(image);
     }
     if (!valid || !image_icon_jp2_probe(buffer.output, buffer.length, edge)) {
-        free(buffer.output);
+        g_free(buffer.output);
         return NULL;
     }
     *length = buffer.length;

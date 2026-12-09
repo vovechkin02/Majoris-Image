@@ -1,8 +1,11 @@
 # Integrating ImageKit into applications
 
+For new 0.1 consumers see [the typed API](api-0.1.md). The examples below
+cover the legacy ABI 2 compatibility surface; do not extend specialist paths.
+
 Use the installed ABI 2 libraries and worker from the same five production
 Debian packages. This guide describes integration responsibilities, not results
-from the actual Photos, Files, or Media repositories. The installed example
+from the actual Photos, Files, Paintbrush, or Media repositories. The installed example
 consumers exercise representative workflows; the real applications must be
 qualified separately on the target system.
 
@@ -16,8 +19,8 @@ the runtime libraries supply the corresponding GI typelibs.
 Do not copy native codecs or the worker into an application repository, or
 set `MAJORIS_IMAGE_WORKER` to an in-tree worker in production.
 
-Use `dependency('majoris-image-1', version: '>=2.0.1')` in a Core-only Meson
-consumer and `dependency('majoris-image-gtk4-1', version: '>=2.0.1')` for GTK
+Use `dependency('majoris-image-1', version: '>=2.8.0')` in a Core-only Meson
+consumer and `dependency('majoris-image-gtk4-1', version: '>=2.8.0')` for GTK
 consumers. The pkg-config names are retained for compatibility; the libraries
 have SONAME 2. The GI namespaces are `ImageKit-2.0` and `ImageKitGtk-2.0`.
 Verify discovery with:
@@ -27,8 +30,7 @@ pkg-config --modversion majoris-image-1 majoris-image-gtk4-1
 ```
 
 For a Vala consumer, use the corresponding `--pkg` name. Vala GTK classes
-remain in the `ImageKit` namespace. Register `ImageView`, `ImageCropView` or
-`ImageFrameSelector` before constructing its GtkBuilder object. See
+remain in the `ImageKit` namespace. Register `ImageView` or `ImageCropView` before constructing its GtkBuilder object. See
 [public API](api-2.md) for exact types, ownership, and error contracts.
 
 ## Photos: viewing, saving and cropping
@@ -100,6 +102,32 @@ thumbnail generation bounded; do not launch an unbounded job per directory
 entry. A RAW embedded preview is not an original-resolution developed export.
 The installed `files-preview.vala` example exercises rapid selection,
 thumbnail generation, and canceled-request handling.
+
+## Paintbrush: mutable raster and canvas
+
+Use `ImageCanvas` with a caller-owned `MutablePixelBuffer` on the GTK owning
+context. Convert the decoded original-resolution pixels to the selected storage
+format; integer formats are SDR-only and HDR requires floating-point storage.
+Use the typed `pointer_input` signal for original-pixel input. Brushes, stroke
+interpolation, compositing choices and history are owned by the application.
+Handle dirty notifications and take an immutable snapshot before asynchronous
+saving. Presentation fallback must never change the snapshot's dynamic range.
+
+```vala
+var buffer = new MutablePixelBuffer (320, 240, PixelFormat.RGBA8);
+var canvas = new ImageCanvas ();
+canvas.buffer = buffer;
+buffer.set_pixel (10, 10, PixelColor (1, 0, 0, 1));
+var snapshot = buffer.snapshot ();
+var options = new ConversionOptions (ImageFormat.PNG);
+yield new ImageConverter ().convert_pixels (snapshot, buffer.dynamic_range,
+    destination, options);
+```
+
+The installed `image-canvas.vala` example illustrates the input boundary. The
+installed consumer tests exercise actual texture readback at scale 1 and 2,
+mutable-buffer snapshots and typed HDR-to-SDR export. Real Paintbrush workflows
+and stylus hardware require separate target evidence.
 
 ## Media: companion discovery and still-frame exchange
 

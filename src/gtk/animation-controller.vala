@@ -21,6 +21,7 @@ namespace ImageKit {
         private bool playback_requested;
         private uint animation_timer;
         private bool frame_pending;
+        private bool seeking;
         private uint playback_generation;
         private Cancellable playback = new Cancellable ();
         private int64 frame_delay_us;
@@ -42,7 +43,7 @@ namespace ImageKit {
         internal void reset () {
             pause ();
             cancel_frame_work ();
-            frame_pending = advance_due = manual_advance = false;
+            frame_pending = seeking = advance_due = manual_advance = false;
             prefetched = null;
             clear_prepared ();
             frames_presented = 0;
@@ -152,13 +153,22 @@ namespace ImageKit {
         private void publish_frame (AnimationFrame frame, int index, int64 count) {
             frames_presented = count;
             frame_delay_us = frame.duration_us;
-            view?.show_animation_frame (frame, index);
-            remember_prepared (frame);
+            var owner = view;
+            if (owner == null) {
+                return;
+            }
+            uint request = owner.get_document_generation ();
+            uint frame_request = playback_generation;
+            owner.show_animation_frame (frame, index);
+            if (is_current (request) && frame_request == playback_generation) {
+                remember_prepared (frame);
+            }
         }
 
         /** Begins timed frame advancement when the image can play. */
         internal void play () {
-            if (view == null || view.is_disposed () || !view.animated) {
+            if (view == null || view.is_disposed () || !view.animated ||
+                view.state == ViewState.LOADING) {
                 return;
             }
             playback_requested = true;
@@ -198,7 +208,7 @@ namespace ImageKit {
         /** Advances the animation by one frame in the requested direction. */
         internal void step_frame () {
             pause ();
-            if (view == null || !view.animated) {
+            if (view == null || !view.animated || view.state == ViewState.LOADING) {
                 return;
             }
             manual_advance = advance_due = true;
@@ -209,7 +219,7 @@ namespace ImageKit {
         internal async void seek_frame (int frame, Cancellable? cancel = null) throws Error {
             var source = view?.document;
             if (view == null || view.is_disposed () || source == null || !view.animated ||
-                frame < 0 || frame >= source.frame_count) {
+                view.state == ViewState.LOADING || frame < 0 || frame >= source.frame_count) {
                 throw new IOError.INVALID_ARGUMENT ("Frame is outside the active sequence");
             }
             stop_timer ();
@@ -218,21 +228,26 @@ namespace ImageKit {
             ulong handler = cancel != null ? cancel.connect (() => stop.cancel ()) : 0;
             prefetched = null;
             advance_due = manual_advance = false;
-            frame_pending = true;
+            frame_pending = seeking = true;
             uint request = view.get_document_generation ();
             uint seek = playback_generation;
             try {
                 var loaded = yield load_frame (source, frame, stop);
                 stop.set_error_if_cancelled ();
-                if (is_current (request) && seek == playback_generation) {
-                    publish_frame (loaded, frame, frame + 1);
+                if (!is_current (request) || seek != playback_generation) {
+                    throw new IOError.CANCELLED ("Frame request was replaced");
+                }
+                publish_frame (loaded, frame, frame + 1);
+                stop.set_error_if_cancelled ();
+                if (!is_current (request) || seek != playback_generation) {
+                    throw new IOError.CANCELLED ("Frame request was replaced");
                 }
             } finally {
                 if (handler != 0) {
                     cancel.disconnect (handler);
                 }
                 if (is_current (request) && seek == playback_generation) {
-                    frame_pending = false;
+                    frame_pending = seeking = false;
                     schedule_frame ();
                 }
             }
@@ -252,17 +267,18 @@ namespace ImageKit {
             var owner = view;
             var source = owner?.document;
             if (owner == null || source == null || source.frame_count <= 1 ||
-                owner.playback_loop == "repeat") {
+                owner.playback_loop_mode == PlaybackLoopMode.REPEAT) {
                 return false;
             }
-            var loops = owner.playback_loop == "once" ? 1 : source.loop_count;
+            var loops = owner.playback_loop_mode == PlaybackLoopMode.ONCE ? 1 : source.loop_count;
             return loops > 0 && frames_presented >= (int64) source.frame_count * loops;
         }
 
         /** Schedules the next frame according to its declared presentation duration. */
         private void schedule_frame () {
             if (view == null || view.is_disposed () || !view.playing || !view.get_mapped () ||
-                view.is_presentation_pending () || animation_timer != 0 || advance_due) {
+                view.state == ViewState.LOADING || seeking || view.is_presentation_pending () ||
+                animation_timer != 0 || advance_due) {
                 return;
             }
             var delay_ms = (frame_delay_us / (1000.0 * view.playback_rate)).clamp (10, uint.MAX);

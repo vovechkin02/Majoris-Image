@@ -1,6 +1,6 @@
 namespace ImageKit {
     /** A snapshot of available output color/HDR capabilities. */
-    internal enum OutputCapability {
+    internal enum DisplayCapability {
         UNREALIZED, SDR, VERIFIED_HDR, UNKNOWN, PREFERRED_PQ, PREFERRED_SDR,
         PREFERRED_LINEAR, PREFERRED_HLG, PREFERRED_P3, PREFERRED_BT2020_SDR
     }
@@ -8,7 +8,7 @@ namespace ImageKit {
     /** Texture encodings shared with the native conversion adapter. */
     internal enum PresentationEncoding {
         WORKING = 0, PQ = 1, LINEAR = 2, HLG = 3, P3 = 4, BT2020_SDR = 5, HLG_SDR = 6,
-        P3_TONE_MAPPED = 7, BT2020_TONE_MAPPED = 8, HLG_TONE_MAPPED = 9
+        P3_TONE_MAPPED = 7, BT2020_TONE_MAPPED = 8, HLG_TONE_MAPPED = 9, SRGB_TONE_MAPPED = 10
     }
 
     /** One decision for base images, animation frames and tiles. */
@@ -33,31 +33,31 @@ namespace ImageKit {
         private extern static int preferred_output (Gtk.Widget view);
 
         /** Inspects output and compositor support for color-aware HDR presentation. */
-        private static OutputCapability output_capability (Gtk.Widget view) {
+        private static DisplayCapability output_capability (Gtk.Widget view) {
             var native = view.get_native ();
             var surface = native?.get_surface ();
             var renderer = native?.get_renderer ();
             if (!view.get_mapped () || surface == null || !surface.get_mapped () ||
                 renderer == null || !renderer.is_realized ()) {
-                return OutputCapability.UNREALIZED;
+                return DisplayCapability.UNREALIZED;
             }
             var display = surface.get_display ();
             if (display.get_monitor_at_surface (surface) == null) {
-                return OutputCapability.UNKNOWN;
+                return DisplayCapability.UNKNOWN;
             }
             // The Cairo renderer presents Cairo image surfaces with SDR color.
             if (renderer is Gsk.CairoRenderer) {
-                return OutputCapability.SDR;
+                return DisplayCapability.SDR;
             }
             // Only the compositor preference is known; scanout is not verified.
             switch (preferred_output (view)) {
-                case 2: return OutputCapability.PREFERRED_PQ;
-                case 1: return OutputCapability.PREFERRED_SDR;
-                case 3: return OutputCapability.PREFERRED_LINEAR;
-                case 4: return OutputCapability.PREFERRED_HLG;
-                case 5: return OutputCapability.PREFERRED_P3;
-                case 6: return OutputCapability.PREFERRED_BT2020_SDR;
-                default: return OutputCapability.UNKNOWN;
+                case 2: return DisplayCapability.PREFERRED_PQ;
+                case 1: return DisplayCapability.PREFERRED_SDR;
+                case 3: return DisplayCapability.PREFERRED_LINEAR;
+                case 4: return DisplayCapability.PREFERRED_HLG;
+                case 5: return DisplayCapability.PREFERRED_P3;
+                case 6: return DisplayCapability.PREFERRED_BT2020_SDR;
+                default: return DisplayCapability.UNKNOWN;
             }
         }
 
@@ -77,24 +77,24 @@ namespace ImageKit {
 
         /** Selects the requested output color policy subject to detected capability. */
         internal static PresentationDecision choose (PresentationPolicy policy, bool hdr,
-            OutputCapability output) {
+            DisplayCapability output) {
             PresentationDecision result = {};
             if (!hdr) {
                 result.status = PresentationStatus.SDR;
                 result.diagnostic = "SDR source.";
                 switch (output) {
-                    case OutputCapability.PREFERRED_P3:
+                    case DisplayCapability.PREFERRED_P3:
                         result.encoding = PresentationEncoding.P3;
                         result.diagnostic = "SDR source in Display P3; compositor output is unverified.";
                         break;
-                    case OutputCapability.PREFERRED_BT2020_SDR:
-                    case OutputCapability.PREFERRED_PQ:
-                    case OutputCapability.PREFERRED_LINEAR:
-                    case OutputCapability.VERIFIED_HDR:
+                    case DisplayCapability.PREFERRED_BT2020_SDR:
+                    case DisplayCapability.PREFERRED_PQ:
+                    case DisplayCapability.PREFERRED_LINEAR:
+                    case DisplayCapability.VERIFIED_HDR:
                         result.encoding = PresentationEncoding.BT2020_SDR;
                         result.diagnostic = "SDR source in linear BT.2020; reference white preserved.";
                         break;
-                    case OutputCapability.PREFERRED_HLG:
+                    case DisplayCapability.PREFERRED_HLG:
                         result.encoding = PresentationEncoding.HLG_SDR;
                         result.diagnostic = "SDR source in reference-white HLG transport; output is unverified.";
                         break;
@@ -102,21 +102,21 @@ namespace ImageKit {
                         break;
                 }
             } else if (policy != PresentationPolicy.SDR &&
-                       output == OutputCapability.VERIFIED_HDR) {
+                       output == DisplayCapability.VERIFIED_HDR) {
                 result.status = PresentationStatus.NATIVE_HDR;
                 result.hdr_texture = true;
                 result.encoding = PresentationEncoding.PQ;
                 result.diagnostic = "Native HDR presentation verified.";
-            } else if (policy != PresentationPolicy.SDR && (output == OutputCapability.PREFERRED_PQ ||
-                       output == OutputCapability.PREFERRED_LINEAR || output == OutputCapability.PREFERRED_HLG)) {
+            } else if (policy != PresentationPolicy.SDR && (output == DisplayCapability.PREFERRED_PQ ||
+                       output == DisplayCapability.PREFERRED_LINEAR || output == DisplayCapability.PREFERRED_HLG)) {
                 result.status = PresentationStatus.HDR_SUBMITTED;
                 result.hdr_texture = true;
                 switch (output) {
-                    case OutputCapability.PREFERRED_LINEAR:
+                    case DisplayCapability.PREFERRED_LINEAR:
                         result.encoding = PresentationEncoding.LINEAR;
                         result.diagnostic = "Linear Rec.2100 submitted to GTK; physical HDR output is unverified.";
                         break;
-                    case OutputCapability.PREFERRED_HLG:
+                    case DisplayCapability.PREFERRED_HLG:
                         result.encoding = PresentationEncoding.HLG;
                         result.diagnostic = "Rec.2100 HLG submitted to GTK; physical HDR output is unverified.";
                         break;
@@ -131,16 +131,16 @@ namespace ImageKit {
                     PresentationStatus.HDR_UNAVAILABLE : PresentationStatus.SDR_TONE_MAPPED;
                 // Map original HDR pixels directly into the negotiated SDR gamut.
                 switch (output) {
-                    case OutputCapability.PREFERRED_P3:
+                    case DisplayCapability.PREFERRED_P3:
                         result.encoding = PresentationEncoding.P3_TONE_MAPPED;
                         break;
-                    case OutputCapability.PREFERRED_BT2020_SDR:
-                    case OutputCapability.PREFERRED_PQ:
-                    case OutputCapability.PREFERRED_LINEAR:
-                    case OutputCapability.VERIFIED_HDR:
+                    case DisplayCapability.PREFERRED_BT2020_SDR:
+                    case DisplayCapability.PREFERRED_PQ:
+                    case DisplayCapability.PREFERRED_LINEAR:
+                    case DisplayCapability.VERIFIED_HDR:
                         result.encoding = PresentationEncoding.BT2020_TONE_MAPPED;
                         break;
-                    case OutputCapability.PREFERRED_HLG:
+                    case DisplayCapability.PREFERRED_HLG:
                         result.encoding = PresentationEncoding.HLG_TONE_MAPPED;
                         break;
                     default:
@@ -148,12 +148,12 @@ namespace ImageKit {
                 }
                 if (policy == PresentationPolicy.SDR) {
                     result.diagnostic = "SDR policy: color-managed tone mapping.";
-                } else if (output == OutputCapability.UNREALIZED) {
+                } else if (output == DisplayCapability.UNREALIZED) {
                     result.diagnostic = "No realized output surface. Showing tone-mapped SDR.";
-                } else if (output == OutputCapability.SDR) {
+                } else if (output == DisplayCapability.SDR) {
                     result.diagnostic = "SDR renderer. Showing tone-mapped SDR.";
-                } else if (output == OutputCapability.PREFERRED_SDR || output == OutputCapability.PREFERRED_P3 ||
-                           output == OutputCapability.PREFERRED_BT2020_SDR) {
+                } else if (output == DisplayCapability.PREFERRED_SDR || output == DisplayCapability.PREFERRED_P3 ||
+                           output == DisplayCapability.PREFERRED_BT2020_SDR) {
                     result.diagnostic = "Compositor prefers SDR. Showing tone-mapped SDR.";
                 } else {
                     result.diagnostic = "GDK cannot verify HDR output for this surface. Showing tone-mapped SDR.";
@@ -207,14 +207,14 @@ namespace ImageKit {
             if (hdr) {
                 return failed_hdr (policy);
             }
-            var fallback = choose (policy, false, OutputCapability.UNKNOWN);
+            var fallback = choose (policy, false, DisplayCapability.UNKNOWN);
             fallback.diagnostic = "Wide-gamut texture preparation failed. Showing working-space SDR.";
             return fallback;
         }
 
         /** Describes a safe SDR fallback if HDR texture preparation failed. */
         internal static PresentationDecision failed_hdr (PresentationPolicy policy) {
-            var fallback = choose (policy, true, OutputCapability.UNKNOWN);
+            var fallback = choose (policy, true, DisplayCapability.UNKNOWN);
             fallback.diagnostic = "Color texture preparation failed. Showing tone-mapped SDR.";
             return fallback;
         }

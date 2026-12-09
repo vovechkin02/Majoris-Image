@@ -65,6 +65,18 @@ namespace ImageKit {
         public double playback_rate { get; private set; default = 1; }
         /** Preview repeat policy: source, once, or repeat. */
         public string playback_loop { get; private set; default = "source"; }
+        /** Typed playback repeat policy; the legacy string property remains ABI compatible. */
+        public PlaybackLoopMode playback_loop_mode {
+            get {
+                return loop_mode;
+            }
+        }
+        /** Number of native animation frames, or zero when no animation is available. */
+        public int frame_count {
+            get {
+                return animated && document != null ? document.frame_count : 0;
+            }
+        }
         /** Zero-based animation frame currently presented by the widget. */
         public int current_frame { get; private set; }
         /** Duration of the current frame in milliseconds. */
@@ -110,6 +122,7 @@ namespace ImageKit {
         [CCode (cname = "image_output_feedback_refresh", cheader_filename = "output-feedback.h")]
         private extern static void refresh_output_feedback (Gtk.Widget widget);
 
+        private PlaybackLoopMode loop_mode = PlaybackLoopMode.SOURCE;
         private AnimationController animation;
         private Gdk.Texture? texture;
         private Gdk.Texture? sdr_fallback;
@@ -183,6 +196,8 @@ namespace ImageKit {
                 }
             });
             notify["nearest-neighbor"].connect (() => queue_draw ());
+            notify["animated"].connect (() => notify_property ("frame-count"));
+            notify["document"].connect (() => notify_property ("frame-count"));
             tiles.changed.connect (() => {
                 queue_draw ();
                 crop_pixels_changed ();
@@ -441,26 +456,42 @@ namespace ImageKit {
             return request;
         }
 
-        /** Updates the document associated with the viewer while resetting stale state. */
+        /** Displays an opened document using the legacy fire-and-forget entry point. */
         public void set_document (ImageDocument value) {
-            if (disposed) {
-                return;
-            }
-            var retained = value;
-            uint request = clear_request (true);
-            if (is_current (request)) {
-                apply_document.begin (retained, request, pending);
+            if (!disposed) {
+                load_document.begin (value, null, (object, result) => {
+                    try {
+                        load_document.end (result);
+                    } catch (Error error) {
+                        // load_document has already published the current request's error state.
+                    }
+                });
             }
         }
 
-        /** Copies verified document geometry and metadata into widget properties. */
-        private async void apply_document (ImageDocument value, uint request, Cancellable stop) {
+        /** Presents an opened document asynchronously, with cancellation and error propagation. */
+        public async void load_document (ImageDocument value, Cancellable? cancel = null)
+                                          throws Error {
+            if (disposed) {
+                throw new IOError.CLOSED ("Image view is disposed");
+            }
+            uint request = clear_request (true);
+            if (!is_current (request)) {
+                throw new IOError.CANCELLED ("Image request was replaced");
+            }
+            var stop = pending;
+            ulong handler = cancel != null ? cancel.connect (() => stop.cancel ()) : 0;
             state = ViewState.LOADING;
             try {
                 yield present_document (value, request, stop);
-            } catch (Error e) {
+            } catch (Error error) {
                 if (is_current (request)) {
-                    show_error (e);
+                    show_error (error);
+                }
+                throw error;
+            } finally {
+                if (handler != 0) {
+                    cancel.disconnect (handler);
                 }
             }
         }
@@ -472,6 +503,10 @@ namespace ImageKit {
 
         /** Publishes the decoded preview and triggers output presentation selection. */
         private async void present_document (ImageDocument value, uint request, Cancellable stop) throws Error {
+            stop.set_error_if_cancelled ();
+            if (!is_current (request)) {
+                throw new IOError.CANCELLED ("Image request was replaced");
+            }
             var animation_error = "";
             if (can_play (value) && value.mime_type == "image/apng" &&
                 value.decoder != "apng-native" &&
@@ -716,6 +751,8 @@ namespace ImageKit {
             freeze_notify ();
             cancel_presentation ();
             current_document = value;
+            sdr_fallback = null;
+            sdr_fallback_source = null;
             notify_property ("document");
             notify_property ("selected-document");
             frame_source = null;
@@ -750,6 +787,18 @@ namespace ImageKit {
             yield load_source (new ImageSource (file), options, cancel);
         }
 
+        /** Loads a stream from its current position; the caller retains and closes the stream. */
+        public async void load_stream (InputStream stream, DecodeOptions? options = null,
+                                       Cancellable? cancel = null) throws Error {
+            yield open_input (null, stream, options, cancel);
+        }
+
+        /** Loads encoded image bytes using the same bounded staging and decoding path. */
+        public async void load_bytes (Bytes bytes, DecodeOptions? options = null,
+                                      Cancellable? cancel = null) throws Error {
+            yield load_stream (new MemoryInputStream.from_bytes (bytes), options, cancel);
+        }
+
         /**
          * Exports the currently displayed frame or page, including view rotation and mirroring.
          * Zoom, pan and monitor presentation never affect the saved pixels. Captures the
@@ -778,6 +827,12 @@ namespace ImageKit {
         /** Keep the supplied source alive, including privately staged stream or memory inputs. */
         public async void load_source (ImageSource source, DecodeOptions? options = null,
                                         Cancellable? cancel = null) throws Error {
+            yield open_input (source, null, options, cancel);
+        }
+
+        /** Owns staging, decoding and presentation under a single cancellable generation. */
+        private async void open_input (ImageSource? source, InputStream? stream,
+                                       DecodeOptions? options, Cancellable? cancel) throws Error {
             if (disposed) {
                 throw new IOError.CLOSED ("Image view is disposed");
             }
@@ -787,21 +842,31 @@ namespace ImageKit {
             }
             var stop = pending;
             ulong handler = cancel != null ? cancel.connect (() => stop.cancel ()) : 0;
-            state = ViewState.LOADING;
             var decode = (options ?? new DecodeOptions ()).copy ();
             decode.sdr_presentation = false;
+            state = ViewState.LOADING;
             var registry = new DecoderRegistry ();
             try {
+                stop.set_error_if_cancelled ();
+                if (source == null) {
+                    assert (stream != null);
+                    source = yield ImageSource.from_stream (stream, stop);
+                }
+                stop.set_error_if_cancelled ();
+                if (!is_current (request)) {
+                    throw new IOError.CANCELLED ("Image request was replaced");
+                }
                 ImageDocument? preview = null;
                 var header = yield registry.inspect (source, stop);
                 if (header.raw && decode.raw_preview_first && !decode.raw_preview_only) {
                     var fast = decode.copy ();
                     fast.raw_preview_only = true;
                     try {
-                        preview = yield registry.open (source, fast, stop);
+                        var candidate = yield registry.open (source, fast, stop);
                         stop.set_error_if_cancelled ();
                         if (is_current (request)) {
-                            yield present_document (preview, request, stop);
+                            yield present_document (candidate, request, stop);
+                            preview = candidate;
                         }
                     } catch (Error e) {
                         stop.set_error_if_cancelled ();
@@ -867,13 +932,26 @@ namespace ImageKit {
                 throw new IOError.INVALID_ARGUMENT ("No image is loaded");
             }
             var source = document;
+            if (page < 0 || page >= source.page_count) {
+                throw new IOError.INVALID_ARGUMENT ("Page is outside the active document");
+            }
+            cancel?.set_error_if_cancelled ();
+            if (state == ViewState.READY && page == current_page) {
+                return;
+            }
+            // Keep the previous selection intact until a new page can be presented.
+            // Supersede pending source/page work without clearing its visible pixels.
             freeze_notify ();
-            uint request = invalidate ();
+            uint request = ++generation;
+            pending.cancel ();
+            pending = new Cancellable ();
             var stop = pending;
+            animation.reset ();
             ulong handler = cancel != null ? cancel.connect (() => stop.cancel ()) : 0;
             state = ViewState.LOADING;
             thaw_notify ();
             try {
+                stop.set_error_if_cancelled ();
                 var result = yield source.open_page (page, stop);
                 stop.set_error_if_cancelled ();
                 if (!is_current (request)) {
@@ -881,8 +959,16 @@ namespace ImageKit {
                 }
                 yield present_document (result, request, stop);
             } catch (Error e) {
-                if (is_current (request)) {
-                    show_error (e);
+                if (is_current (request) && state == ViewState.LOADING) {
+                    freeze_notify ();
+                    state = source.raw_state == RawState.RAW_PREVIEW_AVAILABLE ?
+                        ViewState.PREVIEW_READY : ViewState.READY;
+                    if (!(e is IOError.CANCELLED)) {
+                        warning = e.message;
+                    }
+                    var selected = frame_source ?? source;
+                    animation.set_initial_frame (selected);
+                    thaw_notify ();
                 }
                 throw e;
             } finally {
@@ -892,21 +978,55 @@ namespace ImageKit {
             }
         }
 
-        /** Changes preview speed and repeat policy without modifying source timing. */
+        /** Accepts the legacy wire tokens and delegates to the typed playback policy. */
         public void configure_playback (double rate, string loop_mode) throws Error {
-            if (!rate.is_finite () || rate < 0.25 || rate > 4 ||
-                !(loop_mode in new string[] { "source", "once", "repeat" })) {
-                throw new IOError.INVALID_ARGUMENT ("Invalid playback preferences");
+            switch (loop_mode) {
+                case "source":
+                    set_playback (rate, PlaybackLoopMode.SOURCE);
+                    break;
+                case "once":
+                    set_playback (rate, PlaybackLoopMode.ONCE);
+                    break;
+                case "repeat":
+                    set_playback (rate, PlaybackLoopMode.REPEAT);
+                    break;
+                default:
+                    throw new IOError.INVALID_ARGUMENT ("Invalid playback preferences");
             }
-            if (playback_rate == rate && playback_loop == loop_mode) {
+        }
+
+        /** Configures native image animation without requiring string-based loop settings. */
+        public void set_playback (double rate, PlaybackLoopMode mode) throws Error {
+            if (!rate.is_finite () || rate < 0.25 || rate > 4) {
+                throw new IOError.INVALID_ARGUMENT ("Invalid playback rate");
+            }
+            string token;
+            switch (mode) {
+                case PlaybackLoopMode.SOURCE:
+                    token = "source";
+                    break;
+                case PlaybackLoopMode.ONCE:
+                    token = "once";
+                    break;
+                case PlaybackLoopMode.REPEAT:
+                    token = "repeat";
+                    break;
+                default:
+                    throw new IOError.INVALID_ARGUMENT ("Unknown playback loop mode");
+            }
+            if (playback_rate == rate && loop_mode == mode) {
                 return;
             }
-            var repeat_changed = playback_loop != loop_mode;
+            var repeat_changed = loop_mode != mode;
             freeze_notify ();
             playback_rate = rate;
-            playback_loop = loop_mode;
-            thaw_notify ();
+            loop_mode = mode;
+            playback_loop = token;
+            if (repeat_changed) {
+                notify_property ("playback-loop-mode");
+            }
             animation.refresh_timing (repeat_changed);
+            thaw_notify ();
         }
 
         /** Begins timed frame advancement when the image can play. */
@@ -964,6 +1084,15 @@ namespace ImageKit {
             frame_duration_ms = (int) (loaded.duration_us / 1000).clamp (0, int.MAX);
             frame_source = loaded.source;
             texture = loaded.texture;
+            bool geometry_changed = false;
+            if (frame_source != null) {
+                geometry_changed = image_width != frame_source.width || image_height != frame_source.height;
+                image_width = frame_source.width;
+                image_height = frame_source.height;
+                hdr_source = frame_source.hdr;
+                metadata = frame_source.metadata;
+            }
+            uint request = generation;
             notify_property ("selected-document");
             if (frame_source != null && (presentation_pending ||
                 this.presented.status != loaded.decision.status ||
@@ -973,6 +1102,9 @@ namespace ImageKit {
             }
             queue_draw ();
             thaw_notify ();
+            if (geometry_changed && is_current (request)) {
+                update_transform ();
+            }
         }
 
         /** Returns the effective output scale factor for widget pixel calculations. */
@@ -1002,6 +1134,49 @@ namespace ImageKit {
             scale = zoom;
             x = get_width () / 2.0 + pan_x - width * scale / 2;
             y = get_height () / 2.0 + pan_y - height * scale / 2;
+        }
+
+        /** Maps widget logical coordinates to original image pixel-edge coordinates.
+         * Returns false for invalid geometry or points outside the half-open image bounds.
+         * The output coordinates remain useful for clamping a drag outside the image.
+         */
+        public bool widget_to_image (double x, double y, out double image_x, out double image_y) {
+            image_x = image_y = 0;
+            if (!has_mapping () || !x.is_finite () || !y.is_finite ()) {
+                return false;
+            }
+            var transform = viewport_transform ();
+            transform.to_image (x, y, out image_x, out image_y);
+            return image_x >= 0 && image_y >= 0 && image_x < image_width && image_y < image_height;
+        }
+
+        /** Maps original image pixel-edge coordinates to widget logical coordinates.
+         * Returns false for invalid geometry or coordinates outside the closed image rectangle.
+         * A valid point may lie outside the visible widget when the image is zoomed or panned.
+         */
+        public bool image_to_widget (double image_x, double image_y, out double x, out double y) {
+            x = y = 0;
+            if (!has_mapping () || !image_x.is_finite () || !image_y.is_finite () ||
+                image_x < 0 || image_y < 0 || image_x > image_width || image_y > image_height) {
+                return false;
+            }
+            var transform = viewport_transform ();
+            transform.to_widget (image_x, image_y, out x, out y);
+            return true;
+        }
+
+        /** Checks whether the current allocation and image define meaningful coordinates. */
+        private bool has_mapping () {
+            return !disposed && texture != null && image_width > 0 && image_height > 0 &&
+                get_width () > 0 && get_height () > 0 && zoom.is_finite () && zoom > 0;
+        }
+
+        /** Captures the same transform used by the image snapshot and tile planner. */
+        private ViewportTransform viewport_transform () {
+            double scale = zoom;
+            return ViewportTransform (get_width () / 2.0 + pan_x, get_height () / 2.0 + pan_y,
+                -image_width * scale / 2.0, -image_height * scale / 2.0, scale,
+                turns, flipped_x, flipped_y);
         }
 
         /** Indicates whether a texture may be drawn during an asynchronous color transition. */
@@ -1055,6 +1230,9 @@ namespace ImageKit {
 
         /** Updates cached zoom, pan and orientation geometry for rendering. */
         private void update_transform () {
+            if (disposed) {
+                return;
+            }
             transform_revision++;
             applied_fit_mode = fit_mode;
             transform_width = get_width ();

@@ -38,6 +38,16 @@ namespace ImageKit {
         CUSTOM
     }
 
+    /** Repeat policy for native image animation playback. */
+    public enum PlaybackLoopMode {
+        /** Honor source loop metadata. */
+        SOURCE,
+        /** Play once. */
+        ONCE,
+        /** Repeat indefinitely. */
+        REPEAT
+    }
+
     /** Policy for mapping user scrolling to zoom interaction. */
     public enum ScrollZoomMode {
         /** Allow scroll input to control zoom. */

@@ -1,0 +1,232 @@
+namespace ImageKit {
+    /** A bounded, single-owner mutable raster with canonical samples and packed region access. */
+    public sealed class MutablePixelBuffer : Object {
+        /** Width in pixels. */
+        public int width { get; private set; }
+        /** Height in pixels. */
+        public int height { get; private set; }
+        /** Fixed packed storage representation. */
+        public PixelFormat format { get; private set; }
+        /** Explicit source range, independent of the monitor or storage precision. */
+        public ImageDynamicRange dynamic_range { get; private set; }
+        /** Packed row width in bytes. */
+        public int stride { get; private set; }
+        /** Number of committed writes; initial content has revision zero. */
+        public uint64 revision {
+            get {
+                return current_revision;
+            }
+        }
+
+        /** Emitted synchronously after a successful mutation, on the owning context. */
+        public signal void changed (PixelRegion region);
+
+        /** Owned packed bytes, never lent to a consumer. */
+        private uint8[] storage;
+        /** Cached storage width of one pixel. */
+        private int pixel_bytes;
+        /** Monotonic commit count. */
+        private uint64 current_revision;
+        /** Guards synchronous notification against reentrant mutation. */
+        private bool notifying;
+
+        /** Creates black storage, transparent for alpha formats and opaque otherwise. */
+        public MutablePixelBuffer (int width, int height, PixelFormat format = PixelFormat.RGBA8,
+                                   ImageDynamicRange dynamic_range = ImageDynamicRange.SDR)
+                                   throws Error {
+            if (width <= 0 || height <= 0) {
+                throw new IOError.INVALID_ARGUMENT ("Pixel dimensions must be positive");
+            }
+            if (!PixelBuffer.supports_dimensions (width, height)) {
+                throw new ImageError.MEMORY ("Mutable raster exceeds the pixel buffer budget");
+            }
+            if (format.bytes_per_pixel () == 0 ||
+                (dynamic_range != ImageDynamicRange.SDR && dynamic_range != ImageDynamicRange.HDR)) {
+                throw new IOError.INVALID_ARGUMENT ("Invalid pixel format or dynamic range");
+            }
+            if (dynamic_range == ImageDynamicRange.HDR && !format.is_floating_point ()) {
+                throw new ImageError.UNSUPPORTED ("HDR requires floating-point pixel storage");
+            }
+            this.width = width;
+            this.height = height;
+            this.format = format;
+            this.dynamic_range = dynamic_range;
+            pixel_bytes = format.bytes_per_pixel ();
+            stride = width * pixel_bytes;
+            storage = new uint8[stride * height];
+        }
+
+        /** Copies canonical pixels; rejects unrepresentable range/alpha and rounds to the chosen precision. */
+        public static MutablePixelBuffer from_pixels (PixelBuffer pixels,
+            PixelFormat format, ImageDynamicRange dynamic_range,
+            Cancellable? cancel = null) throws Error {
+            cancel?.set_error_if_cancelled ();
+            var result = new MutablePixelBuffer (pixels.width, pixels.height, format, dynamic_range);
+            unowned uint8[] source = pixels.bytes.get_data ();
+            for (var y = 0; y < pixels.height; y++) {
+                cancel?.set_error_if_cancelled ();
+                for (var x = 0; x < pixels.width; x++) {
+                    var color = PixelStorage.read (PixelFormat.RGBA32F, source,
+                        y * pixels.stride + x * 16);
+                    result.validate_color (color);
+                    PixelStorage.write (format, result.storage,
+                        y * result.stride + x * result.pixel_bytes, color);
+                }
+            }
+            cancel?.set_error_if_cancelled ();
+            return result;
+        }
+
+        /** Reads a single pixel in linear sRGB with straight alpha. */
+        public PixelColor get_pixel (int x, int y) throws Error {
+            validate_region (PixelRegion (x, y, 1, 1));
+            return PixelStorage.read (format, storage, y * stride + x * pixel_bytes);
+        }
+
+        /** Replaces one pixel and emits its one-pixel dirty rectangle. */
+        public void set_pixel (int x, int y, PixelColor color) throws Error {
+            var region = PixelRegion (x, y, 1, 1);
+            validate_mutation (region);
+            validate_color (color);
+            PixelStorage.write (format, storage, y * stride + x * pixel_bytes, color);
+            publish_change (region);
+        }
+
+        /** Returns an independent packed snapshot of a rectangle in this buffer's format. */
+        public Bytes read_region (PixelRegion region) throws Error {
+            validate_region (region);
+            int row_bytes = region.width * pixel_bytes;
+            var result = new uint8[row_bytes * region.height];
+            for (var y = 0; y < region.height; y++) {
+                int offset = (region.y + y) * stride + region.x * pixel_bytes;
+                Memory.copy (&result[y * row_bytes], &storage[offset], row_bytes);
+            }
+            return new Bytes.take ((owned) result);
+        }
+
+        /**
+         * Replaces a rectangle from immutable packed bytes, optionally with padded rows.
+         * The input length must equal source_stride times height (zero means tightly packed).
+         * All samples and bounds are checked before the first write; failure changes nothing.
+         */
+        public void write_region (PixelRegion region, Bytes bytes, int source_stride = 0)
+                                  throws Error {
+            validate_mutation (region);
+            int row_bytes = region.width * pixel_bytes;
+            int input_stride = source_stride == 0 ? row_bytes : source_stride;
+            if (input_stride < row_bytes ||
+                bytes.get_size () != (uint64) input_stride * region.height ||
+                bytes.get_size () > int.MAX) {
+                throw new IOError.INVALID_ARGUMENT ("Invalid packed region byte count or stride");
+            }
+            unowned uint8[] source = bytes.get_data ();
+            if (format.is_floating_point ()) {
+                for (var y = 0; y < region.height; y++) {
+                    for (var x = 0; x < region.width; x++) {
+                        validate_color (PixelStorage.read (format, source,
+                            y * input_stride + x * pixel_bytes));
+                    }
+                }
+            }
+            for (var y = 0; y < region.height; y++) {
+                int offset = (region.y + y) * stride + region.x * pixel_bytes;
+                Memory.copy (&storage[offset], &source[y * input_stride], row_bytes);
+            }
+            publish_change (region);
+        }
+
+        /** Commits a staged region only if no other mutation has occurred since it was read. */
+        public void write_region_if_current (PixelRegion region, Bytes bytes, uint64 expected_revision,
+                                             int source_stride = 0) throws Error {
+            if (revision != expected_revision) {
+                throw new IOError.BUSY ("Pixel buffer changed since the region was staged");
+            }
+            write_region (region, bytes, source_stride);
+        }
+
+        /** Fills a rectangle with one representable sample, quantized once for integer storage. */
+        public void fill_region (PixelRegion region, PixelColor color) throws Error {
+            validate_mutation (region);
+            validate_color (color);
+            var packed = new uint8[pixel_bytes];
+            PixelStorage.write (format, packed, 0, color);
+            int start = region.y * stride + region.x * pixel_bytes;
+            for (var x = 0; x < region.width; x++) {
+                Memory.copy (&storage[start + x * pixel_bytes], packed, pixel_bytes);
+            }
+            int row_bytes = region.width * pixel_bytes;
+            for (var y = 1; y < region.height; y++) {
+                Memory.copy (&storage[start + y * stride], &storage[start], row_bytes);
+            }
+            publish_change (region);
+        }
+
+        /** Clears to transparent black, or opaque black for RGB-only storage. */
+        public void clear_region (PixelRegion region) throws Error {
+            fill_region (region, PixelColor (0, 0, 0, format.has_alpha () ? 0 : 1));
+        }
+
+        /** Returns independent canonical pixels for rendering or export, without tone mapping. */
+        public PixelBuffer snapshot (Cancellable? cancel = null) throws Error {
+            return snapshot_region (PixelRegion (0, 0, width, height), cancel);
+        }
+
+        /** Returns canonical pixels for a dirty tile or other bounded rectangular consumer. */
+        public PixelBuffer snapshot_region (PixelRegion region, Cancellable? cancel = null)
+                                            throws Error {
+            validate_region (region);
+            cancel?.set_error_if_cancelled ();
+            int output_stride = region.width * 16;
+            var result = new uint8[output_stride * region.height];
+            for (var y = 0; y < region.height; y++) {
+                cancel?.set_error_if_cancelled ();
+                int input_offset = (region.y + y) * stride + region.x * pixel_bytes;
+                if (format == PixelFormat.RGBA32F) {
+                    Memory.copy (&result[y * output_stride], &storage[input_offset], output_stride);
+                } else {
+                    for (var x = 0; x < region.width; x++) {
+                        var color = PixelStorage.read (format, storage, input_offset + x * pixel_bytes);
+                        PixelStorage.write (PixelFormat.RGBA32F, result,
+                            y * output_stride + x * 16, color);
+                    }
+                }
+            }
+            cancel?.set_error_if_cancelled ();
+            return new PixelBuffer (region.width, region.height, new Bytes.take ((owned) result));
+        }
+
+        /** Rejects empty, negative or out-of-bounds rectangles before offset arithmetic. */
+        private void validate_region (PixelRegion region) throws Error {
+            if (!region.is_within (width, height)) {
+                throw new IOError.INVALID_ARGUMENT ("Pixel region is outside the raster");
+            }
+        }
+
+        /** Prevents nested mutation during synchronous dirty-region notification. */
+        private void validate_mutation (PixelRegion region) throws Error {
+            validate_region (region);
+            if (notifying) {
+                throw new IOError.BUSY ("Cannot change pixels during a change notification");
+            }
+            if (current_revision == uint64.MAX) {
+                throw new IOError.FAILED ("Pixel revision limit reached");
+            }
+        }
+
+        /** Rejects nonfinite, out-of-range or unrepresentable color components. */
+        private void validate_color (PixelColor color) throws Error {
+            if (!PixelStorage.accepts (format, color)) {
+                throw new IOError.INVALID_ARGUMENT ("Pixel cannot be represented in this format");
+            }
+        }
+
+        /** Advances the revision and notifies observers only after all bytes are committed. */
+        private void publish_change (PixelRegion region) {
+            current_revision++;
+            notifying = true;
+            notify_property ("revision");
+            changed (region);
+            notifying = false;
+        }
+    }
+}

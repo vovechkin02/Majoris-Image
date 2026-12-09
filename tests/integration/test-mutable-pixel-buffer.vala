@@ -1,0 +1,160 @@
+using ImageKit;
+
+/** Reads a canonical snapshot channel without assuming aligned byte storage. */
+private float sample (PixelBuffer pixels, int x, int y, int channel) {
+    unowned uint8[] data = pixels.bytes.get_data ();
+    float value = 0;
+    Memory.copy (&value, &data[y * pixels.stride + x * 16 + channel * 4], 4);
+    return value;
+}
+
+/** Exercises all six storage layouts, sRGB transfer, precision and snapshot independence. */
+private void verify_formats () throws Error {
+    foreach (var format in new PixelFormat[] { PixelFormat.RGB8, PixelFormat.RGBA8,
+        PixelFormat.RGB16, PixelFormat.RGBA16, PixelFormat.RGBA16F, PixelFormat.RGBA32F }) {
+        var range = format.is_floating_point () ? ImageDynamicRange.HDR : ImageDynamicRange.SDR;
+        var buffer = new MutablePixelBuffer (5, 3, format, range);
+        var initial = buffer.get_pixel (0, 0);
+        assert (initial.alpha == (format.has_alpha () ? 0 : 1));
+        assert (buffer.stride == 5 * format.bytes_per_pixel ());
+        float alpha = format.has_alpha () ? 0.5f : 1.0f;
+        float red = format.is_floating_point () ? 2.0f : 0.2158605f;
+        var color = PixelColor (red, 0.125f, 0.0f, alpha);
+        buffer.fill_region (PixelRegion (1, 1, 3, 2), color);
+        var pixel = buffer.get_pixel (2, 2);
+        double tolerance = format == PixelFormat.RGB8 || format == PixelFormat.RGBA8 ?
+            0.004 : 0.0005;
+        assert (Math.fabs (pixel.red - color.red) < tolerance);
+        assert (Math.fabs (pixel.green - color.green) < tolerance);
+        assert (Math.fabs (pixel.alpha - alpha) < tolerance);
+        var bytes = buffer.read_region (PixelRegion (1, 1, 3, 2));
+        assert (bytes.get_size () == (size_t) (6 * format.bytes_per_pixel ()));
+        if (format == PixelFormat.RGBA8 || format == PixelFormat.RGB8) {
+            unowned uint8[] packed = bytes.get_data ();
+            assert (packed[0] == 128);
+        }
+        var snapshot = buffer.snapshot ();
+        assert (snapshot.get_pixel (2, 2).red == pixel.red);
+        var tile = buffer.snapshot_region (PixelRegion (1, 1, 3, 2));
+        assert (tile.width == 3 && tile.height == 2 && sample (tile, 1, 1, 0) == pixel.red);
+        var imported = MutablePixelBuffer.from_pixels (snapshot, format, range);
+        assert (imported.read_region (PixelRegion (1, 1, 3, 2)).compare (bytes) == 0);
+        buffer.clear_region (PixelRegion (1, 1, 3, 2));
+        assert (sample (snapshot, 2, 2, 0) == pixel.red && buffer.get_pixel (2, 2).red == 0);
+        assert (buffer.revision == 2 && imported.revision == 0);
+    }
+}
+
+/** Verifies padded rows, dirty notification ordering, rollback and reentrant-write rejection. */
+private void verify_regions () throws Error {
+    var buffer = new MutablePixelBuffer (4, 4);
+    var region = PixelRegion (1, 1, 2, 2);
+    var count = 0;
+    var reentrant_rejected = false;
+    buffer.changed.connect ((dirty) => {
+        count++;
+        assert (dirty.x == 1 && dirty.y == 1 && dirty.width == 2 && dirty.height == 2);
+        assert (buffer.revision == (uint64) count);
+        try {
+            buffer.set_pixel (0, 0, PixelColor (1, 1, 1));
+        } catch (IOError.BUSY error) {
+            reentrant_rejected = true;
+        } catch (Error error) {
+            assert_not_reached ();
+        }
+    });
+    var payload = new Bytes (new uint8[] { 255, 0, 0, 255, 0, 255, 0, 128, 9, 9,
+        0, 0, 255, 255, 255, 255, 255, 0, 9, 9 });
+    buffer.write_region (region, payload, 10);
+    assert (count == 1 && reentrant_rejected);
+    assert (buffer.get_pixel (1, 1).red == 1 && buffer.get_pixel (2, 1).green == 1);
+    assert (buffer.get_pixel (1, 2).blue == 1 && buffer.get_pixel (2, 2).alpha == 0);
+    assert (buffer.get_pixel (0, 0).alpha == 0);
+    var before = buffer.snapshot ();
+    try {
+        buffer.write_region (region, payload, 8);
+        assert_not_reached ();
+    } catch (IOError.INVALID_ARGUMENT error) {
+        assert (buffer.revision == 1);
+    }
+    try {
+        buffer.fill_region (PixelRegion (int.MAX, 0, 2, 2), PixelColor (1, 1, 1));
+        assert_not_reached ();
+    } catch (IOError.INVALID_ARGUMENT error) {
+        assert (count == 1);
+    }
+    try {
+        buffer.write_region_if_current (region, payload, 0, 10);
+        assert_not_reached ();
+    } catch (IOError.BUSY error) {
+        assert (buffer.revision == 1 && count == 1);
+    }
+    buffer.write_region_if_current (region, payload, 1, 10);
+    assert (count == 2 && buffer.revision == 2);
+    assert (buffer.snapshot ().bytes.compare (before.bytes) == 0);
+}
+
+/** Checks binary16 reference values, nonfinite input rollback and explicit loss rejection. */
+private void verify_precision () throws Error {
+    var buffer = new MutablePixelBuffer (2, 1, PixelFormat.RGBA16F, ImageDynamicRange.HDR);
+    buffer.set_pixel (0, 0, PixelColor (2, -0.5f, 0.000000059604644775390625f, 1));
+    var raw = buffer.read_region (PixelRegion (0, 0, 1, 1));
+    uint16[] expected = { 0x4000, 0xb800, 1, 0x3c00 };
+    var expected_bytes = new uint8[8];
+    Memory.copy (expected_bytes, expected, 8);
+    assert (raw.compare (new Bytes (expected_bytes)) == 0);
+    assert (buffer.get_pixel (0, 0).blue == 0.000000059604644775390625f);
+    buffer.set_pixel (1, 0, PixelColor (1.00048828125f, 1.00146484375f, 65504.0f));
+    var rounded = buffer.get_pixel (1, 0);
+    assert (rounded.red == 1.0f && rounded.green == 1.001953125f && rounded.blue == 65504.0f);
+    var before = buffer.snapshot ();
+    uint16[] bad = { 0, 0, 0, 0x3c00, 0x7e00, 0, 0, 0x3c00 };
+    var bytes = new uint8[16];
+    Memory.copy (bytes, bad, 16);
+    try {
+        buffer.write_region (PixelRegion (0, 0, 2, 1), new Bytes (bytes));
+        assert_not_reached ();
+    } catch (IOError.INVALID_ARGUMENT error) {
+        assert (buffer.revision == 2 && buffer.snapshot ().bytes.compare (before.bytes) == 0);
+    }
+    try {
+        var invalid = new MutablePixelBuffer (1, 1, PixelFormat.RGBA8, ImageDynamicRange.HDR);
+        assert_not_reached ();
+    } catch (ImageError.UNSUPPORTED error) {
+        // Integer storage is explicitly SDR-only.
+    }
+    try {
+        var invalid = new MutablePixelBuffer (16384, 16384);
+        assert_not_reached ();
+    } catch (ImageError.MEMORY error) {
+        // Reject beyond the common snapshot budget before allocating.
+    }
+    var opaque = new MutablePixelBuffer (1, 1, PixelFormat.RGB8);
+    try {
+        opaque.set_pixel (0, 0, PixelColor (0, 0, 0, 0));
+        assert_not_reached ();
+    } catch (IOError.INVALID_ARGUMENT error) {
+        assert (opaque.revision == 0);
+    }
+    var cancel = new Cancellable ();
+    cancel.cancel ();
+    try {
+        buffer.snapshot (cancel);
+        assert_not_reached ();
+    } catch (IOError.CANCELLED error) {
+        assert (buffer.revision == 2);
+    }
+}
+
+/** Runs the focused public Vala binding tests without requiring GTK or a worker. */
+int main (string[] args) {
+    try {
+        verify_formats ();
+        verify_regions ();
+        verify_precision ();
+    } catch (Error error) {
+        stderr.printf ("%s\n", error.message);
+        return 1;
+    }
+    return 0;
+}

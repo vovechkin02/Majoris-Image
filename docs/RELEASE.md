@@ -1,6 +1,6 @@
-# Release readiness — ImageKit 2.0.1
+# Release readiness — Majoris-Image 0.1.9
 
-ImageKit is a reusable image display, conversion and crop control. Its existing
+ImageKit is a reusable image display, conversion, crop and mutable canvas component. Its existing
 viewing and conversion format inventory, native codecs, ABI 2 and worker
 protocol compatibility are retained. Specialist legacy authoring interfaces
 are retired or compatibility-only; see [product scope](product-scope.md) and
@@ -35,8 +35,8 @@ python3 tests/release/qualify.py release-build --preflight
 sh tests/release/qualify-debian.sh release-build
 ```
 
-The optional standalone preflight validates the configured full profile, source
-identity and both fixture inventories without installing packages or claiming
+The optional standalone preflight validates the configured full profile, authorized
+maintainer and changelog signer, source identity and both fixture inventories without installing packages or claiming
 test success. The package gate repeats it after reconfiguration, before any
 package build or installed-package changes. The full gate still executes the
 actual RAW and image-corpus tests.
@@ -44,8 +44,9 @@ actual RAW and image-corpus tests.
 The package gate creates a clean POSIX source tarball from the current source,
 verifies modes and source identity after extraction, builds all five Debian
 packages without diagnostic or nocheck profiles, and runs both installation
-cycles with the C, Vala, GI, Files, Photos, HDR gain-map, thumbnail and concurrent
-consumer checks. It verifies installed payloads against the produced package
+cycles with the C, Vala, GI, Files, Photos, mutable canvas, typed pixel export,
+HDR gain-map, thumbnail and concurrent consumer checks. All five candidate
+package versions must match the source changelog before installation. It verifies installed payloads against the produced package
 checksum inventories and requires all mandatory native, GTK, security,
 interoperability and extended tests, ABI comparisons and performance workload
 execution. Source changes invalidate the evidence. The lower-level
@@ -93,14 +94,12 @@ a trusted runner. Keep them with the exact tested packages.
 
 ## Current status
 
-The last supplied Codex baseline (before the latest specialist retirement,
-consolidation, fidelity and codec-matrix changes) reported 91/91 Meson suites
-passed, 99/99 Python tests, all five production Debian packages built, and both
-installed-consumer cycles passed. Those are historical results, not evidence
-for this revision. The current candidate has passed 105 Python release tests
-and declaration-documentation coverage. The current native/Vala build, 34-codec
-matrix, matched performance workloads, package and actual target qualification
-remain to be executed. See the [current verification report](verification/verification-final-priority5-production-integration.md).
+Historical reference-package build results are not qualification evidence for
+this revision. The 0.1.9 candidate has passed 108 Python release-policy tests
+and the source declaration-documentation check. The current native/Vala build,
+34-codec matrix, C/Vala/GI installed-consumer runs, matched performance
+workloads, package cycles and actual target qualification have not been run.
+See the [current verification report](verification/verification-0.1.9-production.md).
 
 Known software limitations include unverified generic Glycin ICC fallback,
 colors outside the common Rec.2020 sequence staging gamut, carrier-dependent
@@ -109,7 +108,7 @@ metadata retention and bounded full-frame fallback exports. See
 
 ## Final target and publication checks
 
-Full production readiness requires actual Photos, Files and Media integration,
+Full production readiness requires actual Photos, Files, Paintbrush and Media integration,
 matched target performance, calibrated physical HDR and wide-gamut display
 measurements, and physical GPU measurements. Synthetic sample consumers and
 policy tests do not substitute for these observations. Follow the [consumer integration guide](consumer-integration.md) and

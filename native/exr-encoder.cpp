@@ -15,6 +15,7 @@
 #include <OpenEXR/ImfTileDescription.h>
 #include <OpenEXR/ImfTiledOutputFile.h>
 
+#include "working-color.h"
 #include "bridge.h"
 
 namespace Exr = OPENEXR_IMF_NAMESPACE;
@@ -263,7 +264,7 @@ gboolean image_codec_exr_encode_layout_white(VipsImage *image, const char *path,
 gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int depth,
     const char *layout, GError **error)
 {
-    return image_codec_exr_encode_layout_white(image, path, depth, layout, 203, error);
+    return image_codec_exr_encode_layout_white(image, path, depth, layout, IMAGE_WORKING_WHITE_NITS, error);
 }
 
 /** Preserves the existing scanline encoder entry point and default behavior. */

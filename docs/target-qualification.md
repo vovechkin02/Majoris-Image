@@ -1,7 +1,7 @@
 # Target-system qualification
 
 The installed example consumers demonstrate ImageKit API compatibility, not
-integration into the complete Majoris Photos, Files or Media applications.
+integration into the complete Majoris Photos, Files, Paintbrush or Media applications.
 Use this procedure on the actual target desktop after a fresh successful
 [software and Debian package qualification](RELEASE.md). The target record is
 an operator-reviewed record of actual observations, not a replacement for the
@@ -26,7 +26,7 @@ unchecked application scenarios and measurement slots, plus the 18 generated
 reference PNGs in `patches/`. Blank records are not successful tests. Preserve
 the evidence directory outside the source archive.
 
-## Actual Photos, Files and Media workflows
+## Actual Photos, Files, Paintbrush and Media workflows
 
 Follow the [consumer integration guide](consumer-integration.md). Build the real
 applications using their own documented build procedures and
@@ -40,6 +40,8 @@ python3 tests/release/target_qualification.py capture-app /tmp/imagekit-target \
 python3 tests/release/target_qualification.py capture-app /tmp/imagekit-target \
   --application files --pid "$FILES_PID" --revision "$FILES_REVISION"
 python3 tests/release/target_qualification.py capture-app /tmp/imagekit-target \
+  --application paintbrush --pid "$PAINTBRUSH_PID" --revision "$PAINTBRUSH_REVISION"
+python3 tests/release/target_qualification.py capture-app /tmp/imagekit-target \
   --application media --pid "$MEDIA_HOST_PID" --revision "$MEDIA_REVISION"
 ```
 
@@ -48,7 +50,7 @@ be a library in an application host; in that case record the actual host
 process and identify the Media and host revisions in the revision description.
 The capture reads `/proc/PID/exe` and `/proc/PID/maps` as the application user,
 records the executable fingerprint, and checks the mapped Core library (and
-GTK library for Photos and Files) against the installed Debian library paths.
+GTK library for Photos, Files and Paintbrush) against the installed Debian library paths.
 A substituted library, duplicate build, exited process or inaccessible
 mapping blocks capture. Mapping identity alone does not prove that the
 application invokes the correct API. Complete every scenario in the record.
@@ -65,7 +67,10 @@ when the workflow and its fidelity checks succeed; use `failed` or
 `evidence` to a relative file path within the evidence directory. Reuse a
 log only when it contains the individual scenario's observations. Run the
 Media cases using actual decoded frame delivery and real Motion/Live Photo
-companions, not a synthetic viewer-only substitute.
+companions, not a synthetic viewer-only substitute. Paintbrush must exercise real host-owned
+pixel writes, mouse and stylus contacts, snapshot save/reopen, and HDR/SDR
+conversion using the installed ImageCanvas and Core. Record unavailable stylus
+hardware or an unavailable application as not tested; neither qualifies publication.
 
 For each application choose a representative workload (e.g., opening a
 photograph and rendering its first preview, changing a file selection to a

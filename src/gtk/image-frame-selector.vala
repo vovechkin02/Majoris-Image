@@ -752,8 +752,9 @@ namespace ImageKit {
                 return;
             }
             try {
-                var mode = loop.selected == 1 ? "once" : loop.selected == 2 ? "repeat" : "source";
-                image_view.configure_playback (speed.value, mode);
+                var mode = loop.selected == 1 ? PlaybackLoopMode.ONCE :
+                    loop.selected == 2 ? PlaybackLoopMode.REPEAT : PlaybackLoopMode.SOURCE;
+                image_view.set_playback (speed.value, mode);
             } catch (Error error) {
                 error_message = error.message;
                 sync_controls ();
@@ -822,8 +823,8 @@ namespace ImageKit {
                 time_status.label = timing_error;
             }
             speed.value = image_view.playback_rate;
-            loop.selected = image_view.playback_loop == "once" ? 1 :
-                image_view.playback_loop == "repeat" ? 2 : 0;
+            loop.selected = image_view.playback_loop_mode == PlaybackLoopMode.ONCE ? 1 :
+                image_view.playback_loop_mode == PlaybackLoopMode.REPEAT ? 2 : 0;
             speed.sensitive = loop.sensitive = !busy;
             range_controls.visible = count > 1;
             range_controls.sensitive = !busy;

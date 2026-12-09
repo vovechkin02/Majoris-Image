@@ -171,11 +171,45 @@ private async void verify_animation (ImageFrameSelector selector, File animation
     compare (selected.preview, middle.preview, 0.001);
 }
 
+/** Verifies the typed canvas-to-conversion workflow independently of the display policy. */
+private async void verify_canvas_export (ImageCropView crop, File directory) throws Error {
+    var canvas = new ImageCanvas ();
+    var raster = new MutablePixelBuffer (8, 6, PixelFormat.RGBA16F, ImageDynamicRange.HDR);
+    raster.fill_region (PixelRegion (0, 0, 8, 6), PixelColor (2.0f, 0.125f, 0.0f, 0.5f));
+    canvas.buffer = raster;
+    canvas.presentation_policy = PresentationPolicy.SDR;
+    var saved = raster.snapshot ();
+    raster.set_pixel (2, 2, PixelColor (0, 0, 1));
+    assert (saved.get_pixel (2, 2).red == 2 && raster.get_pixel (2, 2).red == 0);
+    var converter = new ImageConverter ();
+    var hdr = directory.get_child ("canvas-hdr.tiff");
+    var settings = new ConversionOptions (ImageFormat.TIFF);
+    yield converter.convert_pixels (saved, raster.dynamic_range, hdr, settings);
+    yield crop.image_view.load_file (hdr);
+    assert (crop.image_view.document.hdr);
+    crop.constrain_ratio (0);
+    crop.set_region (PixelRegion (1, 1, 4, 3));
+    var selection = crop.capture_crop ();
+    var selected = yield selection.render_pixels ();
+    assert (selected.width == 4 && selected.height == 3);
+    assert (Math.fabs (selected.get_pixel (1, 1).red - 2) < 0.01);
+    assert (Math.fabs (selected.get_pixel (1, 1).alpha - 0.5) < 0.01);
+    var output = directory.get_child ("canvas-sdr.png");
+    var sdr = new ConversionOptions (ImageFormat.PNG);
+    sdr.dynamic_range = DynamicRangePolicy.SDR;
+    yield selection.export_to (output, sdr);
+    var document = yield new DecoderRegistry ().open (new ImageSource (output));
+    assert (!document.hdr && document.has_alpha && document.width == 4 && document.height == 3);
+    assert (raster.get_pixel (1, 1).red == 2);
+    canvas.buffer = null;
+}
+
 /** Runs the same consumer workflow using build-tree or installed public bindings. */
 private async void verify (ImageCropView crop, ImageFrameSelector selector, string[] args) throws Error {
     var directory = File.new_for_path (Environment.get_tmp_dir ());
     yield verify_crop (crop, directory, File.new_for_path (args[1]));
     yield verify_animation (selector, File.new_for_path (args[2]), directory);
+    yield verify_canvas_export (crop, directory);
 }
 
 /** Hosts the two GTK controls on a main context for the public workflow regression. */

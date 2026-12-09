@@ -1,3 +1,10 @@
+mutable_pixel_test = executable(
+  'test-mutable-pixel-buffer',
+  'test-mutable-pixel-buffer.vala',
+  dependencies: [core_api, math],
+)
+test('Mutable pixel storage and snapshots', mutable_pixel_test, suite: 'integration')
+
 decoder_test = executable(
   'test-decoders', 'test-decoder-selection.vala', dependencies: [core_api, gexiv, json],
 )
@@ -221,6 +228,11 @@ if get_option('gtk')
     output: 'tile-cache-impl.vala',
     copy: true,
   )
+  viewport_source = configure_file(
+    input: '../../src/gtk/viewport-transform.vala',
+    output: 'viewport-transform-impl.vala',
+    copy: true,
+  )
   tile_texture_source = configure_file(
     input: '../../src/gtk/presentation-texture.vala',
     output: 'presentation-texture-impl.vala',
@@ -233,7 +245,7 @@ if get_option('gtk')
   )
   tile_test = executable(
     'test-tile-coverage',
-    ['test-tile-coverage.vala', tile_source, tile_texture_source, tile_policy_source],
+    ['test-tile-coverage.vala', tile_source, tile_texture_source, tile_policy_source, viewport_source],
     vala_args: ['--define=PRESENTATION_POLICY_ONLY'],
     dependencies: [gtk_api, gee, math],
     include_directories: include_directories('../../src/gtk'),
@@ -286,6 +298,19 @@ if get_option('gtk')
   ] + workflow_sequences
   photos_args += [fallback_qoi_fixture]
   display = xvfb.found() ? [xvfb.full_path(), '-a'] : []
+  canvas_test = executable(
+    'test-image-canvas',
+    'test-image-canvas.vala',
+    dependencies: [gtk_api, math],
+  )
+  test(
+    'GTK canvas pixel presentation and lifecycle',
+    python,
+    suite: 'integration',
+    args: isolated + display + [canvas_test],
+    env: worker_env,
+    timeout: 45,
+  )
   test(
     'Files public preview workflow',
     python,
@@ -319,7 +344,7 @@ if get_option('gtk')
     copy: true,
   )
   installed_workflow = executable(
-    'test-public-workflow', installed_workflow_source, dependencies: gtk_api,
+    'test-public-workflow', installed_workflow_source, dependencies: [gtk_api, math],
   )
   test(
     'Consumer HDR crop and selected-frame export',
@@ -398,3 +423,19 @@ endif
 lossless_jpeg_test = executable('test-lossless-jpeg', 'test-lossless-jpeg.vala', dependencies: [core_api, gexiv])
 test('Lossless JPEG public export', python, suite: 'integration',
   args: isolated + [lossless_jpeg_test, fixture_dir], depends: worker, env: worker_env, timeout: 90)
+
+# Exercise the typed Vala binding itself, not a duplicate test-only adapter.
+typed_component_test = executable(
+  'test-typed-component',
+  'test-typed-component.vala',
+  dependencies: core_api,
+)
+test(
+  'Typed image conversion and thumbnail component',
+  python,
+  suite: 'integration',
+  args: isolated + [typed_component_test, navigation_jpeg_fixture],
+  depends: [worker, fixtures],
+  env: worker_env,
+  timeout: 120,
+)

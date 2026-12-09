@@ -51,10 +51,15 @@ tar -xzf "$work/source.tar.gz" -C "$work/source"
 set -- "$work"/libmajoris-image2_*.deb "$work"/libmajoris-image-gtk4-2_*.deb \
     "$work"/libmajoris-image-dev_*.deb "$work"/majoris-image-worker_*.deb \
     "$work"/majoris-image-thumbnailer_*.deb
+[ "$#" -eq 5 ]
+version=$(dpkg-parsechangelog -S Version)
 for package in "$@"; do
     test -f "$package"
+    [ "$(dpkg-deb -f "$package" Version)" = "$version" ] || {
+        echo "Candidate package version does not match source: $package" >&2
+        exit 1
+    }
 done
-[ "$#" -eq 5 ]
 # Keep exact candidate packages even if a later test fails. Only fresh release
 # evidence establishes qualification; artifact presence does not.
 mkdir "$build/release-artifacts"

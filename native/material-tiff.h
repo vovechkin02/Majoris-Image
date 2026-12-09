@@ -23,7 +23,7 @@ typedef struct {
 /** Reads the original device codes: 1 on success, 0 for ordinary TIFF, -1 on rejection. */
 int image_material_tiff_read(const char *path, unsigned page, ImageMaterialTiff *result);
 
-/** Releases all owned raster and profile bytes. */
+/** Releases all GLib-owned raster and profile bytes. */
 void image_material_tiff_clear(ImageMaterialTiff *raster);
 
 #endif

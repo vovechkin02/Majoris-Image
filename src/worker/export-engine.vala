@@ -60,16 +60,16 @@ namespace ImageKit {
                 }
             }
             if (!settings.hdr && source_hdr) {
-                image = ToneMapper.map (image, settings.tone_mode);
+                image = ToneMapper.map (image, ToneMappingMode.for_decode (settings.tone_mode));
             }
             // Opaque formats with no interoperable alpha default to a black composite.
             if ((capability.uses_fixed_profile () || EncoderLayouts.uses_precision_layout (capability, settings) ||
                 EncoderLayouts.uses_extended_jpeg (capability, settings)) &&
                 !capability.supports_alpha (settings.hdr, settings) &&
-                settings.alpha_mode == "legacy") {
-                settings.alpha_mode = EncoderLayouts.texture_compression (capability, settings) in
-                    new string[] { "bc4", "bc5",
-                        "bc4-snorm", "bc5-snorm" } ? "preserve" : "automatic";
+                settings.get_alpha_policy () == ExportAlphaMode.LEGACY) {
+                settings.set_alpha_policy (EncoderLayouts.texture_compression (capability, settings) in
+                    new string[] { "bc4", "bc5", "bc4-snorm", "bc5-snorm" } ?
+                    ExportAlphaMode.PRESERVE : ExportAlphaMode.AUTOMATIC);
             }
             image = apply_alpha_policy (image, settings, capability);
             // Privacy policy is independent of the color profile. Remove opaque
@@ -155,7 +155,7 @@ namespace ImageKit {
                     return;
                 }
                 if (capability.uses_portable_writer ()) {
-                    write_portable (image, target, capability.kind == EncoderKind.PFM &&
+                    write_portable (image, target, capability.kind == ImageFormat.PFM &&
                         settings.compression == "grayscale" ? "pfm-gray" : capability.id);
                     return;
                 }
@@ -191,20 +191,20 @@ namespace ImageKit {
                     }
                     return;
                 }
-                if (capability.kind == EncoderKind.EXR) {
+                if (capability.kind == ImageFormat.OPEN_EXR) {
                     var layout = settings.compression in new string[] { "none", "deflate", "lzw" } ?
                         "scanline" : settings.compression;
                     ImageNative.exr_encode_layout_white (image, target, settings.bit_depth,
                         layout, settings.reference_white_nits);
                     return;
                 }
-                if (capability.kind == EncoderKind.JXL) {
+                if (capability.kind == ImageFormat.JPEG_XL) {
                     ImageNative.jxl_encode_tone (image, target, settings.bit_depth, settings.quality,
                         settings.lossless, settings.jxl_min_nits, settings.jxl_linear_below,
                         settings.jxl_relative_to_max_display);
                     return;
                 }
-                if (capability.kind == EncoderKind.TIFF) {
+                if (capability.kind == ImageFormat.TIFF) {
                     if (EncoderLayouts.uses_precision_layout (capability, settings)) {
                         ImageNative.precision_write (image, target, capability.id,
                             settings.bit_depth, EncoderLayouts.precision_layout (capability, settings));
@@ -218,8 +218,8 @@ namespace ImageKit {
                 }
                 throw new ImageError.EXPORT (_("This encoder has no verified HDR output path."));
             }
-            var heif = capability.kind == EncoderKind.AVIF || capability.kind == EncoderKind.HEIF;
-            var profile = capability.kind == EncoderKind.GIF || capability.uses_fixed_profile () ||
+            var heif = capability.kind == ImageFormat.AVIF || capability.kind == ImageFormat.HEIF;
+            var profile = capability.kind == ImageFormat.GIF || capability.uses_fixed_profile () ||
                 EncoderLayouts.uses_precision_layout (capability, settings) || EncoderLayouts.uses_extended_jpeg (capability, settings)
                 ? "srgb" : settings.profile;
             var encoded = ImageNative.convert_profile (image, profile,
@@ -245,7 +245,7 @@ namespace ImageKit {
                 }
                 return;
             }
-            if (capability.kind == EncoderKind.J2K) {
+            if (capability.kind == ImageFormat.JPEG_2000_CODESTREAM) {
                 try {
                     ImageNative.j2k_write (encoded, target, settings.quality, settings.lossless);
                 } catch (Error error) {
@@ -265,20 +265,20 @@ namespace ImageKit {
                     if (EncoderLayouts.uses_basis (capability, settings) ||
                         EncoderLayouts.texture_outer_compression (capability, settings) != "" ||
                         EncoderLayouts.supercompressed_block (capability, settings) != "" ||
-                        ((capability.kind == EncoderKind.DDS || capability.kind == EncoderKind.KTX ||
-                         capability.kind == EncoderKind.KTX2) &&
+                        ((capability.kind == ImageFormat.DDS || capability.kind == ImageFormat.KTX ||
+                         capability.kind == ImageFormat.KTX2) &&
                          settings.compression in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
                              "bc4-snorm", "bc5-snorm" }) ||
-                        (capability.kind == EncoderKind.KTX2 &&
+                        (capability.kind == ImageFormat.KTX2 &&
                          settings.compression in new string[] { "zlib", "zstd" }) ||
-                        (capability.kind == EncoderKind.BMP &&
+                        (capability.kind == ImageFormat.BMP &&
                          settings.compression in new string[] { "rgb565", "rgb555", "bgra", "rle4", "rle8" }) ||
-                        (capability.kind == EncoderKind.PAM && settings.compression in
+                        (capability.kind == ImageFormat.PAM && settings.compression in
                             new string[] { "grayscale", "grayscale-alpha" }) ||
-                        (capability.kind == EncoderKind.ICO && settings.compression == "dib") ||
-                        (capability.kind in new EncoderKind[] { EncoderKind.BMP, EncoderKind.ICO } &&
+                        (capability.kind == ImageFormat.ICO && settings.compression == "dib") ||
+                        (capability.kind in new ImageFormat[] { ImageFormat.BMP, ImageFormat.ICO } &&
                          settings.compression in new string[] { "indexed1", "indexed4", "indexed8" }) ||
-                        (capability.kind == EncoderKind.ICNS &&
+                        (capability.kind == ImageFormat.ICNS &&
                          settings.compression in new string[] { "mono", "jp2", "indexed4", "indexed8" })) {
                         raster_id += "-" + settings.compression;
                     }
@@ -301,24 +301,24 @@ namespace ImageKit {
                 }
                 ImageProcessor.check (encoded.write_to_file (target, "Q", settings.quality,
                     "bitdepth", settings.bit_depth, "lossless", settings.lossless, null));
-            } else if (capability.kind == EncoderKind.WEBP || capability.kind == EncoderKind.JXL) {
+            } else if (capability.kind == ImageFormat.WEBP || capability.kind == ImageFormat.JPEG_XL) {
                 ImageProcessor.check (encoded.write_to_file (target, "Q", settings.quality,
                     "lossless", settings.lossless, null));
-            } else if (capability.kind == EncoderKind.JP2) {
+            } else if (capability.kind == ImageFormat.JPEG_2000) {
                 ImageProcessor.check (encoded.write_to_file (target, "Q", settings.quality,
                     "lossless", settings.lossless, null));
-            } else if (capability.kind == EncoderKind.GIF) {
+            } else if (capability.kind == ImageFormat.GIF) {
                 // GIF quantizes to an SDR palette; do not claim exact pixel or ICC retention.
                 ImageProcessor.check (encoded.write_to_file (target, "strip", true, null));
                 return;
-            } else if (capability.kind == EncoderKind.PNG) {
+            } else if (capability.kind == ImageFormat.PNG) {
                 ImageProcessor.check (encoded.write_to_file (target, "compression",
                     settings.compression == "none" ? 0 : 6, null));
-            } else if (capability.kind == EncoderKind.TIFF) {
+            } else if (capability.kind == ImageFormat.TIFF) {
                 ImageProcessor.check (encoded.write_to_file (target, "compression",
                     tiff_compression_selector (settings.compression, false),
                     null));
-            } else if (capability.kind == EncoderKind.JPEG) {
+            } else if (capability.kind == ImageFormat.JPEG) {
                 ImageProcessor.check (encoded.write_to_file (target, "Q", settings.quality, null));
             } else {
                 throw new ImageError.EXPORT (_("This encoder has no verified SDR output path."));
@@ -371,22 +371,22 @@ namespace ImageKit {
         /** Applies the selected alpha policy in linear working space. */
         private static Vips.Image apply_alpha_policy (Vips.Image image, ExportOptions settings,
                                                        EncoderFormat capability) throws Error {
-            if (!image.has_alpha () || settings.alpha_mode == "legacy") {
+            if (!image.has_alpha () || settings.get_alpha_policy () == ExportAlphaMode.LEGACY) {
                 return image;
             }
             var continuous = capability.supports_alpha (settings.hdr, settings);
-            var mode = settings.alpha_mode;
-            if (mode == "automatic") {
+            var mode = settings.get_alpha_policy ();
+            if (mode == ExportAlphaMode.AUTOMATIC) {
                 mode = (continuous || EncoderLayouts.texture_compression (capability, settings) in new string[] { "bc4", "bc5",
                     "bc4-snorm", "bc5-snorm" }) ?
-                    "preserve" : "composite";
+                    ExportAlphaMode.PRESERVE : ExportAlphaMode.COMPOSITE;
             }
-            if (mode == "preserve" && continuous) {
+            if (mode == ExportAlphaMode.PRESERVE && continuous) {
                 return image;
             }
             var alpha = FloatOps.extract_bands (image, 3);
             var rgb = FloatOps.extract_bands (image, 0, 3);
-            if (mode == "preserve") {
+            if (mode == ExportAlphaMode.PRESERVE) {
                 // Transported pixels can contain an entirely opaque alpha channel.
                 // Allow that case without silently losing meaningful transparency.
                 double minimum;
@@ -395,7 +395,7 @@ namespace ImageKit {
                     throw new ImageError.EXPORT (
                         _("This encoder cannot preserve transparency; choose a background."));
                 }
-            } else if (mode == "composite") {
+            } else if (mode == ExportAlphaMode.COMPOSITE) {
                 // Straight-alpha composition in the working linear space. Background
                 // white is SDR reference white, including for HDR output.
                 var background = new double[] { background_linear (settings.background_red),

@@ -7,17 +7,17 @@ namespace ImageKit {
             var capability = EncoderFormat.lookup (settings.format);
             capability.validate_animation (settings);
             capability.validate_installed (settings);
-            if (capability.kind != EncoderKind.GIF && capability.kind != EncoderKind.WEBP) {
+            if (capability.kind != ImageFormat.GIF && capability.kind != ImageFormat.WEBP) {
                 throw new ImageError.EXPORT ("Legacy animation requires GIF or WebP");
             }
             if (!ImageNative.animation_encoder_available (capability.id)) {
                 throw new ImageError.CODEC_MISSING (
                     "Timed encoding or verification is unavailable");
             }
-            var wide = capability.kind == EncoderKind.WEBP && settings.profile == "rec2020-sdr";
+            var wide = capability.kind == ImageFormat.WEBP && settings.profile == "rec2020-sdr";
             if (settings.bit_depth != 8 || (!wide && settings.profile != "srgb") ||
-                settings.dynamic_range != "sdr" || settings.width != 0 || settings.height != 0 ||
-                settings.scale != 1 || settings.alpha_mode != "legacy") {
+                settings.range_mode () != ExportRangeMode.SDR || settings.width != 0 || settings.height != 0 ||
+                settings.scale != 1 || settings.get_alpha_policy () != ExportAlphaMode.LEGACY) {
                 throw new ImageError.EXPORT ("Animation frames must already be normalized");
             }
             var input = new DataInputStream (File.new_for_path (source).read ());
@@ -68,12 +68,9 @@ namespace ImageKit {
             strip.set_int ("loop", (int) loops);
             strip.set_array_int ("delay", delays);
             var target = output + "." + capability.id;
-            if (wide) {
-                ImageNative.write_wide_webp_animation (strip, target, settings.quality,
-                    settings.lossless);
-            } else if (capability.kind == EncoderKind.WEBP) {
+            if (capability.kind == ImageFormat.WEBP) {
                 ImageProcessor.check (strip.write_to_file (target, "Q", settings.quality,
-                    "lossless", settings.lossless, "strip", true, null));
+                    "lossless", settings.lossless, "strip", !wide, null));
             } else {
                 ImageProcessor.check (strip.write_to_file (target, "strip", true, null));
             }

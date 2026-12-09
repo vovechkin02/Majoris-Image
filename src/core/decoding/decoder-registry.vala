@@ -101,24 +101,22 @@ namespace ImageKit {
          * validation.
          */
         public async string[] thumbnail_mime_types (Cancellable? cancel = null) throws Error {
-            var parser = new Json.Parser ();
-            parser.load_from_data (yield installed_codecs (cancel));
-            var entries = parser.get_root ().get_array ();
+            var formats = yield input_formats (cancel);
             string[] result = {};
-            for (uint i = 0; i < entries.get_length (); i++) {
-                var entry = entries.get_object_element (i);
-                if (!entry.get_boolean_member_with_default ("thumbnail", false)) {
-                    continue;
-                }
-                var mimes = entry.get_array_member ("mime-types");
-                for (uint j = 0; j < mimes.get_length (); j++) {
-                    var mime = mimes.get_string_element (j);
-                    if (!(mime in result)) {
-                        result += mime;
-                    }
+            foreach (var format in formats) {
+                if ((format.capabilities & ImageCapabilities.THUMBNAIL) != 0) {
+                    result += format.mime_type;
                 }
             }
             return result;
+        }
+
+        /** Shares validated decoder discovery between desktop registration and typed consumers. */
+        internal async InputFormatInfo[] input_formats (Cancellable? cancel = null) throws Error {
+            var stop = cancel ?? new Cancellable ();
+            var response = yield installed_codecs (stop);
+            stop.set_error_if_cancelled ();
+            return DecoderCatalog.read (response);
         }
 
         /**

@@ -1,8 +1,9 @@
+#include "portable-samples.h"
+
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
-#include "portable-samples.h"
+#include <glib.h>
 
 #define PORTABLE_SAMPLE_LIMIT (16ULL * 1024 * 1024)
 
@@ -63,7 +64,7 @@ bool image_portable_write_samples(const char *path, const char *format, const ch
     unsigned channels = (gray ? 1 : 3) + (alpha ? 1 : 0);
     unsigned bytes = maximum < 256 ? 1 : 2;
     size_t row_size = (size_t)width * channels * bytes;
-    uint8_t *row = malloc(row_size);
+    uint8_t *row = g_try_malloc(row_size);
     FILE *file = row ? fopen(path, "wb") : NULL;
     const char *tuple = binary ? (alpha ? "BLACKANDWHITE_ALPHA" : "BLACKANDWHITE") :
         gray ? (alpha ? "GRAYSCALE_ALPHA" : "GRAYSCALE") : alpha ? "RGB_ALPHA" : "RGB";
@@ -98,7 +99,7 @@ bool image_portable_write_samples(const char *path, const char *format, const ch
         }
         valid = valid && position == row_size && fwrite(row, 1, position, file) == position;
     }
-    free(row);
+    g_free(row);
     if (file) {
         valid = fclose(file) == 0 && valid;
         if (!valid) {

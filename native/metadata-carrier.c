@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <glib.h>
 #include <zlib.h>
 
 #define MAX_DONOR_BYTES (4u * 1024u * 1024u)
@@ -38,11 +40,11 @@ static uint8_t *read_donor(const char *path, size_t *size)
     if (file && !fseek(file, 0, SEEK_END)) {
         long length = ftell(file);
         if (length > 0 && length <= MAX_DONOR_BYTES && !fseek(file, 0, SEEK_SET)) {
-            bytes = malloc((size_t)length);
+            bytes = g_try_malloc((size_t)length);
             if (bytes && fread(bytes, 1, (size_t)length, file) == (size_t)length) {
                 *size = (size_t)length;
             } else {
-                free(bytes);
+                g_free(bytes);
                 bytes = NULL;
             }
         }
@@ -56,8 +58,8 @@ static uint8_t *read_donor(const char *path, size_t *size)
 /** Releases donor-owned data. */
 void image_metadata_payload_clear(ImageMetadataPayload *payload)
 {
-    free(payload->exif);
-    free(payload->xmp);
+    g_free(payload->exif);
+    g_free(payload->xmp);
     memset(payload, 0, sizeof(*payload));
 }
 
@@ -67,7 +69,7 @@ static bool store_payload(uint8_t **output, size_t *length, const uint8_t *bytes
     if (*output || !size) {
         return false;
     }
-    *output = malloc(size);
+    *output = g_try_malloc(size);
     if (!*output) {
         return false;
     }
@@ -203,7 +205,7 @@ bool image_metadata_payload_read(const char *path, ImageMetadataPayload *payload
         }
         at += length;
     }
-    free(bytes);
+    g_free(bytes);
     if (!ok || !scan || (payload->exif &&
         !clean_exif(payload->exif + sizeof(exif_id), payload->exif_size - sizeof(exif_id)))) {
         image_metadata_payload_clear(payload);
@@ -286,10 +288,10 @@ static bool copy_raw_exif(FILE *output, const uint8_t *type, const uint8_t *data
         if (length < 2 || *text != 0) {
             return false;
         }
-        inflated = malloc(MAX_DONOR_BYTES);
+        inflated = g_try_malloc(MAX_DONOR_BYTES);
         uLongf limit = MAX_DONOR_BYTES;
         if (!inflated || uncompress(inflated, &limit, text + 1, length - 1) != Z_OK) {
-            free(inflated);
+            g_free(inflated);
             return false;
         }
         text = inflated;
@@ -312,7 +314,7 @@ static bool copy_raw_exif(FILE *output, const uint8_t *type, const uint8_t *data
         expected = expected * 10 + (text[at++] - '0');
         ok = expected <= MAX_DONOR_BYTES / 2;
     }
-    uint8_t *decoded = ok && expected ? malloc(expected) : NULL;
+    uint8_t *decoded = ok && expected ? g_try_malloc(expected) : NULL;
     ok = decoded != NULL;
     size_t count = 0;
     int high = -1;
@@ -334,8 +336,8 @@ static bool copy_raw_exif(FILE *output, const uint8_t *type, const uint8_t *data
     size_t start = count >= 6 && !memcmp(decoded, "Exif\0\0", 6) ? 6 : 0;
     ok = ok && count == expected && high < 0 &&
         write_clean_exif(output, decoded + start, count - start);
-    free(decoded);
-    free(inflated);
+    g_free(decoded);
+    g_free(inflated);
     return ok;
 }
 
@@ -396,13 +398,13 @@ static bool copy_png_tags(const uint8_t *bytes, size_t size, FILE *output)
                 }
                 copied_exif = true;
                 if (direct) {
-                    uint8_t *clean = malloc(length);
+                    uint8_t *clean = g_try_malloc(length);
                     if (!clean) {
                         return false;
                     }
                     memcpy(clean, data, length);
                     bool ok = write_clean_exif(output, clean, length);
-                    free(clean);
+                    g_free(clean);
                     if (!ok) {
                         return false;
                     }
@@ -506,7 +508,7 @@ static bool png_copy(const char *donor, const char *target, const char *temporar
         crc32(0, header + 12, 17) == image_read_be32(header + 29) &&
         write_bytes(output, header, sizeof(header)) && copy_png_tags(bytes, size, output) &&
         (item ? copy_png_item_raster(input, output) : copy_rest(input, output));
-    free(bytes);
+    g_free(bytes);
     return finish_copy(input, output, ok, target, temporary);
 }
 
@@ -554,7 +556,7 @@ static bool read_webp_tag(FILE *file, const uint8_t type[4], uint32_t size,
     if (!size || size > MAX_DONOR_BYTES) {
         return false;
     }
-    uint8_t *bytes = malloc(size);
+    uint8_t *bytes = g_try_malloc(size);
     bool ok = bytes && fread(bytes, 1, size, file) == size;
     if (ok && !memcmp(type, "EXIF", 4)) {
         size_t offset = size >= 6 && !memcmp(bytes, "Exif\0", 6) ? 6 : 0;
@@ -564,7 +566,7 @@ static bool read_webp_tag(FILE *file, const uint8_t type[4], uint32_t size,
         ok = !payload->exif && tiff_size >= 8 &&
             (little || !memcmp(tiff, "MM", 2)) && tiff_number(tiff + 2, 2, little) == 42;
         if (ok) {
-            payload->exif = malloc(tiff_size + 6);
+            payload->exif = g_try_malloc(tiff_size + 6);
             ok = payload->exif != NULL;
             if (ok) {
                 payload->exif_size = tiff_size + 6;
@@ -575,7 +577,7 @@ static bool read_webp_tag(FILE *file, const uint8_t type[4], uint32_t size,
     } else if (ok) {
         ok = store_payload(&payload->xmp, &payload->xmp_size, bytes, size);
     }
-    free(bytes);
+    g_free(bytes);
     if (ok && (size & 1u)) {
         ok = fgetc(file) == 0;
     }
@@ -790,7 +792,7 @@ bool image_metadata_png_item_read(const uint8_t *bytes, size_t size, ImageMetada
                 if (payload->exif || length < 8) {
                     break;
                 }
-                payload->exif = malloc((size_t)length + 6);
+                payload->exif = g_try_malloc((size_t)length + 6);
                 if (!payload->exif) {
                     break;
                 }
@@ -864,14 +866,14 @@ static bool read_jxl_tag(FILE *file, const uint8_t type[4], size_t size,
     if (!size || size > MAX_DONOR_BYTES) {
         return false;
     }
-    uint8_t *bytes = malloc(size);
+    uint8_t *bytes = g_try_malloc(size);
     bool ok = bytes && fread(bytes, 1, size, file) == size;
     if (ok && !memcmp(type, "Exif", 4)) {
         uint32_t offset = size >= 4 ? image_read_be32(bytes) : 0;
         ok = size >= 12 && offset <= size - 12 && !payload->exif;
         if (ok) {
             payload->exif_size = size - 4 - offset + 6;
-            payload->exif = malloc(payload->exif_size);
+            payload->exif = g_try_malloc(payload->exif_size);
             ok = payload->exif != NULL;
             if (ok) {
                 memcpy(payload->exif, "Exif\0", 6);
@@ -881,7 +883,7 @@ static bool read_jxl_tag(FILE *file, const uint8_t type[4], size_t size,
     } else if (ok) {
         ok = store_payload(&payload->xmp, &payload->xmp_size, bytes, size);
     }
-    free(bytes);
+    g_free(bytes);
     return ok;
 }
 

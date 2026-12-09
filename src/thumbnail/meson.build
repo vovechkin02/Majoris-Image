@@ -8,10 +8,19 @@ thumbnailer = executable(
 )
 thumbnail_mime_generator = executable(
   'majoris-image-thumbnail-types',
-  'mime-registration.c',
+  'mime-registration.vala',
+  '../../src/core/decoding/decoder-catalog.vala',
+  '../../src/core/decoding/decoder-types.vala',
+  '../../src/core/image-error.vala',
   '../../native/glycin-discovery.c',
-  dependencies: native_api,
-  c_args: glycin.found() ? ['-DIMAGE_CODEC_GLYCIN_SYSTEM'] : [],
+  dependencies: [gio, gee, json],
+  link_with: native_bridge,
+  include_directories: include_directories('../../native'),
+  vala_args: [
+    '--vapidir=' + meson.project_source_root() / 'vapi',
+    '--pkg=image-registration',
+    '--pkg=image-vips',
+  ] + (glycin.found() ? ['--define=HAVE_GLYCIN'] : []),
   install: true,
   install_dir: get_option('libexecdir'),
 )

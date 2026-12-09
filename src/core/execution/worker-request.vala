@@ -256,7 +256,7 @@ namespace ImageKit {
             }
             if (custom_wire == 22) {
                 if (!request.export_options.has_jxl_tone_mapping () ||
-                    EncoderFormat.lookup (request.export_options.format).kind != EncoderKind.JXL ||
+                    EncoderFormat.lookup (request.export_options.format).kind != ImageFormat.JPEG_XL ||
                     !(request.export_selection in new string[] { "none", "frame", "page", "sequence" })) {
                     throw new ImageError.DECODE ("Invalid JPEG XL tone metadata selection");
                 }
@@ -353,8 +353,8 @@ namespace ImageKit {
                         !request.export_options.retain_page_metadata &&
                         !(request.export_options.retain_hdr_mastering &&
                           EncoderFormat.lookup (request.export_options.format).kind in
-                              new EncoderKind[] { EncoderKind.PNG, EncoderKind.HEIF,
-                                  EncoderKind.AVIF }))) {
+                              new ImageFormat[] { ImageFormat.PNG, ImageFormat.HEIF,
+                                  ImageFormat.AVIF }))) {
                     throw new ImageError.DECODE ("Invalid source metadata selection");
                 }
             }

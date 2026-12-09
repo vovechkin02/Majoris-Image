@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from installed_consumers import check_canvas
 from qualify import (CORE_TESTS, GTK_TESTS, qualification_logs, read_test_results,
                      verify_release_inputs)
 
@@ -19,6 +20,11 @@ class QualificationEvidenceTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "testlog-qualification.json"
+        debian = self.path.parent / "debian"
+        debian.mkdir()
+        contact = "Synthetic reviewer <release@qualification.localdomain>"
+        (debian / "control").write_text(f"Maintainer: {contact}\n")
+        (debian / "changelog").write_text(f" -- {contact}  Wed, 09 Dec 2026 12:00:00 +0000\n")
 
     def write(self, *records: dict) -> None:
         """Write the given records using Meson's newline-delimited JSON format."""
@@ -110,15 +116,43 @@ class QualificationEvidenceTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 verify_release_inputs(root, build, parser)
 
+    def test_maintainer_preflight(self) -> None:
+        """Reject the placeholder before inspecting fixtures or changing packages."""
+        root = self.path.parent
+        info = root / "build/meson-info"
+        info.mkdir(parents=True)
+        (info / "meson-info.json").write_text(json.dumps({"directories": {"source": str(root)}}))
+        (root / "debian/control").write_text("Maintainer: Placeholder <packages@majoris.invalid>\n")
+        with patch("qualify.verify_profile"), patch("qualify.verify_raw") as raw:
+            with self.assertRaises(SystemExit):
+                verify_release_inputs(root, info.parent, argparse.ArgumentParser())
+            raw.assert_not_called()
+
+    def test_installed_canvas_uses_both_bindings_and_scales(self) -> None:
+        """Require installed Vala and C checks at both display scales."""
+        with (
+            patch("installed_consumers.run", return_value="-lgtk-4") as run,
+            patch("builtins.print"),
+        ):
+            check_canvas({})
+        calls = [call.args for call in run.call_args_list]
+        self.assertTrue(any("valac" in call and "canvas-check" in call for call in calls))
+        self.assertTrue(any("cc" in call and "input-check" in call for call in calls))
+        for executable in ("./canvas-check", "./input-check"):
+            scales = {call[0]["GDK_SCALE"] for call in calls if executable in call}
+            self.assertEqual(scales, {"1", "2"})
+
     def test_recent_regressions_are_mandatory(self) -> None:
         """Prevent omission of the recent product-scope correctness regressions."""
         self.assertTrue({
             "HDR and wide-gamut presentation references", "Descriptive metadata carrier integrity",
             "Original-resolution crop and geometry fidelity", "Bounded APNG container timing",
+            "Mutable pixel storage and snapshots",
             "Release qualification evidence policy",
             "Actual application and physical display evidence policy",
         } <= CORE_TESTS)
         self.assertIn("Consumer HDR crop and selected-frame export", GTK_TESTS)
+        self.assertIn("GTK canvas pixel presentation and lifecycle", GTK_TESTS)
 
 
 if __name__ == "__main__":

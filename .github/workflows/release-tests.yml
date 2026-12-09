@@ -5,6 +5,11 @@ on:
 permissions:
   contents: read
 
+# Installation cycles mutate the dedicated runner; do not overlap them.
+concurrency:
+  group: majoris-image-production-qualification
+  cancel-in-progress: false
+
 jobs:
   qualify:
     # This runner provides the nine checksum-pinned RAW samples and the

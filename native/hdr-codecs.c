@@ -350,7 +350,7 @@ static gboolean annotate_hdr_icc(VipsImage *image, gboolean require_16_bit, GErr
         vips_image_set_int(image, "majoris-image-icc-material-channels", (int)inputs);
         vips_image_set_int(image, "majoris-image-icc-material-alpha", alpha);
         vips_image_set_double(image, "majoris-image-icc-material-reference-nits", reference_nits);
-        vips_image_set_int(image, "majoris-image-hdr", reference_nits > 203);
+        vips_image_set_int(image, "majoris-image-hdr", reference_nits > IMAGE_WORKING_WHITE_NITS);
         return TRUE;
     }
     int primaries;

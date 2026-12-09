@@ -52,14 +52,6 @@ void image_codec_tag_srgb(VipsImage *image);
  */
 void image_codec_tag_linear(VipsImage *image);
 /**
- * image_codec_worker_path:
- *
- * Returns the trusted installed worker executable path used for native operations.
- *
- * Returns: A borrowed, process-lifetime worker executable path; do not free it.
- */
-const char *image_codec_worker_path(void);
-/**
  * image_codec_raw_info:
  * @source: Source filename, GIO file or source pin as specified by the declaration.
  *
@@ -103,6 +95,17 @@ gboolean image_codec_develop_raw_options(const char *source, const char *target,
  * Returns: A newly referenced VipsImage or NULL on error; the caller unrefs it.
  */
 VipsImage *image_codec_to_linear(VipsImage *image, GError **error);
+
+/**
+ * image_codec_tone_map:
+ * @image: (transfer none): Original image, interpreted as working linear RGB(A).
+ * @mode: Validated legacy luminance-placement mode, 0 through 2.
+ * @error: Receives setup errors; lazy evaluation failures are libvips errors.
+ *
+ * Uses the shared SDR kernel for bounded, demand-driven pixel conversion.
+ * Returns: (transfer full) (nullable): SDR linear RGB(A), or NULL on setup failure.
+ */
+VipsImage *image_codec_tone_map(VipsImage *image, int mode, GError **error);
 
 /**
  * image_codec_to_linear_hlg:
@@ -859,9 +862,6 @@ gboolean image_codec_verify_source_icc(VipsImage *image, const char *target, GEr
 
 /** Checks that the encoded raster carries the normalized Rec.2020 SDR profile. */
 gboolean image_codec_verify_sequence_sdr_profile(VipsImage *image);
-/** Saves an animation with its verified Rec.2020 SDR ICC and no descriptive tags. */
-gboolean image_codec_write_wide_webp_animation(VipsImage *image, const char *target,
-    int quality, gboolean lossless, GError **error);
 /** Encodes a sequence with optional selected TIFF page metadata retention. */
 gboolean image_codec_write_sequence_metadata(const char *source, const char *target,
     const char *format, int depth, int transfer, int quality, gboolean lossless,

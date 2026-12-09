@@ -7,13 +7,6 @@
 #include <libraw/libraw.h>
 #include <vips/vips.h>
 
-#include "config.h"
-/** Returns the trusted installed worker executable path used for native operations. */
-const char *image_codec_worker_path(void)
-{
-    return WORKER_PATH;
-}
-
 /** Attaches sRGB color characteristics to the image without changing its pixels. */
 void image_codec_tag_srgb(VipsImage *image)
 {

@@ -1,10 +1,12 @@
 #define _POSIX_C_SOURCE 200809L
 #include "material-tiff.h"
 
-#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <glib.h>
+
 #include <tiffio.h>
 
 #include "hdr-icc-device.h"
@@ -19,8 +21,8 @@
 void image_material_tiff_clear(ImageMaterialTiff *raster)
 {
     if (raster) {
-        free(raster->pixels);
-        free(raster->profile);
+        g_free(raster->pixels);
+        g_free(raster->profile);
         memset(raster, 0, sizeof(*raster));
     }
 }
@@ -77,7 +79,7 @@ static bool read_strips(TIFF *file, ImageMaterialTiff *raster, bool separate)
     if (TIFFScanlineSize64(file) != scanline) {
         return false;
     }
-    uint8_t *row = malloc(scanline);
+    uint8_t *row = g_try_malloc(scanline);
     if (!row) {
         return false;
     }
@@ -92,7 +94,7 @@ static bool read_strips(TIFF *file, ImageMaterialTiff *raster, bool separate)
                 bands, sample_bytes, separate, plane);
         }
     }
-    free(row);
+    g_free(row);
     return valid;
 }
 
@@ -113,7 +115,7 @@ static bool read_tiles(TIFF *file, ImageMaterialTiff *raster, bool separate)
         return false;
     }
     size_t tile_bytes = (size_t)(tile_row * tile_height);
-    uint8_t *tile = malloc(tile_bytes);
+    uint8_t *tile = g_try_malloc(tile_bytes);
     if (!tile) {
         return false;
     }
@@ -136,7 +138,7 @@ static bool read_tiles(TIFF *file, ImageMaterialTiff *raster, bool separate)
             }
         }
     }
-    free(tile);
+    g_free(tile);
     return valid;
 }
 
@@ -313,7 +315,7 @@ int image_material_tiff_read(const char *path, unsigned page, ImageMaterialTiff 
         goto done;
     }
     // The directory-owned ICC pointer becomes invalid when counting pages.
-    result->profile = malloc(profile_size);
+    result->profile = g_try_malloc(profile_size);
     if (!result->profile) {
         goto done;
     }
@@ -322,7 +324,7 @@ int image_material_tiff_read(const char *path, unsigned page, ImageMaterialTiff 
     if (!count_pages(file, page, &result->pages)) {
         goto done;
     }
-    result->pixels = malloc(result->bytes);
+    result->pixels = g_try_malloc(result->bytes);
     if (!result->pixels) {
         goto done;
     }

@@ -17,7 +17,6 @@
 
 #define MAX_PROFILE_BYTES (16u * 1024u * 1024u)
 #define MAX_PROFILE_TAGS 1024u
-#define WORKING_WHITE_NITS 203.0
 #define MAX_PCS_MAGNITUDE 128.0
 
 /** References one validated tag in the borrowed profile bytes. */
@@ -223,7 +222,7 @@ static bool lut_contract(const uint8_t *bytes, const ProfileInfo *info, int tran
          memcmp(info->colorimetric.data, "mAB ", 4))) {
         return false;
     }
-    *scale = luminance[1] / WORKING_WHITE_NITS;
+    *scale = luminance[1] / IMAGE_WORKING_WHITE_NITS;
     return true;
 }
 
@@ -368,7 +367,7 @@ ImageHdrIccTransform *image_hdr_icc_transform_new(const void *data, size_t size,
     }
     result->scale = scale;
     result->transfer = transfer;
-    result->source_peak_nits = scale * WORKING_WHITE_NITS;
+    result->source_peak_nits = scale * IMAGE_WORKING_WHITE_NITS;
     if (info.version == 5) {
         if (image_hdr_icc_pcs_requires_projection(data, size)) {
             size_t projected_size;
@@ -417,7 +416,7 @@ ImageHdrIccTransform *image_hdr_icc_transform_new_material(const void *data, siz
     if (result) {
         result->iccmax = image_iccmax_transform_new_device(resolved, resolved_size, channels);
         result->device_channels = channels;
-        result->scale = luminance[1] / WORKING_WHITE_NITS;
+        result->scale = luminance[1] / IMAGE_WORKING_WHITE_NITS;
         if (!result->iccmax) {
             image_hdr_icc_transform_free(result);
             result = NULL;
@@ -529,7 +528,7 @@ bool image_hdr_icc_transform_apply_device(ImageHdrIccTransform *transform, const
                 // source OOTF's luminance factor and apply the requested one,
                 // preserving the PCS chromaticity. Never apply the HLG OETF again.
                 if (luminance > 0) {
-                    scale = transform->target_peak_nits / WORKING_WHITE_NITS *
+                    scale = transform->target_peak_nits / IMAGE_WORKING_WHITE_NITS *
                         pow(luminance, transform->target_gamma / source_gamma - 1);
                 } else {
                     scale = 0;
@@ -697,7 +696,7 @@ bool image_icc_pair_init_colorimetric(ImageIccPairProfile *result, const uint8_t
     lut->forward = transfer == 13 ? image_hdr_icc_transform_new_sdr(profile, size) :
         image_hdr_icc_transform_new(profile, size, transfer);
     lut->reverse = open_reverse(profile, size);
-    lut->scale = transfer == 13 ? 1 : (transfer == 16 ? 10000 : 1000) / WORKING_WHITE_NITS;
+    lut->scale = transfer == 13 ? 1 : (transfer == 16 ? 10000 : 1000) / IMAGE_WORKING_WHITE_NITS;
     bool ok = lut->forward && lut->reverse && fabs(lut->forward->scale - lut->scale) < 1e-6;
     double pcs_to_native[3][3];
     for (unsigned c = 0; ok && c < 3; c++) {

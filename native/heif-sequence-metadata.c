@@ -3,9 +3,10 @@
 #include "binary-fields.h"
 #include "heif-sequence-metadata.h"
 
-#include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+
+#include <glib.h>
 
 #define MAX_FILE_BYTES (256u * 1024u * 1024u)
 #define MAX_MOOV_BYTES (16u * 1024u * 1024u)
@@ -43,7 +44,7 @@ static bool append(Buffer *buffer, const void *data, size_t size)
         while (capacity < needed) {
             capacity *= 2;
         }
-        uint8_t *bytes = realloc(buffer->data, capacity);
+        uint8_t *bytes = g_try_realloc(buffer->data, capacity);
         if (!bytes) {
             return false;
         }
@@ -366,10 +367,10 @@ static bool rewrite_moov(Box moov, const ImageHdrPngMetadata *frames, unsigned c
     bool ok = sample_table(stbl, frames, count, nclx, extents, extent_count, &table) &&
         replace(minf, stbl, &table, &media_info) && replace(mdia, minf, &media_info, &media) &&
         replace(track, mdia, &media, &picture) && replace(moov, track, &picture, output);
-    free(table.data);
-    free(media_info.data);
-    free(media.data);
-    free(picture.data);
+    g_free(table.data);
+    g_free(media_info.data);
+    g_free(media.data);
+    g_free(picture.data);
     return ok;
 }
 
@@ -423,7 +424,7 @@ bool image_heif_sequence_metadata_write(const char *path, unsigned count,
             if (!ok) {
                 break;
             }
-            data = malloc((size_t)size);
+            data = g_try_malloc((size_t)size);
             ok = data && !fseeko(file, (off_t)cursor, SEEK_SET) &&
                 fread(data, 1, (size_t)size, file) == size;
             moov = (Box){data, (size_t)size};
@@ -443,8 +444,8 @@ bool image_heif_sequence_metadata_write(const char *path, unsigned count,
             !fflush(file) && !fseeko(file, (off_t)(moov_offset + 4), SEEK_SET) &&
             fwrite("free", 1, 4, file) == 4 && !fflush(file);
     }
-    free(data);
-    free(replacement.data);
+    g_free(data);
+    g_free(replacement.data);
     return fclose(file) == 0 && ok;
 }
 
@@ -574,7 +575,7 @@ bool image_heif_sequence_metadata_read(const char *path, unsigned count, unsigne
             if (!ok) {
                 break;
             }
-            data = malloc((size_t)size);
+            data = g_try_malloc((size_t)size);
             ok = data && !fseeko(file, (off_t)cursor, SEEK_SET) &&
                 fread(data, 1, (size_t)size, file) == size &&
                 read_sample_descriptions((Box){data, (size_t)size}, count, index, &selected);
@@ -582,7 +583,7 @@ bool image_heif_sequence_metadata_read(const char *path, unsigned count, unsigne
         cursor += size;
     }
     ok = ok && data && cursor == (uint64_t)length;
-    free(data);
+    g_free(data);
     ok = fclose(file) == 0 && ok;
     if (ok) {
         *metadata = selected;

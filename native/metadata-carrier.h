@@ -13,7 +13,7 @@ typedef struct {
     size_t xmp_size;
 } ImageMetadataPayload;
 
-/** Releases both owned payloads and resets their lengths. */
+/** Releases both GLib-owned payloads and resets their lengths. */
 void image_metadata_payload_clear(ImageMetadataPayload *payload);
 /** Extracts standard APP1 segments; EXIF includes its six-byte identifier. */
 bool image_metadata_payload_read(const char *path, ImageMetadataPayload *payload);

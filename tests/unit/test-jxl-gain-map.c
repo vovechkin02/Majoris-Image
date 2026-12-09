@@ -197,7 +197,7 @@ static void check_extended_profiles(void)
                             JXL_PRIMARIES_SRGB);
             g_assert_cmpint(bundle.color_encoding.transfer_function, ==,
                             hdr_base ? JXL_TRANSFER_FUNCTION_SRGB : JXL_TRANSFER_FUNCTION_PQ);
-            free(owned);
+            g_free(owned);
             g_autoptr(VipsImage) decoded = image_codec_jxl_gain_map_read(path, &error);
             g_assert_no_error(error);
             g_assert_nonnull(decoded);
@@ -288,7 +288,7 @@ static void check_custom_renditions(void)
             }
         }
         free(alternate);
-        free(owned);
+        g_free(owned);
         JxlDecoder *decoder = JxlDecoderCreate(NULL);
         g_assert_nonnull(decoder);
         g_assert_cmpint(JxlDecoderSubscribeEvents(decoder, JXL_DEC_COLOR_ENCODING), ==,

@@ -12,3 +12,8 @@ photos_viewer = executable(
   'photos-viewer.vala',
   dependencies: gtk_api,
 )
+canvas_example = executable(
+  'majoris-image-canvas-example',
+  'image-canvas.vala',
+  dependencies: gtk_api,
+)

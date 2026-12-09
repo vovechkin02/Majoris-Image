@@ -1,173 +1,161 @@
-# ImageKit product scope
+# Majoris-Image product scope — 0.1
 
-ImageKit is a reusable image display, conversion, and crop control. It is
-not a general photographic editor or an image-authoring application.
+The 0.1 product restart is strictly a reusable image component: **view, crop,
+convert, generate thumbnails, and provide mutable pixel primitives**. It is not
+an image editing application. Native image animation and independent image pages
+are viewing/conversion features; video-backed motion belongs to Media.
 
-## Required functionality
+## Current implementation and next priorities
 
-- Decode supported images, interpret orientation, color profiles, transfer
-  functions, transparency, and source precision correctly.
-- Present SDR, wide-gamut, and HDR images with appropriate monitor-dependent
-  rendering and SDR fallback. Preview processing must not affect source pixels.
-- Export to compatible supported formats from original-resolution pixels,
-  preserving color, HDR, precision, alpha, and relevant metadata to the extent
-  permitted by the destination. Any necessary reduction must follow an explicit
-  export policy rather than an undocumented creative adjustment.
-- Provide rectangular crop, rotation, mirroring, geometric straightening,
-  zoom, pan, thumbnails, and frame/page selection. Preserve native image
-  animation playback and compatible conversion; leave video/audio to Media.
+| Capability | Current source status |
+| --- | --- |
+| Still, native animation, multipage viewing and HDR display | Priority 4 viewer API and lifecycle consolidated |
+| All reference readers and 34 raster output identifiers | Existing codec implementations retained; full build defaults required |
+| Rectangular crop | Priority 6 typed rectangular capture, exact pixel extraction, bounded preview and direct export |
+| Compatible still and complete-document conversion | Typed facade, planning, source scope and canonical pixel export consolidated |
+| Desktop thumbnails | Typed generator and uncached desktop command added; existing private previews retained |
+| Mutable pixel buffer | Priority 7 six typed storage formats, pixel and region access, revision, dirty signal and snapshots |
+| GTK `ImageCanvas` | Priority 8 visible-region presentation, viewport, contact and overlays |
+| Codec, HDR and viewer consolidation | Priorities 2–4 implemented in source; qualification pending |
+| Unified conversion | Priority 5 implemented in source; qualification pending |
+| Native reduction, Vala migration, production qualification | Priorities 9–10 |
 
-## Removed photographic operations
+## Excluded from the new API
 
-The worker no longer implements exposure, brightness, contrast, highlight,
-shadow, white/black point, saturation, vibrance, temperature, tint, clarity,
-sharpening, vignette, monochrome effects, or named filters and filter blending.
-The `ToneAdjustments` and `ColorAdjustments` modules are removed, including
-an image-math helper used only by them. HDR tone mapping, source color
-conversion, and alpha-aware sampling remain separate, supported operations.
+Layers, masks, brushes, undo, filters, photographic adjustments, arbitrary
+straightening/auto-trim, professional RAW development, ICC profile authoring,
+creative HDR grading/mastering, independently authored gain-map renditions,
+texture mipmap generation, layout/channel authoring, vector authoring, filmstrip
+and timeline authoring controls, media pairing and video processing. Correct
+interpretation of these representations in existing inputs is not excluded.
+Compatible flattening, source-preserving sequence conversion and gain-map
+construction from a single HDR image remain ordinary conversion.
 
-### ABI 2 migration
+## ABI 2 migration boundary
 
-The engineering standard gives existing GObject property and ABI contracts
-precedence. The old `RenderOptions` adjustment properties retain their names,
-types, neutral defaults, ordering, and accessors; they are compatibility fields
-and must not be offered as active controls. Non-neutral requests fail validation
-with `ImageError.UNSUPPORTED` (invalid legacy values may fail with
-`ImageError.INVALID_RECIPE`). Old recipes containing only neutral adjustment
-values remain usable. Valid non-neutral recipes can be copied for inspection,
-but cannot render or export. No removed effect is silently applied or ignored.
-Applications that intentionally want to discard old effects should explicitly
-construct a new geometry-only recipe. Permanent removal of the compatibility
-properties requires a separately planned ABI change.
+The product release restarts at 0.1.0. Core and GTK keep SONAME 2, the installed
+VAPI/pkg-config identities and the worker wire protocol. Their additive library
+version is now 2.8.0. Debian uses epoch 1 for monotonic package upgrades. Do not use
+the product version as an ABI or worker protocol identifier.
 
-## Deliberate boundaries
+The reference has existing ABI 2 consumers, tests and worker contracts.
+`ExportOptions`, `RenderOptions`, `EncoderRegistry` specialist methods, media
+interop types, frame selector/filmstrip and timeline APIs, and crop straightening
+remain compiled for compatibility. They are not part of the new supported
+consumer scope. Previously rejected authoring remains rejected; this change does
+not reactivate it. Physical removal requires an explicit ABI migration, consumer
+inventory, replacement coverage, and removal of associated legacy-only tests.
+No native decoder/encoder is deleted solely for supporting complex inputs.
+The compatibility decision is intentional, not a claim that the legacy surface
+has already been physically eliminated.
 
-No future roadmap item should require layers, masks, brushes, retouching,
-creative color grading, professional RAW development tools, arbitrary ICC
-profile authoring, printing separation authoring, deep-image authoring,
-vector authoring, or advanced animation editing. Existing decoder support for
-complex images remains necessary whenever it affects the visible result.
-The full existing decoder and conversion format inventory remains required;
-this includes uncommon formats, HDR gain maps, and valid complex source layouts.
-A format must not disappear from viewing, still conversion, or compatible image
-sequence conversion just because it also supports professional authoring.
+## Design rules
 
-## Specialist authoring retirement
+Use Vala for owned policy and orchestration; use C with GLib/GIO where necessary
+for native APIs and validated kernels. Prefer enums, flags and existing types
+for closed choices. A single adapter translates typed conversion options to
+existing wire tokens. Do not alter public ABI or serialized identifiers silently.
+The registry is the authority for format aliases, not a second format list.
 
-All existing format identifiers, codec dependencies, source interpretation and
-ordinary single-image, frame, page, crop and compatible sequence conversion
-remain required. In particular, gain-map reconstruction, generation from a
-single HDR image, ICC interpretation and existing texture mip/cube decoding
-remain supported.
+The desktop thumbnail manager owns the shared freedesktop cache. Its command
+must only write the requested output, not populate a duplicate private cache.
+The private arbitrary-size preview cache remains bounded. Direct desktop cache
+lookup/publication outside the existing host infrastructure is not yet added.
 
-Independent SDR/HDR rendition-pair authoring and automatic generation of new
-DDS/KTX/KTX2 mip hierarchies are retired from the runtime. Existing ABI 2
-rendition-pair method symbols return `ImageError.UNSUPPORTED` (or cancellation);
-`generate-mipmaps` and its suffix variants fail export validation. The legacy
-catalog keys remain present but false, and retired worker extensions are
-rejected. See the [migration contract](api-2.md#independent-hdr-rendition-pairs).
-Test-only native fixture builders retain the ability to create externally
-representative inputs, but are not linked into the production worker.
+## Acceptance
 
-Existing explicit collection layouts, EXR channel/layout authoring, sequence
-assembly and specialist sample-grid settings remain compatibility-only pending
-a separate migration that distinguishes source-preserving conversion from
-fresh authoring. Obsolete creative adjustment properties accept only their
-existing neutral defaults. Do not expand these interfaces or silently ignore
-an unsupported request. Ordinary conversion uses `ExportOptions.for_destination()`
-or `for_conversion()` and does not require specialist authoring controls.
+New API entry points expose ordinary conversion only, with explicit alpha/range
+policies. New code must not introduce any specialist authoring dependency.
+Compilation, full format tests, native HDR display, ABI comparison and package
+qualification are required before publication. See [0.1 API](api-0.1.md).
 
-## Completion criteria
+Earlier scope/ABI details are retained in [ABI 2 reference](api-2.md) and
+[historical verification](verification/README.md).
 
-An application can open an image, display it correctly, optionally crop it, and
-save it into a compatible supported format with the best achievable fidelity.
-Remaining development must prioritize correctness and reliability of that
-workflow, including HDR preservation, metadata, monitor presentation, and
-performance. The legacy export defaults remain ABI-compatible. New consumers should use
-`ExportOptions.for_conversion()` for source-aware cross-format conversion.
-Remaining display, metadata, and interoperability gaps require qualification.
+## Priority 2 update (0.1.1)
 
-## Color correctness
-
-Supported PNG CICP declarations are authoritative, including SDR transfers and
-wide-gamut primaries. PNG gamma and chromaticity information is interpreted
-when neither CICP, an embedded ICC, nor an sRGB declaration takes precedence.
-The synthesized color profile is deterministic and is identified as synthesized
-rather than original embedded metadata. Supported unprofiled HEIF/AVIF NCLX
-sources retain their native RGB gamut. Managed APNG rectangles are transformed
-before alpha composition. The fidelity conversion policy chooses a compatible
-RGB output profile if the original device profile cannot be used as an output
-transform. Generic Glycin 1 ICC fallback remains unverified; it must not be
-reported as color managed or used for strict fidelity export without evidence.
-Compatible SDR sequences use common Rec.2020 staging in supported carriers;
-colors outside that gamut and independent per-frame profiles remain limited.
-Consumers can inspect the common destination profile with `plan_complete_document()`;
-this is not a per-pixel gamut-loss measurement.
-
-### Monitor presentation
-
-The GTK viewer negotiates compatible PQ, extended-linear and HLG HDR texture
-encodings and wide-gamut SDR encodings, including media crop previews. It
-retains the original source for export, and does not infer physical display
-luminance from compositor feedback. See [HDR presentation](hdr-presentation.md)
-and the [Priority 4 verification report](verification/verification-priority4-monitor-presentation.md)
-for supported output profiles and qualification limits.
-
-### Metadata preservation
-
-Fidelity still export keeps compatible descriptive metadata independently of
-HDR encoding. Structural tags are regenerated or omitted, and selected TIFF
-and HEIF/AVIF images use page-local metadata rather than borrowing tags from
-another image. Native PNG/JPEG XL metadata insertion preserves the encoded
-raster. Direct HDR HEIF/AVIF and Ultra HDR JPEG use their codec metadata APIs.
-APNG, JPEG XL and WebP can retain compatible global descriptive metadata; HEIF/AVIF
-collections retain compatible item-local EXIF/XMP. Crops stage selected
-original-resolution rows. Private fallback staging allows wider rows within the
-unchanged aggregate pixel and byte budgets; decoder limits still apply.
-Unsupported private fields and container-specific metadata are not a general
-metadata-editing requirement. See [metadata preservation](metadata-preservation.md)
-for specific carrier and privacy restrictions.
-
-### Geometry fidelity
-
-Crop, orthogonal rotation, mirroring and basic straightening operate on original
-source samples rather than the presentation texture. The same ordered geometry
-recipe drives processed previews and exports. Arbitrary-angle interpolation uses
-linear light and alpha-aware sampling. Existing source decoder limits and
-destination format constraints still apply; no additional creative editing tools
-are in scope.
+Typed format discovery and shared thumbnail MIME discovery are implemented in
+source, retaining all existing encoders and native decoder implementations.
+ABI 2 remains additive (library version 2.2.0). Legacy specialist options and
+entry points remain for compatibility. Compilation, real codec qualification
+and installed ABI checks must be performed in the target build environment.
 
 
-### Responsiveness and bounded navigation
+## Priority 3 update (0.1.2)
 
-The control uses source-stamped container timing, bounded indexed previews,
-prepared playback textures and overlapping adjacent-image preloads where
-supported. These optimizations do not reduce original-resolution export quality
-or change HDR, color, alpha, frame timing, or crop semantics. Unsupported timing
-routes fall back to existing indexed decoding. Native persistent sessions and
-matched memory/latency qualification remain separate work, not evidence of
-unrestricted sequence performance.
+Shared SDR mapping and native working-white constants replace duplicated
+presentation and worker calculations. Legacy tone tokens are interpreted via
+one typed compatibility enum; ordinary conversion retains its two range choices.
+No editing or mastering features are added. All codec paths, the existing
+thumbnail executable, and ABI 2 remain supported at the source level. Full
+build, codec and physical display qualification are pending.
+
+## Priority 4 update (0.1.3)
+
+ImageView input, viewport coordinate mapping and selection lifecycle are
+consolidated. Its typed playback state and cancellable loading operations
+are additive under ABI 2 (library version 2.4.0). Still, animation, multipage,
+SDR/HDR and tiled rendering remain in scope. External textures remain a
+caller-prepared presentation input, not an exportable image document. No
+specialist editor or mastering features have been added. Priority 5 is unified
+conversion; full native and GTK runtime qualification remains pending.
+
+## Priority 5 update (0.1.4)
+
+The unified Vala facade exposes explicit selected/complete source conversion,
+source-dependent planning, standard SDR color-space selection, quality-controlled
+lossy encoding requests and immutable pixel-buffer conversion. All routes use
+the existing encoder policy and protected publication transaction. Pixel export
+shares the existing isolated canonical-pixel transport; no media application or
+specialist authoring API is required. The 34 output identities and all native
+codecs remain unchanged. Priority 6 consolidates the rectangular crop API.
+Full build and runtime qualification remain pending.
 
 
-### Consumer integration and release qualification
+## Priority 6 update (0.1.5)
 
-New consumers use `ExportOptions.for_conversion()` for Save As, with explicit
-SDR or alpha-loss policies when needed. The installed workflow exercises
-source-independent crop captures, HDR/alpha-preserving still conversion,
-selected-frame extraction, and cancellation. Release qualification requires
-new current-source test results, installed packages and a licensed,
-independently described real-world corpus. Synthetic tests and corpus
-preflight do not establish actual application or physical HDR monitor behavior.
+`ImageCrop` captures one original still, page or frame without a legacy editing
+recipe. Its immutable geometry and quarter-turn/mirror orientation support
+preview, exact pixels within the existing immutable-buffer budget, and direct
+export. `ImageCropView` uses typed guides and preserves crop geometry during
+failed page navigation. Arbitrary straightening and media editing remain
+compatibility-only. Priority 7 is mutable pixel storage.
 
-### Practical specialist reduction
+## Priority 7 update (0.1.6)
 
-Maintain one validated optional capability reader and shared texture selector
-inventories; do not duplicate compatibility-only policy across ordinary save
-operations. The native legacy BC identifier table serves DDS, KTX and KTX2
-header readers and writers. No existing codec or supported conversion is removed.
-See the [scope reduction verification report](verification/verification-priority2-practical-scope-reduction.md)
-for measured source reduction and qualification limits.
+`MutablePixelBuffer` adds compact integer SDR storage and float16/float32
+linear storage for extended color/HDR. Explicit range and alpha contracts
+reject unrepresentable values, and staged region commits cannot invalidate
+immutable rendering/export data. GObject change notifications and regional
+snapshots establish the canvas boundary. No drawing tools or editing history
+are included. Priority 8 adds the canvas consumer of these primitives.
 
-Final publication uses source-bound software, target and exact artifact evidence.
-See [release readiness](RELEASE.md); previous qualification reports do not
-qualify a changed source tree.
+
+## Priority 8 update (0.1.7)
+
+`ImageCanvas` is a reusable GTK4 consumer of `MutablePixelBuffer`. It presents
+committed pixels, handles viewport mapping and forwards contact input including
+available pressure/tool data. Only visible regions are cached, and overlapping
+writes invalidate their textures. No painting, brush, selection, layer, undo or
+file-save workflow is implemented in the control. Source and export remain
+independent of output tone mapping. Priority 9 is native reduction and Vala
+migration; compiled and hardware qualification remain pending.
+
+
+## Priority 9 update (0.1.8)
+
+Desktop registration and worker operation policy are Vala-first. The native
+allocation migration preserves recoverable allocation failures and existing
+codec ownership. No new specialist authoring features or public API changes
+are introduced. The installed ABI remains 2, additive library version 2.8.0.
+Full build, numerical/performance and ABI qualification remains Priority 10.
+
+
+## Priority 10 update (0.1.9)
+
+The source candidate retains the five intended capabilities and ABI 2. The
+release gate now exercises typed conversion and mutable raster bindings in
+installed packages, including canvas presentation and HDR snapshot export.
+Actual application qualification includes Paintbrush. Production status is
+pending the compiled, package, performance and physical target gates; no
+specialist authoring API is added.

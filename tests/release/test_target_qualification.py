@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from target_qualification import (
-    DISPLAY_FIELDS, capture_application, mapped_imagekit_libraries, prepare, read_json, validate,
+    APPLICATION_CASES, DISPLAY_FIELDS, capture_application, mapped_imagekit_libraries, prepare, read_json, validate,
 )
 
 
@@ -101,6 +101,15 @@ class TargetQualificationTests(unittest.TestCase):
                 mapped_imagekit_libraries("media", maps.replace(str(library), "/tmp/" + library.name))
             with self.assertRaisesRegex(ValueError, "Multiple builds"):
                 mapped_imagekit_libraries("media", maps + maps.replace(str(library), "/tmp/" + library.name))
+
+    def test_paintbrush_is_required(self) -> None:
+        """Require actual mutable-canvas application evidence, not just example tests."""
+        self.assertIn("paintbrush", APPLICATION_CASES)
+        self.complete_record()
+        del self.record["applications"]["paintbrush"]
+        self.record_path.write_text(json.dumps(self.record))
+        with self.assertRaisesRegex(ValueError, "Missing application records"):
+            validate(self.root, self.directory)
 
     @unittest.skipUnless(sys.platform == "linux", "Live process capture requires procfs")
     def test_recapture_clears_old_observations(self) -> None:

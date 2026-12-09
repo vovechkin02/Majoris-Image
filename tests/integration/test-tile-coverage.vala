@@ -322,7 +322,7 @@ private async void verify_tile_cache_coverage_and_cancellation (string path, str
     cache.reset_encoding (hdr, false, PresentationEncoding.HLG);
     var hlg_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
     assert (hlg_tiles.size == 1 && hlg_tiles[0] != linear_tiles[0]);
-    var wide = Presentation.choose (PresentationPolicy.AUTOMATIC, true, OutputCapability.PREFERRED_P3);
+    var wide = Presentation.choose (PresentationPolicy.AUTOMATIC, true, DisplayCapability.PREFERRED_P3);
     cache.reset_encoding (hdr, wide.tone_map, wide.encoding);
     var wide_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
     assert (wide_tiles.size == 1 && wide_tiles[0] != hlg_tiles[0]);

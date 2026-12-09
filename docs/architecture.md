@@ -1,26 +1,30 @@
-# Majoris Image architecture (ABI 2)
+# Majoris-Image architecture (0.1 product, ABI 2)
 
-**Status:** Current design reference for Majoris Image 2.0.1. This document describes
+**Status:** Current design reference for Majoris-Image 0.1.9. This document describes
 implementation boundaries and accepted design decisions, not additional public API.
-Refer to [the API guide](api-2.md) for consumer contracts, and to
+Refer to [the 0.1 API guide](api-0.1.md) for new consumer contracts and [ABI 2](api-2.md) for legacy contracts, and to
 [historical verification](verification/README.md) for prior test results.
 
 ## Component and dependency map
 
 ```text
 Host application (Majoris Photos / Files / other consumer)
-  ├── ImageKitGtk.ImageView (src/gtk/; GTK4/GDK)
+  ├── ImageKit.ImageView (src/gtk/; GTK4/GDK)
   │     ├── TileCache, AnimationController, Presentation
   │     └── ImageKit.ImageDocument / DecoderRegistry
+  ├── ImageKit.ImageCanvas (src/gtk/; GTK4/GDK)
+  │     ├── ViewportTransform, Presentation, bounded visible textures
+  │     └── ImageKit.MutablePixelBuffer
   └── ImageKit Core (src/core/; headless GObject/GIO)
         ├── Decoding selection, source validation, Glycin fallback
-        ├── ImageSource / ImageDocument / PixelBuffer / options
+        ├── ImageSource / ImageDocument / PixelBuffer / MutablePixelBuffer / options
         ├── WorkerClient and bounded worker-output reader
-        ├── EncoderRegistry (ordinary export facade)
+        ├── ImageConverter / ConversionOptions (typed facade)
+        │   └── EncoderRegistry (existing export implementation)
         │     ├── EncoderFormat / EncoderLayouts (shared contract)
         │     ├── EncoderCatalog (version-1 capability description)
         │     └── ExportTransaction (private publication adapter)
-        ├── ThumbnailService / PreloadManager / JobScheduler
+        ├── ThumbnailGenerator / ThumbnailService / PreloadManager / JobScheduler
         └── Bubblewrap process boundary → worker (src/worker/)
                                              └── native codec bridge (native/)
 ```
@@ -32,6 +36,35 @@ consumer process. `native/` supplies the worker's C/C++ codec functionality.
 The worker accepts version-1 legacy requests, version-2 explicit export
 policy requests, version-3 selected-image export requests, and version-4
 staged-animation requests. Existing message keys and resource limits remain stable.
+
+## Priority 1 design decisions
+
+| Variation | Pattern / participants | Contract |
+| --- | --- | --- |
+| Ordinary still, crop, sequence conversion | Facade: `ImageConverter` delegates to `EncoderRegistry` | No native or specialist parameters; options translated before yielding |
+| Codecs and native libraries | Existing Strategy/Adapter boundaries | Retain registry and worker; no new codec hierarchy or duplicated tables |
+| Desktop versus arbitrary preview thumbnails | Direct policy branch in `ThumbnailService`, exposed by `ThumbnailGenerator` | Shared decode; caller-owned cache for desktop, private bounded cache for previews |
+| GTK state and crop notifications | Existing GObject Observer | No new event bus; main-context ownership |
+
+The public format enum replaces the private encoder-kind enum, rather than
+adding a second enum and maintaining two parallel mappings. Existing string
+identifiers remain only at the existing protocol/catalog and legacy boundaries.
+The product restart retains ABI 2 and the worker contract; specialist public
+symbols remain migration-only. No new wrapper class is added per codec.
+Mutable buffers and `ImageCanvas` are implemented in Priorities 7 and 8. See [scope](product-scope.md).
+
+## Priority 2 design decisions
+
+`EncoderFormat` has one enum-keyed identity table. Its protocol identifier and
+alias index is derived from that table under a lock, and typed lookup constructs
+only the requested descriptor. The existing catalog order and enum values are
+unchanged. Both conversion APIs share destination inference. `FormatRegistry`
+projects the validated installed worker catalogs into typed public snapshots;
+`DecoderCatalog` aggregates reader flags by MIME type and also supplies desktop
+thumbnail MIME discovery. No independent native codec or decoder table is added.
+Internal range and alpha choices are enums; legacy public string properties
+remain the serialization boundary. Other specialist options remain ABI migration
+work. No native implementation or sandbox contract is replaced in this stage.
 
 ## Source directories
 
@@ -57,9 +90,10 @@ avoid exposing the internal `DecoderRoute` type through the installed Core ABI.
 
 ## Export responsibilities
 
-The ordinary conversion facade remains `EncoderRegistry`; callers use the same
-public API with destination-inferred fidelity settings or explicit
-`ExportOptions.for_conversion()`. Filename inference uses the same static
+New consumers use `ImageConverter` and `ConversionOptions`. The typed facade
+translates once to the existing `EncoderRegistry` fidelity policy, preserving
+its validation, cancellation, source freshness and protected publication.
+`EncoderRegistry` and `ExportOptions` remain compatibility interfaces. Filename inference uses the same static
 `EncoderFormat` identifier and alias catalog, not a separate format list.
 Complete-document export dispatches to existing still, animation and collection
 operations; GTK still and crop helpers capture the original selection and delegate
@@ -286,7 +320,32 @@ page selection, or verification of custom decoder semantics. Existing public
 names and versions 1/2 remain intact. Focused existing integration and
 protocol tests cover the new contract; no benchmark is added.
 
-### GTK crop surface (Priority 5)
+### Typed rectangular crop (0.1 Priority 6)
+
+`ImageCropView` captures one immutable `ImageCrop` in the headless core. The
+snapshot owns the selected document, source rectangle and orthogonal orientation;
+it has no reference to the widget. `ImageConverter.convert_crop()` delegates to
+the same snapshot with no display rotation, eliminating a second construction
+of the ordinary crop recipe. Typed `CropGuide` values are translated at the
+legacy string API boundary. Geometry and pointer hit testing remain Vala-only;
+`PixelRegion` is the shared overflow-safe containment check.
+
+The existing verified-source worker route renders the snapshot with a positive
+edge for preview or zero for exact pixels. Exact extraction validates the
+`PixelBuffer` geometry budget before dispatch and verifies the returned size;
+export instead uses the original-source encoder without materializing an
+intermediate buffer. No new worker protocol, codec or color pipeline is needed.
+The `ImageCrop` is a focused value-capturing facade, not a generic edit command
+or undo object. GObject signals and composition remain the GTK boundaries.
+
+During page loading the prior selection is retained but cannot be captured or
+manipulated through pointer/keyboard input until the page is ready. A new
+published document resets geometry; animation frames of the same dimensions
+retain the rectangle. New constrained drags anchor the start corner instead
+of centering the fitted rectangle. The existing ABI-compatible advanced editing
+functions described below are outside the 0.1 scope.
+
+### Legacy GTK crop surface (reference Priority 5)
 
 `ImageCropView` composes one existing `ImageView` using GTK's bin layout. The
 child owns decoding, presentation, tiles, cancellation and zoom/pan; the
@@ -888,3 +947,138 @@ codec state or payload decoding. Static encoder descriptors are constructed by
 identifier or alias; installed decoder capability detection remains independent.
 The [Priority 2 consolidation report](verification/verification-final-priority2-consolidation.md)
 records the source comparison and verification limits.
+
+
+## Priority 3 color and HDR consolidation
+
+The source decoder interprets ICC, CICP, PQ, HLG, gain maps and supported
+linear HDR representations into the existing straight-alpha float32 linear
+sRGB working representation. One HDR reference-white unit represents 203 nits;
+negative and extended RGB values are retained until the destination requires
+mapping. `native/working-color.h` centralizes the native luminance constants;
+`WorkingColor.REFERENCE_WHITE_NITS` expresses the same value in the Vala
+protocol and encoder policy. Existing codec interpretation, ICC validation and
+native metadata handling remain in their respective adapters.
+
+Vala `ToneMappingMode` centralizes legacy token interpretation without adding
+JSON fields. Invalid export tokens remain errors; unknown legacy decode tokens
+retain automatic behavior. Ordinary `ConversionOptions` still provides only
+preserve and SDR dynamic-range choices. The worker `ToneMapper` delegates to
+`image_codec_tone_map`, a thin lazy libvips adapter of the same scalar kernel
+used by GTK. This avoids separate arithmetic graphs and preserves source
+alpha, original geometry, and bounded region evaluation. Nonfinite RGB in the
+kernel is rejected. Mapping occurs only when the selected path calls for SDR;
+GTK wide-gamut paths transform to their target primaries before mapping.
+
+The scalar kernel and fixed luminance constants are native because they are
+shared by GTK and the libvips region callback at the per-pixel hot path. Policy,
+selection, request lifecycle and error propagation remain in Vala. The GTK
+private `DisplayCapability` is distinct from the public codec `OutputCapability`.
+The display submission/scanout distinction and original-source export routing
+are unchanged. Existing native format readers and writers remain intact.
+
+Verification: standalone HDR representation and presentation reference tests,
+source documentation and Python policy tests are runnable independently of GTK.
+The new GLib/libvips test verifies the actual worker adapter; target Meson build,
+full codec regression, physical HDR and comparative performance qualification
+remain required before declaring production readiness.
+
+## Priority 4 ImageView consolidation
+
+The GTK viewer is the reusable presentation facade. It composes its existing
+`AnimationController`, `TileCache` and output-presentation adapter. The new
+private `ViewportTransform` value type centralizes quarter-turn/mirror/scale
+geometry for both tile planning and public coordinate projection. It is not a
+new object hierarchy or rendering backend. The tile planner still owns
+coverage, prefetch and memory limits; the snapshot still composites alpha only
+once when replacing preview regions. Existing native display negotiation and
+texture conversion remain unchanged.
+
+`ImageView.open_input()` owns a single generation and cancellable for stream
+staging, decoding and presentation. The legacy document setter delegates to an
+awaitable document-loading operation. Page requests validate bounds before
+changing state and retain their previous image until a new result is committed.
+The controller cancels previous animation work during page navigation and
+suppresses timed playback during pending seeks. Frame publication rechecks the
+request after GObject notifications; old frames cannot repopulate the cache
+following a reentrant load. `PlaybackLoopMode` is authoritative for internal
+repeat decisions; the old string property is a compatibility projection.
+
+The GTK main context owns viewport, document selection and notifications.
+Worker and presentation cancellation remain separate from source selection;
+rendering caches are not an export source. No GTK controls for file dialogs,
+mastering, editing, or frame authoring have been introduced. All reader/writer
+and desktop thumbnail modules are retained. Runtime tests exercise stream
+ownership, byte input, opened documents, page rejection/cancellation, typed
+playback state and public pixel-coordinate round trips within existing test
+windows. Full GTK and target codec qualification remain required.
+
+## Unified conversion facade (Priority 5)
+
+`ImageConverter` delegates to `EncoderRegistry` and the shared `EncoderFormat`
+policy. `ConversionOptions` translates closed range, alpha, metadata, compression,
+color and precision choices at the compatibility boundary. `ConversionPlan` is
+an immutable policy projection, not a second planner. Complete source export
+freezes options before opening a bounded preview and delegates to the same
+complete-document transaction. The selection or source is retained until
+publication; cancellation propagates through the existing async operations.
+
+Canonical buffer export and legacy media-frame export share
+`EncoderRegistry.encode_pixels()`, `WorkerClient.stage_pixels()` and the
+existing pinned export transaction. Buffer metadata is absent, so the narrow
+API omits descriptive tags; output color signaling remains independent. This
+extends the existing Facade and Adapter boundaries without introducing a new
+codec, native ABI, transport, worker operation or service. The format matrix,
+HDR alpha tests, and wide-gamut sequence tests now exercise the typed facade.
+
+## Priority 7 design decisions
+
+`MutablePixelBuffer` owns a single packed allocation; `PixelFormat` describes
+its fixed layout and `PixelStorage` privately translates to/from `PixelColor`.
+A closed switch expresses the six layouts without per-pixel strategy objects.
+Integer layouts use normalized sRGB, float layouts use linear sRGB, and
+straight alpha is consistent throughout. `PixelBuffer` remains unchanged.
+The canonical snapshot is an owned, immutable copy, not a Memento/undo system.
+The existing converter and crop primitives are the only file export/import
+paths; no additional worker messages or codec adapters are introduced.
+GObject Observer (`changed`, `notify::revision`) reports committed writes in the
+owner context. Reentrant writes are rejected, and staged commits optionally
+check a revision. No shared mutable alias or lock-based thread model is added.
+Region operations validate all input before committing. Snapshot and import
+check cancellation at row boundaries. The API guide defines resource limits,
+ownership, errors and precision behavior. Qualification includes all six
+storage layouts, invalid/stale writes, known half-float values, and encoder
+round trips. Performance of large operations and future canvas integration
+requires target measurement, not speculative additional caching.
+
+
+## Priority 8 design decisions
+
+`ImageCanvas` composes the existing `ViewportTransform`, `Presentation` and
+texture conversion adapter, without inheriting `ImageView` or adding a second
+codec path. A local tile record owns texture identity, source rectangle, sampling
+margin and invalidation revision. GObject Observer connects the buffer's dirty
+signal to the canvas, with explicit disconnect and main-context ownership.
+Only the visible tile set is retained. Compact integer working-space textures
+avoid canonical expansion; other output encodings prepare one bounded immutable
+region at a time. Cancellation, buffer identity, tile identity and tile revision
+protect publication. A failed negotiated output can fall back through the shared
+working-space tone mapper; further failure is reported until retry. Display
+mapping and input hit testing share geometry. Host input handlers, not the
+library, decide how to mutate the buffer. No new design-pattern framework or
+editor-specific state is introduced.
+
+
+## Priority 9 design decisions
+
+The worker command boundary translates the existing string protocol to a closed
+`WorkerOperation` enum exactly once. The dispatcher and failure policy consume
+that type; no per-request list of operation strings is allocated. This is a
+fixed enum policy, not a GoF State hierarchy. Unknown tokens retain their
+existing rejection path. The desktop registration executable uses the same
+`DecoderCatalog` parser and `InputFormatInfo` capabilities as the core; its
+native discovery functions remain narrow adapters and the standalone tool
+continues to work before the core package is installed.
+
+The [native ownership record](native-boundaries.md) describes retained native
+boundaries, allocator contracts and the limits of this migration.

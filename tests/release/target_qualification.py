@@ -29,6 +29,13 @@ APPLICATION_CASES = {
         "Replace or modify a source; verify stale thumbnails and previews are invalidated",
         "Close and reopen preview panels; measure ordinary preview latency and host memory",
     ),
+    "paintbrush": (
+        "Open a raster, initialize the mutable buffer, and verify original-pixel coordinates",
+        "Draw using host-owned tools; verify changed pixels, alpha, zoom and dirty-region updates",
+        "Exercise actual stylus pressure, mouse input and contact cancellation without stuck input",
+        "Save an immutable snapshot through typed conversion; reopen and compare pixels and dimensions",
+        "Open HDR pixels in floating-point storage; verify preserve-HDR and explicit SDR export",
+    ),
     "media": (
         "Open a real Motion Photo or Live Photo and hand its companion to Media",
         "Capture SDR and HDR decoded frames; verify timestamp, color and alpha where present",

@@ -1,3 +1,91 @@
+majoris-image (1:0.1.9) unstable; urgency=medium
+
+  * Qualify typed conversion and mutable canvas through installed public bindings.
+  * Require Paintbrush workflow evidence and validate release identity before packaging.
+  * Install the canvas example and strengthen candidate package checks.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 15:00:00 +1100
+
+majoris-image (1:0.1.8) unstable; urgency=medium
+
+  * Migrate desktop MIME registration to Vala and reuse typed reader discovery.
+  * Consolidate worker operation routing and preserve external protocol tokens.
+  * Standardize verified native allocation families on recoverable GLib APIs.
+  * Document native ownership exceptions and add protocol compatibility tests.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 10:04:00 +1100
+
+majoris-image (1:0.1.7) unstable; urgency=medium
+
+  * Add ImageCanvas with typed primary contact and stylus information.
+  * Present mutable buffers using visible-region textures and shared HDR color policy.
+  * Add pixel-aligned magnification, transparency and grid overlays, and viewport mapping.
+  * Add canvas lifecycle, region presentation, and real mouse-input regression coverage.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 11:00:00 +1100
+
+majoris-image (1:0.1.6) unstable; urgency=medium
+
+  * Add typed mutable raster storage with six packed pixel formats.
+  * Provide validated pixel and region operations, dirty-region signals and revisions.
+  * Preserve canonical HDR samples through immutable full and regional snapshots.
+  * Add mutable buffer and encoder round-trip regression coverage.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 10:00:00 +1100
+
+majoris-image (1:0.1.5) unstable; urgency=medium
+
+  * Capture typed, immutable rectangular crops from selected original images.
+  * Render exact canonical crop pixels and export through the existing encoder.
+  * Preserve crop geometry on canceled page navigation and anchor constrained drags.
+  * Add typed crop guides and original-pixel HDR and SDR regression coverage.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 09:00:00 +1100
+
+majoris-image (1:0.1.4) unstable; urgency=medium
+
+  * Expose typed source-dependent conversion planning and complete-source conversion.
+  * Add standard color-space selection and explicit quality-controlled lossy requests.
+  * Reuse the sandboxed canonical-pixel encoder for image buffer exports.
+  * Exercise the typed facade through existing codec, HDR and sequence integration tests.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 08:00:00 +1100
+
+majoris-image (1:0.1.3) unstable; urgency=medium
+
+  * Consolidate reusable ImageView input staging and cancellable document loading.
+  * Share viewport geometry between pixel-coordinate mapping and tile selection.
+  * Preserve previous selections on rejected or canceled page navigation.
+  * Expose typed animation loop state and reject superseded frame completions.
+  * Extend GTK integration tests without adding application editing features.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 06:51:00 +1100
+
+majoris-image (1:0.1.2) unstable; urgency=medium
+
+  * Consolidate worker and GTK SDR tone mapping into a shared pixel kernel.
+  * Centralize working-white and fixed HDR signal constants.
+  * Preserve typed compatibility and resolve the display capability name collision.
+  * Add shared-kernel regression coverage and correct thumbnail lock resumption.
+
+ -- Majoris contributors <packages@majoris.invalid>  Wed, 09 Dec 2026 21:00:00 +1100
+
+majoris-image (1:0.1.1) unstable; urgency=medium
+
+  * Consolidate typed format identity, installed reader and writer discovery.
+  * Share decoder capability discovery with desktop thumbnail registration.
+  * Use typed internal dynamic-range and alpha policies without changing wire tokens.
+
+ -- Majoris contributors <packages@majoris.invalid>  Wed, 09 Dec 2026 20:22:00 +1100
+
+majoris-image (1:0.1.0) unstable; urgency=medium
+
+  * Establish the narrowly scoped Majoris-Image 0.1 product foundation.
+  * Add strongly typed ordinary conversion and desktop thumbnail entry points.
+  * Preserve existing codec implementations and the ABI 2 compatibility boundary.
+
+ -- Majoris contributors <packages@majoris.invalid>  Wed, 09 Dec 2026 19:18:00 +1100
+
 majoris-image (2.0.1) unstable; urgency=medium
 
   * Add sandboxed perfect lossless JPEG quarter-turn export through the public API.

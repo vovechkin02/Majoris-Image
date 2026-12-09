@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #include <brotli/encode.h>
 
 #include "jxl-gain-box.h"
@@ -37,7 +39,7 @@ static void check_boxes(void)
     assert(image_codec_jxl_gain_box(file, length, &payload, &size, &owned) == 1);
     assert(owned == payload && size == sizeof(original));
     assert(!memcmp(payload, original, size));
-    free(owned);
+    g_free(owned);
     assert(image_codec_jxl_gain_box(file, length - 1, &payload, &size, &owned) == -1);
     assert(!owned && !payload && !size);
     put_u32(file + 12, (uint32_t)encoded + 13);

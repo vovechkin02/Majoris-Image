@@ -1,7 +1,8 @@
 #include "binary-fields.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
+
+#include <glib.h>
 
 #include "bmp-rle.h"
 #include "raster-variants.h"
@@ -15,7 +16,7 @@ static bool matte_composite(MagickWand *wand)
     if (!width || width > SIZE_MAX / (4 * sizeof(uint16_t)) || !height) {
         return false;
     }
-    uint16_t *row = malloc(width * 4 * sizeof(uint16_t));
+    uint16_t *row = g_try_malloc(width * 4 * sizeof(uint16_t));
     if (!row) {
         return false;
     }
@@ -37,7 +38,7 @@ static bool matte_composite(MagickWand *wand)
         valid = MagickImportImagePixels(wand, 0, (ssize_t)y, width, 1, "RGBA",
                                         ShortPixel, row) != MagickFalse;
     }
-    free(row);
+    g_free(row);
     return valid;
 }
 
@@ -122,7 +123,7 @@ bool image_raster_verify_dds(const char *path, uint32_t width, uint32_t height,
 /** Substitutes exact four-bit explicit alpha while retaining compatible BC3 color blocks. */
 static bool convert_bc2_alpha(MagickWand *wand, uint8_t *blob, size_t width, size_t height)
 {
-    uint8_t *rows = malloc(width * 4);
+    uint8_t *rows = g_try_malloc(width * 4);
     if (!rows) {
         return false;
     }
@@ -147,7 +148,7 @@ static bool convert_bc2_alpha(MagickWand *wand, uint8_t *blob, size_t width, siz
             }
         }
     }
-    free(rows);
+    g_free(rows);
     if (valid) {
         memcpy(blob + 84, "DXT3", 4);
     }
@@ -333,8 +334,8 @@ static bool write_bmp_rgb16(MagickWand *wand, const char *path, bool rgb565)
     write_le(header + 54, rgb565 ? 0xf800 : 0x7c00, 4);
     write_le(header + 58, rgb565 ? 0x07e0 : 0x03e0, 4);
     write_le(header + 62, 0x001f, 4);
-    unsigned char *rgba = malloc(width * 4);
-    unsigned char *row = calloc(stride, 1);
+    unsigned char *rgba = g_try_malloc(width * 4);
+    unsigned char *row = g_try_malloc0_n(stride, 1);
     FILE *file = rgba && row ? fopen(path, "wb") : NULL;
     bool success = file && fwrite(header, 1, sizeof(header), file) == sizeof(header);
     for (size_t y = height; success && y > 0; y--) {
@@ -353,8 +354,8 @@ static bool write_bmp_rgb16(MagickWand *wand, const char *path, bool rgb565)
         }
         success = success && fwrite(row, 1, stride, file) == stride;
     }
-    free(rgba);
-    free(row);
+    g_free(rgba);
+    g_free(row);
     if (file) {
         if (fclose(file)) {
             success = false;
@@ -402,7 +403,7 @@ bool image_raster_write_bmp_bgra(MagickWand *wand, const char *path)
     write_le(header + 62, 0x000000ff, 4);
     write_le(header + 66, 0xff000000, 4);
     write_le(header + 70, 0x73524742, 4); // LCS_sRGB
-    uint8_t *row = malloc(stride);
+    uint8_t *row = g_try_malloc(stride);
     FILE *file = row ? fopen(path, "wb") : NULL;
     bool success = file && fwrite(header, 1, sizeof(header), file) == sizeof(header);
     for (size_t y = 0; success && y < height; y++) {
@@ -410,7 +411,7 @@ bool image_raster_write_bmp_bgra(MagickWand *wand, const char *path)
             "BGRA", CharPixel, row) != MagickFalse &&
             fwrite(row, 1, stride, file) == stride;
     }
-    free(row);
+    g_free(row);
     if (file) {
         if (fclose(file)) {
             success = false;
@@ -432,8 +433,8 @@ bool image_raster_write_pam_gray(MagickWand *wand, const char *path, unsigned de
         return false;
     }
     unsigned channels = alpha ? 2 : 1, maximum = depth == 16 ? 65535 : 255;
-    uint16_t *rgba = malloc(width * 4 * sizeof(*rgba));
-    uint8_t *row = malloc(width * channels * (depth / 8));
+    uint16_t *rgba = g_try_malloc(width * 4 * sizeof(*rgba));
+    uint8_t *row = g_try_malloc(width * channels * (depth / 8));
     FILE *file = rgba && row ? fopen(path, "wb") : NULL;
     bool success = file && fprintf(file, "P7\nWIDTH %zu\nHEIGHT %zu\nDEPTH %u\n"
         "MAXVAL %u\nTUPLTYPE %s\nENDHDR\n", width, height, channels, maximum,
@@ -461,8 +462,8 @@ bool image_raster_write_pam_gray(MagickWand *wand, const char *path, unsigned de
         }
         success = success && fwrite(row, 1, position, file) == position;
     }
-    free(rgba);
-    free(row);
+    g_free(rgba);
+    g_free(row);
     if (file) {
         if (fclose(file)) {
             success = false;
@@ -521,9 +522,9 @@ static bool write_indexed(MagickWand *wand, const char *path, unsigned depth, bo
     IndexedPalette palette = {.limit = 1U << depth};
     size_t stride = ((width * depth + 31) / 32) * 4;
     size_t mask_stride = ((width + 31) / 32) * 4;
-    uint8_t *samples = malloc(width * 4);
-    uint8_t *row = calloc(rle ? width : stride, 1);
-    uint8_t *mask = icon ? calloc(mask_stride, 1) : NULL;
+    uint8_t *samples = g_try_malloc(width * 4);
+    uint8_t *row = g_try_malloc0_n(rle ? width : stride, 1);
+    uint8_t *mask = icon ? g_try_malloc0_n(mask_stride, 1) : NULL;
     bool valid = samples && row && (!icon || mask);
     for (size_t y = 0; valid && y < height; y++) {
         valid = MagickExportImagePixels(wand, 0, (ssize_t)y, width, 1,
@@ -624,9 +625,9 @@ static bool write_indexed(MagickWand *wand, const char *path, unsigned depth, bo
         }
         valid = valid && fwrite(mask, 1, mask_stride, file) == mask_stride;
     }
-    free(samples);
-    free(row);
-    free(mask);
+    g_free(samples);
+    g_free(row);
+    g_free(mask);
     if (file) {
         if (fclose(file)) {
             valid = false;

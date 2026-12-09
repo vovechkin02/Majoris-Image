@@ -190,18 +190,18 @@ namespace ImageKit {
                 }
                 var animation_description = description.get_object_member ("animation");
                 if (animation_description.get_boolean_member ("available") && format.supports_animation_metadata () &&
-                    (format.kind == EncoderKind.WEBP ? webp_metadata : sequence_metadata)) {
+                    (format.kind == ImageFormat.WEBP ? webp_metadata : sequence_metadata)) {
                     animation_description.set_string_member ("metadata", "compatible");
                 }
                 var collection = description.get_object_member ("multipage");
-                if (format.kind == EncoderKind.EXR) {
+                if (format.kind == ImageFormat.OPEN_EXR) {
                     collection.set_boolean_member ("named-float-channels", parity_closure &&
                         collection.get_boolean_member ("available"));
                 }
-                if (format.kind in new EncoderKind[] { EncoderKind.ICO, EncoderKind.ICNS }) {
+                if (format.kind in new ImageFormat[] { ImageFormat.ICO, ImageFormat.ICNS }) {
                     var icon_profiles = new Json.Array ();
                     if (final_layouts && collection.get_boolean_member ("available")) {
-                        foreach (var token in format.kind == EncoderKind.ICO ?
+                        foreach (var token in format.kind == ImageFormat.ICO ?
                             new string[] { "dib", "indexed1", "indexed4", "indexed8" } :
                             new string[] { "mono", "jp2", "indexed4", "indexed8" }) {
                             icon_profiles.add_string_element (token);
@@ -209,8 +209,8 @@ namespace ImageKit {
                     }
                     collection.set_array_member ("legacy-layout-options", icon_profiles);
                 }
-                if (format.kind in new EncoderKind[] { EncoderKind.DDS, EncoderKind.KTX,
-                    EncoderKind.KTX2 }) {
+                if (format.kind in new ImageFormat[] { ImageFormat.DDS, ImageFormat.KTX,
+                    ImageFormat.KTX2 }) {
                     collection.set_boolean_member ("cubemap", texture_layouts &&
                         collection.get_boolean_member ("available"));
                     collection.set_boolean_member ("mip-chain", texture_layouts &&
@@ -232,7 +232,7 @@ namespace ImageKit {
                             "bc6h-sfloat-mode11" }) {
                             hdr_layouts.add_string_element (block);
                         }
-                        if (format.kind == EncoderKind.KTX2) {
+                        if (format.kind == ImageFormat.KTX2) {
                             foreach (var footprint in new string[] { "4x4", "5x4", "5x5", "6x5",
                                 "6x6", "8x5", "8x6", "8x8", "10x5", "10x6", "10x8", "10x10",
                                 "12x10", "12x12" }) {
@@ -255,7 +255,7 @@ namespace ImageKit {
                     if (advanced_available) {
                         layout_compression.add_string_element ("bc7-mode6");
                     }
-                    if (specialist_layouts && format.kind == EncoderKind.KTX2 && expanded_layouts) {
+                    if (specialist_layouts && format.kind == ImageFormat.KTX2 && expanded_layouts) {
                         foreach (var block in new string[] { "basis-etc1s", "basis-uastc", "basis-uastc-zstd" }) {
                             layout_compression.add_string_element (block);
                         }
@@ -271,11 +271,11 @@ namespace ImageKit {
                     }
                     collection.set_array_member ("layout-compression-options", layout_compression);
                 }
-                if (format.kind == EncoderKind.DDS) {
+                if (format.kind == ImageFormat.DDS) {
                     collection.set_boolean_member ("block-compression", bc_collections &&
                         collection.get_boolean_member ("available"));
                 }
-                if (format.kind == EncoderKind.KTX) {
+                if (format.kind == ImageFormat.KTX) {
                     collection.set_boolean_member ("block-compression", bc_ktx &&
                         collection.get_boolean_member ("available"));
                     if (!bc_ktx) {
@@ -292,7 +292,7 @@ namespace ImageKit {
                         mode.remove_member ("bc3-continuous-alpha");
                     }
                 }
-                if (format.kind == EncoderKind.KTX2) {
+                if (format.kind == ImageFormat.KTX2) {
                     collection.set_boolean_member ("block-compression", bc_ktx2 &&
                         collection.get_boolean_member ("available"));
                     if (!bc_ktx2) {
@@ -333,14 +333,14 @@ namespace ImageKit {
                     collection.set_boolean_member ("zstd-compression", zstd_ktx &&
                         collection.get_boolean_member ("available"));
                 }
-                if ((format.kind == EncoderKind.KTX2 && !zstd_ktx) ||
-                    (format.kind == EncoderKind.DDS && !bc2) ||
-                    (format.kind == EncoderKind.ICNS && !jp2_icon)) {
+                if ((format.kind == ImageFormat.KTX2 && !zstd_ktx) ||
+                    (format.kind == ImageFormat.DDS && !bc2) ||
+                    (format.kind == ImageFormat.ICNS && !jp2_icon)) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
                     var filtered = new Json.Array ();
-                    var unavailable = format.kind == EncoderKind.KTX2 ? "zstd" :
-                        format.kind == EncoderKind.DDS ? "bc2" : "jp2";
+                    var unavailable = format.kind == ImageFormat.KTX2 ? "zstd" :
+                        format.kind == ImageFormat.DDS ? "bc2" : "jp2";
                     for (uint option = 0; option < original.get_length (); option++) {
                         var token = original.get_string_element (option);
                         if (token != unavailable) {
@@ -348,20 +348,20 @@ namespace ImageKit {
                         }
                     }
                     mode.set_array_member ("compression-options", filtered);
-                    if (format.kind == EncoderKind.DDS) {
+                    if (format.kind == ImageFormat.DDS) {
                         mode.remove_member ("bc2-alpha-bits");
                     }
                 }
-                if ((!legacy_icons && (format.kind == EncoderKind.ICO ||
-                    format.kind == EncoderKind.ICNS)) ||
-                    (!rgb565 && format.kind == EncoderKind.BMP)) {
+                if ((!legacy_icons && (format.kind == ImageFormat.ICO ||
+                    format.kind == ImageFormat.ICNS)) ||
+                    (!rgb565 && format.kind == ImageFormat.BMP)) {
                     var compression = new Json.Array ();
                     description.get_object_member ("sdr").set_array_member (
                         "compression-options", compression);
                     description.get_object_member ("sdr").remove_member ("rgb565-lossy");
                     description.get_object_member ("sdr").remove_member ("mono-binary-samples-only");
                 }
-                if (!icns_indexed && format.kind == EncoderKind.ICNS) {
+                if (!icns_indexed && format.kind == ImageFormat.ICNS) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
                     var filtered = new Json.Array ();
@@ -375,8 +375,8 @@ namespace ImageKit {
                     mode.remove_member ("indexed-fixed-palette-only");
                     mode.remove_member ("indexed-mini-binary-alpha");
                 }
-                if (!indexed && (format.kind == EncoderKind.BMP ||
-                    format.kind == EncoderKind.ICO)) {
+                if (!indexed && (format.kind == ImageFormat.BMP ||
+                    format.kind == ImageFormat.ICO)) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
                     var filtered = new Json.Array ();
@@ -390,7 +390,7 @@ namespace ImageKit {
                     mode.remove_member ("indexed-exact-palette-only");
                     mode.remove_member ("indexed-binary-alpha");
                 }
-                if (format.kind == EncoderKind.BMP && !bmp_rle) {
+                if (format.kind == ImageFormat.BMP && !bmp_rle) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
                     var filtered = new Json.Array ();
@@ -402,8 +402,8 @@ namespace ImageKit {
                     }
                     mode.set_array_member ("compression-options", filtered);
                 }
-                if ((!bc_data || !supports_bc_signed) && (format.kind == EncoderKind.DDS ||
-                    format.kind == EncoderKind.KTX || format.kind == EncoderKind.KTX2)) {
+                if ((!bc_data || !supports_bc_signed) && (format.kind == ImageFormat.DDS ||
+                    format.kind == ImageFormat.KTX || format.kind == ImageFormat.KTX2)) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
                     var filtered = new Json.Array ();
@@ -416,8 +416,8 @@ namespace ImageKit {
                     }
                     mode.set_array_member ("compression-options", filtered);
                 }
-                if (format.kind in new EncoderKind[] { EncoderKind.DDS, EncoderKind.KTX,
-                    EncoderKind.KTX2, EncoderKind.BMP, EncoderKind.PAM }) {
+                if (format.kind in new ImageFormat[] { ImageFormat.DDS, ImageFormat.KTX,
+                    ImageFormat.KTX2, ImageFormat.BMP, ImageFormat.PAM }) {
                     var mode = description.get_object_member ("sdr");
                     var original = mode.get_array_member ("compression-options");
                     var filtered = new Json.Array ();
@@ -430,17 +430,17 @@ namespace ImageKit {
                         filtered.add_string_element (token);
                     }
                     mode.set_array_member ("compression-options", filtered);
-                    if (format.kind == EncoderKind.BMP) {
+                    if (format.kind == ImageFormat.BMP) {
                         mode.set_boolean_member ("bgra-alpha", bmp_bitfields &&
                             mode.get_boolean_member ("available"));
-                    } else if (format.kind == EncoderKind.PAM) {
+                    } else if (format.kind == ImageFormat.PAM) {
                         mode.set_boolean_member ("exact-gray-samples", pam_gray &&
                             mode.get_boolean_member ("available"));
                     } else {
                         mode.set_boolean_member ("generated-mipmaps", false);
                     }
                 }
-                if (format.kind == EncoderKind.TIFF) {
+                if (format.kind == ImageFormat.TIFF) {
                     foreach (var range in new string[] { "sdr", "hdr" }) {
                         var mode = description.get_object_member (range);
                         var original = mode.get_array_member ("compression-options");
@@ -461,7 +461,7 @@ namespace ImageKit {
                         mode.set_array_member ("compression-options", filtered);
                     }
                 }
-                if (format.kind == EncoderKind.JP2 || format.kind == EncoderKind.J2K) {
+                if (format.kind == ImageFormat.JPEG_2000 || format.kind == ImageFormat.JPEG_2000_CODESTREAM) {
                     var mode = description.get_object_member ("sdr");
                     mode.set_boolean_member ("precision-layouts", jp2_precision_layouts &&
                         mode.get_boolean_member ("available"));
@@ -479,7 +479,7 @@ namespace ImageKit {
                         mode.set_array_member ("compression-options", compression);
                     }
                 }
-                if (format.kind == EncoderKind.KTX2) {
+                if (format.kind == ImageFormat.KTX2) {
                     foreach (var range in new string[] { "sdr", "hdr" }) {
                         description.get_object_member (range).set_boolean_member (
                             "level-supercompression", final_layouts);
@@ -511,16 +511,16 @@ namespace ImageKit {
                         for (uint option = 0; option < original.get_length (); option++) {
                             var token = original.get_string_element (option);
                             if (token == "predictive" || token.has_prefix ("basis-") ||
-                                (format.kind == EncoderKind.EXR && !(token in
+                                (format.kind == ImageFormat.OPEN_EXR && !(token in
                                     new string[] { "none", "deflate", "lzw" })) ||
-                                (format.kind == EncoderKind.PFM && token == "grayscale")) {
+                                (format.kind == ImageFormat.PFM && token == "grayscale")) {
                                 continue;
                             }
                             filtered.add_string_element (token);
                         }
                         mode.set_array_member ("compression-options", filtered);
                     }
-                    if (format.kind == EncoderKind.JPEG) {
+                    if (format.kind == ImageFormat.JPEG) {
                         var depths = new Json.Array ();
                         depths.add_int_element (8);
                         description.get_object_member ("sdr").set_array_member ("bit-depths", depths);
@@ -554,7 +554,7 @@ namespace ImageKit {
                         }
                         mode.set_array_member ("compression-options", filtered);
                     }
-                    if (format.kind == EncoderKind.ASTC) {
+                    if (format.kind == ImageFormat.ASTC) {
                         var mode = description.get_object_member ("hdr");
                         mode.set_boolean_member ("available", false);
                         mode.set_boolean_member ("implemented", false);
@@ -571,11 +571,11 @@ namespace ImageKit {
                         }
                     }
                 }
-                var tiff_item_metadata = format.kind == EncoderKind.TIFF &&
+                var tiff_item_metadata = format.kind == ImageFormat.TIFF &&
                     supports_tiff_static_hdr && supports_extended_sequence &&
                     collection.get_boolean_member_with_default ("direct-hdr-available", false);
-                var item_metadata = tiff_item_metadata || ((format.kind == EncoderKind.HEIF ||
-                    format.kind == EncoderKind.AVIF) && source_metadata &&
+                var item_metadata = tiff_item_metadata || ((format.kind == ImageFormat.HEIF ||
+                    format.kind == ImageFormat.AVIF) && source_metadata &&
                     supports_extended_sequence && supports_heif_static_hdr &&
                     heif_collection_hdr &&
                     collection.get_boolean_member_with_default ("hdr-available", false));
@@ -585,13 +585,13 @@ namespace ImageKit {
                 collection.set_boolean_member ("measured-hdr-light", item_metadata &&
                     (tiff_item_metadata ? measured_light :
                         measured_items));
-                if (format.kind == EncoderKind.HEIF || format.kind == EncoderKind.AVIF) {
+                if (format.kind == ImageFormat.HEIF || format.kind == ImageFormat.AVIF) {
                     collection.set_boolean_member ("extended-hdr-policies", item_metadata);
                 }
-                if (format.kind == EncoderKind.HEIF || format.kind == EncoderKind.AVIF) {
+                if (format.kind == ImageFormat.HEIF || format.kind == ImageFormat.AVIF) {
                     var sequence = description.get_object_member ("animation");
                     var frame_metadata = source_metadata && supports_extended_sequence &&
-                        (format.kind == EncoderKind.HEIF ?
+                        (format.kind == ImageFormat.HEIF ?
                             heif_sequence_hdr :
                             avif_frame_hdr) &&
                         sequence.get_boolean_member_with_default ("hdr-available", false);

@@ -1,4 +1,114 @@
 namespace ImageKit {
+    /** Private range policy; public ABI and wire tokens remain unchanged. */
+    internal enum ExportRangeMode {
+        /** Unrecognized external token. */
+        INVALID,
+        /** Existing legacy policy. */
+        LEGACY,
+        /** Existing preserve policy. */
+        PRESERVE,
+        /** Existing sdr policy. */
+        SDR,
+        /** Existing hdr policy. */
+        HDR,
+        /** Existing fidelity policy. */
+        FIDELITY,
+        /** Existing fidelity-sdr policy. */
+        FIDELITY_SDR;
+
+        /** Maps the existing protocol token to a closed internal choice. */
+        internal static ExportRangeMode from_token (string token) {
+            switch (token) {
+                case "legacy":
+                    return LEGACY;
+                case "preserve":
+                    return PRESERVE;
+                case "sdr":
+                    return SDR;
+                case "hdr":
+                    return HDR;
+                case "fidelity":
+                    return FIDELITY;
+                case "fidelity-sdr":
+                    return FIDELITY_SDR;
+                default:
+                    return INVALID;
+            }
+        }
+
+        /** Produces the stable protocol token for a validated internal choice. */
+        internal string token () {
+            switch (this) {
+                case LEGACY:
+                    return "legacy";
+                case PRESERVE:
+                    return "preserve";
+                case SDR:
+                    return "sdr";
+                case HDR:
+                    return "hdr";
+                case FIDELITY:
+                    return "fidelity";
+                case FIDELITY_SDR:
+                    return "fidelity-sdr";
+                default:
+                    return "";
+            }
+        }
+    }
+
+    /** Private alpha policy; public ABI and wire tokens remain unchanged. */
+    internal enum ExportAlphaMode {
+        /** Unrecognized external token. */
+        INVALID,
+        /** Existing legacy policy. */
+        LEGACY,
+        /** Existing automatic policy. */
+        AUTOMATIC,
+        /** Existing preserve policy. */
+        PRESERVE,
+        /** Existing composite policy. */
+        COMPOSITE,
+        /** Existing discard policy. */
+        DISCARD;
+
+        /** Maps the existing protocol token to a closed internal choice. */
+        internal static ExportAlphaMode from_token (string token) {
+            switch (token) {
+                case "legacy":
+                    return LEGACY;
+                case "automatic":
+                    return AUTOMATIC;
+                case "preserve":
+                    return PRESERVE;
+                case "composite":
+                    return COMPOSITE;
+                case "discard":
+                    return DISCARD;
+                default:
+                    return INVALID;
+            }
+        }
+
+        /** Produces the stable protocol token for a validated internal choice. */
+        internal string token () {
+            switch (this) {
+                case LEGACY:
+                    return "legacy";
+                case AUTOMATIC:
+                    return "automatic";
+                case PRESERVE:
+                    return "preserve";
+                case COMPOSITE:
+                    return "composite";
+                case DISCARD:
+                    return "discard";
+                default:
+                    return "";
+            }
+        }
+    }
+
     /** Validated target-format, quality, color and metadata settings for export. */
     public class ExportOptions : Object {
         /** Requested output format identifier or filename extension. */
@@ -28,7 +138,7 @@ namespace ImageKit {
         /** HDR representation, including JPEG XL scalar and RGB gain-map profiles. */
         public string hdr_representation { get; set; default = "legacy"; }
         /** Absolute luminance assigned to one working reference-white unit. */
-        public double reference_white_nits { get; set; default = 203; }
+        public double reference_white_nits { get; set; default = WorkingColor.REFERENCE_WHITE_NITS; }
         /** Maximum permitted direct-HDR channel luminance; zero selects the transfer default. */
         public double peak_luminance_nits { get; set; }
         /** Native JPEG XL lower luminance bound, in nits (zero is always valid). */
@@ -83,9 +193,9 @@ namespace ImageKit {
             if (settings.format == "apng") {
                 settings.format = "png";
             }
-            settings.dynamic_range = "fidelity";
+            settings.set_range_mode (ExportRangeMode.FIDELITY);
             settings.bit_depth = 0;
-            settings.alpha_mode = "preserve";
+            settings.set_alpha_policy (ExportAlphaMode.PRESERVE);
             settings.metadata = "compatible";
             settings.lossless = settings.format in new string[] { "png", "apng", "tiff", "tif",
                 "webp", "jxl", "jp2", "j2k", "exr", "pfm" };
@@ -100,27 +210,10 @@ namespace ImageKit {
          */
         public static ExportOptions for_destination (File destination, bool convert_to_sdr = false)
                                                      throws Error {
-            var basename = destination.get_basename ();
-            if (basename == null) {
-                throw new ImageError.EXPORT (_("Choose an output filename with a supported image extension."));
-            }
-            var dot = basename.last_index_of_char ('.');
-            if (dot <= 0 || dot == basename.length - 1) {
-                throw new ImageError.EXPORT (_("Choose an output filename with a supported image extension."));
-            }
-            var extension = basename.substring (dot + 1).down ();
-            if (extension == "apng") {
-                extension = "png";
-            }
-            EncoderFormat target;
-            try {
-                target = EncoderFormat.lookup (extension);
-            } catch (ImageError.EXPORT error) {
-                throw new ImageError.EXPORT (_("Unsupported image output extension: %s").printf (extension));
-            }
+            var target = EncoderFormat.for_destination (destination);
             var settings = for_conversion (target.id);
             if (convert_to_sdr) {
-                settings.dynamic_range = "fidelity-sdr";
+                settings.set_range_mode (ExportRangeMode.FIDELITY_SDR);
             }
             return settings;
         }
@@ -137,12 +230,32 @@ namespace ImageKit {
             background_red = red;
             background_green = green;
             background_blue = blue;
-            alpha_mode = "composite";
+            set_alpha_policy (ExportAlphaMode.COMPOSITE);
+        }
+
+        /** Interprets the legacy range property at the internal policy boundary. */
+        internal ExportRangeMode range_mode () {
+            return ExportRangeMode.from_token (dynamic_range);
+        }
+
+        /** Updates the legacy property without introducing another serialized field. */
+        internal void set_range_mode (ExportRangeMode mode) {
+            dynamic_range = mode.token ();
+        }
+
+        /** Interprets the legacy alpha property at the internal policy boundary. */
+        internal ExportAlphaMode get_alpha_policy () {
+            return ExportAlphaMode.from_token (alpha_mode);
+        }
+
+        /** Updates alpha policy through the existing wire-compatible property. */
+        internal void set_alpha_policy (ExportAlphaMode mode) {
+            alpha_mode = mode.token ();
         }
 
         /** Identifies Core-only policies that must be negotiated before worker serialization. */
         internal bool uses_conversion_policy () {
-            return dynamic_range == "fidelity" || dynamic_range == "fidelity-sdr";
+            return range_mode () == ExportRangeMode.FIDELITY || range_mode () == ExportRangeMode.FIDELITY_SDR;
         }
 
         /** Copies the current options so an asynchronous export uses one consistent request. */
@@ -196,11 +309,8 @@ namespace ImageKit {
             }) || !scale.is_finite () || scale <= 0 || scale > 8 || width < 0 || height < 0) {
                 throw new ImageError.EXPORT (_("Invalid export options."));
             }
-            if (!(dynamic_range in new string[] { "legacy", "preserve", "sdr", "hdr",
-                "fidelity", "fidelity-sdr" }) ||
-                !(alpha_mode in new string[] {
-                    "legacy", "automatic", "preserve", "composite", "discard"
-                }) || !(tone_mode in new string[] { "automatic", "highlights", "bright" }) ||
+            if (range_mode () == ExportRangeMode.INVALID ||
+                get_alpha_policy () == ExportAlphaMode.INVALID || ToneMappingMode.from_token (tone_mode) == ToneMappingMode.INVALID ||
                 !(metadata in new string[] {
                     "preserve", "remove-all", "remove-gps", "remove-identifying", "compatible"
                 }) || !valid_background (background_red) ||
@@ -238,7 +348,7 @@ namespace ImageKit {
             if (uses_conversion_policy ()) {
 #if CORE_WORKER_CLIENT
                 // Actual source-dependent checks happen in the registry before dispatch.
-                if (hdr || alpha_mode == "legacy") {
+                if (hdr || get_alpha_policy () == ExportAlphaMode.LEGACY) {
                     throw new ImageError.EXPORT ("Fidelity conversion requires an explicit alpha policy and no legacy HDR switch");
                 }
                 capability.validate_conversion (this);
@@ -309,7 +419,7 @@ namespace ImageKit {
 
         /** Marks policies that an older worker would silently ignore or misinterpret. */
         internal bool requires_policy_protocol () {
-            return dynamic_range != "legacy" || alpha_mode != "legacy" || bit_depth == 0 ||
+            return range_mode () != ExportRangeMode.LEGACY || get_alpha_policy () != ExportAlphaMode.LEGACY || bit_depth == 0 ||
                 profile == "linear-srgb" || profile == "rec2020" || profile == "rec2020-sdr" ||
                 metadata == "compatible";
         }
@@ -329,15 +439,15 @@ namespace ImageKit {
         /** Requires a worker that understands representation and luminance settings. */
         internal bool requires_hdr_protocol () {
             return requires_extended_hdr_protocol () || hdr_representation != "legacy" ||
-                reference_white_nits != 203 ||
+                reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS ||
                 peak_luminance_nits != 0 || (format == "png" &&
-                (dynamic_range == "preserve" || output_hdr (false)));
+                (range_mode () == ExportRangeMode.PRESERVE || output_hdr (false)));
         }
 
         /** Resolves the output range against the source without changing the caller's options. */
         internal bool output_hdr (bool source_hdr) {
-            return dynamic_range == "preserve" ? source_hdr :
-                dynamic_range == "legacy" ? hdr : dynamic_range == "hdr";
+            return range_mode () == ExportRangeMode.PRESERVE ? source_hdr :
+                range_mode () == ExportRangeMode.LEGACY ? hdr : range_mode () == ExportRangeMode.HDR;
         }
 
         /** Checks one encoded-sRGB component before it reaches the worker. */

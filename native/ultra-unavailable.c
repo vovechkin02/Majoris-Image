@@ -28,6 +28,7 @@ gboolean image_codec_ultra_encode(VipsImage *image, const char *path, int format
     return FALSE;
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Rejects independent pairs when the Ultra HDR dependency is unavailable. */
 gboolean image_codec_ultra_encode_pair_primaries(VipsImage *sdr, VipsImage *hdr, const char *path,
     int format, int primaries, GError **error)
@@ -47,3 +48,5 @@ gboolean image_codec_ultra_encode_pair(VipsImage *sdr, VipsImage *hdr, const cha
 {
     return image_codec_ultra_encode_pair_primaries(sdr, hdr, path, format, 1, error);
 }
+#endif
+

@@ -2,13 +2,15 @@
 
 import hashlib
 import json
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from target_qualification import (
-    DISPLAY_FIELDS, mapped_imagekit_libraries, prepare, read_json, validate,
+    DISPLAY_FIELDS, capture_application, mapped_imagekit_libraries, prepare, read_json, validate,
 )
 
 
@@ -99,6 +101,28 @@ class TargetQualificationTests(unittest.TestCase):
                 mapped_imagekit_libraries("media", maps.replace(str(library), "/tmp/" + library.name))
             with self.assertRaisesRegex(ValueError, "Multiple builds"):
                 mapped_imagekit_libraries("media", maps + maps.replace(str(library), "/tmp/" + library.name))
+
+    @unittest.skipUnless(sys.platform == "linux", "Live process capture requires procfs")
+    def test_recapture_clears_old_observations(self) -> None:
+        """Never pair previously passed workflows with a new application capture."""
+        self.complete_record()
+        (self.directory / "target-evidence.json").write_text("old evidence")
+        with patch("target_qualification.mapped_imagekit_libraries", return_value={
+            "libmajoris-image.so.2": "/usr/lib/libmajoris-image.so.2",
+            "libmajoris-image-gtk4.so.2": "/usr/lib/libmajoris-image-gtk4.so.2",
+        }):
+            capture_application(self.root, self.directory, "photos", os.getpid(), "new revision")
+        current = read_json(self.record_path)
+        app = current["applications"]["photos"]
+        self.assertEqual(app["revision"], "new revision")
+        self.assertTrue(all(row["result"] == "not_tested" and not row["evidence"]
+                            for row in app["scenarios"]))
+        self.assertEqual(app["performance"]["sample_ms"], [])
+        self.assertIsNone(app["performance"]["peak_rss_mib"])
+        self.assertEqual(current["applications"]["files"], self.record["applications"]["files"])
+        self.assertFalse((self.directory / "target-evidence.json").exists())
+        with self.assertRaisesRegex(ValueError, "Scenario not passed"):
+            validate(self.root, self.directory)
 
     def test_unfilled_record_is_blocked(self) -> None:
         """Generated reference patches and blank records cannot qualify a target."""

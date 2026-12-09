@@ -766,129 +766,31 @@ private void verify_icc_visualization_round_trip () {
     }
 }
 
-/** Validates explicit pair primaries and rejects downgraded or unsupported envelopes. */
-private void verify_pair_primaries_round_trip () {
+/** Rejects retired authoring envelopes and downgraded requests with legacy fields. */
+private void verify_retired_pair_envelopes () {
     try {
         var request = new WorkerRequest ();
-        request.export_options.format = "png";
-        request.export_options.hdr = true;
-        request.export_options.bit_depth = 0;
-        request.export_options.metadata = "remove-all";
-        request.export_options.hdr_representation = "gain-map-rgb";
-        request.pair_primaries = 12;
         var parser = new Json.Parser ();
-        parser.load_from_data (request.serialize ());
-        var root = parser.get_root ().get_object ();
-        assert (root.get_int_member ("version") == 17 && root.get_int_member ("base-version") == 14);
-        var parsed = WorkerRequest.deserialize (request.serialize ());
-        assert (parsed.version == 14 && parsed.pair_primaries == 12);
-        foreach (var invalid in new int[] { -1, 2, 10, 13 }) {
-            request.pair_primaries = invalid;
-            try {
-                WorkerRequest.deserialize (request.serialize ());
-                assert_not_reached ();
-            } catch (ImageError.DECODE error) {
-                // Reject unknown or unspecified primaries.
-            }
-        }
-        root.set_int_member ("version", 14);
-        root.remove_member ("base-version");
-        try {
-            WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
-            assert_not_reached ();
-        } catch (ImageError.DECODE error) {
-            // Do not silently accept a new field in an older envelope.
-        }
-        request.export_options.hdr_representation = "gain-map";
-        foreach (var carrier in new string[] { "uhdr", "heif", "avif" }) {
-            request.export_options.format = carrier;
-            foreach (var gamut in new int[] { 1, 9, 12 }) {
-                request.pair_primaries = gamut;
-                var encoded = request.serialize ();
-                parser.load_from_data (encoded);
-                var fields = parser.get_root ().get_object ();
-                assert (fields.get_int_member ("version") == 21 &&
-                    fields.get_int_member ("base-version") == 5);
-                assert (WorkerRequest.deserialize (encoded).pair_primaries == gamut);
-                fields.set_int_member ("base-version", 14);
+        foreach (var version in new int[] { 17, 19, 20, 21, 1, 14, 15 }) {
+            foreach (var field in new string[] { "pair-primaries", "pair-icc", "" }) {
+                if (field == "" && version in new int[] { 1, 14, 15 }) {
+                    continue;
+                }
+                parser.load_from_data (request.serialize ());
+                var root = parser.get_root ().get_object ();
+                root.set_int_member ("version", version);
+                if (field == "pair-primaries") {
+                    root.set_int_member (field, 12);
+                } else if (field == "pair-icc") {
+                    root.set_string_member (field, "AA==");
+                }
                 try {
                     WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
                     assert_not_reached ();
                 } catch (ImageError.DECODE error) {
-                    // Reject a mismatched underlying schema.
-                }
-                fields.set_int_member ("version", 5);
-                fields.remove_member ("base-version");
-                try {
-                    WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
-                    assert_not_reached ();
-                } catch (ImageError.DECODE error) {
-                    // Reject an older envelope carrying explicit primaries.
+                    assert (error.message.contains ("retired"));
                 }
             }
-        }
-        request.export_options.format = "png";
-        try {
-            WorkerRequest.deserialize (request.serialize ());
-            assert_not_reached ();
-        } catch (ImageError.DECODE error) {
-            // The Ultra HDR envelope cannot select the PNG carrier.
-        }
-    } catch (Error error) {
-        assert_not_reached ();
-    }
-}
-
-/** Preserves custom ICC authoring and rejects conflicting or downgraded envelopes. */
-private void verify_pair_icc_round_trip () {
-    try {
-        var request = new WorkerRequest ();
-        request.export_options.format = "png";
-        request.export_options.hdr = true;
-        request.export_options.bit_depth = 0;
-        request.export_options.metadata = "remove-all";
-        request.export_options.hdr_representation = "gain-map-rgb";
-        request.pair_icc = "AA==";
-        var parser = new Json.Parser ();
-        parser.load_from_data (request.serialize ());
-        var root = parser.get_root ().get_object ();
-        assert (root.get_int_member ("version") == 19 && root.get_int_member ("base-version") == 14);
-        var parsed = WorkerRequest.deserialize (request.serialize ());
-        assert (parsed.version == 14 && parsed.pair_icc == "AA==");
-        foreach (var carrier in new string[] { "png", "jxl" }) {
-            request.export_options.format = carrier;
-            foreach (var mode in new string[] { "gain-map-hdr-base-rgb", "gain-map-hlg-base-rgb" }) {
-                request.export_options.hdr_representation = mode;
-                var encoded = request.serialize ();
-                var extended = new Json.Parser ();
-                extended.load_from_data (encoded);
-                var fields = extended.get_root ().get_object ();
-                assert (fields.get_int_member ("version") == 20);
-                assert (WorkerRequest.deserialize (encoded).pair_icc == "AA==");
-                fields.set_int_member ("version", 19);
-                try {
-                    WorkerRequest.deserialize (Json.to_string (extended.get_root (), false));
-                    assert_not_reached ();
-                } catch (ImageError.DECODE error) {
-                    // Older ICC envelopes cannot request custom HDR bases.
-                }
-            }
-        }
-        root.set_int_member ("pair-primaries", 12);
-        try {
-            WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
-            assert_not_reached ();
-        } catch (ImageError.DECODE error) {
-            // Reject conflicting color policies.
-        }
-        root.remove_member ("pair-primaries");
-        root.set_int_member ("version", 14);
-        root.remove_member ("base-version");
-        try {
-            WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
-            assert_not_reached ();
-        } catch (ImageError.DECODE error) {
-            // Reject legacy requests that would discard the profile.
         }
     } catch (Error error) {
         assert_not_reached ();
@@ -953,7 +855,15 @@ private void verify_format_inventory () {
         assert (formats.length == ids.length);
         for (var index = 0; index < formats.length; index++) {
             assert (formats[index].id == ids[index]);
-            assert (EncoderFormat.lookup (ids[index]).kind == formats[index].kind);
+            var descriptor = EncoderFormat.lookup (ids[index]);
+            assert (descriptor.kind == formats[index].kind && descriptor != formats[index]);
+            assert (descriptor.extension == formats[index].extension &&
+                descriptor.mime == formats[index].mime);
+            assert (descriptor.sdr_depths.length == formats[index].sdr_depths.length &&
+                descriptor.hdr_depths.length == formats[index].hdr_depths.length);
+            foreach (var alias in descriptor.aliases) {
+                assert (EncoderFormat.lookup (alias).id == descriptor.id);
+            }
             assert (formats[index].sdr_depths.length > 0 || formats[index].supports_hdr ());
         }
         assert (EncoderFormat.lookup ("jpg").id == "jpeg");
@@ -962,6 +872,16 @@ private void verify_format_inventory () {
         assert (EncoderFormat.lookup ("pnm").id == "ppm");
         assert (EncoderFormat.lookup ("rgbe").id == "hdr");
         assert (EncoderFormat.lookup ("ff").id == "farbfeld");
+        // A lookup must not share mutable descriptor state with later calls.
+        var png = EncoderFormat.lookup ("png");
+        png.sdr_depths[0] = 1;
+        assert (EncoderFormat.lookup ("png").sdr_depths[0] == 8);
+        try {
+            EncoderFormat.lookup ("not-an-encoder");
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            // Unknown identifiers still fail closed.
+        }
     } catch (Error error) {
         assert_not_reached ();
     }
@@ -990,11 +910,11 @@ private void verify_layout_compatibility () {
         }
         var legacy = EncoderLayouts.compression_options (EncoderFormat.lookup ("dds"));
         var ktx_options = EncoderLayouts.compression_options (ktx2);
-        assert (legacy.length == 22 && ktx_options.length == 41);
-        assert (legacy[7] == "bc5-snorm" && legacy[11] == "generate-mipmaps");
+        assert (legacy.length == 11 && ktx_options.length == 30);
+        assert (legacy[7] == "bc5-snorm" && legacy[10] == "bc7-linear");
         assert (ktx_options[9] == "bc7-mode6" && ktx_options[12] == "bc5-snorm");
-        assert (ktx_options[13] == "generate-mipmaps" && ktx_options[24] == "bc1-zlib");
-        assert (ktx_options[37] == "bc5-snorm-zstd" && ktx_options[40] == "basis-uastc-zstd");
+        assert (ktx_options[13] == "bc1-zlib" && ktx_options[20] == "bc1-zstd");
+        assert (ktx_options[26] == "bc5-snorm-zstd" && ktx_options[29] == "basis-uastc-zstd");
         options.compression = "channels:R,G,B,A";
         var exr = EncoderFormat.lookup ("exr");
         assert (EncoderLayouts.named_exr_channel_count (exr, options) == 4);
@@ -1013,7 +933,6 @@ private void verify_layout_compatibility () {
         options.format = "png";
         options.validate ();
         assert (!EncoderLayouts.uses_precision_layout (EncoderFormat.lookup ("png"), options));
-        assert (!EncoderLayouts.generates_mipmaps (ktx2, options));
     } catch (Error error) {
         assert_not_reached ();
     }
@@ -1050,8 +969,8 @@ private void verify_catalog_capabilities () {
         source.set_boolean_member ("texture-layouts", true);
         parser.load_from_data (EncoderCatalog.describe (Json.to_string (node, false)));
         var enabled = parser.get_root ().get_object ();
-        assert (enabled.get_boolean_member ("png-gain-map-pair"));
-        assert (enabled.get_boolean_member ("png-gain-map-pair-icc"));
+        assert (!enabled.get_boolean_member ("png-gain-map-pair"));
+        assert (!enabled.get_boolean_member ("png-gain-map-pair-icc"));
         assert (enabled.get_boolean_member ("texture-layouts-v2"));
         source.set_boolean_member ("png-gain-map", false);
         foreach (var key in new string[] { "bc-signed-textures", "priority2-final-layouts",
@@ -1094,8 +1013,7 @@ int main () {
     verify_extended_gain_map_profiles ();
     verify_icc_environment_round_trip ();
     verify_icc_visualization_round_trip ();
-    verify_pair_primaries_round_trip ();
-    verify_pair_icc_round_trip ();
+    verify_retired_pair_envelopes ();
     verify_jxl_tone_round_trip ();
     return 0;
 }

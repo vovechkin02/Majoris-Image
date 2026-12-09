@@ -28,7 +28,8 @@ the evidence directory outside the source archive.
 
 ## Actual Photos, Files and Media workflows
 
-Build the real applications using their own documented build procedures and
+Follow the [consumer integration guide](consumer-integration.md). Build the real
+applications using their own documented build procedures and
 the installed ImageKit development interfaces, not local copies of ImageKit.
 Open each application, load an image or decoded frame so its ImageKit libraries
 are mapped, and record the process while it is still running:
@@ -51,6 +52,11 @@ GTK library for Photos and Files) against the installed Debian library paths.
 A substituted library, duplicate build, exited process or inaccessible
 mapping blocks capture. Mapping identity alone does not prove that the
 application invokes the correct API. Complete every scenario in the record.
+Every successful `capture-app` resets that application's scenario results and
+performance measurements, including the workload budgets. Capture before testing;
+repeat its observations after recapture. Other application records remain intact.
+Prior raw evidence files are retained for traceability, but are not automatically
+reused.
 
 For each scenario retain a log, screenshot where relevant, exported image
 comparison, or other direct observation. Fill `result` with `passed` only

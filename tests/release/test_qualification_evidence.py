@@ -1,11 +1,14 @@
 """Verify that the release gate rejects incomplete or ambiguous Meson evidence."""
 
+import argparse
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from qualify import CORE_TESTS, GTK_TESTS, qualification_logs, read_test_results
+from qualify import (CORE_TESTS, GTK_TESTS, qualification_logs, read_test_results,
+                     verify_release_inputs)
 
 
 class QualificationEvidenceTests(unittest.TestCase):
@@ -62,6 +65,50 @@ class QualificationEvidenceTests(unittest.TestCase):
         root = Path(self.directory.name)
         self.assertEqual(qualification_logs(root), (
             root / "meson-logs/qualification.json", root / "meson-logs/testlog-qualification.json"))
+
+    def test_release_preflight(self) -> None:
+        """Validate fixtures before package mutation without recording successful tests."""
+        root = Path(self.directory.name)
+        build = root / "build"
+        info = build / "meson-info"
+        info.mkdir(parents=True)
+        (info / "meson-info.json").write_text(json.dumps({"directories": {"source": str(root)}}))
+        options = {"raw_fixtures": str(root / "raw"), "image_corpus": str(root / "images.tsv")}
+        parser = argparse.ArgumentParser()
+        with patch("qualify.verify_profile", return_value=options), patch(
+            "qualify.verify_raw", return_value={"status": "verified", "verified": 9}
+        ), patch("qualify.verify_manifest", return_value=[object()] * 5) as corpus, patch(
+            "qualify.source_digest", return_value="a" * 64
+        ):
+            verify_release_inputs(root, build, parser)
+            corpus.assert_called_once_with(root / "images.tsv")
+            self.assertFalse((build / "meson-logs/release-evidence.json").exists())
+            corpus.side_effect = ValueError("missing corpus category")
+            with self.assertRaises(SystemExit):
+                verify_release_inputs(root, build, parser)
+            options["image_corpus"] = "relative.tsv"
+            with self.assertRaises(SystemExit):
+                verify_release_inputs(root, build, parser)
+
+    def test_release_preflight_raw_and_source(self) -> None:
+        """Reject missing RAW fixtures and builds configured against a different tree."""
+        root = Path(self.directory.name)
+        build = root / "build"
+        info = build / "meson-info"
+        info.mkdir(parents=True)
+        config = info / "meson-info.json"
+        config.write_text(json.dumps({"directories": {"source": str(root)}}))
+        options = {"raw_fixtures": str(root / "raw"), "image_corpus": str(root / "images.tsv")}
+        parser = argparse.ArgumentParser()
+        with patch("qualify.verify_profile", return_value=options), patch(
+            "qualify.verify_raw", return_value={"status": "blocked", "reason": "missing"}
+        ), patch("qualify.verify_manifest") as corpus:
+            with self.assertRaises(SystemExit):
+                verify_release_inputs(root, build, parser)
+            corpus.assert_not_called()
+            config.write_text(json.dumps({"directories": {"source": str(root / "other")}}))
+            with self.assertRaises(SystemExit):
+                verify_release_inputs(root, build, parser)
 
     def test_recent_regressions_are_mandatory(self) -> None:
         """Prevent omission of the recent product-scope correctness regressions."""

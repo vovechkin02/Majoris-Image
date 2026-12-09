@@ -8,11 +8,15 @@ unstable samples or missing workloads as a successful qualification.
 import argparse
 import json
 import math
+import re
 import statistics
 from pathlib import Path
 
 
+CONSUMER_WORKLOADS = ("open", "jpeg", "render", "thumbnail", "animation")
+
 REQUIRED_WORKLOADS = (
+    *CONSUMER_WORKLOADS,
     "animation-apng-10", "animation-apng-50", "animation-apng-100",
     "animation-apng-composite",
     *(f"scheduler-{count}-{stage}" for count in (120, 1200, 4800)
@@ -183,11 +187,17 @@ def compare(baseline: dict, current: dict, max_regression: float = 0.15,
         if older.get("output_sha256") != newer.get("output_sha256"):
             record["reason"] = "Different output fingerprint"
             continue
-        if workload.startswith("animation-") and (
+        if (workload.startswith("animation-") or workload in CONSUMER_WORKLOADS) and (
             not isinstance(older.get("output_sha256"), str) or
             not older["output_sha256"]
         ):
-            record["reason"] = "Missing complete animation-output fingerprint"
+            record["reason"] = ("Missing complete animation-output fingerprint"
+                                if workload.startswith("animation-") else
+                                "Missing consumer-output fingerprint")
+            continue
+        if workload in CONSUMER_WORKLOADS and not re.fullmatch(
+                r"[0-9a-f]{64}", older["output_sha256"]):
+            record["reason"] = "Invalid consumer-output fingerprint"
             continue
         unit = "KiB" if workload in MEMORY_WORKLOADS else "seconds"
         if older.get("unit") != unit or newer.get("unit") != unit:

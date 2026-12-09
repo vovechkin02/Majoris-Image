@@ -61,17 +61,15 @@ workloads = [
   'export-jxl=' + (fixture_build_dir / 'large.tiff'),
   'export-tiff=' + (fixture_build_dir / 'large.tiff'),
   'open=' + (fixture_dir / 'rgb16.png'),
-  'render=' + (fixture_dir / 'rgb16.png'),
-  'jpeg=' + (fixture_build_dir / 'navigation.jpg'),
+  'render=' + (fixture_build_dir / 'photo-workload.jpg'),
+  'jpeg=' + (fixture_build_dir / 'photo-workload.jpg'),
   'large-tiff=' + (fixture_build_dir / 'large.tiff'),
   'pages=' + (fixture_dir / 'multipart.exr'),
   'stream=' + (fixture_dir / 'rgb16.png'),
   'custom=' + (fixture_dir / 'rgb16.png'),
   'cancel=' + (fixture_dir / 'corrupt.bin'),
   'warm=' + (fixture_dir / 'rgb16.png'),
-  'thumbnail=' + (
-    fixture_dir / 'rgb16.png'
-  ),
+  'thumbnail=' + (fixture_build_dir / 'photo-workload.jpg'),
   'preload=' + (
     fixture_dir / 'rgb16.png'
   ),

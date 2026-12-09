@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "sequence-writer.h"
 #include "bridge.h"
 #include "hdr-transfer.h"
@@ -37,22 +38,6 @@ typedef struct {
     bool palette_seen, transparency_seen;
 } ApngReader;
 
-/** Reads a network-order integer without unaligned access. */
-static uint32_t read_be32(const unsigned char *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-           ((uint32_t)data[2] << 8) | data[3];
-}
-
-/** Writes a network-order integer. */
-static void put_be32(unsigned char *data, uint32_t value)
-{
-    data[0] = value >> 24;
-    data[1] = value >> 16;
-    data[2] = value >> 8;
-    data[3] = value;
-}
-
 /** Reads one bounded chunk, checking its complete payload and CRC. */
 static bool read_chunk(FILE *file, unsigned char type[4], unsigned char **data,
                        uint32_t *size, uint64_t *scanned)
@@ -61,7 +46,7 @@ static bool read_chunk(FILE *file, unsigned char type[4], unsigned char **data,
     if (fread(number, 1, 4, file) != 4) {
         return false;
     }
-    *size = read_be32(number);
+    *size = image_read_be32(number);
     *scanned += 12 + (uint64_t)*size;
     if (*size > APNG_MAX_CHUNK || *scanned > APNG_MAX_BYTES ||
         fread(type, 1, 4, file) != 4) {
@@ -73,19 +58,19 @@ static bool read_chunk(FILE *file, unsigned char type[4], unsigned char **data,
         return false;
     }
     uLong crc = crc32(0, type, 4);
-    return crc32(crc, *data, *size) == read_be32(number);
+    return crc32(crc, *data, *size) == image_read_be32(number);
 }
 
 /** Writes a synthetic standalone PNG chunk for libpng rectangle decoding. */
 static bool write_chunk(FILE *file, const char *type, const unsigned char *data, uint32_t size)
 {
     unsigned char number[4], checksum[4];
-    put_be32(number, size);
+    image_write_be32(number, size);
     uLong crc = crc32(0, (const Bytef *)type, 4);
     if (size) {
         crc = crc32(crc, data, size);
     }
-    put_be32(checksum, (uint32_t)crc);
+    image_write_be32(checksum, (uint32_t)crc);
     return fwrite(number, 1, 4, file) == 4 && fwrite(type, 1, 4, file) == 4 &&
            (!size || fwrite(data, 1, size, file) == size) &&
            fwrite(checksum, 1, 4, file) == 4;
@@ -95,10 +80,10 @@ static bool write_chunk(FILE *file, const char *type, const unsigned char *data,
 static bool parse_control(const unsigned char *data, ImageSequenceFrame *frame,
                           FrameControl *control)
 {
-    control->width = read_be32(data + 4);
-    control->height = read_be32(data + 8);
-    control->x = read_be32(data + 12);
-    control->y = read_be32(data + 16);
+    control->width = image_read_be32(data + 4);
+    control->height = image_read_be32(data + 8);
+    control->x = image_read_be32(data + 12);
+    control->y = image_read_be32(data + 16);
     uint32_t numerator = ((uint32_t)data[20] << 8) | data[21];
     uint32_t denominator = ((uint32_t)data[22] << 8) | data[23];
     denominator = denominator ? denominator : 100;
@@ -117,8 +102,8 @@ static bool start_rectangle(ApngReader *reader)
     static const unsigned char signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
     unsigned char header[13];
     memcpy(header, reader->ihdr, sizeof(header));
-    put_be32(header, reader->control.width);
-    put_be32(header + 4, reader->control.height);
+    image_write_be32(header, reader->control.width);
+    image_write_be32(header + 4, reader->control.height);
     reader->spool = tmpfile();
     return reader->spool && fwrite(signature, 1, 8, reader->spool) == 8 &&
            write_chunk(reader->spool, "IHDR", header, sizeof(header)) &&
@@ -496,7 +481,7 @@ int image_sequence_probe_apng(const char *path, ImageSequenceFrame *frame)
         goto done;
     }
     while (fread(number, 1, 4, file) == 4 && fread(type, 1, 4, file) == 4) {
-        uint32_t size = read_be32(number);
+        uint32_t size = image_read_be32(number);
         if (!memcmp(type, "IDAT", 4)) {
             result = header ? (animated ? 1 : 0) : -1;
             break;
@@ -509,7 +494,7 @@ int image_sequence_probe_apng(const char *path, ImageSequenceFrame *frame)
             !memcmp(type, "cICP", 4) || !memcmp(type, "fcTL", 4)) {
             if (size > sizeof(data) || fread(data, 1, size, file) != size ||
                 fread(number, 1, 4, file) != 4 ||
-                crc32(crc32(0, type, 4), data, size) != read_be32(number)) {
+                crc32(crc32(0, type, 4), data, size) != image_read_be32(number)) {
                 break;
             }
             if (!memcmp(type, "IHDR", 4)) {
@@ -517,14 +502,14 @@ int image_sequence_probe_apng(const char *path, ImageSequenceFrame *frame)
                     break;
                 }
                 header = true;
-                frame->width = read_be32(data);
-                frame->height = read_be32(data + 4);
+                frame->width = image_read_be32(data);
+                frame->height = image_read_be32(data + 4);
             } else if (!memcmp(type, "acTL", 4)) {
                 if (animated || size != 8) {
                     break;
                 }
-                frame->count = read_be32(data);
-                frame->loops = read_be32(data + 4);
+                frame->count = image_read_be32(data);
+                frame->loops = image_read_be32(data + 4);
                 if (!frame->count || frame->count > 100001 || frame->loops > 2147483647u) {
                     break;
                 }
@@ -585,8 +570,8 @@ static bool read_range(const char *path, unsigned first, unsigned count,
                 break;
             }
             memcpy(reader.ihdr, data, 13);
-            frame->width = read_be32(data);
-            frame->height = read_be32(data + 4);
+            frame->width = image_read_be32(data);
+            frame->height = image_read_be32(data + 4);
             frame->depth = data[8] == 16 ? 16 : 8;
             if (!frame->width || !frame->height || frame->width > APNG_MAX_EDGE ||
                 frame->height > APNG_MAX_EDGE ||
@@ -600,8 +585,8 @@ static bool read_range(const char *path, unsigned first, unsigned count,
             if (animation || idat || size != 8) {
                 break;
             }
-            frame->count = read_be32(data);
-            frame->loops = read_be32(data + 4);
+            frame->count = image_read_be32(data);
+            frame->loops = image_read_be32(data + 4);
             if (!frame->count || frame->count > APNG_MAX_FRAMES || end_index > frame->count ||
                 frame->loops > 65535) {
                 break;
@@ -667,7 +652,7 @@ static bool read_range(const char *path, unsigned first, unsigned count,
                      fgetc(file) == EOF && !ferror(file);
                 break;
             }
-            if (size != 26 || current >= frame->count || read_be32(data) != sequence++ ||
+            if (size != 26 || current >= frame->count || image_read_be32(data) != sequence++ ||
                 !parse_control(data, frame, &reader.control)) {
                 break;
             }
@@ -700,7 +685,7 @@ static bool read_range(const char *path, unsigned first, unsigned count,
                 }
                 idat = true;
             } else if (!idat || !current || (default_frame && current == 1) ||
-                       size < 4 || read_be32(data) != sequence++) {
+                       size < 4 || image_read_be32(data) != sequence++) {
                 break;
             }
             if (!current && first) {

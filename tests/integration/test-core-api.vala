@@ -345,18 +345,12 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
             parity.maintain_aspect = false;
             var target = File.new_for_path (destination.get_path () + ".bc7." + format);
             try {
-                foreach (var selector in new string[] { "bc7-balanced", "bc7-linear",
-                    "generate-mipmaps-bc7-linear" }) {
+                foreach (var selector in new string[] { "bc7-balanced", "bc7-linear" }) {
                     parity.compression = selector;
                     yield encoder.encode_document (selected, target, parity);
                     var restored = yield registry.open (new ImageSource (target));
                     assert (!restored.hdr && restored.width == 64 && restored.height == 64);
                     assert (sample (restored.preview, 0, 0, 0) > 0.85);
-                    if (selector.has_prefix ("generate-mipmaps-")) {
-                        assert (restored.page_count > 1);
-                        var mip = yield restored.open_page (1);
-                        assert (mip.width == 32 && mip.height == 32);
-                    }
                 }
                 parity.compression = format == "ktx2" ? "bc7-linear-zstd" : "bc7-linear";
                 yield encoder.encode_multipage (first, target, 0, 2, parity);
@@ -732,156 +726,45 @@ private async void verify_media_interop (DecoderRegistry registry, ImageDocument
     }
 }
 
-/** Qualifies the restored public dual-rendition export and its publication guard. */
-private async void verify_gain_map_pair (DecoderRegistry registry, string fixture_directory) throws Error {
+/** Retired authoring APIs must reject every carrier without touching the destination. */
+private async void verify_retired_pairs () throws Error {
     var encoder = new EncoderRegistry ();
-    var parser = new Json.Parser ();
-    parser.load_from_data (yield encoder.installed_encoders ());
-    var jxl_pair = parser.get_root ().get_object ().get_boolean_member ("jxl-gain-map-pair");
-    float[] low = { 0.1f, 0.4f, 0.9f, 0.5f, 0.0f, 0.7f, 0.4f, 1.0f };
-    float[] high = { 1.5f, 0.2f, 0.5f, 0.5f, 2.0f, 0.1f, 0.0f, 1.0f };
-    var low_bytes = new uint8[32];
-    var high_bytes = new uint8[32];
-    Memory.copy (low_bytes, low, 32);
-    Memory.copy (high_bytes, high, 32);
-    var sdr = new PixelBuffer (2, 1, new Bytes (low_bytes));
-    var hdr = new PixelBuffer (2, 1, new Bytes (high_bytes));
-    var directory = DirUtils.make_tmp ("imagekit-pair-XXXXXX");
-    var target = File.new_for_path (Path.build_filename (directory, "pair.jxl"));
-    var png = File.new_for_path (Path.build_filename (directory, "pair.png"));
-    assert (parser.get_root ().get_object ().get_boolean_member ("png-gain-map-pair"));
-    File[] outputs = jxl_pair ? new File[] { target, png } : new File[] { png };
+    var samples = new PixelBuffer (1, 1, new Bytes (new uint8[16]));
+    var profile = new Bytes (new uint8[132]);
+    var directory = DirUtils.make_tmp ("imagekit-retired-pair-XXXXXX");
     try {
-        foreach (var transfer in new string[] { "srgb", "pq", "hlg" }) {
-            foreach (var output in outputs) {
-                yield encoder.encode_gain_map_pair (sdr, hdr, output, transfer);
-                var decoded = yield registry.open (new ImageSource (output));
-                assert (decoded.hdr && decoded.width == 2 && decoded.height == 1);
-                for (var x = 0; x < 2; x++) {
-                    for (var channel = 0; channel < 4; channel++) {
-                        assert (Math.fabs (sample (decoded.preview, x, 0, channel) -
-                            high[x * 4 + channel]) < 0.01);
-                    }
-                }
-            }
-        }
-        // These samples represent wide-gamut red with negative linear-sRGB channels.
-        float[] wide_low = { 0.70f, -0.01f, -0.005f, 0.5f };
-        float[] wide_high = { 2.80f, -0.04f, -0.02f, 0.5f };
-        var wide_low_bytes = new uint8[16];
-        var wide_high_bytes = new uint8[16];
-        Memory.copy (wide_low_bytes, wide_low, 16);
-        Memory.copy (wide_high_bytes, wide_high, 16);
-        var wide_sdr = new PixelBuffer (1, 1, new Bytes (wide_low_bytes));
-        var wide_hdr = new PixelBuffer (1, 1, new Bytes (wide_high_bytes));
-        foreach (var primaries in new string[] { "display-p3", "rec2020" }) {
-            foreach (var transfer in new string[] { "srgb", "pq" }) {
-                foreach (var output in outputs) {
-                    yield encoder.encode_gain_map_pair_with_primaries (wide_sdr, wide_hdr,
-                        output, transfer, primaries);
-                    var decoded = yield registry.open (new ImageSource (output));
-                    for (var channel = 0; channel < 4; channel++) {
-                        assert (Math.fabs (sample (decoded.preview, 0, 0, channel) -
-                            wide_high[channel]) < 0.01);
-                    }
-                }
-            }
-        }
-        string[] profiles = { "custom-rgb-gamma.icc", "custom-rgb-pq.icc", "custom-rgb-hlg.icc" };
-        string[] transfers = { "srgb", "pq", "hlg" };
-        for (var mode = 0; mode < profiles.length; mode++) {
-            var custom_profile = yield File.new_for_path (Path.build_filename (fixture_directory,
-                profiles[mode])).load_bytes_async (null, null);
-            foreach (var output in outputs) {
-                yield encoder.encode_gain_map_pair_with_icc_transfer (wide_sdr, wide_hdr,
-                    output, transfers[mode], custom_profile);
-                var custom = yield registry.open (new ImageSource (output));
-                assert (custom.hdr && custom.width == 1 && custom.height == 1);
-                for (var channel = 0; channel < 4; channel++) {
-                    assert (Math.fabs (sample (custom.preview, 0, 0, channel) -
-                        wide_high[channel]) < 0.01);
-                }
-            }
-        }
-        foreach (var output in outputs) {
-            var before = yield output.load_bytes_async (null, null);
-            try {
-                yield encoder.encode_gain_map_pair (hdr, sdr, output);
-                assert_not_reached ();
-            } catch (ImageError.EXPORT error) {
-                // An invalid rendition must not replace a previously published image.
-            }
-            assert ((yield output.load_bytes_async (null, null)).compare (before) == 0);
-        }
-    } finally {
-        FileUtils.unlink (target.get_path ());
-        FileUtils.unlink (png.get_path ());
-        DirUtils.remove (directory);
-    }
-}
-
-/** Exercises explicit Ultra HDR carrier selection and independent public rendition export. */
-private async void verify_ultra_pairs (DecoderRegistry registry) throws Error {
-    var encoder = new EncoderRegistry ();
-    var parser = new Json.Parser ();
-    parser.load_from_data (yield encoder.installed_encoders ());
-    var root = parser.get_root ().get_object ();
-    var low = new float[32 * 32 * 4];
-    var high = new float[32 * 32 * 4];
-    for (var index = 0; index < low.length; index += 4) {
-        for (var channel = 0; channel < 3; channel++) {
-            low[index + channel] = 0.25f;
-            high[index + channel] = 2.0f;
-        }
-        low[index + 3] = high[index + 3] = 1.0f;
-    }
-    var low_bytes = new uint8[low.length * 4];
-    var high_bytes = new uint8[high.length * 4];
-    Memory.copy (low_bytes, low, low_bytes.length);
-    Memory.copy (high_bytes, high, high_bytes.length);
-    var sdr = new PixelBuffer (32, 32, new Bytes (low_bytes));
-    var hdr = new PixelBuffer (32, 32, new Bytes (high_bytes));
-    var directory = DirUtils.make_tmp ("imagekit-ultra-pair-XXXXXX");
-    try {
-        foreach (var extension in new string[] { "JPEG", "heic", "avif" }) {
-            var id = extension == "JPEG" ? "uhdr" : extension == "heic" ? "heif" : "avif";
-            if (!root.get_boolean_member (id + "-gain-map-pair")) {
-                continue;
-            }
+        foreach (var extension in new string[] { "png", "jxl", "jpg", "heic", "avif" }) {
             var target = File.new_for_path (Path.build_filename (directory, "pair." + extension));
+            FileUtils.set_contents (target.get_path (), "unchanged");
             try {
-                yield encoder.encode_gain_map_pair (sdr, hdr, target);
-                var decoded = yield registry.open (new ImageSource (target));
-                assert (decoded.hdr && decoded.width == 32 && decoded.height == 32);
-                for (var channel = 0; channel < 3; channel++) {
-                    assert (Math.fabs (sample (decoded.preview, 16, 16, channel) - 2) < 0.2);
-                }
-                foreach (var primaries in new string[] { "srgb", "display-p3", "rec2020" }) {
-                    yield encoder.encode_gain_map_pair_with_primaries (sdr, hdr, target,
-                        "srgb", primaries);
-                    var wide = yield registry.open (new ImageSource (target));
-                    assert (wide.hdr && wide.width == 32 && wide.height == 32);
-                    for (var channel = 0; channel < 3; channel++) {
-                        assert (Math.fabs (sample (wide.preview, 16, 16, channel) - 2) < 0.2);
+                for (var operation = 0; operation < 4; operation++) {
+                    try {
+                        switch (operation) {
+                        case 0:
+                            yield encoder.encode_gain_map_pair (samples, samples, target);
+                            break;
+                        case 1:
+                            yield encoder.encode_gain_map_pair_with_primaries (samples, samples, target,
+                                "srgb", "rec2020");
+                            break;
+                        case 2:
+                            yield encoder.encode_gain_map_pair_with_icc (samples, samples, target, profile);
+                            break;
+                        default:
+                            yield encoder.encode_gain_map_pair_with_icc_transfer (samples, samples, target,
+                                "pq", profile);
+                            break;
+                        }
+                        assert_not_reached ();
+                    } catch (ImageError.UNSUPPORTED error) {
+                        string contents;
+                        FileUtils.get_contents (target.get_path (), out contents);
+                        assert (contents == "unchanged");
                     }
-                }
-                var before = yield target.load_bytes_async (null, null);
-                try {
-                    yield encoder.encode_gain_map_pair (sdr, hdr, target, "pq");
-                    assert_not_reached ();
-                } catch (ImageError.EXPORT error) {
-                    assert ((yield target.load_bytes_async (null, null)).compare (before) == 0);
                 }
             } finally {
                 FileUtils.unlink (target.get_path ());
             }
-        }
-        var invalid = File.new_for_path (Path.build_filename (directory, "invalid.tiff"));
-        try {
-            yield encoder.encode_gain_map_pair (sdr, hdr, invalid);
-            assert_not_reached ();
-        } catch (ImageError.EXPORT error) {
-            assert (!invalid.query_exists ());
         }
     } finally {
         DirUtils.remove (directory);
@@ -993,8 +876,7 @@ async void verify_headless_core_api (string directory, string large_path) throws
     assert (rgb8.bit_depth == 8);
     yield verify_direct_rendering (registry, source, document.preview);
     yield verify_media_interop (registry, document);
-    yield verify_gain_map_pair (registry, directory);
-    yield verify_ultra_pairs (registry);
+    yield verify_retired_pairs ();
     yield verify_png_gain_maps (registry);
     yield verify_source_replacement (registry, source, rgb8.source);
     var pixels = yield document.render_region (0, 0, 1, 1, 1);

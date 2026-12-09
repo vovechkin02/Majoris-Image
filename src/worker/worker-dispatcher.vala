@@ -177,6 +177,9 @@ namespace ImageKit {
                 FileUtils.set_contents (output, EncoderFormat.availability_json ());
                 return;
             }
+            if (operation in new string[] { "export-jxl-pair", "export-png-pair", "export-ultra-pair" }) {
+                throw new ImageError.UNSUPPORTED ("Independent HDR rendition authoring was retired");
+            }
             string json;
             FileUtils.get_contents (request_path, out json);
             var request = WorkerRequest.deserialize (json);
@@ -202,29 +205,10 @@ namespace ImageKit {
                     throw new ImageError.COLOR_PROFILE ("Invalid or unsupported ICC visualization request");
                 }
             }
-            if (request.pair_icc != "" &&
-                !(operation in new string[] { "export-png-pair", "export-jxl-pair" })) {
-                throw new ImageError.EXPORT ("Custom ICC requires a PNG or JPEG XL rendition pair");
-            }
-            if (request.pair_primaries != 0 &&
-                !(operation in new string[] { "export-png-pair", "export-jxl-pair", "export-ultra-pair" })) {
-                throw new ImageError.EXPORT ("Explicit primaries require a rendition pair");
-            }
             if ((request.version == 14 || request.version == 15) &&
                 !(operation in new string[] { "export", "export-buffer", "export-staged",
-                    "export-media-frame", "export-media-source", "export-jxl-pair", "export-png-pair", "export-ultra-pair" })) {
+                    "export-media-frame", "export-media-source" })) {
                 throw new ImageError.DECODE ("Gain-map profiles require a still export");
-            }
-            if (operation == "export-jxl-pair" || operation == "export-png-pair" ||
-                operation == "export-ultra-pair") {
-                var format = operation == "export-png-pair" ? "png" :
-                    operation == "export-jxl-pair" ? "jxl" : request.export_options.format;
-                if (operation == "export-ultra-pair" &&
-                    !(format in new string[] { "uhdr", "heif", "avif" })) {
-                    throw new ImageError.EXPORT ("Invalid Ultra HDR rendition pair carrier");
-                }
-                GainMapPairWriter.write (source, output, request, edge_argument, format);
-                return;
             }
             if (request.transform.version == 4 && operation != "decode" && operation != "export") {
                 throw new ImageError.INVALID_RECIPE ("HLG reference display requires a source still");
@@ -325,13 +309,24 @@ namespace ImageKit {
                         }
                         write_sequence ("/metadata-source", output, settings);
                         // Read global tags once, after the codec has verified the entire timeline.
-                        var metadata = FallbackMetadata.read_jxl (source, output, settings.metadata);
+                        var metadata = FallbackMetadata.read_animation (source, output, settings.metadata);
                         metadata.write (output + "." + format.id, settings);
                     } else {
                         write_sequence (source, output, settings);
                     }
                 } else {
-                    AnimationWriter.write (source, output, request.export_options);
+                    var settings = request.export_options;
+                    var format = EncoderFormat.lookup (settings.format);
+                    if (format.kind == EncoderKind.WEBP && settings.metadata != "remove-all") {
+                        if (!FileUtils.test ("/metadata-source", FileTest.IS_REGULAR)) {
+                            throw new ImageError.EXPORT ("Missing private animation staging stream");
+                        }
+                        AnimationWriter.write ("/metadata-source", output, settings);
+                        var metadata = FallbackMetadata.read_animation (source, output, settings.metadata);
+                        metadata.write (output + ".webp", settings, null, true);
+                    } else {
+                        AnimationWriter.write (source, output, settings);
+                    }
                 }
                 return;
             }

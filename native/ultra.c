@@ -355,6 +355,7 @@ done:
     return ok;
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Encodes independently supplied opaque renditions in an explicit supported RGB gamut. */
 gboolean image_codec_ultra_encode_pair_primaries(VipsImage *sdr, VipsImage *hdr, const char *path,
     int format, int primaries, GError **error)
@@ -463,3 +464,5 @@ gboolean image_codec_ultra_encode_pair(VipsImage *sdr, VipsImage *hdr, const cha
 {
     return image_codec_ultra_encode_pair_primaries(sdr, hdr, path, format, 1, error);
 }
+#endif
+

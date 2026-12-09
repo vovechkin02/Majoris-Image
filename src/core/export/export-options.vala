@@ -228,6 +228,10 @@ namespace ImageKit {
                 jxl_linear_below > (jxl_relative_to_max_display ? 1 : 10000)) {
                 throw new ImageError.EXPORT ("Invalid JPEG XL tone-mapping metadata");
             }
+            // Reject retired authoring before a fidelity plan or worker stages source pixels.
+            if (compression == "generate-mipmaps" || compression.has_prefix ("generate-mipmaps-")) {
+                throw new ImageError.EXPORT ("Generating texture mipmaps was retired; export an existing image or texture surface instead");
+            }
             validate_hdr_metadata ();
             validate_sequence_policy ();
             var capability = EncoderFormat.lookup (format);

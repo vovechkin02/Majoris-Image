@@ -50,10 +50,9 @@ for exact bit-depth, compression, alpha, metadata and compatibility contracts.
 | Independent collection | TIFF, ICO, ICNS, HEIF, AVIF, OpenEXR, DDS, KTX, KTX2 | Destination-specific layout constraints; managed TIFF pages and Rec.2020 HEIF/AVIF items |
 | Frame or page extraction | Supported indexed sources | Original-resolution still output subject to decoder and destination limits |
 
-APNG and JPEG XL retain compatible global descriptive metadata. HEIF/AVIF
+APNG, JPEG XL and WebP retain compatible global descriptive metadata (WebP supports EXIF/XMP). HEIF/AVIF
 collections retain compatible item-local EXIF/XMP; TIFF retains page-local
-metadata. WebP animation and timed HEIF/AVIF descriptive metadata remain
-limited. See [animation codecs](animation-codecs.md), [collections](image-collections.md)
+metadata. Timed HEIF/AVIF descriptive metadata remains limited. See [animation codecs](animation-codecs.md), [collections](image-collections.md)
 and [metadata preservation](metadata-preservation.md).
 
 ## Color, HDR and resource boundaries
@@ -68,17 +67,18 @@ be treated as verified source color. Common Rec.2020 staging does not promise
 preservation of arbitrary colors outside that gamut or independent per-frame
 profiles. Native HDR texture submission is not proof of physical HDR output.
 
-Fallback export uses bounded transport, up to 67,108,863 pixels, 16,384 pixels
+Fallback export uses bounded transport, up to 67,108,863 pixels, 32,768 pixels
 per staged dimension and 1 GiB. Crops stage selected original-resolution rows
 without raising full-frame decoder limits. Per-format limits and worker
-publication budgets remain enforced; see [the API](api-2.md).
+publication budgets remain enforced; wide rows are transported in blocks of at most 256 KiB; see [the API](api-2.md).
 
 ## ImageKit responsibility
 
 ImageKit owns still-image interpretation, display, crop, basic geometry,
 thumbnailing, raster conversion and native image-animation playback and
-conversion. Existing specialist texture layout, profile/rendition assembly and
-advanced sample-layout contracts remain available for ABI compatibility but
+conversion. Independent rendition-pair authoring and automatic texture mipmap generation
+are retired; their former selectors and capability flags are explicitly rejected
+or disabled. Other specialist layout contracts remain compatibility-only and
 are not ordinary Save As controls. Do not expand those contracts as product
 features. Retain decoding needed for existing images, including cube faces,
 mip levels, multichannel color and flattened composites.

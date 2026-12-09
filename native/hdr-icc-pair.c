@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "hdr-icc-pair.h"
 
 #include <math.h>
@@ -11,23 +12,10 @@
 #define MAX_PAIR_PROFILE_BYTES (1024u * 1024u)
 #define WORKING_WHITE_NITS 203.0
 
-/** Reads a big-endian ICC scalar. */
-static uint32_t read32(const uint8_t *p)
-{
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-        ((uint32_t)p[2] << 8) | p[3];
-}
-
-/** Reads an unsigned big-endian sample. */
-static unsigned read16(const uint8_t *p)
-{
-    return ((unsigned)p[0] << 8) | p[1];
-}
-
 /** Reads a signed fixed-point ICC parameter. */
 static double fixed(const uint8_t *p)
 {
-    uint32_t value = read32(p);
+    uint32_t value = image_read_be32(p);
     return (value > INT32_MAX ? (double)value - 4294967296.0 : value) / 65536.0;
 }
 
@@ -39,14 +27,14 @@ bool image_icc_curve_value(const uint8_t *curve, size_t size, double x, double *
         return false;
     }
     if (!memcmp(curve, "curv", 4)) {
-        unsigned count = read32(curve + 8);
+        unsigned count = image_read_be32(curve + 8);
         if (count > 65536 || size != 12 + 2u * count) {
             return false;
         }
         if (!count) {
             *value = x;
         } else if (count == 1) {
-            double gamma = read16(curve + 12) / 256.0;
+            double gamma = image_read_be16(curve + 12) / 256.0;
             if (gamma < .0625 || gamma > 16) {
                 return false;
             }
@@ -55,11 +43,11 @@ bool image_icc_curve_value(const uint8_t *curve, size_t size, double x, double *
             double position = x * (count - 1);
             unsigned low = (unsigned)position;
             unsigned high = low + (low + 1 < count);
-            *value = (read16(curve + 12 + 2 * low) * (1 - (position - low)) +
-                read16(curve + 12 + 2 * high) * (position - low)) / 65535.0;
+            *value = (image_read_be16(curve + 12 + 2 * low) * (1 - (position - low)) +
+                image_read_be16(curve + 12 + 2 * high) * (position - low)) / 65535.0;
         }
     } else if (!memcmp(curve, "para", 4)) {
-        unsigned type = read16(curve + 8);
+        unsigned type = image_read_be16(curve + 8);
         const unsigned counts[] = {1, 3, 4, 5, 7};
         if (type > 4 || curve[10] || curve[11] || size != 12 + 4 * counts[type]) {
             return false;
@@ -97,18 +85,18 @@ bool image_icc_curve_value(const uint8_t *curve, size_t size, double x, double *
 static bool profile_curves(const uint8_t *data, size_t size, int transfer,
     const uint8_t *curves[3], size_t lengths[3])
 {
-    unsigned count = read32(data + 128);
+    unsigned count = image_read_be32(data + 128);
     const char *names[] = {"rTRC", "gTRC", "bTRC"};
     bool cicp = false;
     for (unsigned i = 0; i < count; i++) {
         const uint8_t *entry = data + 132 + 12 * i;
-        size_t offset = read32(entry + 4), length = read32(entry + 8);
+        size_t offset = image_read_be32(entry + 4), length = image_read_be32(entry + 8);
         if (offset > size || length > size - offset) {
             return false;
         }
         for (unsigned j = 0; j < i; j++) {
             const uint8_t *other = data + 132 + 12 * j;
-            size_t start = read32(other + 4), end = start + read32(other + 8);
+            size_t start = image_read_be32(other + 4), end = start + image_read_be32(other + 8);
             if (!memcmp(entry, other, 4) || (offset < end && start < offset + length &&
                 (offset != start || offset + length != end))) {
                 return false;
@@ -199,6 +187,7 @@ void image_icc_pair_clear(ImageIccPairProfile *profile)
     }
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Finds the closest encoded value on a validated monotonic 16-bit curve. */
 static uint16_t nearest_code(const double *table, double value)
 {
@@ -216,6 +205,7 @@ static uint16_t nearest_code(const double *table, double value)
     }
     return (uint16_t)low;
 }
+#endif
 
 /** Uses the same working-luminance OOTF as the custom PNG ICC reader. */
 static bool hlg_scale(const ImageIccPairProfile *profile, const double native[3],
@@ -261,6 +251,7 @@ bool image_icc_pair_decode(const ImageIccPairProfile *profile, const uint16_t co
     return true;
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Inverts custom colorants, encodes the base and computes signed endpoint ratios. */
 bool image_icc_pair_author(const ImageIccPairProfile *profile, const double sdr[3],
     const double hdr[3], uint16_t codes[3], uint16_t gain[3], double *peak)
@@ -345,3 +336,5 @@ bool image_icc_pair_author(const ImageIccPairProfile *profile, const double sdr[
         image_codec_gain_map_author_quantized_pair(low, high, decoded,
             profile->transfer != 13, gain, peak);
 }
+#endif
+

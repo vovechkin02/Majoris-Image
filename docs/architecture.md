@@ -19,7 +19,7 @@ Host application (Majoris Photos / Files / other consumer)
         ├── EncoderRegistry (ordinary export facade)
         │     ├── EncoderFormat / EncoderLayouts (shared contract)
         │     ├── EncoderCatalog (version-1 capability description)
-        │     └── ExportTransaction / GainMapPairExporter (private adapters)
+        │     └── ExportTransaction (private publication adapter)
         ├── ThumbnailService / PreloadManager / JobScheduler
         └── Bubblewrap process boundary → worker (src/worker/)
                                              └── native codec bridge (native/)
@@ -72,13 +72,11 @@ no layout object or virtual dispatch is added to pixel or frame processing.
 existing JSON schema independently of export orchestration. Native publication
 bindings and their size limit are shared in `ExportTransaction`.
 
-Existing independent HDR rendition-pair authoring is routed through
-`GainMapPairExporter` (Core) and `GainMapPairWriter` (worker). Both retain their
-existing checks, codec operations and staging contract. The ordinary single
-source conversion path does not call the independent pair adapter. These
-stateless private helpers are responsibility boundaries rather than a new
-plugin system or an additional processing hierarchy. Native codec libraries,
-worker request versions and existing public GObject APIs are unchanged.
+Independent rendition-pair authoring has been removed from the runtime. ABI 2
+entry points reject it explicitly; the worker does not stage a second rendition.
+The native fixture build is separate from production worker linkage and retains
+specialist generators solely to verify decoding. Ordinary conversion does not
+call these generators.
 
 ## Public declarations and type placement
 
@@ -737,15 +735,12 @@ same codec adapter; no extra pattern abstraction is introduced. HLG gain-map
 decoding derives system gamma from the source intensity target and rejects
 unsupported targets, rather than using an unrelated default display.
 
-### Independent rendition pair boundary
+### Retired rendition-pair boundary
 
-The Core registry owns input staging, capability negotiation and destination
-publication. `WorkerClient` binds the two private MIF1 inputs read-only inside
-the existing sandbox. `WorkerDispatcher` validates the request before opening
-either raster. The native gain-map module owns signed per-channel mathematics
-and the existing JPEG XL adapter owns serialization and reopen validation. No
-new process-wide state or parallel codec abstraction is introduced. The new
-public method is additive; existing export and protocol identities are retained.
+The public compatibility methods return unsupported before staging or publication.
+The worker rejects retired pair operations and extensions. Native reconstruction
+and ordinary single-source gain-map generation are unchanged; native fixture
+builders are compiled separately for decoder regression tests.
 
 ### Still-format variant adapters
 
@@ -883,3 +878,13 @@ The viewport plan shares its level key representation and access timestamp
 across tiles while retaining its original grid, request order and budget. See
 [the measured performance report](verification/verification-stabilization-priority6.md)
 for paired native results and outstanding application qualification.
+
+### Shared bounded codec primitives
+
+Native fixed-width byte-order operations use `native/binary-fields.h` after
+format-specific extent validation. The IAS1 staged-input reader shares header,
+record and byte-budget checks between timed and untimed writers without owning
+codec state or payload decoding. Static encoder descriptors are constructed by
+identifier or alias; installed decoder capability detection remains independent.
+The [Priority 2 consolidation report](verification/verification-final-priority2-consolidation.md)
+records the source comparison and verification limits.

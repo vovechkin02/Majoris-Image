@@ -1,7 +1,9 @@
 #define _FILE_OFFSET_BITS 64
 #define _POSIX_C_SOURCE 200809L
+#include "binary-fields.h"
 #include "motion-photo.h"
 #include "live-photo.h"
+#include "pixel-transport-limits.h"
 
 #include <libheif/heif.h>
 #include <openssl/evp.h>
@@ -58,20 +60,6 @@ typedef struct {
     char guid[33];
 } ExtendedXmp;
 
-/** Reads a big-endian 32-bit field without alignment assumptions. */
-static uint32_t be32(const unsigned char *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-           ((uint32_t)data[2] << 8) | data[3];
-}
-
-/** Reads a little-endian 32-bit SEF field. */
-static uint32_t le32(const unsigned char *data)
-{
-    return ((uint32_t)data[3] << 24) | ((uint32_t)data[2] << 16) |
-           ((uint32_t)data[1] << 8) | data[0];
-}
-
 /** Reads exactly the requested bytes from a checked absolute file position. */
 static int read_at(FILE *file, int64_t offset, void *data, size_t length)
 {
@@ -96,14 +84,14 @@ static int read_box(FILE *file, int64_t start, int64_t end, Box *box)
     if (end - start < 8 || !read_at(file, start, data, 8)) {
         return 0;
     }
-    uint64_t size = be32(data);
+    uint64_t size = image_read_be32(data);
     box->header = 8;
     memcpy(box->type, data + 4, 4);
     if (size == 1) {
         if (end - start < 16 || !read_at(file, start + 8, data + 8, 8)) {
             return 0;
         }
-        size = ((uint64_t)be32(data + 8) << 32) | be32(data + 12);
+        size = ((uint64_t)image_read_be32(data + 8) << 32) | image_read_be32(data + 12);
         box->header = 16;
     } else if (size == 0) {
         // An implicit end is ambiguous in an embedded range; reject it.
@@ -435,7 +423,7 @@ static int extend_xmp(ExtendedXmp *extension, const unsigned char *data, size_t 
     if (length <= 40 || !normalize_guid(data, guid)) {
         return 0;
     }
-    uint32_t total = be32(data + 32), offset = be32(data + 36);
+    uint32_t total = image_read_be32(data + 32), offset = image_read_be32(data + 36);
     size_t count = length - 40;
     if (!total || total > MAX_XMP_BYTES || offset > total || count > total - offset) {
         return 0;
@@ -579,7 +567,7 @@ static int samsung_range(FILE *file, int64_t total, int64_t primary_end,
     if (total < 32 || !read_at(file, total - 8, footer, 8) || memcmp(footer + 4, "SEFT", 4)) {
         return 0;
     }
-    int64_t section_size = (int64_t)le32(footer) + 8;
+    int64_t section_size = (int64_t)image_read_le32(footer) + 8;
     if (section_size < 32 || section_size > total - field_floor) {
         return -1;
     }
@@ -587,7 +575,7 @@ static int samsung_range(FILE *file, int64_t total, int64_t primary_end,
     if (!read_at(file, section, header, 12) || memcmp(header, "SEFH", 4)) {
         return -1;
     }
-    uint32_t count = le32(header + 8);
+    uint32_t count = image_read_le32(header + 8);
     if (!count || count > MAX_ITEMS || section_size != 20 + (int64_t)count * 12) {
         return -1;
     }
@@ -598,7 +586,7 @@ static int samsung_range(FILE *file, int64_t total, int64_t primary_end,
         if (!read_at(file, section + 12 + index * 12, entry, sizeof(entry))) {
             return -1;
         }
-        int64_t distance = le32(entry + 4), size = le32(entry + 8);
+        int64_t distance = image_read_le32(entry + 4), size = image_read_le32(entry + 8);
         if (!distance || distance > section - field_floor || size > distance || size < 8) {
             return -1;
         }
@@ -614,7 +602,7 @@ static int samsung_range(FILE *file, int64_t total, int64_t primary_end,
             continue;
         }
         if (found || size <= 24 || !read_at(file, start, field, sizeof(field)) ||
-            memcmp(field, entry, 4) || le32(field + 4) != 16 ||
+            memcmp(field, entry, 4) || image_read_le32(field + 4) != 16 ||
             memcmp(field + 8, "MotionPhoto_Data", 16)) {
             return -1;
         }
@@ -626,8 +614,8 @@ static int samsung_range(FILE *file, int64_t total, int64_t primary_end,
                 return -1;
             }
             if (!memcmp(reference, "mpv2", 4)) {
-                *offset = be32(reference + 4);
-                *length = be32(reference + 8);
+                *offset = image_read_be32(reference + 4);
+                *length = image_read_be32(reference + 8);
                 pointer = 1;
             }
         }
@@ -754,7 +742,7 @@ static int heif_metadata(FILE *file, int64_t limit, MotionTags *tags, char *iden
                 ok = read_xmp(data, size, tags);
             } else if (ok && exif) {
                 char value[IMAGE_LIVE_IDENTIFIER_SIZE];
-                uint64_t offset = size >= 4 ? (uint64_t)be32(data) + 4 : UINT64_MAX;
+                uint64_t offset = size >= 4 ? (uint64_t)image_read_be32(data) + 4 : UINT64_MAX;
                 int result = offset < size ? image_live_identifier_exif(data + offset,
                     size - (size_t)offset, value) : -1;
                 ok = result >= 0 && (result != 1 || !identifier[0] || !strcmp(identifier, value));
@@ -984,10 +972,11 @@ static int validate_media_pixels(const char *path, int staged)
     int64_t length = file_length(file);
     int ok = read_at(file, 0, header, sizeof(header)) && !memcmp(header, staged ? "MIF2" : "MIF1", 4);
     if (ok) {
-        uint32_t width = be32(header + 4), height = be32(header + 8);
+        uint32_t width = image_read_be32(header + 4), height = image_read_be32(header + 8);
         uint64_t pixels = (uint64_t)width * height;
-        ok = width && height && width <= 16384 && height <= 16384 &&
-             pixels <= (staged ? 67108863u : 16777216u) &&
+        uint32_t edge_limit = staged ? IMAGE_STAGED_EDGE_LIMIT : IMAGE_PREVIEW_EDGE_LIMIT;
+        ok = width && height && width <= edge_limit && height <= edge_limit &&
+             pixels <= (staged ? IMAGE_STAGED_PIXEL_LIMIT : IMAGE_PREVIEW_PIXEL_LIMIT) &&
              length == (int64_t)(12 + pixels * 16);
         float samples[4096];
         while (ok && pixels) {

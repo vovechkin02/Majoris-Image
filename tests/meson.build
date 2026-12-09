@@ -59,6 +59,7 @@ if get_option('tests')
       'gray-profile.png',
       'still.webp',
       'navigation.jpg',
+      'photo-workload.jpg',
     ],
     command: [fixture_maker, '@OUTPUT@'],
     build_by_default: true,

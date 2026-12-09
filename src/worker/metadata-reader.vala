@@ -56,6 +56,18 @@ namespace ImageKit {
                     }
                 }
             }
+            if (bytes.length == 8 && bytes[0] == 'R' && bytes[1] == 'I' &&
+                bytes[2] == 'F' && bytes[3] == 'F') {
+                var extended = input.read_bytes (22);
+                unowned uint8[] fields = extended.get_data ();
+                if (fields.length == 22 && fields[0] == 'W' && fields[1] == 'E' &&
+                    fields[2] == 'B' && fields[3] == 'P' && fields[4] == 'V' &&
+                    fields[5] == 'P' && fields[6] == '8' && fields[7] == 'X' &&
+                    fields[8] == 10 && fields[9] == 0 && fields[10] == 0 && fields[11] == 0) {
+                    // An unavailable native decoder must not conceal an advertised ICC profile.
+                    have_icc = (fields[12] & 0x20) != 0;
+                }
+            }
             if (bytes.length == 8 && bytes[0] == 'q' && bytes[1] == 'o' &&
                 bytes[2] == 'i' && bytes[3] == 'f') {
                 var tail = input.read_bytes (6);

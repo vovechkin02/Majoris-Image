@@ -711,6 +711,7 @@ static gboolean prepare_rasters(VipsImage *linear, uint16_t *base, uint16_t *map
     return TRUE;
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Prepares co-registered SDR/HDR rasters with matching straight-alpha samples. */
 static gboolean prepare_pair_rasters(VipsImage *hdr, VipsImage *sdr, uint16_t *base,
                                     uint16_t *map, int transfer, int primaries, const ImageIccPairProfile *profile,
@@ -760,6 +761,7 @@ done:
     g_clear_object(&sdr_region);
     return valid;
 }
+#endif
 
 /** Returns the raw codestream from the single-frame encoder output. */
 static gboolean gain_map_codestream(const GByteArray *encoded, const uint8_t **data,
@@ -792,6 +794,7 @@ static gboolean gain_map_codestream(const GByteArray *encoded, const uint8_t **d
     return FALSE;
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Derives an alternate ICC using the validated source colorants and explicit endpoint transfer. */
 static bool alternate_icc(const uint8_t *icc, size_t icc_size, bool hdr_base,
     uint8_t **compressed, size_t *compressed_size)
@@ -832,6 +835,7 @@ static bool alternate_icc(const uint8_t *icc, size_t icc_size, bool hdr_base,
     cmsCloseProfile(profile);
     return ok;
 }
+#endif
 
 /** Authors a selected base transfer with an ISO gain-map bundle, then reopens it. */
 static gboolean write_profile(VipsImage *image, VipsImage *alternate_image, const char *path,
@@ -853,6 +857,7 @@ static gboolean write_profile(VipsImage *image, VipsImage *alternate_image, cons
                             "JPEG XL gain-map output exceeds the supported raster budget");
         return FALSE;
     }
+#ifdef IMAGE_CODEC_TEST_FIXTURES
     g_autoptr(VipsImage) alternate = NULL;
     if (alternate_image) {
         alternate = image_codec_to_linear(alternate_image, error);
@@ -866,8 +871,20 @@ static gboolean write_profile(VipsImage *image, VipsImage *alternate_image, cons
             return FALSE;
         }
     }
+#else
+    // Production callers supply one source; independent renditions are test-only.
+    if (alternate_image || primaries || icc || icc_size) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                            "Independent HDR rendition authoring was retired");
+        return FALSE;
+    }
+#endif
     size_t count = (size_t)linear->Xsize * linear->Ysize;
+#ifdef IMAGE_CODEC_TEST_FIXTURES
     unsigned map_channels = rgb_map || alternate ? 3 : 1;
+#else
+    unsigned map_channels = rgb_map ? 3 : 1;
+#endif
     if (count > MAX_AUTHOR_RASTER_BYTES /
         ((linear->Bands + map_channels) * sizeof(uint16_t))) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
@@ -883,15 +900,18 @@ static gboolean write_profile(VipsImage *image, VipsImage *alternate_image, cons
     JxlEncoder *map_encoder = NULL;
     JxlEncoder *base_encoder = NULL;
     gboolean success = FALSE;
+#ifdef IMAGE_CODEC_TEST_FIXTURES
     ImageIccPairProfile custom = {0};
     uint8_t *compressed_icc = NULL;
     size_t compressed_size = 0;
+#endif
     double headroom;
     uint8_t metadata[77];
     size_t metadata_size = 17 + 20 * map_channels;
     if (!base || !map) {
         goto done;
     }
+#ifdef IMAGE_CODEC_TEST_FIXTURES
     if (alternate) {
         int transfer = base_transfer == JXL_TRANSFER_FUNCTION_HLG ? 18 : hdr_base ? 16 : 13;
         if ((icc && !image_icc_pair_init_colorimetric(&custom, icc, icc_size, transfer)) ||
@@ -900,14 +920,18 @@ static gboolean write_profile(VipsImage *image, VipsImage *alternate_image, cons
             !image_codec_gain_map_pack_pair(headroom, hdr_base, metadata)) {
             goto done;
         }
-    } else if (!prepare_rasters(linear, base, map, base_transfer, map_channels, &headroom) ||
+    } else
+#endif
+    if (!prepare_rasters(linear, base, map, base_transfer, map_channels, &headroom) ||
                !image_codec_gain_map_pack_rendition(headroom, 6, hdr_base, map_channels,
                                                    metadata, metadata_size)) {
         goto done;
     }
+#ifdef IMAGE_CODEC_TEST_FIXTURES
     if (custom.primaries) {
         encoded_primaries = custom.primaries;
     }
+#endif
     map_encoder = create_encoder(map, linear->Xsize, linear->Ysize, map_channels, TRUE,
                                  JXL_TRANSFER_FUNCTION_LINEAR, 1, NULL, 0);
     JxlGainMapBundle bundle = {0};
@@ -930,6 +954,7 @@ static gboolean write_profile(VipsImage *image, VipsImage *alternate_image, cons
         bundle.color_encoding.primaries = JXL_PRIMARIES_2100;
         // The SDR alternate retains the conventional base's Rec.2020 linear math space.
     }
+#ifdef IMAGE_CODEC_TEST_FIXTURES
     if (icc && !custom.primaries) {
         if (!alternate_icc(icc, icc_size, hdr_base, &compressed_icc, &compressed_size) ||
             !compressed_icc || !compressed_size || compressed_size > MAX_ALT_ICC_BYTES) {
@@ -939,6 +964,7 @@ static gboolean write_profile(VipsImage *image, VipsImage *alternate_image, cons
         bundle.alt_icc = compressed_icc;
         bundle.alt_icc_size = (uint32_t)compressed_size;
     }
+#endif
     size_t bundle_size;
     size_t written;
     if (!JxlGainMapGetBundleSize(&bundle, &bundle_size) || bundle_size > MAX_GAIN_MAP_BYTES ||
@@ -967,8 +993,10 @@ static gboolean write_profile(VipsImage *image, VipsImage *alternate_image, cons
     success = reopened && reopened->Xsize == linear->Xsize && reopened->Ysize == linear->Ysize &&
         reopened->Bands == linear->Bands;
 done:
+#ifdef IMAGE_CODEC_TEST_FIXTURES
     image_icc_pair_clear(&custom);
     free(compressed_icc);
+#endif
     if (map_encoder) {
         JxlEncoderDestroy(map_encoder);
     }
@@ -1020,6 +1048,7 @@ gboolean image_codec_jxl_gain_map_write_hlg(VipsImage *image, const char *path,
 }
 #endif
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Encodes independently supplied SDR/HDR working-light renditions with a signed RGB map. */
 gboolean image_codec_jxl_gain_map_write_pair_primaries(VipsImage *sdr, VipsImage *hdr,
     const char *path, int transfer, int primaries, GError **error)
@@ -1078,6 +1107,7 @@ gboolean image_codec_jxl_gain_map_write_pair(VipsImage *sdr, VipsImage *hdr, con
 {
     return image_codec_jxl_gain_map_write_pair_primaries(sdr, hdr, path, transfer, 0, error);
 }
+#endif
 
 /** Preserves the original SDR-base authoring contract for existing callers. */
 gboolean image_codec_jxl_gain_map_write(VipsImage *image, const char *path, GError **error)

@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "hdr-icc-matrix.h"
 
 #include <math.h>
@@ -9,17 +10,10 @@
 #define ICC_TAG_BYTES 12u
 #define ICC_FIXED_SCALE 65536.0
 
-/** Reads an unsigned ICC network-order integer. */
-static uint32_t read_u32(const uint8_t *bytes)
-{
-    return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) |
-        ((uint32_t)bytes[2] << 8) | bytes[3];
-}
-
 /** Reads a signed s15Fixed16Number without implementation-defined casts. */
 static double read_fixed(const uint8_t *bytes)
 {
-    uint32_t raw = read_u32(bytes);
+    uint32_t raw = image_read_be32(bytes);
     double value = raw;
     if (raw > INT32_MAX) {
         value -= 4294967296.0;
@@ -41,15 +35,15 @@ static bool read_colorants(const uint8_t *profile, size_t size, double xyz[3][3]
     const char *names[] = {"rXYZ", "gXYZ", "bXYZ"};
     const uint8_t *colorants[3] = {NULL};
     const uint8_t *adaptation = NULL;
-    uint32_t count = read_u32(profile + ICC_HEADER_BYTES);
+    uint32_t count = image_read_be32(profile + ICC_HEADER_BYTES);
     if (!count || count > ICC_MAX_TAGS || count > (size - 132) / ICC_TAG_BYTES) {
         return false;
     }
     size_t table_end = 132 + (size_t)count * ICC_TAG_BYTES;
     for (uint32_t index = 0; index < count; index++) {
         const uint8_t *tag = profile + 132 + (size_t)index * ICC_TAG_BYTES;
-        uint32_t offset = read_u32(tag + 4);
-        uint32_t length = read_u32(tag + 8);
+        uint32_t offset = image_read_be32(tag + 4);
+        uint32_t length = image_read_be32(tag + 8);
         if (offset < table_end || offset > size || length > size - offset ||
             offset % 4 || length < 8 || has_lut_signature(tag)) {
             return false;
@@ -110,7 +104,7 @@ bool image_codec_icc_linear_matrix(const uint8_t *profile, size_t size, bool req
                                    ImageHdrIccMatrix *matrix)
 {
     if (!profile || !matrix || size < 132 || size > ICC_MAX_BYTES ||
-        read_u32(profile) != size || memcmp(profile + 16, "RGB XYZ ", 8) ||
+        image_read_be32(profile) != size || memcmp(profile + 16, "RGB XYZ ", 8) ||
         memcmp(profile + 36, "acsp", 4)) {
         return false;
     }

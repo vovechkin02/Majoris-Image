@@ -1762,6 +1762,7 @@ static bool write_surface(FILE *file, const TextureProfile *profile, uint32_t wi
     return valid;
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Reduces an advanced surface with alpha-weighted, exact-footprint area filtering. */
 static float *reduce_surface(const float *source, uint32_t width, uint32_t height,
                              unsigned bands, uint32_t next_width, uint32_t next_height,
@@ -1814,6 +1815,7 @@ static float *reduce_surface(const float *source, uint32_t width, uint32_t heigh
     }
     return output;
 }
+#endif
 
 /** Writes a bounded still or generated full mip chain without intermediate file staging. */
 bool image_advanced_texture_write_levels(const char *path, const char *family,
@@ -1828,11 +1830,17 @@ bool image_advanced_texture_write_levels(const char *path, const char *family,
     }
     TextureLayout layout = {.width = width, .height = height, .layers = 1, .faces = 1,
         .levels = 1, .profile = profile};
+#ifdef IMAGE_CODEC_TEST_FIXTURES
     if (generate && width && height) {
         while (edge(width, layout.levels - 1) > 1 || edge(height, layout.levels - 1) > 1) {
             layout.levels++;
         }
     }
+#else
+    if (generate) {
+        return false;
+    }
+#endif
     if (!profile || !samples || (bands != 3 && bands != 4) || !valid_layout(&layout) ||
         (strcmp(family, "dds") && strcmp(family, "ktx") && strcmp(family, "ktx2") &&
             strcmp(family, "astc")) ||
@@ -1850,6 +1858,7 @@ bool image_advanced_texture_write_levels(const char *path, const char *family,
     FILE *file = fopen(path, "wb");
     long offsets[ADVANCED_SURFACE_LIMIT];
     bool valid = file && write_layout_header(file, family, &layout, offsets);
+#ifdef IMAGE_CODEC_TEST_FIXTURES
     float *owned = NULL;
     const float *current = samples;
     for (unsigned level = 0; valid && level < layout.levels; level++) {
@@ -1868,6 +1877,10 @@ bool image_advanced_texture_write_levels(const char *path, const char *family,
         }
     }
     free(owned);
+#else
+    valid = valid && !fseek(file, offsets[0], SEEK_SET) &&
+        write_surface(file, profile, width, height, bands, samples);
+#endif
     if (file) {
         valid = fclose(file) == 0 && valid;
         if (valid && !strcmp(family, "astc")) {

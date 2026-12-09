@@ -17,6 +17,63 @@ is independent of the source directory. Meson display names are sentence case.
 The historical baseline and verification reports use the names from their runs. Shared fixture targets still write to
 `build/tests/`, including the `large.tiff` used by installed qualification.
 
+## Specialist authoring retirement
+
+Current runtime tests require retired independent rendition-pair operations
+and automatic DDS/KTX/KTX2 mipmap generation to reject without modifying
+output. Existing native generator tests use `native_fixture_api`, built
+separately with `IMAGE_CODEC_TEST_FIXTURES`; production uses `native_api`.
+They retain the historical fixture and decoding assertions. Earlier
+implementation notes below describing successful public pair authoring or
+automatic texture mip generation are historical, not current API contracts.
+Ordinary single-source HDR conversion, existing texture level decoding and
+supplied-level collection conversion continue to require regression coverage.
+
+## Ordinary codec conversion matrix
+
+`Consumer codec conversion matrix` is a required Core integration suite, not
+another specialist layout test. It queries the installed encoder catalog and
+requires 34 successful ordinary conversions in a full build (33 in a reduced
+build that explicitly lacks Ultra HDR). Each catalog entry gets one crop
+conversion through the default destination-based `encode_document` API, using
+an independently generated 128 × 128 asymmetric SDR raster or an HDR PNG
+constructed from known linear samples. A 16-pixel source preview cannot supply
+the original 64 × 64 crop. Reopen the output and check format identity,
+geometry, still-image identity, dynamic range, opaque alpha, interior numerical
+pixels, and representative declared precision. Source bytes must remain intact.
+JPEG destinations select Ultra HDR automatically for the HDR-only case. The
+existing detailed alpha, color, metadata, sequence, precision and specialist
+compatibility regressions remain registered; this matrix does not duplicate
+all source/destination combinations or replace real-image qualification.
+
+```sh
+meson test -C build --print-errorlogs 'Consumer codec conversion matrix'
+```
+
+### Matched ordinary workload performance
+
+The matched collector now requires five additional decoded-output workloads:
+small 16-bit PNG open, 12-megapixel JPEG open, crop/quarter-turn rendering and
+thumbnail generation from that JPEG, and complete GIF frame traversal. The
+synthetic JPEG uses the existing deterministic prime-period fixture pattern;
+it is photographic-sized but not a licensed camera photograph. Its generator
+runs with the existing build fixture target, and preserves the old tiny JPEG
+for correctness tests. Each workload records the same fixture digest, actual
+request timings and a stable SHA-256 digest of canonical decoded pixels and
+geometry. The animation digest also includes frame order, timing and loop
+count. Thumbnail read-back and hashing occur after request timing; raw process
+wall time and sampled memory are still available and include this verification.
+No URI- or timestamp-dependent PNG metadata enters the thumbnail fingerprint.
+
+The matched comparator rejects missing, malformed, or different output digests
+and invalid timing samples. Earlier performance evidence is not comparable to
+this revised harness; use the existing `qualify_matched.py` workflow to build
+both source versions with the same current benchmark and fixture definitions.
+Existing APNG scaling, scheduler, viewer lifecycle and RSS acceptance checks
+remain mandatory. The five new consumer workloads are qualification additions,
+not a claim of measured speed improvement. Actual application and hardware
+performance still require target qualification.
+
 ## Declaration documentation coverage
 
 Majoris engineering standards v1.8 requires meaningful declaration-adjacent

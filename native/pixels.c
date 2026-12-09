@@ -7,6 +7,7 @@
 #include <glib/gstdio.h>
 
 #include "bridge.h"
+#include "pixel-transport-limits.h"
 
 /** Owns one output row buffer and error state for bounded MIF1 writes. */
 typedef struct {
@@ -106,7 +107,7 @@ done:
 static VipsImage *read_pixel_transport(const char *path, gboolean staged, GError **error)
 {
     GStatBuf info;
-    guint64 limit = staged ? 1073741824 : 268435468;
+    guint64 limit = staged ? IMAGE_STAGED_BYTE_LIMIT : 268435468;
     if (g_stat(path, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 12 ||
         (guint64)info.st_size > limit) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
@@ -124,8 +125,9 @@ static VipsImage *read_pixel_transport(const char *path, gboolean staged, GError
         memcpy(dimensions, data + 4, 8);
     }
     guint32 width = GUINT32_FROM_BE(dimensions[0]), height = GUINT32_FROM_BE(dimensions[1]);
-    if (!width || !height || width > 16384 || height > 16384 ||
-        (guint64)width * height > (staged ? 67108863 : 16777216) ||
+    guint32 edge_limit = staged ? IMAGE_STAGED_EDGE_LIMIT : IMAGE_PREVIEW_EDGE_LIMIT;
+    if (!width || !height || width > edge_limit || height > edge_limit ||
+        (guint64)width * height > (staged ? IMAGE_STAGED_PIXEL_LIMIT : IMAGE_PREVIEW_PIXEL_LIMIT) ||
         length > limit || length != 12 + (guint64)width * height * 16) {
         g_mapped_file_unref(mapping);
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,

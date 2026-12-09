@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "hdr-icc-device.h"
 #include "hdr-icc-multiplex.h"
 
@@ -37,59 +38,38 @@ typedef struct {
 
 static _Atomic(Visualization *) request_visualization;
 
-/** Reads a network-order integer. */
-static uint32_t read32(const uint8_t *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-        ((uint32_t)data[2] << 8) | data[3];
-}
-
-/** Reads a network-order channel count. */
-static unsigned read16(const uint8_t *data)
-{
-    return ((unsigned)data[0] << 8) | data[1];
-}
-
-/** Writes a network-order integer. */
-static void put32(uint8_t *data, uint32_t value)
-{
-    for (unsigned i = 0; i < 4; i++) {
-        data[i] = (uint8_t)(value >> (24 - 8 * i));
-    }
-}
-
 /** Writes one IEEE binary32 matrix value. */
 static void put_float(uint8_t *data, float value)
 {
     uint32_t bits;
     memcpy(&bits, &value, sizeof(bits));
-    put32(data, bits);
+    image_write_be32(data, bits);
 }
 
 /** Reads one bounded complete profile directory, rejecting duplicate or overlapping tags. */
 static bool inspect(const void *data, size_t size, Profile *profile)
 {
     const uint8_t *bytes = data;
-    if (!bytes || size < 132 || size > MAX_PROFILE_BYTES || read32(bytes) != size ||
+    if (!bytes || size < 132 || size > MAX_PROFILE_BYTES || image_read_be32(bytes) != size ||
         bytes[8] != 5 || memcmp(bytes + 36, "acsp", 4) ||
-        memcmp(bytes + 116, "mc", 2) || read32(bytes + 124)) {
+        memcmp(bytes + 116, "mc", 2) || image_read_be32(bytes + 124)) {
         return false;
     }
-    unsigned channels = read16(bytes + 118), count = read32(bytes + 128);
+    unsigned channels = image_read_be16(bytes + 118), count = image_read_be32(bytes + 128);
     if (!channels || channels > MAX_MCS_CHANNELS || !count || count > 1024 ||
         count > (size - 132) / 12) {
         return false;
     }
     for (unsigned i = 0; i < count; i++) {
         const uint8_t *entry = bytes + 132 + 12 * i;
-        size_t offset = read32(entry + 4), length = read32(entry + 8);
+        size_t offset = image_read_be32(entry + 4), length = image_read_be32(entry + 8);
         if (offset % 4 || offset < 132 + 12 * count || offset > size ||
             length < 8 || length > size - offset) {
             return false;
         }
         for (unsigned j = 0; j < i; j++) {
             const uint8_t *previous = bytes + 132 + 12 * j;
-            size_t start = read32(previous + 4), end = start + read32(previous + 8);
+            size_t start = image_read_be32(previous + 4), end = start + image_read_be32(previous + 8);
             if (!memcmp(entry, previous, 4) ||
                 (offset < end && start < offset + length &&
                  (offset != start || offset + length != end))) {
@@ -107,7 +87,7 @@ static Tag find_tag(Profile profile, const char *name)
     for (unsigned i = 0; i < profile.count; i++) {
         const uint8_t *entry = profile.data + 132 + 12 * i;
         if (!memcmp(entry, name, 4)) {
-            return (Tag){profile.data + read32(entry + 4), read32(entry + 8)};
+            return (Tag){profile.data + image_read_be32(entry + 4), image_read_be32(entry + 8)};
         }
     }
     return (Tag){0};
@@ -117,9 +97,9 @@ static Tag find_tag(Profile profile, const char *name)
 unsigned image_hdr_icc_material_channels(const void *data, size_t size)
 {
     const uint8_t *bytes = data;
-    if (!bytes || size < 132 || size > MAX_PROFILE_BYTES || read32(bytes) != size ||
+    if (!bytes || size < 132 || size > MAX_PROFILE_BYTES || image_read_be32(bytes) != size ||
         bytes[8] != 5 || memcmp(bytes + 36, "acsp", 4) ||
-        !read16(bytes + 118) || read16(bytes + 118) > MAX_MCS_CHANNELS ||
+        !image_read_be16(bytes + 118) || image_read_be16(bytes + 118) > MAX_MCS_CHANNELS ||
         (memcmp(bytes + 12, "mid ", 4) && memcmp(bytes + 12, "scnr", 4)) ||
         memcmp(bytes + 116, "mc", 2)) {
         return 0;
@@ -185,11 +165,11 @@ static bool read_names(Profile profile, Tag names[MAX_MCS_CHANNELS])
     Tag tag = find_tag(profile, "mcta");
     size_t directory = 16 + 8 * profile.channels;
     if (!tag.data || tag.size < directory || memcmp(tag.data, "tary\0\0\0\0mcta", 12) ||
-        read32(tag.data + 12) != profile.channels) {
+        image_read_be32(tag.data + 12) != profile.channels) {
         return false;
     }
     for (unsigned i = 0; i < profile.channels; i++) {
-        size_t offset = read32(tag.data + 16 + 8 * i), size = read32(tag.data + 20 + 8 * i);
+        size_t offset = image_read_be32(tag.data + 16 + 8 * i), size = image_read_be32(tag.data + 20 + 8 * i);
         if (offset % 4 || offset < directory || offset > tag.size || size < 9 ||
             size > tag.size - offset || memcmp(tag.data + offset, "utf8\0\0\0\0", 8)) {
             return false;
@@ -203,8 +183,8 @@ static bool read_names(Profile profile, Tag names[MAX_MCS_CHANNELS])
             return false;
         }
         for (unsigned j = 0; j < i; j++) {
-            size_t previous = read32(tag.data + 16 + 8 * j);
-            size_t previous_size = read32(tag.data + 20 + 8 * j);
+            size_t previous = image_read_be32(tag.data + 16 + 8 * j);
+            size_t previous_size = image_read_be32(tag.data + 20 + 8 * j);
             if ((offset < previous + previous_size && previous < offset + size) ||
                 (name.size == names[j].size && !memcmp(name.data, names[j].data, name.size))) {
                 return false;
@@ -233,19 +213,19 @@ static bool read_defaults(Profile profile, float defaults[MAX_MCS_CHANNELS])
     } else {
         return false;
     }
-    if (read32(tag.data + 4) || tag.size != 8 + width * profile.channels) {
+    if (image_read_be32(tag.data + 4) || tag.size != 8 + width * profile.channels) {
         return false;
     }
     for (unsigned i = 0; i < profile.channels; i++) {
         const uint8_t *value = tag.data + 8 + width * i;
         double sample;
         if (single) {
-            uint32_t bits = read32(value);
+            uint32_t bits = image_read_be32(value);
             float number;
             memcpy(&number, &bits, sizeof(number));
             sample = number;
         } else if (half) {
-            unsigned bits = read16(value), exponent = (bits >> 10) & 31;
+            unsigned bits = image_read_be16(value), exponent = (bits >> 10) & 31;
             if (exponent == 31) {
                 return false;
             }
@@ -255,7 +235,7 @@ static bool read_defaults(Profile profile, float defaults[MAX_MCS_CHANNELS])
                 sample = -sample;
             }
         } else {
-            sample = width == 1 ? value[0] / 255.0 : read16(value) / 65535.0;
+            sample = width == 1 ? value[0] / 255.0 : image_read_be16(value) / 65535.0;
         }
         if (!isfinite(sample) || fabs(sample) > 128) {
             return false;
@@ -286,12 +266,12 @@ static uint8_t *routing_matrix(Profile source, Profile target, size_t *length)
                 break;
             }
         }
-        if (routes[row] < 0 && (read32(target.data + 44) & 4)) {
+        if (routes[row] < 0 && (image_read_be32(target.data + 44) & 4)) {
             return NULL;
         }
     }
     uint32_t all = UINT32_MAX >> (32 - source.channels);
-    if (!matched || ((read32(source.data + 44) & 4) && matched != all)) {
+    if (!matched || ((image_read_be32(source.data + 44) & 4) && matched != all)) {
         return NULL;
     }
     *length = 12 + 4 * target.channels * (source.channels + 1);
@@ -300,7 +280,7 @@ static uint8_t *routing_matrix(Profile source, Profile target, size_t *length)
         return NULL;
     }
     memcpy(matrix, "matf", 4);
-    put32(matrix + 8, (source.channels << 16) | target.channels);
+    image_write_be32(matrix + 8, (source.channels << 16) | target.channels);
     for (unsigned row = 0; row < target.channels; row++) {
         if (routes[row] >= 0) {
             put_float(matrix + 12 + 4 * (row * source.channels + (unsigned)routes[row]), 1);
@@ -316,32 +296,32 @@ static bool collect(Tag tag, unsigned inputs, unsigned outputs, Tag records[MAX_
     unsigned *count)
 {
     if (!tag.data || tag.size < 24 || memcmp(tag.data, "mpet\0\0\0\0", 8) ||
-        read16(tag.data + 8) != inputs || read16(tag.data + 10) != outputs) {
+        image_read_be16(tag.data + 8) != inputs || image_read_be16(tag.data + 10) != outputs) {
         return false;
     }
-    unsigned elements = read32(tag.data + 12);
+    unsigned elements = image_read_be32(tag.data + 12);
     if (!elements || elements > MAX_MPE_ELEMENTS - *count || elements > (tag.size - 16) / 8) {
         return false;
     }
     for (unsigned i = 0; i < elements; i++) {
-        size_t offset = read32(tag.data + 16 + 8 * i), size = read32(tag.data + 20 + 8 * i);
+        size_t offset = image_read_be32(tag.data + 16 + 8 * i), size = image_read_be32(tag.data + 20 + 8 * i);
         if (offset % 4 || offset < 16 + 8 * elements || offset > tag.size ||
             size < 12 || size > tag.size - offset) {
             return false;
         }
         const uint8_t *element = tag.data + offset;
-        if (read16(element + 8) != inputs) {
+        if (image_read_be16(element + 8) != inputs) {
             return false;
         }
         for (unsigned j = 0; j < i; j++) {
-            size_t previous = read32(tag.data + 16 + 8 * j);
-            size_t previous_size = read32(tag.data + 20 + 8 * j);
+            size_t previous = image_read_be32(tag.data + 16 + 8 * j);
+            size_t previous_size = image_read_be32(tag.data + 20 + 8 * j);
             if (offset < previous + previous_size && previous < offset + size &&
                 (offset != previous || size != previous_size)) {
                 return false;
             }
         }
-        inputs = read16(element + 10);
+        inputs = image_read_be16(element + 10);
         records[(*count)++] = (Tag){element, size};
     }
     return inputs == outputs;
@@ -364,12 +344,12 @@ static uint8_t *build_mpe(const Tag records[MAX_MPE_ELEMENTS], unsigned count,
         return NULL;
     }
     memcpy(result, "mpet", 4);
-    put32(result + 8, (inputs << 16) | outputs);
-    put32(result + 12, count);
+    image_write_be32(result + 8, (inputs << 16) | outputs);
+    image_write_be32(result + 12, count);
     size_t cursor = 16 + 8 * count;
     for (unsigned i = 0; i < count; i++) {
-        put32(result + 16 + 8 * i, (uint32_t)cursor);
-        put32(result + 20 + 8 * i, (uint32_t)records[i].size);
+        image_write_be32(result + 16 + 8 * i, (uint32_t)cursor);
+        image_write_be32(result + 20 + 8 * i, (uint32_t)records[i].size);
         memcpy(result + cursor, records[i].data, records[i].size);
         cursor += (records[i].size + 3) & ~(size_t)3;
     }
@@ -399,14 +379,14 @@ static uint8_t *build_profile(Profile source, Profile target, Tag mpe, bool spec
         !find_tag(target, "s2cp").data) {
         const uint32_t d50[] = {0xf6d6, 0x10000, 0xd32d};
         for (unsigned c = 0; c < 3; c++) {
-            if (fabs((double)read32(tags[1].data + 8 + 4 * c) - d50[c]) > 327 ||
-                fabs((double)read32(target.data + 68 + 4 * c) - d50[c]) > 327) {
+            if (fabs((double)image_read_be32(tags[1].data + 8 + 4 * c) - d50[c]) > 327 ||
+                fabs((double)image_read_be32(target.data + 68 + 4 * c) - d50[c]) > 327) {
                 return NULL;
             }
         }
     }
     // The existing HDR adapter consumes explicit absolute reference luminance.
-    uint32_t white = read32(tags[2].data + 12);
+    uint32_t white = image_read_be32(tags[2].data + 12);
     if (white < 100u * 65536 || white > 10000u * 65536) {
         return NULL;
     }
@@ -431,15 +411,15 @@ static uint8_t *build_profile(Profile source, Profile target, Tag mpe, bool spec
     memcpy(result + 12, rgb ? "mntr" : "scnr", 4);
     memcpy(result + 16, source.data + 16, 4);
     memcpy(result + 20, "XYZ ", 4);
-    put32(result, (uint32_t)bytes);
-    put32(result + 44, read32(target.data + 44) & 8);
-    put32(result + 64, 1);
+    image_write_be32(result, (uint32_t)bytes);
+    image_write_be32(result + 44, image_read_be32(target.data + 44) & 8);
+    image_write_be32(result + 64, 1);
     memset(result + 84, 0, 16);
     memset(result + 116, 0, 12);
     if (!spectral) {
         memset(result + 100, 0, 16);
     }
-    put32(result + 128, count);
+    image_write_be32(result + 128, count);
     size_t cursor = 132 + 12 * count;
     unsigned entry = 0;
     for (unsigned i = 0; i < 8; i++) {
@@ -448,8 +428,8 @@ static uint8_t *build_profile(Profile source, Profile target, Tag mpe, bool spec
         }
         uint8_t *record = result + 132 + 12 * entry++;
         memcpy(record, names[i], 4);
-        put32(record + 4, (uint32_t)cursor);
-        put32(record + 8, (uint32_t)tags[i].size);
+        image_write_be32(record + 4, (uint32_t)cursor);
+        image_write_be32(record + 8, (uint32_t)tags[i].size);
         memcpy(result + cursor, tags[i].data, tags[i].size);
         cursor += (tags[i].size + 3) & ~(size_t)3;
     }
@@ -473,7 +453,7 @@ uint8_t *image_hdr_icc_multiplex_compose(const void *source, size_t source_size,
     if (spectral) {
         to = find_tag(output, "M2S1");
     }
-    unsigned channels = spectral ? read16(output.data + 102) : 3;
+    unsigned channels = spectral ? image_read_be16(output.data + 102) : 3;
     if ((!spectral && memcmp(output.data + 20, "XYZ ", 4)) ||
         !channels || channels > 128 || !from.data || !to.data) {
         return NULL;

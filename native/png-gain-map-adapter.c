@@ -77,6 +77,7 @@ gboolean image_codec_png_gain_map_write(VipsImage *image, const char *path, int 
     return TRUE;
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Encodes independent canonical working-light rasters without deriving either rendition. */
 static gboolean write_pair(VipsImage *sdr, VipsImage *hdr,
     const char *path, int transfer, int primaries, const uint8_t *profile, size_t profile_size,
@@ -141,3 +142,5 @@ gboolean image_codec_png_gain_map_write_pair(VipsImage *sdr, VipsImage *hdr,
 {
     return image_codec_png_gain_map_write_pair_primaries(sdr, hdr, path, transfer, 0, error);
 }
+#endif
+

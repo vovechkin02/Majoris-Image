@@ -30,4 +30,9 @@ bool image_metadata_png_item_copy(const char *donor, const char *target, const c
 /** Adds EXIF/XML boxes to a raw or boxed JPEG XL stream without changing its codestream. */
 bool image_metadata_jxl_copy(const ImageMetadataPayload *payload, const char *target,
                              const char *temporary);
+/** Extracts container-wide EXIF/XMP from an extended WebP animation. */
+bool image_metadata_webp_animation_read(const char *source, ImageMetadataPayload *payload);
+/** Adds filtered EXIF/XMP to a clean extended WebP animation without rewriting frames. */
+bool image_metadata_webp_animation_copy(const ImageMetadataPayload *payload, const char *target,
+                                        const char *temporary);
 #endif

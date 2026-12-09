@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "jxl-gain-box.h"
 
 #include <stdlib.h>
@@ -9,13 +10,6 @@
 #define MAX_UNCOMPRESSED_BYTES (256u * 1024u * 1024u)
 #define MAX_BOX_COUNT 65536u
 #define INITIAL_BUFFER_BYTES 4096u
-
-/** Reads a length-checked big-endian box integer. */
-static uint32_t read_u32(const uint8_t *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-        ((uint32_t)data[2] << 8) | data[3];
-}
 
 /** Decompresses exactly one Brotli stream with a fixed output budget. */
 static uint8_t *decompress_box(const uint8_t *input, size_t length, size_t *size)
@@ -76,13 +70,13 @@ int image_codec_jxl_gain_box(const uint8_t *data, size_t length,
             goto fail;
         }
         const uint8_t *box = data + offset;
-        uint64_t size = read_u32(box);
+        uint64_t size = image_read_be32(box);
         size_t header = 8;
         if (size == 1) {
             if (remaining < 16) {
                 goto fail;
             }
-            size = ((uint64_t)read_u32(box + 8) << 32) | read_u32(box + 12);
+            size = ((uint64_t)image_read_be32(box + 8) << 32) | image_read_be32(box + 12);
             header = 16;
         } else if (size == 0) {
             size = remaining;

@@ -200,15 +200,9 @@ BC2 and BC3 preserve alpha with lossy quantization. All BC modes reject
 lossless requests. KTX2 accepts `compression="zlib"` or `"zstd"` for stills and
 single-level arrays. Use collection-only `cubemap`, `mip-chain` or
 `cube-mip-chain` for explicit RGBA8 layouts, optionally followed by a BC1–BC5
-compression suffix; see the image-collections contract. For still export,
-`compression="generate-mipmaps"` generates RGBA8 levels down to 1×1, with
-linear-light alpha-weighted area filtering and unchanged base samples. This
-requires `generated-mipmaps`; it is not a collection selector. Appending a
-BC1–BC5 suffix (including signed BC4/BC5) selects lossy compressed generated
-levels and requires `generated-bc-mipmaps`. Data channels use normalized
-area averaging; color channels retain alpha-weighted linear-light filtering.
-BC6H and BC7 remain outside these collection and generated-mip modes;
-restricted still profiles are described below.
+compression suffix; see the image-collections contract. Automatic creation of new texture mipmaps is retired. Existing texture levels
+remain readable and supplied-level collection conversion remains available.
+For an ordinary still export, use a single-surface compression profile.
 PAM `compression="grayscale"` or `"grayscale-alpha"` selects exact neutral
 8/16-bit gray samples, with or without straight alpha (`pam-gray` capability).
 Non-neutral samples fail explicitly; no silent grayscale conversion is used.
@@ -304,7 +298,7 @@ thread. The original source pin stays alive until destination publication.
 The encoder maps the staged file read-only and evaluates it through libvips;
 there is no second complete converted-frame heap allocation in Core. Preview
 MIF1 and `PixelBuffer` retain the 16,777,216-pixel limit. Export staging allows
-up to 67,108,863 pixels, 16,384 per dimension and 1 GiB including the header.
+up to 67,108,863 pixels, 32,768 per staged dimension and 1 GiB including the header.
 Glycin itself still decodes a full source frame and has a 64 Mi-pixel source
 budget. Worker address-space, final output, and individual codec limits remain
 in force; the larger staging contract does not guarantee every encoder can
@@ -441,8 +435,9 @@ source-stamp checks, safe publication and cancellation contract.
 | Multipage TIFF | 8/16-bit | 32-bit linear sRGB float or 16-bit Rec.2020 PQ/HLG |
 
 Use `metadata="compatible"` (the fidelity-first default) for global descriptive
-metadata in APNG and JPEG XL animations and independent HEIF/AVIF item metadata.
-APNG and JPEG XL also accept `remove-gps` and `remove-identifying` when the source
+metadata in APNG, JPEG XL and WebP animations and independent HEIF/AVIF item metadata.
+WebP retains EXIF/XMP, not IPTC, through a bounded RIFF metadata operation.
+APNG, JPEG XL and WebP also accept `remove-gps` and `remove-identifying` when the source
 has a known global metadata scope. Timed HEIF/AVIF sources do not donate primary-item
 tags to animations. Other sequence formats retain their existing metadata policies;
 `remove-all` always omits descriptive metadata. The normalized profile is `srgb`
@@ -918,8 +913,12 @@ save dialog to explain the selected output representation and precision;
 it is not an assurance that a codec is installed or that the actual pixels
 and metadata can be encoded. Use the original fidelity request for export so
 source identity and source-dependent planning are verified again. Sequence
-exports negotiate the existing sequence writer contracts, whose SDR staging
-is sRGB and whose per-frame metadata support is limited. `encode_complete_document()`
+exports negotiate the existing sequence writer contracts, including common
+Rec.2020 SDR staging for supported destinations. `plan_complete_document(document,
+settings)` returns a still, animation or collection plan, including its negotiated
+color profile, precision and metadata policy. This is a policy snapshot, not a
+pixel-level gamut-loss detector or guarantee of runtime encoder availability.
+`encode_complete_document()`
 chooses the existing animation, multipage or still route from the document,
 with no implicit conversion to a single still. A destination that cannot
 represent the source sequence, or a timed preview without indexed access,
@@ -1709,7 +1708,8 @@ encoding/policy failures, rather than triggering decoder fallback. The `export-b
 operation reads validated MIF1 pixels and invokes the same export engine.
 The additive `export-staged` operation accepts MIF2 only, with the same
 12-byte header and native-endian RGBA layout as MIF1 but a separate 1 GiB
-export-only limit. It requires `/metadata-source`, a read-only private source
+export-only limit and a 32,768-pixel edge bound. Wide rows use bounded blocks
+(up to 256 KiB); the aggregate 67,108,863-pixel limit is unchanged. It requires `/metadata-source`, a read-only private source
 snapshot, and original-pixel request settings. Older workers cannot handle this
 operation; use matched Core and worker builds. Existing request versions 1–5
 remain unchanged for legacy recipes; version 6 adds automatic trim. Version 7 uses `export-selection="sequence"` with the existing `export-animation` operation for normalized APNG/AVIF/TIFF IAS1 streams. TIFF records carry zero delay and loop count. Older workers reject version 7. Version 8 adds the extended HDR still policies,
@@ -1794,29 +1794,22 @@ privacy contract and remaining limitations.
 
 ## Independent HDR rendition pairs
 
-Use `EncoderRegistry.encode_gain_map_pair(sdr, hdr, destination, base_transfer, cancel)`
-with two aligned linear sRGB RGBA `PixelBuffer` instances. Both buffers use
-203 nits per working-light unit; SDR RGB samples must be in [0, 1] and HDR
-samples must be nonnegative and within the selected representation. Alpha must
-match exactly. The `base_transfer` argument is `srgb` (default), `pq`, or `hlg`
-(Rec.2020, 1,000 nits, system gamma 1.2). The signed three-channel gain map
-supports channels that become darker as well as brighter. Inputs are not tone
-mapped, resized, or metadata-transferred. The 160 MiB combined encoded-raster
-budget applies before container assembly. Nonfinite, invalid, or out-of-range
-samples fail rather than clip. The old six generated-rendition profiles are
-unchanged. The destination extension is case-insensitive: `.png` and `.jxl` select the
-PNG and JPEG XL carriers with protocol 14/15 validation. `.jpg`/`.jpeg`,
-`.heif`/`.heic`, and `.avif` select the libuhdr carrier with the existing
-protocol 5 representation contract. These three carriers require `srgb`,
-fully opaque samples, aligned dimensions of 8–8192 pixels per axis, at most
-160 MiB / 32 pixels, and HDR samples no greater than 10000/203 working units.
-The separate source renditions are passed to the raw-pair encoder; the base
-and map are lossy and decoded values are approximate. Each carrier requires
-its corresponding `png-gain-map-pair`, `jxl-gain-map-pair`,
-`uhdr-gain-map-pair`, `heif-gain-map-pair`, or `avif-gain-map-pair` catalog
-flag. Unknown extensions fail instead of implicitly producing JPEG XL.
-All operations run in the existing worker sandbox and reopen the staged
-output before publication.
+The ABI 2 methods `encode_gain_map_pair`, `encode_gain_map_pair_with_primaries`,
+`encode_gain_map_pair_with_icc` and `encode_gain_map_pair_with_icc_transfer`
+are retained as compatibility entry points but always reject independent
+rendition authoring with `ImageError.UNSUPPORTED` (or cancellation). No output
+is staged or modified. All corresponding capability flags report false,
+including when an older worker advertises them. Retired private request
+extensions 17, 19, 20 and 21 are rejected.
+
+To convert an existing HDR image, use `encode_document` with destination-based
+fidelity defaults. To export an externally decoded HDR Media frame, use
+`encode_media_frame` or `encode_media_source`. Ordinary gain-map generation,
+existing custom ICC gain-map decoding and all five gain-map carriers remain
+supported. Test-only native generators remain available for decoder fixtures.
+Automatic texture mipmap selectors (`generate-mipmaps` and suffixed variants)
+also reject with `ImageError.EXPORT`. Existing explicit supplied-level
+collections and individual mip-level conversion remain supported.
 
 For AVIF timed HDR sequences, explicit `max_cll_nits` and `max_fall_nits`
 are accepted only when the installed worker advertises
@@ -1959,8 +1952,8 @@ lossless output is requested; binary tuples always require exact binary values.
 The normalized raster staging limit is 8 Mi pixels for these explicit grids.
 
 For KTX2, append `-zstd` or `-zlib` to an explicit non-Basis payload selector
-or supported geometry selector, including generated mipmap selectors.
-Examples: `bc7-mode6-zstd`, `generate-mipmaps-zlib`,
+or supported supplied-level geometry selector.
+Examples: `bc7-mode6-zstd`,
 `cube-array-mip-chain-bc6h-sfloat-mode11-zstd`, and `mip-array-bc4-zlib`.
 For uncompressed HDR payloads use `none-zstd` or `none-zlib` with the
 selected 16/32-bit linear representation. Outer compression preserves the
@@ -1987,13 +1980,13 @@ Raw unsignaled LDR retains the established sRGB interpretation. KTX/KTX2 also
 accept `astc-linear-<footprint>` for linear storage of SDR samples, converting
 back to sRGB on normalized image decode. The KTX2 HDR selectors are retained.
 All ASTC encoding is lossy. Explicit container ASTC supports the existing
-advanced collection and generated mip selectors; raw ASTC is a single surface.
+advanced supplied-level collection selectors; raw ASTC is a single surface.
 
 DDS/KTX/KTX2 `bc6h-ufloat-balanced`, `bc6h-sfloat-balanced` and `bc7-balanced`
 are optional encoder-effort selections, not new on-disk formats. They choose
 between existing valid modes by decoded squared sample error. The earlier
 mode-specific selectors retain their exact behavior. Balanced modes compose
-with existing collection and generated-mip selectors.
+with existing supplied-level collection selectors.
 
 For OpenEXR, `tiled-mipmaps` or `tiled-ripmaps` generates a bounded hierarchy
 with 64x64 tiles, round-down dimensions and alpha-aware filtering, at 16-bit
@@ -2010,7 +2003,7 @@ buffer export.
 ### Named FLOAT channels and linear BC7
 
 The additive `priority2-parity-closure` capability introduces `bc7-linear`
-for DDS, KTX and KTX2 (including explicit collections, generated mipmaps and
+for DDS, KTX and KTX2 (including explicit collections and
 KTX2 supercompression). Use SDR, 8-bit normalized source precision, `lossless
 = false`, and the existing texture profile policy. The encoder converts sRGB
 color samples to linear storage; the decoder returns normalized color using
@@ -2059,8 +2052,8 @@ map samples, and lower-resolution maps. It reconstructs the full HDR rendition
 into the existing linear working space. The worker advertises `png-gain-map`;
 unsupported or malformed carrier metadata fails explicitly. This is the
 published Android/Skia interoperability convention, not a claim of a finalized
-W3C PNG gain-map extension. The public independent rendition-pair API selects
-PNG when the destination ends in `.png` (case-insensitive).
+W3C PNG gain-map extension. Ordinary HDR conversion selects this carrier
+when an appropriate PNG gain-map representation is requested.
 
 ### Expanded HDR ICC processing
 
@@ -2161,30 +2154,6 @@ exposed. This policy is supported by the native bounded ICC.2 HDR CMM path;
 Glycin fallback cannot attest it and is therefore rejected rather than
 silently ignoring it.
 
-### Explicit wide-gamut independent rendition pairs
-
-`EncoderRegistry.encode_gain_map_pair_with_primaries(sdr, hdr, destination,
-base_transfer, primaries, cancel)` selects `srgb`, `display-p3`, or `rec2020`
-D65 linear RGB math space for all five independent rendition-pair carriers.
-PNG and JPEG XL support all three for sRGB-transfer and PQ bases; HLG
-remains Rec.2020 at its existing 1,000-nit reference display. JPEG Ultra
-HDR, HEIF and AVIF accept all three conventional gamuts with opaque
-sRGB-transfer base renditions only. The original `encode_gain_map_pair`
-method retains its previous validation and defaults for all five carriers.
-The explicit method accepts extended linear-BT.709 working samples when
-both renditions are representable in the selected RGB space. Out-of-gamut
-samples fail instead of clipping; only negligible matrix-rounding noise is
-bounded to the representable range. Alpha must match. PNG signals the base
-with cICP where necessary; JPEG XL signals matching structured primaries in
-the base and alternate rendition. Worker envelope 17 requires the matching
-base version and carrier-specific `*-gain-map-pair-primaries` capability.
-Worker envelope 21 carries explicit conventional primaries for the Ultra
-HDR carriers over base schema 5, requiring each carrier's corresponding
-`*-gain-map-pair-primaries` capability. The libuhdr raw input gamut is
-selected explicitly for both renditions; the decoder uses its returned
-RGB gamut rather than assuming an sRGB base. Arbitrary ICC authoring
-spaces are not inferred from these conventional-primary options.
-
 ### Explicit ICC.2 material visualization
 
 Set `DecodeOptions.icc_visualization_profile` to canonical base64 of an
@@ -2228,43 +2197,6 @@ sample representations, other multichannel carriers, and widths above the
 material budget are rejected. Sparse-matrix LUTs remain typed through their
 terminal spectral projection; arbitrary operations on their packed internal
 representations are not supported.
-
-### Custom ICC independent rendition pairs
-
-`EncoderRegistry.encode_gain_map_pair_with_icc(sdr, hdr, destination, profile,
-cancel)` authors PNG or JPEG XL independent SDR-base rendition pairs. The
-additive `encode_gain_map_pair_with_icc_transfer(sdr, hdr, destination,
-base_transfer, profile, cancel)` also accepts `pq` and `hlg`.
-
-The profile must be a bounded ICC.1 v2/v4 display-class RGB/XYZ matrix-shaper
-profile (at most 1 MiB), with invertible colorants and finite monotonic full-range
-curves, or a supported reversible colorimetric LUT as specified below.
-Matrix-shaper SDR uses the supplied curves. Matrix-shaper PQ and HLG require
-explicit full-range RGB custom-primary CICP signaling, matching fallback
-curves and consistent luminance tags when present. HLG uses the 1000-nit D65
-reference display. All 65,536 codes per channel are validated. Gain ratios
-use the decoded quantized base rather than an unquantized approximation.
-Invalid samples, out-of-gamut values and mismatched alpha are rejected.
-
-Reversible ICC.1 v2/v4 display-class RGB LUT authoring requires an explicit
-relative-colorimetric A2B1 and B2A1 pair (mft1/mft2 or mAB/mBA), full-range
-CICP identifying sRGB, Display P3 or Rec.2020 primaries and the selected
-transfer, and consistent reference luminance. The inverse CMM encodes the
-base; the forward CMM must reproduce the requested light after quantization,
-within the bounded numerical tolerance, before gain ratios are authored.
-Missing inverses, unspecified primaries, floating-point D2B/B2D alternatives,
-and non-reproducible samples are rejected rather than falling back to
-perceptual intent or clipping.
-
-PNG embeds the profile in iCCP without conflicting cICP. JPEG XL retains the
-base ICC and writes a compressed alternate ICC with the same colorants and
-appropriate alternate transfer for matrix-shaper profiles, or explicitly
-structured matching alternate primaries for the reversible LUT path. Separate `png/jxl-gain-map-pair-icc` and
-`png/jxl-gain-map-pair-icc-hdr` capabilities guard the operation. SDR uses
-worker envelope 19; custom HDR uses envelope 20 over the existing 14/15
-representation schemas. The original conventional-primary and five-carrier
-APIs remain compatible. Arbitrary nonlinear LUTs without a supported inverse
-and custom ICC authoring in JPEG Ultra HDR, HEIF and AVIF are not claimed.
 
 ### OpenEXR reference-white authoring
 
@@ -2349,6 +2281,9 @@ unverified and strict conversion still rejects uncertain pixels.
 For verified fallback exports, the normalized crop is selected before the private
 linear pixel stream is written. The worker applies remaining rotation, mirroring,
 straightening and encoding without applying the crop again. Preview resolution does
-not determine export resolution. A selected rectangle may fit the 16,384-pixel
-transport edge limit even if the uncropped source does not. Decoder input limits,
-full-frame transport limits and unverified ICC restrictions remain in force.
+not determine export resolution. A selected rectangle may fit the 32,768-pixel
+private transport edge limit even if the uncropped source does not. The private
+fallback staging path supports wider full frames within the unchanged pixel and
+byte budget by splitting rows into at most 256 KiB blocks. Decoder input limits,
+public Media frame limits, destination format limits and unverified ICC
+restrictions remain in force.

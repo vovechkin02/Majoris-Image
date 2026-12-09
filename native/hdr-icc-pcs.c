@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "hdr-icc-device.h"
 #include "hdr-icc-pcs.h"
 
@@ -17,31 +18,10 @@ typedef struct {
     size_t size;
 } Tag;
 
-/** Reads an ICC big-endian integer. */
-static uint32_t u32(const uint8_t *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-        ((uint32_t)data[2] << 8) | data[3];
-}
-
-/** Reads a network-order unsigned short. */
-static unsigned u16(const uint8_t *data)
-{
-    return ((unsigned)data[0] << 8) | data[1];
-}
-
-/** Stores a network-order integer. */
-static void put32(uint8_t *data, uint32_t value)
-{
-    for (unsigned i = 0; i < 4; i++) {
-        data[i] = (uint8_t)(value >> (24 - 8 * i));
-    }
-}
-
 /** Reads a binary32 sample. */
 static float f32(const uint8_t *data)
 {
-    uint32_t bits = u32(data);
+    uint32_t bits = image_read_be32(data);
     float value;
     memcpy(&value, &bits, sizeof(value));
     return value;
@@ -52,13 +32,13 @@ static void put_float(uint8_t *data, float value)
 {
     uint32_t bits;
     memcpy(&bits, &value, sizeof(bits));
-    put32(data, bits);
+    image_write_be32(data, bits);
 }
 
 /** Reads a signed s15Fixed16 coordinate. */
 static double fixed(const uint8_t *data)
 {
-    uint32_t bits = u32(data);
+    uint32_t bits = image_read_be32(data);
     return (bits > INT32_MAX ? (double)bits - 4294967296.0 : bits) / 65536.0;
 }
 
@@ -66,10 +46,10 @@ static double fixed(const uint8_t *data)
 static Tag find_tag(const uint8_t *data, size_t size, const char *name)
 {
     Tag result = {0};
-    if (!data || size < 132 || size > MAX_PROFILE_SIZE || u32(data) != size) {
+    if (!data || size < 132 || size > MAX_PROFILE_SIZE || image_read_be32(data) != size) {
         return result;
     }
-    unsigned count = u32(data + 128);
+    unsigned count = image_read_be32(data + 128);
     if (count > 1024 || count > (size - 132) / 12) {
         return result;
     }
@@ -78,7 +58,7 @@ static Tag find_tag(const uint8_t *data, size_t size, const char *name)
         if (memcmp(entry, name, 4)) {
             continue;
         }
-        size_t offset = u32(entry + 4), length = u32(entry + 8);
+        size_t offset = image_read_be32(entry + 4), length = image_read_be32(entry + 8);
         if (result.data || offset % 4 || offset < 132 + 12 * count ||
             offset > size || length < 8 || length > size - offset) {
             return (Tag){0};
@@ -92,7 +72,7 @@ static Tag find_tag(const uint8_t *data, size_t size, const char *name)
 bool image_hdr_icc_pcs_requires_projection(const uint8_t *profile, size_t size)
 {
     return profile && size >= 132 && profile[8] == 5 &&
-        (u32(profile + 100) || find_tag(profile, size, "svcn").data ||
+        (image_read_be32(profile + 100) || find_tag(profile, size, "svcn").data ||
          find_tag(profile, size, "c2sp").data || find_tag(profile, size, "s2cp").data);
 }
 
@@ -100,7 +80,7 @@ bool image_hdr_icc_pcs_requires_projection(const uint8_t *profile, size_t size)
 static bool matrix_tag(Tag tag, double matrix[3][3])
 {
     if (!tag.data || tag.size != 84 || !image_hdr_icc_mpe_supported(tag.data, tag.size, true) ||
-        u32(tag.data + 12) != 1 || u32(tag.data + 16) != 24 ||
+        image_read_be32(tag.data + 12) != 1 || image_read_be32(tag.data + 16) != 24 ||
         memcmp(tag.data + 24, "matf", 4)) {
         return false;
     }
@@ -135,7 +115,7 @@ static bool connection(const uint8_t *profile, size_t size, double matrix[3][3])
         return false;
     }
     if (!forward.data && !reverse.data) {
-        if (!u32(profile + 100)) {
+        if (!image_read_be32(profile + 100)) {
             return false;
         }
         for (unsigned i = 0; i < 3; i++) {
@@ -190,9 +170,9 @@ static double wavelength(unsigned bits)
 /** Validates an ICC spectral range and its bounded sampling count. */
 static bool read_range_minimum(const uint8_t *data, SpectralRange *range, double minimum_nm)
 {
-    range->start_nm = wavelength(u16(data));
-    range->end_nm = wavelength(u16(data + 2));
-    range->count = u16(data + 4);
+    range->start_nm = wavelength(image_read_be16(data));
+    range->end_nm = wavelength(image_read_be16(data + 2));
+    range->count = image_read_be16(data + 4);
     return range->start_nm >= minimum_nm && range->end_nm <= 830 &&
         range->end_nm > range->start_nm && range->count >= 3 &&
         range->count <= MAX_SPECTRAL_SAMPLES;
@@ -244,7 +224,7 @@ typedef struct {
 /** Reads a finite nonnegative float16, uint16 or float32 spectral array. */
 static bool spectral_white(Tag white, unsigned count)
 {
-    if (!white.data || white.size < 8 || u32(white.data + 4)) {
+    if (!white.data || white.size < 8 || image_read_be32(white.data + 4)) {
         return false;
     }
     if (!memcmp(white.data, "fl32", 4)) {
@@ -260,7 +240,7 @@ static bool spectral_white(Tag white, unsigned count)
         return false;
     }
     for (unsigned i = 0; i < count; i++) {
-        unsigned bits = u16(white.data + 8 + 2 * i);
+        unsigned bits = image_read_be16(white.data + 8 + 2 * i);
         if ((bits & 0x8000) || (bits & 0x7c00) == 0x7c00) {
             return false;
         }
@@ -302,18 +282,18 @@ static bool fluorescence_projection(const uint8_t *profile, size_t size, unsigne
         (!sparse && channels != outgoing.count * incident.count) ||
         !spectral_white(white, channels) || !viewing.data || viewing.size < 108 ||
         memcmp(viewing.data, "svcn\0\0\0\0", 8) ||
-        !read_range(viewing.data + 12, &observer) || u16(viewing.data + 18)) {
+        !read_range(viewing.data + 12, &observer) || image_read_be16(viewing.data + 18)) {
         return false;
     }
     size_t offset = 28 + 12 * observer.count;
     if (offset + 8 > viewing.size ||
         !read_range_minimum(viewing.data + offset, &illuminant, 250) ||
-        u16(viewing.data + offset + 6) ||
+        image_read_be16(viewing.data + offset + 6) ||
         viewing.size != 60 + 12 * observer.count + 4 * illuminant.count ||
         incident.start_nm > outgoing.start_nm || incident.end_nm < outgoing.end_nm ||
         illuminant.start_nm > incident.start_nm || illuminant.end_nm < incident.end_nm ||
         outgoing.start_nm > observer.start_nm || outgoing.end_nm < observer.end_nm ||
-        (u32(viewing.data + 8) != 1 && !find_tag(profile, size, "c2sp").data)) {
+        (image_read_be32(viewing.data + 8) != 1 && !find_tag(profile, size, "c2sp").data)) {
         return false;
     }
     const uint8_t *cmf = viewing.data + 20;
@@ -404,21 +384,21 @@ static bool spectral_weights(const uint8_t *profile, size_t size, unsigned n,
             memcmp(profile + 100, "ts", 2)) ||
         !viewing.data || viewing.size < 108 ||
         memcmp(viewing.data, "svcn\0\0\0\0", 8) ||
-        !read_range(viewing.data + 12, &observer_range) || u16(viewing.data + 18) ||
+        !read_range(viewing.data + 12, &observer_range) || image_read_be16(viewing.data + 18) ||
         !white.data || white.size != 8 + 4 * n || memcmp(white.data, "fl32\0\0\0\0", 8)) {
         return false;
     }
     size_t illuminant_offset = 28 + 12 * observer_range.count;
     if (illuminant_offset + 8 > viewing.size ||
         !read_range(viewing.data + illuminant_offset, &illuminant_range) ||
-        u16(viewing.data + illuminant_offset + 6) ||
+        image_read_be16(viewing.data + illuminant_offset + 6) ||
         viewing.size != 60 + 12 * observer_range.count + 4 * illuminant_range.count ||
         observer_range.start_nm > pcs.start_nm || observer_range.end_nm < pcs.end_nm ||
         illuminant_range.start_nm > pcs.start_nm || illuminant_range.end_nm < pcs.end_nm) {
         return false;
     }
     // A custom observer requires an explicit standard-PCS conversion.
-    if (u32(viewing.data + 8) != 1 && !find_tag(profile, size, "c2sp").data) {
+    if (image_read_be32(viewing.data + 8) != 1 && !find_tag(profile, size, "c2sp").data) {
         return false;
     }
     const uint8_t *observer = viewing.data + 20;
@@ -472,17 +452,17 @@ typedef struct {
 static bool spectral_chain(Tag input, unsigned inputs, unsigned n, SpectralChain *chain)
 {
     if (!input.data || input.size < 36 || memcmp(input.data, "mpet\0\0\0\0", 8) ||
-        u16(input.data + 8) != inputs || u16(input.data + 10) != n) {
+        image_read_be16(input.data + 8) != inputs || image_read_be16(input.data + 10) != n) {
         return false;
     }
-    unsigned count = u32(input.data + 12);
+    unsigned count = image_read_be32(input.data + 12);
     if (!count || count > 32 || count > (input.size - 16) / 8) {
         return false;
     }
     unsigned channels = inputs;
     for (unsigned i = 0; i < count; i++) {
-        size_t offset = u32(input.data + 16 + 8 * i);
-        size_t size = u32(input.data + 20 + 8 * i);
+        size_t offset = image_read_be32(input.data + 16 + 8 * i);
+        size_t size = image_read_be32(input.data + 20 + 8 * i);
         if (offset % 4 || offset < 16 + 8 * count || offset > input.size ||
             size < 12 || size > input.size - offset) {
             return false;
@@ -495,8 +475,8 @@ static bool spectral_chain(Tag input, unsigned inputs, unsigned n, SpectralChain
                 return false;
             }
         }
-        unsigned output = u16(data + 10);
-        if (u32(data + 4) || u16(data + 8) != channels || !output ||
+        unsigned output = image_read_be16(data + 10);
+        if (image_read_be32(data + 4) || image_read_be16(data + 8) != channels || !output ||
             output > MAX_SPECTRAL_SAMPLES) {
             return false;
         }
@@ -512,7 +492,7 @@ static bool spectral_chain(Tag input, unsigned inputs, unsigned n, SpectralChain
 static bool fold_matrix(Tag matrix, double weights[3][MAX_SPECTRAL_SAMPLES],
     double bias[3])
 {
-    unsigned inputs = u16(matrix.data + 8), outputs = u16(matrix.data + 10);
+    unsigned inputs = image_read_be16(matrix.data + 8), outputs = image_read_be16(matrix.data + 10);
     if (memcmp(matrix.data, "matf", 4) || matrix.size != 12 + 4 * outputs * (inputs + 1)) {
         return false;
     }
@@ -550,7 +530,7 @@ static uint8_t *project_element(Tag input, const double weights[3][MAX_SPECTRAL_
     const double bias[3], size_t *length)
 {
     const uint8_t *element = input.data;
-    unsigned n = u16(element + 10);
+    unsigned n = image_read_be16(element + 10);
     bool matrix = !memcmp(element, "matf", 4);
     size_t points = 1, header = matrix ? 12 : 28;
     if (!matrix) {
@@ -571,7 +551,7 @@ static uint8_t *project_element(Tag input, const double weights[3][MAX_SPECTRAL_
     } else {
         points = 4;
     }
-    if (u16(element + 8) != 3 || input.size != header + 4 * points * n) {
+    if (image_read_be16(element + 8) != 3 || input.size != header + 4 * points * n) {
         return NULL;
     }
     *length = header + 12 * points;
@@ -625,20 +605,20 @@ static uint8_t *append_spectral_projection(const SpectralChain *chain, unsigned 
         return NULL;
     }
     memcpy(result, "mpet", 4);
-    put32(result + 8, (chain->inputs << 16) | 3);
-    put32(result + 12, chain->count + 1);
+    image_write_be32(result + 8, (chain->inputs << 16) | 3);
+    image_write_be32(result + 12, chain->count + 1);
     size_t cursor = 16 + 8 * (chain->count + 1);
     for (unsigned i = 0; i < chain->count; i++) {
         Tag record = chain->element[i];
-        put32(result + 16 + 8 * i, (uint32_t)cursor);
-        put32(result + 20 + 8 * i, (uint32_t)record.size);
+        image_write_be32(result + 16 + 8 * i, (uint32_t)cursor);
+        image_write_be32(result + 20 + 8 * i, (uint32_t)record.size);
         memcpy(result + cursor, record.data, record.size);
         cursor += (record.size + 3) & ~(size_t)3;
     }
-    put32(result + 16 + 8 * chain->count, (uint32_t)cursor);
-    put32(result + 20 + 8 * chain->count, (uint32_t)matrix_size);
+    image_write_be32(result + 16 + 8 * chain->count, (uint32_t)cursor);
+    image_write_be32(result + 20 + 8 * chain->count, (uint32_t)matrix_size);
     memcpy(result + cursor, "matf", 4);
-    put32(result + cursor + 8, (n << 16) | 3);
+    image_write_be32(result + cursor + 8, (n << 16) | 3);
     for (unsigned c = 0; c < 3; c++) {
         for (unsigned j = 0; j < n; j++) {
             put_float(result + cursor + 12 + 4 * (c * n + j), (float)weights[c][j]);
@@ -666,7 +646,7 @@ static uint8_t *spectral_mpe(Tag input, unsigned inputs, unsigned n,
         return append_spectral_projection(&chain, n, weights, length);
     }
     unsigned first = 0;
-    while (first + 1 < chain.count && u16(chain.element[first].data + 10) == 3) {
+    while (first + 1 < chain.count && image_read_be16(chain.element[first].data + 10) == 3) {
         first++;
     }
     double folded[3][MAX_SPECTRAL_SAMPLES], bias[3] = {0};
@@ -695,12 +675,12 @@ static uint8_t *spectral_mpe(Tag input, unsigned inputs, unsigned n,
         return NULL;
     }
     memcpy(result, "mpet\0\0\0\0\0\3\0\3", 12);
-    put32(result + 12, first + 1);
+    image_write_be32(result + 12, first + 1);
     size_t cursor = 16 + 8 * (first + 1);
     for (unsigned i = 0; i <= first; i++) {
         Tag record = i == first ? (Tag){projected, projected_size} : chain.element[i];
-        put32(result + 16 + 8 * i, (uint32_t)cursor);
-        put32(result + 20 + 8 * i, (uint32_t)record.size);
+        image_write_be32(result + 16 + 8 * i, (uint32_t)cursor);
+        image_write_be32(result + 20 + 8 * i, (uint32_t)record.size);
         memcpy(result + cursor, record.data, record.size);
         cursor += (record.size + 3) & ~(size_t)3;
     }
@@ -721,10 +701,10 @@ static double sparse_value(const uint8_t *data, unsigned encoding)
         return data[0] / 255.0;
     }
     if (encoding == 2) {
-        return u16(data) / 65535.0;
+        return image_read_be16(data) / 65535.0;
     }
     if (encoding == 3) {
-        unsigned bits = u16(data), exponent = (bits >> 10) & 31, mantissa = bits & 1023;
+        unsigned bits = image_read_be16(data), exponent = (bits >> 10) & 31, mantissa = bits & 1023;
         double value = exponent == 31 ? NAN : exponent == 0 ? ldexp(mantissa, -24) :
             ldexp(1 + mantissa / 1024.0, (int)exponent - 15);
         return bits & 0x8000 ? -value : value;
@@ -750,11 +730,11 @@ static size_t project_sparse_matrix(const uint8_t *data, size_t size, unsigned e
     const unsigned widths[] = {0, 1, 2, 2, 4};
     unsigned rows = projection->rows, columns = projection->columns;
     size_t header = 6 + 2 * rows;
-    if (encoding < 1 || encoding > 4 || size < header || u16(data) != rows ||
-        u16(data + 2) != columns || u16(data + 4)) {
+    if (encoding < 1 || encoding > 4 || size < header || image_read_be16(data) != rows ||
+        image_read_be16(data + 2) != columns || image_read_be16(data + 4)) {
         return 0;
     }
-    unsigned entries = u16(data + 4 + 2 * rows), width = widths[encoding];
+    unsigned entries = image_read_be16(data + 4 + 2 * rows), width = widths[encoding];
     size_t indices_end = header + 2 * entries;
     size_t values_start = (indices_end + 3) & ~(size_t)3;
     size_t values_end = values_start + entries * width;
@@ -767,13 +747,13 @@ static size_t project_sparse_matrix(const uint8_t *data, size_t size, unsigned e
     }
     memset(xyz, 0, 3 * sizeof(*xyz));
     for (unsigned row = 0; row < rows; row++) {
-        unsigned first = u16(data + 4 + 2 * row), last = u16(data + 6 + 2 * row);
+        unsigned first = image_read_be16(data + 4 + 2 * row), last = image_read_be16(data + 6 + 2 * row);
         if (first > last || last > entries) {
             return 0;
         }
         unsigned previous = 0;
         for (unsigned i = first; i < last; i++) {
-            unsigned column = u16(data + header + 2 * i);
+            unsigned column = image_read_be16(data + header + 2 * i);
             double sample = sparse_value(data + values_start + i * width, encoding);
             if (column >= columns || (i > first && column <= previous) ||
                 !isfinite(sample) || sample < 0 || sample > 128) {
@@ -798,10 +778,10 @@ static uint8_t *project_sparse_lut(Tag tag, unsigned equivalent,
     const FluorescenceProjection *projection, size_t *length)
 {
     if (!tag.data || tag.size < 32 || memcmp(tag.data, "smet\0\0\0\0", 8) ||
-        u16(tag.data + 10) != equivalent || u16(tag.data + 14)) {
+        image_read_be16(tag.data + 10) != equivalent || image_read_be16(tag.data + 14)) {
         return NULL;
     }
-    unsigned inputs = u16(tag.data + 8), encoding = u16(tag.data + 12);
+    unsigned inputs = image_read_be16(tag.data + 8), encoding = image_read_be16(tag.data + 12);
     if (!inputs || inputs > 8 || encoding < 1 || encoding > 4) {
         return NULL;
     }
@@ -852,10 +832,10 @@ static uint8_t *sparse_mpe(Tag input, unsigned inputs, unsigned equivalent,
     const FluorescenceProjection *projection, size_t *length)
 {
     if (!input.data || input.size < 56 || memcmp(input.data, "mpet\0\0\0\0", 8) ||
-        u16(input.data + 8) != inputs || u16(input.data + 10) != equivalent) {
+        image_read_be16(input.data + 8) != inputs || image_read_be16(input.data + 10) != equivalent) {
         return NULL;
     }
-    unsigned count = u32(input.data + 12);
+    unsigned count = image_read_be32(input.data + 12);
     if (!count || count > 32 || count > (input.size - 16) / 8) {
         return NULL;
     }
@@ -863,10 +843,10 @@ static uint8_t *sparse_mpe(Tag input, unsigned inputs, unsigned equivalent,
     size_t bytes = 16 + 8 * count;
     unsigned channels = inputs;
     for (unsigned i = 0; i < count; i++) {
-        size_t offset = u32(input.data + 16 + 8 * i), extent = u32(input.data + 20 + 8 * i);
+        size_t offset = image_read_be32(input.data + 16 + 8 * i), extent = image_read_be32(input.data + 20 + 8 * i);
         if (offset < 16 + 8 * count || offset % 4 || offset > input.size ||
             extent < 12 || extent > input.size - offset ||
-            u16(input.data + offset + 8) != channels) {
+            image_read_be16(input.data + offset + 8) != channels) {
             return NULL;
         }
         records[i] = (Tag){input.data + offset, extent};
@@ -877,7 +857,7 @@ static uint8_t *sparse_mpe(Tag input, unsigned inputs, unsigned equivalent,
                 return NULL;
             }
         }
-        channels = u16(records[i].data + 10);
+        channels = image_read_be16(records[i].data + 10);
         if (i + 1 < count) {
             if (!channels || channels > MAX_SPECTRAL_SAMPLES) {
                 return NULL;
@@ -902,13 +882,13 @@ static uint8_t *sparse_mpe(Tag input, unsigned inputs, unsigned equivalent,
         return NULL;
     }
     memcpy(result, "mpet", 4);
-    put32(result + 8, (inputs << 16) | 3);
-    put32(result + 12, count);
+    image_write_be32(result + 8, (inputs << 16) | 3);
+    image_write_be32(result + 12, count);
     size_t cursor = 16 + 8 * count;
     records[count - 1] = (Tag){projected, projected_size};
     for (unsigned i = 0; i < count; i++) {
-        put32(result + 16 + 8 * i, (uint32_t)cursor);
-        put32(result + 20 + 8 * i, (uint32_t)records[i].size);
+        image_write_be32(result + 16 + 8 * i, (uint32_t)cursor);
+        image_write_be32(result + 20 + 8 * i, (uint32_t)records[i].size);
         memcpy(result + cursor, records[i].data, records[i].size);
         cursor += (records[i].size + 3) & ~(size_t)3;
     }
@@ -928,14 +908,14 @@ static uint8_t *colorimetric_mpe(Tag input, unsigned inputs, const double matrix
     if (!image_hdr_icc_mpe_supported_device(input.data, input.size, inputs)) {
         return NULL;
     }
-    unsigned count = u32(input.data + 12);
+    unsigned count = image_read_be32(input.data + 12);
     if (count >= 32) {
         return NULL;
     }
     size_t bytes = 16 + 8 * (count + 1) + 60;
     for (unsigned i = 0; i < count; i++) {
-        size_t offset = u32(input.data + 16 + 8 * i);
-        size_t len = u32(input.data + 20 + 8 * i);
+        size_t offset = image_read_be32(input.data + 16 + 8 * i);
+        size_t len = image_read_be32(input.data + 20 + 8 * i);
         const uint8_t *element = input.data + offset;
         if (memcmp(element, "matf", 4) && memcmp(element, "clut", 4) &&
             memcmp(element, "xclt", 4) && memcmp(element, "cvst", 4) &&
@@ -952,18 +932,18 @@ static uint8_t *colorimetric_mpe(Tag input, unsigned inputs, const double matrix
         return NULL;
     }
     memcpy(result, input.data, 12);
-    put32(result + 12, count + 1);
+    image_write_be32(result + 12, count + 1);
     size_t cursor = 16 + 8 * (count + 1);
     for (unsigned i = 0; i < count; i++) {
-        size_t offset = u32(input.data + 16 + 8 * i);
-        size_t len = u32(input.data + 20 + 8 * i);
-        put32(result + 16 + 8 * i, (uint32_t)cursor);
-        put32(result + 20 + 8 * i, (uint32_t)len);
+        size_t offset = image_read_be32(input.data + 16 + 8 * i);
+        size_t len = image_read_be32(input.data + 20 + 8 * i);
+        image_write_be32(result + 16 + 8 * i, (uint32_t)cursor);
+        image_write_be32(result + 20 + 8 * i, (uint32_t)len);
         memcpy(result + cursor, input.data + offset, len);
         cursor += (len + 3) & ~(size_t)3;
     }
-    put32(result + 16 + 8 * count, (uint32_t)cursor);
-    put32(result + 20 + 8 * count, 60);
+    image_write_be32(result + 16 + 8 * count, (uint32_t)cursor);
+    image_write_be32(result + 20 + 8 * count, 60);
     memcpy(result + cursor, "matf\0\0\0\0\0\3\0\3", 12);
     for (unsigned c = 0; c < 3; c++) {
         for (unsigned j = 0; j < 3; j++) {
@@ -1003,14 +983,14 @@ uint8_t *image_hdr_icc_pcs_project(const uint8_t *profile, size_t size, size_t *
     uint8_t *mpe;
     Tag input = find_tag(profile, size, "D2B1");
     if (sparse) {
-        unsigned equivalent = u16(profile + 102);
+        unsigned equivalent = image_read_be16(profile + 102);
         FluorescenceProjection projection;
         if (!fluorescence_projection(profile, size, equivalent, true, adapt, &projection)) {
             return NULL;
         }
         mpe = sparse_mpe(input, inputs, equivalent, &projection, &length);
-    } else if (u32(profile + 100)) {
-        unsigned n = u16(profile + 102);
+    } else if (image_read_be32(profile + 100)) {
+        unsigned n = image_read_be16(profile + 102);
         double weights[3][MAX_SPECTRAL_SAMPLES];
         if (!spectral_weights(profile, size, n, adapt, weights)) {
             return NULL;
@@ -1036,14 +1016,14 @@ uint8_t *image_hdr_icc_pcs_project(const uint8_t *profile, size_t size, size_t *
         return NULL;
     }
     memcpy(result, profile, 128);
-    put32(result, (uint32_t)*result_size);
+    image_write_be32(result, (uint32_t)*result_size);
     memset(result + 84, 0, 44);
-    put32(result + 68, 0xf6d6);
-    put32(result + 72, 0x10000);
-    put32(result + 76, 0xd32d);
+    image_write_be32(result + 68, 0xf6d6);
+    image_write_be32(result + 72, 0x10000);
+    image_write_be32(result + 76, 0xd32d);
     unsigned first = rgb ? 0 : 1;
     unsigned count = 4 - first;
-    put32(result + 128, count);
+    image_write_be32(result + 128, count);
     const char *names[] = {"cicp", "wtpt", "lumi", "D2B1"};
     const size_t lengths[] = {12, 20, 20, length};
     uint8_t white[20] = {0};
@@ -1057,8 +1037,8 @@ uint8_t *image_hdr_icc_pcs_project(const uint8_t *profile, size_t size, size_t *
         }
         uint8_t *entry = result + 132 + 12 * (i - first);
         memcpy(entry, names[i], 4);
-        put32(entry + 4, (uint32_t)cursor);
-        put32(entry + 8, (uint32_t)lengths[i]);
+        image_write_be32(entry + 4, (uint32_t)cursor);
+        image_write_be32(entry + 8, (uint32_t)lengths[i]);
         memcpy(result + cursor, payloads[i], lengths[i]);
         cursor += lengths[i];
     }

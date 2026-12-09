@@ -52,36 +52,30 @@ this includes uncommon formats, HDR gain maps, and valid complex source layouts.
 A format must not disappear from viewing, still conversion, or compatible image
 sequence conversion just because it also supports professional authoring.
 
-## Compatibility-only authoring
+## Specialist authoring retirement
 
-Existing explicit output selectors and public rendition-pair APIs are maintained
-for ABI 2 and existing callers, not promoted as normal image-control features.
-Normal consumers use destination-based fidelity settings with document, page,
-frame, crop, or whole-animation export. `ExportOptions.for_destination()` and
-`for_conversion()` expose the same policy for customized requests. This path is distinct from authoring
-an independent SDR/HDR pair, constructing a GPU texture hierarchy, creating
-named EXR channel planes, and selecting historical storage or compression layouts.
-There is no new authoring mode, optional codec dependency, or reduced format
-profile in this release. Existing layout-specific tests remain active.
+All existing format identifiers, codec dependencies, source interpretation and
+ordinary single-image, frame, page, crop and compatible sequence conversion
+remain required. In particular, gain-map reconstruction, generation from a
+single HDR image, ICC interpretation and existing texture mip/cube decoding
+remain supported.
 
-- Maintain the decode and source interpretation paths even if the equivalent
-  authoring operation is outside the normal scope. In particular, ICC LUT and
-  spectral transforms, HDR gain-map reconstruction and texture decoding may
-  directly affect the visible image and cannot simply be removed.
-- Ordinary conversion need not reproduce the source's storage organization,
-  tile layout, compression algorithm, texture hierarchy, or private editing
-  state; it must preserve the visible content and supported fidelity properties.
-- Explicit mipmap generation, cube arrays, named channels, custom independently
-  authored HDR rendition pairs, specialized sample grids and sequence assembly
-  are compatibility-only operations. Do not expand or advertise them as host
-  controls. Any removal of their existing public contracts requires an explicit
-  ABI and protocol migration; do not disable tests or silently ignore options.
+Independent SDR/HDR rendition-pair authoring and automatic generation of new
+DDS/KTX/KTX2 mip hierarchies are retired from the runtime. Existing ABI 2
+rendition-pair method symbols return `ImageError.UNSUPPORTED` (or cancellation);
+`generate-mipmaps` and its suffix variants fail export validation. The legacy
+catalog keys remain present but false, and retired worker extensions are
+rejected. See the [migration contract](api-2.md#independent-hdr-rendition-pairs).
+Test-only native fixture builders retain the ability to create externally
+representative inputs, but are not linked into the production worker.
 
-`EncoderLayouts` owns shared explicit layout selection and validation;
-`EncoderCatalog` owns the legacy capability description, and
-`GainMapPairExporter` and `GainMapPairWriter` own independent rendition
-assembly. These are private implementation boundaries, not new plugins,
-consumer APIs, or alternative image processing pipelines.
+Existing explicit collection layouts, EXR channel/layout authoring, sequence
+assembly and specialist sample-grid settings remain compatibility-only pending
+a separate migration that distinguishes source-preserving conversion from
+fresh authoring. Obsolete creative adjustment properties accept only their
+existing neutral defaults. Do not expand these interfaces or silently ignore
+an unsupported request. Ordinary conversion uses `ExportOptions.for_destination()`
+or `for_conversion()` and does not require specialist authoring controls.
 
 ## Completion criteria
 
@@ -107,6 +101,8 @@ transform. Generic Glycin 1 ICC fallback remains unverified; it must not be
 reported as color managed or used for strict fidelity export without evidence.
 Compatible SDR sequences use common Rec.2020 staging in supported carriers;
 colors outside that gamut and independent per-frame profiles remain limited.
+Consumers can inspect the common destination profile with `plan_complete_document()`;
+this is not a per-pixel gamut-loss measurement.
 
 ### Monitor presentation
 
@@ -124,9 +120,10 @@ HDR encoding. Structural tags are regenerated or omitted, and selected TIFF
 and HEIF/AVIF images use page-local metadata rather than borrowing tags from
 another image. Native PNG/JPEG XL metadata insertion preserves the encoded
 raster. Direct HDR HEIF/AVIF and Ultra HDR JPEG use their codec metadata APIs.
-APNG and JPEG XL can retain compatible global descriptive metadata; HEIF/AVIF
+APNG, JPEG XL and WebP can retain compatible global descriptive metadata; HEIF/AVIF
 collections retain compatible item-local EXIF/XMP. Crops stage selected
-original-resolution rows without raising full-frame fallback limits.
+original-resolution rows. Private fallback staging allows wider rows within the
+unchanged aggregate pixel and byte budgets; decoder limits still apply.
 Unsupported private fields and container-specific metadata are not a general
 metadata-editing requirement. See [metadata preservation](metadata-preservation.md)
 for specific carrier and privacy restrictions.

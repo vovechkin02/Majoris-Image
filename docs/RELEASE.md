@@ -3,7 +3,7 @@
 ImageKit is a reusable image display, conversion and crop control. Its existing
 viewing and conversion format inventory, native codecs, ABI 2 and worker
 protocol compatibility are retained. Specialist legacy authoring interfaces
-remain compatibility-only; see [product scope](product-scope.md) and
+are retired or compatibility-only; see [product scope](product-scope.md) and
 [format coverage](format-scope.md).
 
 ## Full software qualification
@@ -24,16 +24,24 @@ monitored maintainer identity in `debian/control` and the current entry in
 Change it before testing because it is part of the source fingerprint.
 
 Supply the nine checksum-pinned licensed camera RAW files and independent
-real-world image corpus described in [testing](TESTING.md). Then run:
+real-world image corpus described in [testing](TESTING.md), using absolute
+fixture paths. Then run:
 
 ```sh
 meson setup release-build -Dextended_tests=true -Dglycin=enabled \
   -Dsequence=enabled -Dultrahdr=enabled -Dintrospection=enabled \
   -Draw_fixtures=/absolute/path/raw -Dimage_corpus=/absolute/path/images.tsv
+python3 tests/release/qualify.py release-build --preflight
 sh tests/release/qualify-debian.sh release-build
 ```
 
-This command creates a clean POSIX source tarball from the current source,
+The optional standalone preflight validates the configured full profile, source
+identity and both fixture inventories without installing packages or claiming
+test success. The package gate repeats it after reconfiguration, before any
+package build or installed-package changes. The full gate still executes the
+actual RAW and image-corpus tests.
+
+The package gate creates a clean POSIX source tarball from the current source,
 verifies modes and source identity after extraction, builds all five Debian
 packages without diagnostic or nocheck profiles, and runs both installation
 cycles with the C, Vala, GI, Files, Photos, HDR gain-map, thumbnail and concurrent
@@ -50,9 +58,15 @@ only after successful software qualification, `release-evidence.json`.
 The latter identifies the source SHA-256, installed package payload inventories,
 package archive hashes, required test count, exact qualification log hash and
 outstanding qualification categories.
-The successful run copies the exact tested package files and source tarball into
-`release-artifacts`. The protected release CI uploads these alongside logs.
-A successful benchmark run is not a matched performance acceptance decision.
+The exact candidate package files and source tarball are copied into
+`release-artifacts` as soon as package compilation succeeds, even if later
+qualification fails. Artifact presence alone does not establish qualification;
+require fresh `release-evidence.json`. The protected release CI uploads these
+alongside logs.
+A successful benchmark run is not a matched performance acceptance decision. The required consumer codec matrix exercises all 34 still encoder
+identifiers in the full profile. Matched performance must include fingerprinted
+ordinary preview, crop, thumbnail and GIF traversal requests in addition to
+the existing scaling and lifecycle workloads. See [testing](TESTING.md).
 
 ## Clean source packaging
 
@@ -79,13 +93,14 @@ a trusted runner. Keep them with the exact tested packages.
 
 ## Current status
 
-The supplied earlier Codex baseline reported 89/89 Meson suites passed, all
-five production Debian packages built, and both installed-consumer cycles
-passed. That historical evidence predates the subsequent wide-gamut sequence,
-metadata, scope and qualification changes. This release candidate has passed
-99 Python policy/regression tests and declaration-documentation coverage;
-the full native and Vala build and actual target qualification have not been
-rerun here. See the [current verification report](verification/verification-priority5-release-cleanup.md).
+The last supplied Codex baseline (before the latest specialist retirement,
+consolidation, fidelity and codec-matrix changes) reported 91/91 Meson suites
+passed, 99/99 Python tests, all five production Debian packages built, and both
+installed-consumer cycles passed. Those are historical results, not evidence
+for this revision. The current candidate has passed 105 Python release tests
+and declaration-documentation coverage. The current native/Vala build, 34-codec
+matrix, matched performance workloads, package and actual target qualification
+remain to be executed. See the [current verification report](verification/verification-final-priority5-production-integration.md).
 
 Known software limitations include unverified generic Glycin ICC fallback,
 colors outside the common Rec.2020 sequence staging gamut, carrier-dependent
@@ -97,7 +112,7 @@ metadata retention and bounded full-frame fallback exports. See
 Full production readiness requires actual Photos, Files and Media integration,
 matched target performance, calibrated physical HDR and wide-gamut display
 measurements, and physical GPU measurements. Synthetic sample consumers and
-policy tests do not substitute for these observations. Follow
+policy tests do not substitute for these observations. Follow the [consumer integration guide](consumer-integration.md) and
 [target qualification](target-qualification.md) and retain the original
 measurements and observations outside the source tree. After the target check
 passes, review the original evidence and run on the qualified system:

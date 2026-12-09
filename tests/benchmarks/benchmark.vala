@@ -194,6 +194,21 @@ private async void measure_preloading (string mode, ImageSource source,
     }
 }
 
+/** Adds geometry and the canonical linear RGBA bytes to a reproducible digest. */
+private void hash_pixels (Checksum digest, PixelBuffer pixels) {
+    var geometry = "%d:%d:%d:".printf (pixels.width, pixels.height, pixels.stride);
+    digest.update (geometry.data, geometry.length);
+    digest.update (pixels.bytes.get_data (), pixels.bytes.get_size ());
+}
+
+/** Reports the decoded output independently of source paths and container metadata. */
+private void report_pixels (PixelBuffer pixels) {
+    var digest = new Checksum (ChecksumType.SHA256);
+    hash_pixels (digest, pixels);
+    stdout.printf ("Consumer-output-sha256 %s\n", digest.get_string ());
+}
+
+/** Measures the complete ordinary request with a separate correctness fingerprint. */
 private async void measure (string mode, ImageSource source, File? remote) throws Error {
     if (mode.has_prefix ("export-")) {
         yield measure_export (mode.substring ("export-".length), source, remote);
@@ -205,12 +220,25 @@ private async void measure (string mode, ImageSource source, File? remote) throw
     if (mode == "render") {
         var transform = new RenderOptions ();
         transform.turns = 1;
+        transform.crop_x = transform.crop_y = 0.25;
+        transform.crop_width = transform.crop_height = 0.5;
         var pixels = yield registry.render (source, transform, 1024);
+        record_phase ("workload", began);
         stdout.printf ("Rendered %d × %d, %zu bytes\n", pixels.width, pixels.height,
             pixels.bytes.get_size ());
+        report_pixels (pixels);
+        return;
     } else if (mode == "thumbnail") {
         var png = yield new ThumbnailService ().generate (source, 256);
+        record_phase ("workload", began);
         stdout.printf ("PNG bytes %zu\n", png.get_size ());
+        // PNG metadata includes the source URI and modification time. Hash the
+        // decoded raster instead; validation is outside the timed request.
+        var thumbnail = yield ImageSource.from_bytes (png);
+        var decoded = yield registry.open (thumbnail);
+        assert (decoded.width <= 256 && decoded.height <= 256);
+        report_pixels (decoded.preview);
+        return;
     } else if (mode == "cancel") {
         source = yield ImageSource.from_bytes (new Bytes ("T".data));
         yield measure_cancellation (source, registry, "ready", 0);
@@ -261,10 +289,22 @@ private async void measure (string mode, ImageSource source, File? remote) throw
                 break;
             case "animation":
                 assert (document.frame_count > 1);
-                for (int frame = 1; frame < document.frame_count; frame++) {
-                    yield document.open_frame (frame);
+                var animation_digest = new Checksum (ChecksumType.SHA256);
+                var sequence = "%d:%d:".printf (document.frame_count, document.loop_count);
+                animation_digest.update (sequence.data, sequence.length);
+                for (int frame = 0; frame < document.frame_count; frame++) {
+                    ImageDocument decoded = document;
+                    if (frame > 0) {
+                        decoded = yield document.open_frame (frame);
+                    }
+                    var timing = ("%d:%" + int64.FORMAT + ":%" + int64.FORMAT + ":").printf (
+                        frame, decoded.frame_timestamp_us, decoded.frame_duration_us);
+                    animation_digest.update (timing.data, timing.length);
+                    hash_pixels (animation_digest, decoded.preview);
                 }
-                break;
+                record_phase ("workload", began);
+                stdout.printf ("Consumer-output-sha256 %s\n", animation_digest.get_string ());
+                return;
             case "animation-apng-10":
             case "animation-apng-50":
             case "animation-apng-100":
@@ -336,13 +376,16 @@ private async void measure (string mode, ImageSource source, File? remote) throw
                     Checksum.compute_for_bytes (ChecksumType.SHA256, document.preview.bytes),
                     document.color_diagnostic);
                 break;
+            case "open":
+            case "jpeg":
+                record_phase ("workload", began);
+                report_pixels (document.preview);
+                return;
             case "stream":
             case "custom":
             case "gvfs":
             case "icc":
             case "full":
-            case "open":
-            case "jpeg":
             case "large-tiff":
             case "hdr-sdr":
             case "raw-preview":

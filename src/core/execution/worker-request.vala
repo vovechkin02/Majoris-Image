@@ -5,8 +5,8 @@ namespace ImageKit {
          * HDR 5, crop 6, extended sequence 7, extended HDR 8, collections 9,
          * APNG range 10, source metadata 11, HLG source display 12,
          * extended HEIF/AVIF collections 13, gain-map profiles 14,
-         * HLG-base gain maps 15, explicit ICC.2 environments 16, pair primaries 17,
-         * explicit ICC.2 visualization 18, custom pair ICC 19/20, Ultra HDR primaries 21,
+         * HLG-base gain maps 15, explicit ICC.2 environments 16,
+         * explicit ICC.2 visualization 18, retired authoring versions 17/19/20/21,
          * and native JPEG XL tone metadata 22. */
         public int version { get; set; default = 1; }
         /** Serialized rendering recipe applied by the worker. */
@@ -24,12 +24,6 @@ namespace ImageKit {
         // Request-only hint, to skip scanning a floating-point file on each tile.
         /** Internal worker hint indicating how HDR content should be interpreted. */
         public int hdr_hint { get; set; default = -1; }
-
-        /** Explicit CICP RGB primaries for independent PNG/JPEG XL rendition pairs. */
-        public int pair_primaries { get; set; }
-
-        /** Base64-encoded custom ICC profile for PNG or JPEG XL rendition-pair authoring. */
-        public string pair_icc { get; set; default = ""; }
 
         /** Requested frame count for sequence decoding; internal worker hint. */
         public int sequence_frames { get; set; }
@@ -142,22 +136,6 @@ namespace ImageKit {
             } else {
                 decoder_fields.remove_member ("icc-visualization-profile");
             }
-            if (pair_primaries != 0) {
-                object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
-                object.set_int_member ("version", export_options.hdr_representation ==
-                    "gain-map" ? 21 : 17);
-                object.set_int_member ("pair-primaries", pair_primaries);
-            } else {
-                object.remove_member ("pair-primaries");
-            }
-            if (pair_icc != "") {
-                object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
-                object.set_int_member ("version", export_options.hdr_representation ==
-                    "gain-map-rgb" ? 19 : 20);
-                object.set_string_member ("pair-icc", pair_icc);
-            } else {
-                object.remove_member ("pair-icc");
-            }
             RenderOptions.translate_recipe (object.get_member ("transform"), true);
             return Json.to_string (node, false);
         }
@@ -188,12 +166,13 @@ namespace ImageKit {
                 Json.NodeType.OBJECT ? decoder_node.get_object () : null;
             var environment = decoder_fields != null && decoder_fields.has_member ("icc-environment") ?
                 decoder_fields.get_member ("icc-environment") : null;
-            var primaries = envelope.has_member ("pair-primaries") ?
-                envelope.get_member ("pair-primaries") : null;
             var visualization = decoder_fields != null && decoder_fields.has_member ("icc-visualization-profile") ?
                 decoder_fields.get_member ("icc-visualization-profile") : null;
-            var pair_profile = envelope.has_member ("pair-icc") ?
-                envelope.get_member ("pair-icc") : null;
+            if (custom_wire == 17 || custom_wire == 19 || custom_wire == 20 ||
+                custom_wire == 21 || envelope.has_member ("pair-primaries") ||
+                envelope.has_member ("pair-icc")) {
+                throw new ImageError.DECODE ("Independent HDR rendition authoring was retired");
+            }
             var tone_node = envelope.has_member ("export-options") ?
                 envelope.get_member ("export-options") : null;
             var tone_fields = tone_node != null && tone_node.get_node_type () == Json.NodeType.OBJECT ?
@@ -212,7 +191,6 @@ namespace ImageKit {
             if (custom_wire == 22) {
                 if (base_version == null || base_version.get_value_type () != typeof (int64) ||
                     base_version.get_int () < 1 || base_version.get_int () > 15 ||
-                    primaries != null || pair_profile != null ||
                     (environment != null && (environment.get_value_type () != typeof (string) ||
                         environment.get_string () == "" || environment.get_string ().length > 1024)) ||
                     (visualization != null && (visualization.get_value_type () != typeof (string) ||
@@ -222,41 +200,10 @@ namespace ImageKit {
                 envelope.set_int_member ("version", base_version.get_int ());
                 envelope.remove_member ("base-version");
             } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
-                wire_version.get_int () == 21) {
-                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
-                    base_version.get_int () != 5 || environment != null || visualization != null ||
-                    pair_profile != null || primaries == null || primaries.get_value_type () != typeof (int64) ||
-                    (primaries.get_int () != 1 && primaries.get_int () != 9 && primaries.get_int () != 12)) {
-                    throw new ImageError.DECODE ("Invalid Ultra HDR pair primaries envelope");
-                }
-                envelope.set_int_member ("version", base_version.get_int ());
-                envelope.remove_member ("base-version");
-            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
-                wire_version.get_int () == 20) {
-                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
-                    (base_version.get_int () != 14 && base_version.get_int () != 15) ||
-                    environment != null || visualization != null || primaries != null ||
-                    pair_profile == null || pair_profile.get_value_type () != typeof (string) ||
-                    pair_profile.get_string () == "" || pair_profile.get_string ().length > 1398104) {
-                    throw new ImageError.DECODE ("Invalid custom HDR gain-map ICC envelope");
-                }
-                envelope.set_int_member ("version", base_version.get_int ());
-                envelope.remove_member ("base-version");
-            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
-                wire_version.get_int () == 19) {
-                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
-                    base_version.get_int () != 14 || environment != null || visualization != null ||
-                    primaries != null || pair_profile == null || pair_profile.get_value_type () != typeof (string) ||
-                    pair_profile.get_string () == "" || pair_profile.get_string ().length > 1398104) {
-                    throw new ImageError.DECODE ("Invalid custom gain-map ICC envelope");
-                }
-                envelope.set_int_member ("version", base_version.get_int ());
-                envelope.remove_member ("base-version");
-            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
                 wire_version.get_int () == 18) {
                 if (base_version == null || base_version.get_value_type () != typeof (int64) ||
                     base_version.get_int () < 1 || base_version.get_int () > 15 ||
-                    primaries != null || pair_profile != null || visualization == null ||
+                    visualization == null ||
                     visualization.get_value_type () != typeof (string) ||
                     visualization.get_string () == "" || visualization.get_string ().length > 1398104 ||
                     (environment != null && (environment.get_value_type () != typeof (string) ||
@@ -266,31 +213,17 @@ namespace ImageKit {
                 envelope.set_int_member ("version", base_version.get_int ());
                 envelope.remove_member ("base-version");
             } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
-                wire_version.get_int () == 17) {
-                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
-                    (base_version.get_int () != 14 && base_version.get_int () != 15) ||
-                    environment != null || visualization != null || pair_profile != null ||
-                    primaries == null || primaries.get_value_type () != typeof (int64) ||
-                    (primaries.get_int () != 1 && primaries.get_int () != 9 &&
-                        primaries.get_int () != 12) ||
-                    (base_version.get_int () == 15 && primaries.get_int () != 9)) {
-                    throw new ImageError.DECODE ("Invalid gain-map pair primaries envelope");
-                }
-                envelope.set_int_member ("version", base_version.get_int ());
-                envelope.remove_member ("base-version");
-            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
                 wire_version.get_int () == 16) {
                 if (base_version == null || base_version.get_value_type () != typeof (int64) ||
                     base_version.get_int () < 1 || base_version.get_int () > 15 ||
-                    primaries != null || visualization != null || pair_profile != null || environment == null ||
+                    visualization != null || environment == null ||
                     environment.get_value_type () != typeof (string) ||
                     environment.get_string () == "" || environment.get_string ().length > 1024) {
                     throw new ImageError.DECODE ("Invalid ICC environment envelope");
                 }
                 envelope.set_int_member ("version", base_version.get_int ());
                 envelope.remove_member ("base-version");
-            } else if (base_version != null || environment != null || primaries != null ||
-                visualization != null || pair_profile != null) {
+            } else if (base_version != null || environment != null || visualization != null) {
                 throw new ImageError.DECODE ("Extended color policy requires a versioned envelope");
             }
             RenderOptions.translate_recipe (envelope.get_member ("transform"), false);
@@ -328,20 +261,6 @@ namespace ImageKit {
                     throw new ImageError.DECODE ("Invalid JPEG XL tone metadata selection");
                 }
                 request.export_options.validate ();
-            }
-            if (custom_wire == 21 &&
-                (!(request.export_options.format in new string[] { "uhdr", "heif", "avif" }) ||
-                    request.export_options.hdr_representation != "gain-map" ||
-                    request.export_selection != "none")) {
-                throw new ImageError.DECODE ("Invalid Ultra HDR rendition carrier");
-            }
-            if (custom_wire == 19 || custom_wire == 20) {
-                var mode = request.export_options.hdr_representation;
-                if (!(request.export_options.format in new string[] { "png", "jxl" }) ||
-                    (custom_wire == 19 ? mode != "gain-map-rgb" :
-                        !(mode in new string[] { "gain-map-hdr-base-rgb", "gain-map-hlg-base-rgb" }))) {
-                    throw new ImageError.DECODE ("Invalid custom ICC rendition transfer");
-                }
             }
             if (request.export_selection != "none") {
                 var root = node.get_object ();

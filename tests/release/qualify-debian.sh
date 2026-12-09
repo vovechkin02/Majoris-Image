@@ -24,8 +24,14 @@ mkdir -p "$build/meson-logs"
 evidence="$build/meson-logs/package-evidence.json"
 rm -f "$evidence" "$build/meson-logs/release-evidence.json" \
     "$build/meson-logs/debian-package.log" "$build/meson-logs/installed-cycle-1.log" \
-    "$build/meson-logs/installed-cycle-2.log"
+    "$build/meson-logs/installed-cycle-2.log" \
+    "$build/meson-logs/qualification.json" "$build/meson-logs/testlog-qualification.json" \
+    "$build/meson-logs/raw-preflight.json"
 rm -rf -- "$build/release-artifacts"
+# Fail on incomplete profiles or missing licensed fixtures before building or
+# modifying the installed package set. The final gate still runs real tests.
+meson setup --reconfigure "$build"
+python3 tests/release/qualify.py "$build" --preflight
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/source"
@@ -49,6 +55,10 @@ for package in "$@"; do
     test -f "$package"
 done
 [ "$#" -eq 5 ]
+# Keep exact candidate packages even if a later test fails. Only fresh release
+# evidence establishes qualification; artifact presence does not.
+mkdir "$build/release-artifacts"
+cp "$work/source.tar.gz" "$@" "$build/release-artifacts/"
 meson compile -C "$build"
 for cycle in 1 2; do
     sudo apt-get remove -y libmajoris-image-dev libmajoris-image-gtk4-2 \
@@ -65,5 +75,3 @@ for cycle in 1 2; do
 done
 python3 tests/release/package_evidence.py "$evidence" "$digest" "$@"
 python3 tests/release/qualify.py "$build" --installed --package-evidence "$evidence"
-mkdir "$build/release-artifacts"
-cp "$work/source.tar.gz" "$@" "$build/release-artifacts/"

@@ -316,7 +316,7 @@ char *image_codec_metadata_color_identity(const char *path, GError **error)
                            g_checksum_get_string(pixels));
 }
 
-/** Attaches filtered PNG or JPEG XL metadata without re-encoding the target. */
+/** Attaches filtered container metadata without re-encoding the target. */
 gboolean image_codec_attach_descriptive_metadata(const char *donor, const char *target,
     const char *format, GError **error)
 {
@@ -334,10 +334,11 @@ gboolean image_codec_attach_descriptive_metadata(const char *donor, const char *
             image_metadata_png_item_copy(surrogate, target, temporary);
         remove(surrogate);
         image_metadata_payload_clear(&payload);
-    } else if (!strcmp(format, "jxl")) {
+    } else if (!strcmp(format, "jxl") || !strcmp(format, "webp-animation")) {
         ImageMetadataPayload payload = {0};
         ok = image_metadata_payload_read(donor, &payload) &&
-            image_metadata_jxl_copy(&payload, target, temporary);
+            (!strcmp(format, "jxl") ? image_metadata_jxl_copy(&payload, target, temporary) :
+                image_metadata_webp_animation_copy(&payload, target, temporary));
         image_metadata_payload_clear(&payload);
     }
     if (!ok) {
@@ -478,6 +479,21 @@ gboolean image_codec_jxl_metadata_surrogate(const char *source, const char *targ
     if (!ok) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "Cannot read JPEG XL descriptive metadata boxes");
+    }
+    return ok;
+}
+
+/** Extracts global WebP animation tags into a bounded metadata-only PNG. */
+gboolean image_codec_webp_animation_metadata_surrogate(const char *source, const char *target,
+    GError **error)
+{
+    ImageMetadataPayload payload = {0};
+    gboolean ok = image_metadata_webp_animation_read(source, &payload) &&
+        image_metadata_png_surrogate(&payload, target);
+    image_metadata_payload_clear(&payload);
+    if (!ok) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Cannot read WebP animation descriptive metadata");
     }
     return ok;
 }

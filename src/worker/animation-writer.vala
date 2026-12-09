@@ -150,7 +150,9 @@ namespace ImageKit {
             // Keep only the verified common ICC for wide-gamut WebP.
             foreach (var field in tagged.fields ()) {
                 if ((!retain_profile && field == "icc-profile-data") || field == "n-pages" || field == "page-height" ||
-                    field == "delay" || field == "loop") {
+                    field == "delay" || field == "loop" || field == "exif-data" ||
+                    field == "xmp-data" || field == "iptc-data" || field.has_prefix ("exif-") ||
+                    field.has_prefix ("xmp-")) {
                     tagged.remove (field);
                 }
             }

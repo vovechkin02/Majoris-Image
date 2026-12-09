@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "metadata-carrier.h"
 
 #include <ctype.h>
@@ -8,22 +9,6 @@
 
 #define MAX_DONOR_BYTES (4u * 1024u * 1024u)
 #define MAX_CHUNKS 4096u
-
-/** Reads a big-endian unsigned 32-bit value. */
-static uint32_t read_u32(const uint8_t *bytes)
-{
-    return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) |
-        ((uint32_t)bytes[2] << 8) | bytes[3];
-}
-
-/** Stores a big-endian unsigned 32-bit value. */
-static void put_u32(uint8_t *bytes, uint32_t value)
-{
-    bytes[0] = value >> 24;
-    bytes[1] = value >> 16;
-    bytes[2] = value >> 8;
-    bytes[3] = value;
-}
 
 /** Writes an exact bounded span. */
 static bool write_bytes(FILE *file, const void *bytes, size_t size)
@@ -247,18 +232,33 @@ static bool descriptive_png(const uint8_t *type, const uint8_t *data, size_t siz
     return false;
 }
 
+/** Writes a complete CRC-protected PNG chunk from up to two bounded spans. */
+static bool png_chunk(FILE *file, const char *type, const uint8_t *first, size_t first_size,
+                      const uint8_t *second, size_t second_size)
+{
+    uint8_t number[4];
+    image_write_be32(number, (uint32_t)(first_size + second_size));
+    uLong crc = crc32(0, (const Bytef *)type, 4);
+    bool ok = write_bytes(file, number, 4) && write_bytes(file, type, 4);
+    if (first_size) {
+        crc = crc32(crc, first, first_size);
+        ok = ok && write_bytes(file, first, first_size);
+    }
+    if (second_size) {
+        crc = crc32(crc, second, second_size);
+        ok = ok && write_bytes(file, second, second_size);
+    }
+    image_write_be32(number, (uint32_t)crc);
+    return ok && write_bytes(file, number, 4);
+}
+
 /** Writes a normalized EXIF chunk and recomputes only its own checksum. */
 static bool write_clean_exif(FILE *output, uint8_t *data, size_t size)
 {
     if (size > MAX_DONOR_BYTES || !clean_exif(data, size)) {
         return false;
     }
-    uint8_t header[8], checksum[4];
-    put_u32(header, (uint32_t)size);
-    memcpy(header + 4, "eXIf", 4);
-    put_u32(checksum, (uint32_t)crc32(crc32(0, header + 4, 4), data, (uInt)size));
-    return write_bytes(output, header, sizeof(header)) && write_bytes(output, data, size) &&
-        write_bytes(output, checksum, sizeof(checksum));
+    return png_chunk(output, "eXIf", data, size, NULL, 0);
 }
 
 /** Reads one hexadecimal digit from a legacy PNG raw-profile envelope. */
@@ -339,27 +339,52 @@ static bool copy_raw_exif(FILE *output, const uint8_t *type, const uint8_t *data
     return ok;
 }
 
+/** Identifies a validated PNG signature and minimum IHDR extent. */
+static bool png_signature(const uint8_t *bytes, size_t size)
+{
+    const uint8_t signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+    return size >= 33 && !memcmp(bytes, signature, sizeof(signature));
+}
+
+/** Advances over one bounded chunk, requiring the initial IHDR framing. */
+static bool png_next(const uint8_t *bytes, size_t size, size_t *at,
+                     const uint8_t **type, uint32_t *length)
+{
+    if (*at > size || size - *at < 12) {
+        return false;
+    }
+    *length = image_read_be32(bytes + *at);
+    *type = bytes + *at + 4;
+    if (*length > 0x7fffffffu || *length > size - *at - 12 ||
+        (*at == 8 && (*length != 13 || memcmp(*type, "IHDR", 4)))) {
+        return false;
+    }
+    *at += (size_t)*length + 12;
+    return true;
+}
+
+/** Checks a bounded in-memory chunk's stored checksum without altering its bytes. */
+static bool png_crc_matches(const uint8_t *type, uint32_t length)
+{
+    return crc32(0, type, length + 4) == image_read_be32(type + 4 + length);
+}
+
 /** Validates the donor's chunk framing and copies only approved descriptive chunks. */
 static bool copy_png_tags(const uint8_t *bytes, size_t size, FILE *output)
 {
-    const uint8_t signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
-    if (size < 33 || memcmp(bytes, signature, 8)) {
+    if (!png_signature(bytes, size)) {
         return false;
     }
     size_t at = 8;
     unsigned copied = 0;
     bool copied_exif = false;
-    for (unsigned chunks = 0; chunks < MAX_CHUNKS && size - at >= 12; chunks++) {
-        uint32_t length = read_u32(bytes + at);
-        if (length > size - at - 12 || (!chunks &&
-            (length != 13 || memcmp(bytes + at + 4, "IHDR", 4)))) {
+    for (unsigned chunks = 0; chunks < MAX_CHUNKS; chunks++) {
+        uint32_t length;
+        const uint8_t *type;
+        if (!png_next(bytes, size, &at, &type, &length) || !png_crc_matches(type, length)) {
             return false;
         }
-        const uint8_t *type = bytes + at + 4;
         const uint8_t *data = type + 4;
-        if (crc32(0, type, length + 4) != read_u32(data + length)) {
-            return false;
-        }
         if (descriptive_png(type, data, length)) {
             const char raw_exif[] = "Raw profile type exif";
             bool direct = !memcmp(type, "eXIf", 4);
@@ -384,12 +409,11 @@ static bool copy_png_tags(const uint8_t *bytes, size_t size, FILE *output)
                 } else if (!copy_raw_exif(output, type, data, length)) {
                     return false;
                 }
-            } else if (!write_bytes(output, bytes + at, (size_t)length + 12)) {
+            } else if (!write_bytes(output, type - 4, (size_t)length + 12)) {
                 return false;
             }
             copied++;
         }
-        at += (size_t)length + 12;
         if (!memcmp(type, "IEND", 4)) {
             return !length && at == size && copied != 0;
         }
@@ -419,13 +443,14 @@ static bool finish_copy(FILE *input, FILE *output, bool ok, const char *target,
 /** Copies a private staging raster, dropping only existing descriptive chunks. */
 static bool copy_png_item_raster(FILE *input, FILE *output)
 {
-    uint8_t header[8], buffer[65536];
+    uint8_t header[8], buffer[65536], checksum[4];
+    bool raster = false;
     for (unsigned chunk = 0; chunk < 8192u; chunk++) {
         if (fread(header, 1, sizeof(header), input) != sizeof(header)) {
             return false;
         }
-        uint32_t length = read_u32(header);
-        if (length > 0x7fffffffu) {
+        uint32_t length = image_read_be32(header);
+        if (length > 0x7fffffffu || !memcmp(header + 4, "IHDR", 4)) {
             return false;
         }
         size_t prefix = length < 32 ? length : 32;
@@ -433,21 +458,31 @@ static bool copy_png_item_raster(FILE *input, FILE *output)
             return false;
         }
         bool drop = descriptive_png(header + 4, buffer, prefix);
+        uLong crc = crc32(crc32(0, header + 4, 4), buffer, (uInt)prefix);
         if (!drop && (!write_bytes(output, header, sizeof(header)) ||
             !write_bytes(output, buffer, prefix))) {
             return false;
         }
-        size_t remaining = (size_t)length - prefix + 4;
+        size_t remaining = (size_t)length - prefix;
         while (remaining) {
             size_t block = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
             if (fread(buffer, 1, block, input) != block ||
                 (!drop && !write_bytes(output, buffer, block))) {
                 return false;
             }
+            crc = crc32(crc, buffer, (uInt)block);
             remaining -= block;
         }
+        if (fread(checksum, 1, sizeof(checksum), input) != sizeof(checksum) ||
+            crc != image_read_be32(checksum) ||
+            (!drop && !write_bytes(output, checksum, sizeof(checksum)))) {
+            return false;
+        }
+        if (!memcmp(header + 4, "IDAT", 4)) {
+            raster = true;
+        }
         if (!memcmp(header + 4, "IEND", 4)) {
-            return !length && fgetc(input) == EOF && !ferror(input);
+            return !length && raster && fgetc(input) == EOF && !ferror(input);
         }
     }
     return false;
@@ -466,9 +501,9 @@ static bool png_copy(const char *donor, const char *target, const char *temporar
     const uint8_t signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
     uint8_t header[33];
     bool ok = output && fread(header, 1, sizeof(header), input) == sizeof(header) &&
-        !memcmp(header, signature, 8) && read_u32(header + 8) == 13 &&
+        !memcmp(header, signature, 8) && image_read_be32(header + 8) == 13 &&
         !memcmp(header + 12, "IHDR", 4) &&
-        crc32(0, header + 12, 17) == read_u32(header + 29) &&
+        crc32(0, header + 12, 17) == image_read_be32(header + 29) &&
         write_bytes(output, header, sizeof(header)) && copy_png_tags(bytes, size, output) &&
         (item ? copy_png_item_raster(input, output) : copy_rest(input, output));
     free(bytes);
@@ -487,6 +522,196 @@ bool image_metadata_png_item_copy(const char *donor, const char *target, const c
     return png_copy(donor, target, temporary, true);
 }
 
+/** Validates RIFF framing and the extended animation header against the file extent. */
+static bool read_webp_animation_header(FILE *input, uint8_t riff[12], uint8_t header[8],
+                                       uint8_t extended[10], uint64_t *remaining)
+{
+    if (!input || fseek(input, 0, SEEK_END)) {
+        return false;
+    }
+    long length = ftell(input);
+    if (length < 30 || fseek(input, 0, SEEK_SET) ||
+        fread(riff, 1, 12, input) != 12 || memcmp(riff, "RIFF", 4) ||
+        memcmp(riff + 8, "WEBP", 4)) {
+        return false;
+    }
+    uint64_t declared = image_read_le32(riff + 4);
+    if (declared + 8 != (uint64_t)length || declared < 22 || (declared & 1u) ||
+        fread(header, 1, 8, input) != 8 || memcmp(header, "VP8X", 4) ||
+        image_read_le32(header + 4) != 10 || fread(extended, 1, 10, input) != 10 ||
+        !(extended[0] & 0x02) || (extended[0] & 0xc1) ||
+        extended[1] || extended[2] || extended[3]) {
+        return false;
+    }
+    *remaining = declared - 22;
+    return true;
+}
+
+/** Reads global EXIF or XMP without allocating compressed frame payloads. */
+static bool read_webp_tag(FILE *file, const uint8_t type[4], uint32_t size,
+                          ImageMetadataPayload *payload)
+{
+    if (!size || size > MAX_DONOR_BYTES) {
+        return false;
+    }
+    uint8_t *bytes = malloc(size);
+    bool ok = bytes && fread(bytes, 1, size, file) == size;
+    if (ok && !memcmp(type, "EXIF", 4)) {
+        size_t offset = size >= 6 && !memcmp(bytes, "Exif\0", 6) ? 6 : 0;
+        const uint8_t *tiff = bytes + offset;
+        size_t tiff_size = size - offset;
+        bool little = tiff_size >= 8 && !memcmp(tiff, "II", 2);
+        ok = !payload->exif && tiff_size >= 8 &&
+            (little || !memcmp(tiff, "MM", 2)) && tiff_number(tiff + 2, 2, little) == 42;
+        if (ok) {
+            payload->exif = malloc(tiff_size + 6);
+            ok = payload->exif != NULL;
+            if (ok) {
+                payload->exif_size = tiff_size + 6;
+                memcpy(payload->exif, "Exif\0", 6);
+                memcpy(payload->exif + 6, tiff, tiff_size);
+            }
+        }
+    } else if (ok) {
+        ok = store_payload(&payload->xmp, &payload->xmp_size, bytes, size);
+    }
+    free(bytes);
+    if (ok && (size & 1u)) {
+        ok = fgetc(file) == 0;
+    }
+    return ok;
+}
+
+/** Extracts verified container-wide WebP animation tags with a bounded scan. */
+bool image_metadata_webp_animation_read(const char *source, ImageMetadataPayload *payload)
+{
+    memset(payload, 0, sizeof(*payload));
+    FILE *input = fopen(source, "rb");
+    uint8_t riff[12], header[8], extended[10];
+    uint64_t remaining = 0;
+    bool ok = read_webp_animation_header(input, riff, header, extended, &remaining);
+    unsigned chunks = 0;
+    while (ok && remaining && chunks++ < 20000u) {
+        if (remaining < 8 || fread(header, 1, sizeof(header), input) != sizeof(header)) {
+            ok = false;
+            break;
+        }
+        uint32_t size = image_read_le32(header + 4);
+        uint64_t padded = (uint64_t)size + (size & 1u);
+        if (padded > remaining - 8 || !memcmp(header, "VP8X", 4)) {
+            ok = false;
+            break;
+        }
+        if (!memcmp(header, "EXIF", 4) || !memcmp(header, "XMP ", 4)) {
+            ok = read_webp_tag(input, header, size, payload);
+        } else {
+            // RIFF extent is validated, so the seek cannot skip beyond the file.
+            ok = !fseek(input, (long)padded, SEEK_CUR);
+        }
+        remaining -= 8 + padded;
+    }
+    ok = ok && !remaining && ((extended[0] & 0x08) != 0) == (payload->exif != NULL) &&
+        ((extended[0] & 0x04) != 0) == (payload->xmp != NULL);
+    if (input) {
+        fclose(input);
+    }
+    if (!ok) {
+        image_metadata_payload_clear(payload);
+    }
+    return ok;
+}
+
+/** Copies one bounded RIFF payload, including its original padding. */
+static bool copy_riff_payload(FILE *input, FILE *output, uint64_t size)
+{
+    uint8_t buffer[65536];
+    while (size) {
+        size_t block = size < sizeof(buffer) ? (size_t)size : sizeof(buffer);
+        if (fread(buffer, 1, block, input) != block || !write_bytes(output, buffer, block)) {
+            return false;
+        }
+        size -= block;
+    }
+    return true;
+}
+
+/** Writes one descriptive RIFF chunk with canonical even-byte padding. */
+static bool write_riff_tag(FILE *output, const char *type, const uint8_t *data, size_t size)
+{
+    uint8_t header[8];
+    const uint8_t padding = 0;
+    memcpy(header, type, 4);
+    image_write_le32(header + 4, (uint32_t)size);
+    return write_bytes(output, header, sizeof(header)) && write_bytes(output, data, size) &&
+        (!(size & 1u) || write_bytes(output, &padding, 1));
+}
+
+/** Extends only a clean, already verified animation; never rewrites compressed frames. */
+bool image_metadata_webp_animation_copy(const ImageMetadataPayload *payload, const char *target,
+                                        const char *temporary)
+{
+    if (!strcmp(target, temporary) || (!payload->exif && !payload->xmp) ||
+        (payload->exif && (payload->exif_size < 14 || payload->exif_size > MAX_DONOR_BYTES ||
+            memcmp(payload->exif, "Exif\0", 6))) ||
+        (payload->xmp && (!payload->xmp_size || payload->xmp_size > MAX_DONOR_BYTES))) {
+        return false;
+    }
+    size_t exif_size = payload->exif ? payload->exif_size - 6 : 0;
+    size_t xmp_size = payload->xmp ? payload->xmp_size : 0;
+    uint64_t added = (exif_size ? 8u + exif_size + (exif_size & 1u) : 0) +
+        (xmp_size ? 8u + xmp_size + (xmp_size & 1u) : 0);
+    FILE *input = fopen(target, "rb");
+    FILE *output = input ? fopen(temporary, "wbx") : NULL;
+    uint8_t riff[12], header[8], extended[10];
+    uint64_t remaining = 0;
+    // Require a clean extended animation header. Preserve alpha, ICC and canvas.
+    bool ok = output && read_webp_animation_header(input, riff, header, extended, &remaining) &&
+        !(extended[0] & 0x0c) && remaining + 22 + added <= UINT32_MAX;
+    if (ok) {
+        image_write_le32(riff + 4, (uint32_t)(remaining + 22 + added));
+        extended[0] |= (exif_size ? 0x08 : 0) | (xmp_size ? 0x04 : 0);
+        ok = write_bytes(output, riff, sizeof(riff)) && write_bytes(output, header, sizeof(header)) &&
+            write_bytes(output, extended, sizeof(extended));
+    }
+    unsigned frames = 0;
+    bool animation = false;
+    unsigned chunks = 0;
+    // Native animation staging admits at most 10,000 frames. Allow ancillary chunks
+    // as well without allowing an unbounded stream of zero-length chunks.
+    while (ok && remaining && chunks++ < 20000u) {
+        if (remaining < 8 || fread(header, 1, sizeof(header), input) != sizeof(header)) {
+            ok = false;
+            break;
+        }
+        uint32_t size = image_read_le32(header + 4);
+        uint64_t padded = (uint64_t)size + (size & 1u);
+        if (padded > remaining - 8 || !memcmp(header, "EXIF", 4) ||
+            !memcmp(header, "XMP ", 4) || !memcmp(header, "VP8X", 4)) {
+            ok = false;
+            break;
+        }
+        if (!memcmp(header, "ANIM", 4)) {
+            if (animation || frames || size != 6) {
+                ok = false;
+                break;
+            }
+            animation = true;
+        } else if (!memcmp(header, "ANMF", 4)) {
+            if (!animation || size < 16) {
+                ok = false;
+                break;
+            }
+            frames++;
+        }
+        ok = write_bytes(output, header, sizeof(header)) && copy_riff_payload(input, output, padded);
+        remaining -= 8 + padded;
+    }
+    ok = ok && !remaining && frames >= 2 && fgetc(input) == EOF && !ferror(input) &&
+        (!exif_size || write_riff_tag(output, "EXIF", payload->exif + 6, exif_size)) &&
+        (!xmp_size || write_riff_tag(output, "XMP ", payload->xmp, xmp_size));
+    return finish_copy(input, output, ok, target, temporary);
+}
+
 /** Writes a regular-sized JPEG XL metadata box with an optional EXIF offset. */
 static bool write_box(FILE *output, const char *type, const uint8_t *data, size_t size,
                        bool exif)
@@ -495,7 +720,7 @@ static bool write_box(FILE *output, const char *type, const uint8_t *data, size_
     if (!size || size > MAX_DONOR_BYTES) {
         return false;
     }
-    put_u32(header, (uint32_t)size + (exif ? 12 : 8));
+    image_write_be32(header, (uint32_t)size + (exif ? 12 : 8));
     memcpy(header + 4, type, 4);
     return write_bytes(output, header, exif ? 12 : 8) && write_bytes(output, data, size);
 }
@@ -536,51 +761,29 @@ bool image_metadata_jxl_copy(const ImageMetadataPayload *payload, const char *ta
     return finish_copy(input, output, ok, target, temporary);
 }
 
-/** Writes a complete CRC-protected PNG chunk from up to two bounded spans. */
-static bool png_chunk(FILE *file, const char *type, const uint8_t *first, size_t first_size,
-                      const uint8_t *second, size_t second_size)
-{
-    uint8_t number[4];
-    put_u32(number, (uint32_t)(first_size + second_size));
-    uLong crc = crc32(0, (const Bytef *)type, 4);
-    bool ok = write_bytes(file, number, 4) && write_bytes(file, type, 4);
-    if (first_size) {
-        crc = crc32(crc, first, first_size);
-        ok = ok && write_bytes(file, first, first_size);
-    }
-    if (second_size) {
-        crc = crc32(crc, second, second_size);
-        ok = ok && write_bytes(file, second, second_size);
-    }
-    put_u32(number, (uint32_t)crc);
-    return ok && write_bytes(file, number, 4);
-}
-
 /** Extracts only canonical item tags generated by the private metadata adapter. */
 bool image_metadata_png_item_read(const uint8_t *bytes, size_t size, ImageMetadataPayload *payload)
 {
-    const uint8_t signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
     const uint8_t xmp_header[] = "XML:com.adobe.xmp\0\0\0\0\0";
     memset(payload, 0, sizeof(*payload));
-    if (size < 33 || memcmp(bytes, signature, sizeof(signature))) {
+    if (!png_signature(bytes, size)) {
         return false;
     }
     size_t at = 8;
     bool raster = false;
-    for (unsigned chunks = 0; chunks < 8192u && size - at >= 12; chunks++) {
-        uint32_t length = read_u32(bytes + at);
-        const uint8_t *type = bytes + at + 4;
-        const uint8_t *data = type + 4;
-        if (length > size - at - 12 || (!chunks &&
-            (length != 13 || memcmp(type, "IHDR", 4)))) {
+    for (unsigned chunks = 0; chunks < 8192u; chunks++) {
+        uint32_t length;
+        const uint8_t *type;
+        if (!png_next(bytes, size, &at, &type, &length)) {
             break;
         }
+        const uint8_t *data = type + 4;
         bool exif = !memcmp(type, "eXIf", 4);
         bool xmp = !memcmp(type, "iTXt", 4) && length >= sizeof(xmp_header) - 1 &&
             !memcmp(data, xmp_header, sizeof(xmp_header) - 1);
         if (exif || xmp) {
             if (raster || length > MAX_DONOR_BYTES ||
-                crc32(0, type, length + 4) != read_u32(data + length)) {
+                !png_crc_matches(type, length)) {
                 break;
             }
             if (exif) {
@@ -605,7 +808,6 @@ bool image_metadata_png_item_read(const uint8_t *bytes, size_t size, ImageMetada
             // Do not silently reinterpret a noncanonical or compressed donor envelope.
             break;
         }
-        at += (size_t)length + 12;
         if (!memcmp(type, "IDAT", 4)) {
             raster = true;
         }
@@ -665,7 +867,7 @@ static bool read_jxl_tag(FILE *file, const uint8_t type[4], size_t size,
     uint8_t *bytes = malloc(size);
     bool ok = bytes && fread(bytes, 1, size, file) == size;
     if (ok && !memcmp(type, "Exif", 4)) {
-        uint32_t offset = size >= 4 ? read_u32(bytes) : 0;
+        uint32_t offset = size >= 4 ? image_read_be32(bytes) : 0;
         ok = size >= 12 && offset <= size - 12 && !payload->exif;
         if (ok) {
             payload->exif_size = size - 4 - offset + 6;
@@ -710,7 +912,7 @@ bool image_metadata_jxl_read(const char *source, ImageMetadataPayload *payload)
             ok = false;
             break;
         }
-        uint64_t length = read_u32(box);
+        uint64_t length = image_read_be32(box);
         unsigned prefix = 8;
         if (length == 1) {
             uint8_t extended[8];
@@ -718,7 +920,7 @@ bool image_metadata_jxl_read(const char *source, ImageMetadataPayload *payload)
                 ok = false;
                 break;
             }
-            length = ((uint64_t)read_u32(extended) << 32) | read_u32(extended + 4);
+            length = ((uint64_t)image_read_be32(extended) << 32) | image_read_be32(extended + 4);
             prefix = 16;
         } else if (!length) {
             length = (uint64_t)(end - at);

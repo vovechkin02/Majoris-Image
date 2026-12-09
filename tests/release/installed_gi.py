@@ -25,6 +25,7 @@ def check_builder() -> None:
     inferred.set_composite_background(0.25, 0.5, 1.0)
     assert inferred.props.alpha_mode == "composite" and inferred.props.background_green == 0.5
     assert callable(ImageKit.EncoderRegistry.plan_conversion)
+    assert callable(ImageKit.EncoderRegistry.plan_complete_document)
     assert callable(ImageKit.EncoderRegistry.encode_complete_document)
     assert callable(ImageKit.EncoderRegistry.encode_complete_document_finish)
     assert callable(ImageKitGtk.ImageView.export_still)

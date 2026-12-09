@@ -102,9 +102,9 @@ The application-bound ICC.2 environment uses a private rewritten MPE and
 must pass the additional CMM execution target. It does not require a new
 iccDEV environment callback API or a process-environment exception. Installed
 ABI/GIR qualification must include the additive `DecodeOptions.icc_environment`
-property and `EncoderRegistry.encode_gain_map_pair_with_primaries` method.
-Worker protocol versions 1–15 and the original pair method remain intact;
-new explicitly selected policies require envelopes 16 or 17.
+property and ABI 2 rendition-pair compatibility symbols. The latter reject
+retired authoring; supported worker extensions remain intact. The ICC.2
+environment policy uses envelope 16.
 
 ### Original multi-ink TIFF transport
 

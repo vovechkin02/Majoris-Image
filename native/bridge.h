@@ -844,6 +844,9 @@ gboolean image_codec_heif_metadata_surrogate(const char *source, int page, const
 gboolean image_codec_apply_metadata_donor(VipsImage *image, const char *donor, GError **error);
 /** Reads JPEG XL descriptive metadata boxes into a private PNG surrogate. */
 gboolean image_codec_jxl_metadata_surrogate(const char *source, const char *target, GError **error);
+/** Extracts WebP animation EXIF/XMP into a private metadata-only PNG. */
+gboolean image_codec_webp_animation_metadata_surrogate(const char *source, const char *target,
+    GError **error);
 /** Checks the selected decoded raster for a validated static mastering payload. */
 gboolean image_codec_has_mastering_payload(VipsImage *image);
 /** Transfers the selected TIFF page's allowlisted descriptive tags. */

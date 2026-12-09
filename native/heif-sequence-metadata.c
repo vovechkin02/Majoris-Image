@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "binary-fields.h"
 #include "heif-sequence-metadata.h"
 
 #include <stdlib.h>
@@ -30,27 +31,6 @@ typedef struct {
     uint64_t end;
 } Extent;
 
-/** Reads a network-order box scalar. */
-static uint32_t read32(const uint8_t *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-        ((uint32_t)data[2] << 8) | data[3];
-}
-
-/** Reads a network-order extended box scalar. */
-static uint64_t read64(const uint8_t *data)
-{
-    return ((uint64_t)read32(data) << 32) | read32(data + 4);
-}
-
-/** Writes a network-order box scalar. */
-static void write32(uint8_t *data, uint32_t value)
-{
-    for (unsigned i = 0; i < 4; i++) {
-        data[i] = (uint8_t)(value >> (24 - 8 * i));
-    }
-}
-
 /** Appends bytes with a hard allocation bound, preserving the buffer on failure. */
 static bool append(Buffer *buffer, const void *data, size_t size)
 {
@@ -79,7 +59,7 @@ static bool append(Buffer *buffer, const void *data, size_t size)
 static bool number(Buffer *buffer, uint32_t value)
 {
     uint8_t bytes[4];
-    write32(bytes, value);
+    image_write_be32(bytes, value);
     return append(buffer, bytes, sizeof(bytes));
 }
 
@@ -93,7 +73,7 @@ static bool begin(Buffer *buffer, const char *type, size_t *position)
 /** Finalizes a previously opened box. */
 static void end(Buffer *buffer, size_t position)
 {
-    write32(buffer->data + position, (uint32_t)(buffer->size - position));
+    image_write_be32(buffer->data + position, (uint32_t)(buffer->size - position));
 }
 
 /** Reads the next non-extended child from a bounded parent. */
@@ -103,7 +83,7 @@ static bool next(Box parent, size_t *offset, Box *child)
         return false;
     }
     const uint8_t *data = parent.data + *offset;
-    size_t size = read32(data);
+    size_t size = image_read_be32(data);
     if (size < 8 || size > parent.size - *offset) {
         return false;
     }
@@ -175,38 +155,38 @@ static bool sample_offsets(Box stsc, Box stco, Box stsz, unsigned count,
     const Extent *extents, unsigned extent_count, uint32_t offsets[MAX_FRAMES])
 {
     if (stsc.size < 28 || stco.size < 20 || stsz.size < 20 ||
-        read32(stsc.data + 8) || read32(stco.data + 8) || read32(stsz.data + 8)) {
+        image_read_be32(stsc.data + 8) || image_read_be32(stco.data + 8) || image_read_be32(stsz.data + 8)) {
         return false;
     }
-    unsigned runs = read32(stsc.data + 12), chunks = read32(stco.data + 12);
+    unsigned runs = image_read_be32(stsc.data + 12), chunks = image_read_be32(stco.data + 12);
     unsigned stride = is_type(stco, "co64") ? 8 : 4;
-    uint32_t fixed_size = read32(stsz.data + 12);
+    uint32_t fixed_size = image_read_be32(stsz.data + 12);
     if (!runs || runs > count || !chunks || chunks > count ||
         stsc.size != 16 + 12 * runs || stco.size != 16 + stride * chunks ||
-        read32(stsz.data + 16) != count || stsz.size != 20 + (fixed_size ? 0 : 4 * count)) {
+        image_read_be32(stsz.data + 16) != count || stsz.size != 20 + (fixed_size ? 0 : 4 * count)) {
         return false;
     }
     for (unsigned i = 0; i < runs; i++) {
         const uint8_t *run = stsc.data + 16 + 12 * i;
-        unsigned first = read32(run), samples = read32(run + 4);
-        if ((!i && first != 1) || (i && first <= read32(run - 12)) || first > chunks ||
-            !samples || samples > count || read32(run + 8) != 1) {
+        unsigned first = image_read_be32(run), samples = image_read_be32(run + 4);
+        if ((!i && first != 1) || (i && first <= image_read_be32(run - 12)) || first > chunks ||
+            !samples || samples > count || image_read_be32(run + 8) != 1) {
             return false;
         }
     }
     unsigned sample = 0, run = 0;
     for (unsigned chunk = 1; chunk <= chunks; chunk++) {
-        if (run + 1 < runs && read32(stsc.data + 16 + 12 * (run + 1)) == chunk) {
+        if (run + 1 < runs && image_read_be32(stsc.data + 16 + 12 * (run + 1)) == chunk) {
             run++;
         }
-        unsigned samples = read32(stsc.data + 20 + 12 * run);
+        unsigned samples = image_read_be32(stsc.data + 20 + 12 * run);
         const uint8_t *entry = stco.data + 16 + stride * (chunk - 1);
-        uint64_t offset = stride == 8 ? read64(entry) : read32(entry);
+        uint64_t offset = stride == 8 ? image_read_be64(entry) : image_read_be32(entry);
         if (samples > count - sample) {
             return false;
         }
         for (unsigned i = 0; i < samples; i++, sample++) {
-            uint32_t size = fixed_size ? fixed_size : read32(stsz.data + 20 + 4 * sample);
+            uint32_t size = fixed_size ? fixed_size : image_read_be32(stsz.data + 20 + 4 * sample);
             if (offset > UINT32_MAX || !inside_media(offset, size, extents, extent_count)) {
                 return false;
             }
@@ -228,7 +208,7 @@ static bool append_hdr(Buffer *output, const ImageHdrPngMetadata *metadata)
         }
     }
     if (metadata->has_clli) {
-        uint32_t cll = read32(metadata->clli), fall = read32(metadata->clli + 4);
+        uint32_t cll = image_read_be32(metadata->clli), fall = image_read_be32(metadata->clli + 4);
         if (!cll || !fall || cll > 100000000 || fall > cll || cll % 10000 || fall % 10000 ||
             !number(output, 12) || !append(output, "clli", 4) ||
             !number(output, ((cll / 10000) << 16) | (fall / 10000))) {
@@ -242,7 +222,7 @@ static bool append_hdr(Buffer *output, const ImageHdrPngMetadata *metadata)
 static bool descriptions(Box stsd, const ImageHdrPngMetadata *frames, unsigned count,
     const uint8_t *nclx, Buffer *output)
 {
-    if (stsd.size < 16 + 86 || read32(stsd.data + 8) || read32(stsd.data + 12) != 1) {
+    if (stsd.size < 16 + 86 || image_read_be32(stsd.data + 8) || image_read_be32(stsd.data + 12) != 1) {
         return false;
     }
     size_t cursor = 16;
@@ -419,13 +399,13 @@ bool image_heif_sequence_metadata_write(const char *path, unsigned count,
         if (!ok) {
             break;
         }
-        uint64_t size = read32(header), head = 8;
+        uint64_t size = image_read_be32(header), head = 8;
         if (size == 1) {
             ok = (uint64_t)length - cursor >= 16 && fread(header + 8, 1, 8, file) == 8;
             if (!ok) {
                 break;
             }
-            size = read64(header + 8);
+            size = image_read_be64(header + 8);
             head = 16;
         }
         if (size < head || size > (uint64_t)length - cursor || !memcmp(header + 4, "moof", 4)) {
@@ -508,9 +488,9 @@ static bool read_description(Box entry, ImageHdrPngMetadata *metadata)
             if (metadata->has_clli || child.size != 12) {
                 return false;
             }
-            uint32_t levels = read32(child.data + 8);
-            write32(metadata->clli, (levels >> 16) * 10000u);
-            write32(metadata->clli + 4, (levels & 65535u) * 10000u);
+            uint32_t levels = image_read_be32(child.data + 8);
+            image_write_be32(metadata->clli, (levels >> 16) * 10000u);
+            image_write_be32(metadata->clli + 4, (levels & 65535u) * 10000u);
             metadata->has_clli = image_codec_hdr_valid_content_light(metadata->clli);
             if (!metadata->has_clli) {
                 return false;
@@ -529,10 +509,10 @@ static bool read_sample_descriptions(Box moov, unsigned count, unsigned index,
     Box stsd = find(stbl, "stsd"), stsc = find(stbl, "stsc"), stsz = find(stbl, "stsz");
     Box stco = find(stbl, "stco");
     if (stsd.size < 16 || stsc.size != 16 + 12 * count || stsz.size < 20 ||
-        stco.size != 16 + 4 * count || read32(stsd.data + 8) || read32(stsc.data + 8) ||
-        read32(stsz.data + 8) || read32(stco.data + 8) || read32(stsd.data + 12) != count ||
-        read32(stsc.data + 12) != count || read32(stsz.data + 16) != count ||
-        read32(stco.data + 12) != count || find(stbl, "ctts").data || find(stbl, "co64").data) {
+        stco.size != 16 + 4 * count || image_read_be32(stsd.data + 8) || image_read_be32(stsc.data + 8) ||
+        image_read_be32(stsz.data + 8) || image_read_be32(stco.data + 8) || image_read_be32(stsd.data + 12) != count ||
+        image_read_be32(stsc.data + 12) != count || image_read_be32(stsz.data + 16) != count ||
+        image_read_be32(stco.data + 12) != count || find(stbl, "ctts").data || find(stbl, "co64").data) {
         return false;
     }
     size_t cursor = 16;
@@ -540,8 +520,8 @@ static bool read_sample_descriptions(Box moov, unsigned count, unsigned index,
         const uint8_t *mapping = stsc.data + 16 + 12 * i;
         Box entry;
         ImageHdrPngMetadata current = {0};
-        if (read32(mapping) != i + 1 || read32(mapping + 4) != 1 ||
-            read32(mapping + 8) != i + 1 || !next(stsd, &cursor, &entry) ||
+        if (image_read_be32(mapping) != i + 1 || image_read_be32(mapping + 4) != 1 ||
+            image_read_be32(mapping + 8) != i + 1 || !next(stsd, &cursor, &entry) ||
             !read_description(entry, &current)) {
             return false;
         }
@@ -576,13 +556,13 @@ bool image_heif_sequence_metadata_read(const char *path, unsigned count, unsigne
         if (!ok) {
             break;
         }
-        uint64_t size = read32(header), head = 8;
+        uint64_t size = image_read_be32(header), head = 8;
         if (size == 1) {
             ok = (uint64_t)length - cursor >= 16 && fread(header + 8, 1, 8, file) == 8;
             if (!ok) {
                 break;
             }
-            size = read64(header + 8);
+            size = image_read_be64(header + 8);
             head = 16;
         }
         if (size < head || size > (uint64_t)length - cursor || !memcmp(header + 4, "moof", 4)) {

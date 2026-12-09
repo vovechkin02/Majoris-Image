@@ -276,6 +276,7 @@ native_sources = files(
   'raster-variants.c',
   'raw.c',
   'sequence-writer.c',
+  'staged-input.c',
   'sequences.c',
   'svg.c',
   'texture-codecs.c',
@@ -300,3 +301,31 @@ native_api = declare_dependency(
   dependencies: native_deps,
   include_directories: include_directories('.'),
 )
+
+# The retired authoring algorithms remain available only to native decoder-fixture
+# tests, never to the worker or thumbnailer. Recompile only the affected units.
+if get_option('tests')
+  fixture_sources = files(
+    'advanced-texture.c',
+    'gain-map.c',
+    'hdr-icc-pair.c',
+    'hdr-icc-transform.c',
+    'jxl-gain-map.c',
+    'png-gain-map-adapter.c',
+    'png-gain-map.c',
+    'texture-codecs.c',
+  )
+  fixture_sources += uhdr.found() ? files('ultra.c') : files('ultra-unavailable.c')
+  native_fixture_bridge = static_library(
+    'imagekit-test-fixture-codecs',
+    fixture_sources,
+    include_directories: include_directories('..'),
+    dependencies: native_deps,
+    c_args: native_c_args + ['-DIMAGE_CODEC_TEST_FIXTURES=1'],
+  )
+  native_fixture_api = declare_dependency(
+    link_with: [native_fixture_bridge, native_bridge],
+    dependencies: native_deps,
+    include_directories: include_directories('.'),
+  )
+endif

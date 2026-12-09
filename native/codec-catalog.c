@@ -198,48 +198,34 @@ char *image_codec_catalog_json(void)
     static const struct {
         const char *format;
         const char *mime;
+        unsigned capabilities;
     } raster_formats[] = {
-        {"bmp", "image/bmp"}, {"ico", "image/vnd.microsoft.icon"},
-        {"qoi", "image/qoi"}, {"tga", "image/x-tga"}, {"dds", "image/vnd-ms.dds"},
-        {"pam", "image/x-portable-arbitrarymap"},
-        {"pcx", "image/x-pcx"},
-        {"xbm", "image/x-xbitmap"},
-        {"xpm", "image/x-xpixmap"},
-        {"icns", "image/x-icns"},
-        {"wbmp", "image/vnd.wap.wbmp"},
-        {"farbfeld", "image/x-farbfeld"},
-        {"psd", "image/vnd.adobe.photoshop"},
-        {"psb", "image/x-photoshop-large"},
-        {"ktx", "image/ktx"},
-        {"ktx2", "image/ktx2"},
-        {"astc", "image/astc"},
+        {"bmp", "image/bmp", 0},
+        {"ico", "image/vnd.microsoft.icon", IMAGE_CAPABILITY_MULTI_IMAGE},
+        {"qoi", "image/qoi", 0},
+        {"tga", "image/x-tga", 0},
+        {"dds", "image/vnd-ms.dds",
+            IMAGE_CAPABILITY_MULTI_IMAGE | IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_HDR},
+        {"pam", "image/x-portable-arbitrarymap", IMAGE_CAPABILITY_HIGH_DEPTH},
+        {"pcx", "image/x-pcx", 0},
+        {"xbm", "image/x-xbitmap", 0},
+        {"xpm", "image/x-xpixmap", 0},
+        {"icns", "image/x-icns", IMAGE_CAPABILITY_MULTI_IMAGE},
+        {"wbmp", "image/vnd.wap.wbmp", 0},
+        {"farbfeld", "image/x-farbfeld", IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_REGION},
+        {"psd", "image/vnd.adobe.photoshop", IMAGE_CAPABILITY_HIGH_DEPTH},
+        {"psb", "image/x-photoshop-large", IMAGE_CAPABILITY_HIGH_DEPTH},
+        {"ktx", "image/ktx",
+            IMAGE_CAPABILITY_MULTI_IMAGE | IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_HDR},
+        {"ktx2", "image/ktx2",
+            IMAGE_CAPABILITY_MULTI_IMAGE | IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_HDR},
+        {"astc", "image/astc", IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_HDR},
     };
     for (guint i = 0; i < G_N_ELEMENTS(raster_formats); i++) {
         if (image_codec_raster_available(raster_formats[i].format)) {
-            unsigned flags = IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_THUMBNAIL;
-            if (!strcmp(raster_formats[i].format, "ico") ||
-                !strcmp(raster_formats[i].format, "icns") ||
-                !strcmp(raster_formats[i].format, "dds") ||
-                !strcmp(raster_formats[i].format, "ktx") ||
-                !strcmp(raster_formats[i].format, "ktx2")) {
-                flags |= IMAGE_CAPABILITY_MULTI_IMAGE;
-            }
-            if (!strcmp(raster_formats[i].format, "pam") ||
-                !strcmp(raster_formats[i].format, "farbfeld") ||
-                !strcmp(raster_formats[i].format, "psd") ||
-                !strcmp(raster_formats[i].format, "psb")) {
-                flags |= IMAGE_CAPABILITY_HIGH_DEPTH;
-            }
-            if (!strcmp(raster_formats[i].format, "dds") ||
-                !strcmp(raster_formats[i].format, "ktx") ||
-                !strcmp(raster_formats[i].format, "ktx2") ||
-                !strcmp(raster_formats[i].format, "astc")) {
-                flags |= IMAGE_CAPABILITY_HIGH_DEPTH | IMAGE_CAPABILITY_HDR;
-            }
-            if (!strcmp(raster_formats[i].format, "farbfeld")) {
-                flags |= IMAGE_CAPABILITY_REGION;
-            }
-            add_decoder_backend(builder, "raster-native", raster_formats[i].mime, flags);
+            add_decoder_backend(builder, "raster-native", raster_formats[i].mime,
+                IMAGE_CAPABILITY_STILL | IMAGE_CAPABILITY_THUMBNAIL |
+                raster_formats[i].capabilities);
         }
     }
 

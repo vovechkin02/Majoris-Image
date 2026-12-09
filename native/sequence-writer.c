@@ -1,4 +1,6 @@
+#include "binary-fields.h"
 #include "sequence-writer.h"
+#include "staged-input.h"
 #include "tiff-metadata.h"
 #include "tiff-compression.h"
 #include "sequence-codecs.h"
@@ -45,33 +47,6 @@ typedef struct {
     FILE *file;
 } PngInput;
 
-/** Reads an unsigned big-endian integer without alignment assumptions. */
-static uint32_t read_be32(const unsigned char *bytes)
-{
-    return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) |
-           ((uint32_t)bytes[2] << 8) | bytes[3];
-}
-
-/** Writes an unsigned big-endian integer into a four-byte field. */
-static void put_be32(unsigned char *bytes, uint32_t value)
-{
-    bytes[0] = value >> 24;
-    bytes[1] = value >> 16;
-    bytes[2] = value >> 8;
-    bytes[3] = value;
-}
-
-/** Reads one complete big-endian integer from the staged stream. */
-static bool read_number(FILE *file, uint32_t *value)
-{
-    unsigned char bytes[4];
-    if (fread(bytes, 1, sizeof(bytes), file) != sizeof(bytes)) {
-        return false;
-    }
-    *value = read_be32(bytes);
-    return true;
-}
-
 /** Rejects zero, oversized, or aggregate-over-budget raster dimensions. */
 static bool check_geometry(uint32_t width, uint32_t height, uint64_t *total, uint64_t limit)
 {
@@ -101,12 +76,19 @@ static void read_png(png_structp png, png_bytep bytes, png_size_t length)
     input->position += length;
 }
 
+/** Validates a unique staged Rec.2020 CICP declaration against the requested transfer. */
+static bool staged_color_matches(const unsigned char *color, int transfer)
+{
+    return transfer != 13 && color[0] == 9 && color[1] == transfer &&
+           color[2] == 0 && color[3] == 1;
+}
+
 /** Checks the explicit HDR declaration before decoding integer samples. */
 static bool check_transfer(const unsigned char *data, size_t size, int transfer)
 {
     bool found = false;
     for (size_t offset = 8; offset + 12 <= size;) {
-        uint32_t length = read_be32(data + offset);
+        uint32_t length = image_read_be32(data + offset);
         if (length > size - offset - 12) {
             return false;
         }
@@ -116,8 +98,7 @@ static bool check_transfer(const unsigned char *data, size_t size, int transfer)
         }
         if (!memcmp(type, "cICP", 4)) {
             const unsigned char *color = type + 4;
-            if (found || length != 4 || transfer == 13 || color[0] != 9 ||
-                color[1] != transfer || color[2] != 0 || color[3] != 1) {
+            if (found || length != 4 || !staged_color_matches(color, transfer)) {
                 return false;
             }
             found = true;
@@ -140,7 +121,7 @@ static bool check_record_transfer(FILE *file, size_t size, int transfer)
     }
     while (offset + 12 <= size) {
         uint32_t length;
-        if (!read_number(file, &length) || length > size - offset - 12 ||
+        if (!image_read_stream_be32(file, &length) || length > size - offset - 12 ||
             fread(type, 1, 4, file) != 4) {
             break;
         }
@@ -149,8 +130,8 @@ static bool check_record_transfer(FILE *file, size_t size, int transfer)
             break;
         }
         if (!memcmp(type, "cICP", 4)) {
-            if (found || length != 4 || transfer == 13 || fread(color, 1, 4, file) != 4 ||
-                color[0] != 9 || color[1] != transfer || color[2] || color[3] != 1 ||
+            if (found || length != 4 || fread(color, 1, 4, file) != 4 ||
+                !staged_color_matches(color, transfer) ||
                 fseeko(file, 4, SEEK_CUR)) {
                 break;
             }
@@ -252,7 +233,7 @@ bool image_collection_decode_png(const unsigned char *data, size_t size, unsigne
 {
     // Normalized records are still PNGs; do not embed an animation as an independent image.
     for (size_t offset = 8; offset + 12 <= size;) {
-        uint32_t length = read_be32(data + offset);
+        uint32_t length = image_read_be32(data + offset);
         if (length > size - offset - 12 || !memcmp(data + offset + 4, "acTL", 4) ||
             !memcmp(data + offset + 4, "fcTL", 4) || !memcmp(data + offset + 4, "fdAT", 4)) {
             return false;
@@ -266,12 +247,12 @@ bool image_collection_decode_png(const unsigned char *data, size_t size, unsigne
 static bool write_chunk(FILE *file, const char *type, const unsigned char *data, uint32_t size)
 {
     unsigned char length[4], checksum[4];
-    put_be32(length, size);
+    image_write_be32(length, size);
     uLong crc = crc32(0, (const Bytef *)type, 4);
     if (size) {
         crc = crc32(crc, data, size);
     }
-    put_be32(checksum, (uint32_t)crc);
+    image_write_be32(checksum, (uint32_t)crc);
     return fwrite(length, 1, 4, file) == 4 && fwrite(type, 1, 4, file) == 4 &&
            (!size || fwrite(data, 1, size, file) == size) &&
            fwrite(checksum, 1, 4, file) == 4;
@@ -283,12 +264,12 @@ static bool apng_begin(FILE *file, const Raster *raster, uint32_t count, uint32_
 {
     const unsigned char signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
     unsigned char header[13] = {0}, control[8];
-    put_be32(header, raster->width);
-    put_be32(header + 4, raster->height);
+    image_write_be32(header, raster->width);
+    image_write_be32(header + 4, raster->height);
     header[8] = raster->depth;
     header[9] = PNG_COLOR_TYPE_RGB_ALPHA;
-    put_be32(control, count);
-    put_be32(control + 4, loops);
+    image_write_be32(control, count);
+    image_write_be32(control + 4, loops);
     const unsigned char srgb[] = {0};
     const unsigned char cicp[] = {9, (unsigned char)transfer, 0, 1};
     return fwrite(signature, 1, sizeof(signature), file) == sizeof(signature) &&
@@ -329,9 +310,9 @@ static bool apng_frame(FILE *file, const Raster *raster, png_structp png,
         return false;
     }
     unsigned char control[26] = {0};
-    put_be32(control, (*sequence)++);
-    put_be32(control + 4, raster->width);
-    put_be32(control + 8, raster->height);
+    image_write_be32(control, (*sequence)++);
+    image_write_be32(control + 4, raster->width);
+    image_write_be32(control + 8, raster->height);
     control[20] = numerator >> 8;
     control[21] = numerator;
     control[22] = denominator >> 8;
@@ -363,7 +344,7 @@ static bool apng_frame(FILE *file, const Raster *raster, png_structp png,
                 }
                 if (length) {
                     if (index) {
-                        put_be32(buffer, (*sequence)++);
+                        image_write_be32(buffer, (*sequence)++);
                         ok = write_chunk(file, "fdAT", buffer, length + 4);
                     } else {
                         ok = write_chunk(file, "IDAT", buffer + 4, length);
@@ -455,16 +436,16 @@ static bool verify_apng(const char *path, uint32_t width, uint32_t height, unsig
     if (fread(signature, 1, 8, file) != 8 || png_sig_cmp(signature, 0, 8)) {
         goto done;
     }
-    while (read_number(file, &length) && length <= sizeof(data) &&
+    while (image_read_stream_be32(file, &length) && length <= sizeof(data) &&
            fread(type, 1, 4, file) == 4 && fread(data, 1, length, file) == length &&
-           read_number(file, &checksum)) {
+           image_read_stream_be32(file, &checksum)) {
         uLong crc = crc32(0, type, 4);
         if (crc32(crc, data, length) != checksum) {
             break;
         }
         if (!memcmp(type, "IHDR", 4)) {
-            canvas = !canvas && length == 13 && read_be32(data) == width &&
-                     read_be32(data + 4) == height && data[8] == depth && data[9] == 6;
+            canvas = !canvas && length == 13 && image_read_be32(data) == width &&
+                     image_read_be32(data + 4) == height && data[8] == depth && data[9] == 6;
         } else if (!memcmp(type, "sRGB", 4)) {
             color = transfer == 13 && length == 1;
         } else if (!memcmp(type, "cICP", 4)) {
@@ -483,13 +464,13 @@ static bool verify_apng(const char *path, uint32_t width, uint32_t height, unsig
             }
             content_light = true;
         } else if (!memcmp(type, "acTL", 4)) {
-            animation = length == 8 && read_be32(data) == count &&
-                        read_be32(data + 4) == loops;
+            animation = length == 8 && image_read_be32(data) == count &&
+                        image_read_be32(data + 4) == loops;
         } else if (!memcmp(type, "fcTL", 4)) {
             if (length != 26 || frame >= count || (frame && !payload) ||
-                read_be32(data) != sequence++ || read_be32(data + 4) != width ||
-                read_be32(data + 8) != height || read_be32(data + 12) ||
-                read_be32(data + 16) || data[24] || data[25]) {
+                image_read_be32(data) != sequence++ || image_read_be32(data + 4) != width ||
+                image_read_be32(data + 8) != height || image_read_be32(data + 12) ||
+                image_read_be32(data + 16) || data[24] || data[25]) {
                 break;
             }
             uint32_t numerator = ((uint32_t)data[20] << 8) | data[21];
@@ -506,7 +487,7 @@ static bool verify_apng(const char *path, uint32_t width, uint32_t height, unsig
             }
             payload = true;
         } else if (!memcmp(type, "fdAT", 4)) {
-            if (frame < 2 || length < 5 || read_be32(data) != sequence++) {
+            if (frame < 2 || length < 5 || image_read_be32(data) != sequence++) {
                 break;
             }
             payload = true;
@@ -537,11 +518,11 @@ static bool tiff_hdr_profile(const unsigned char *profile, uint32_t size, int tr
     }
     const uint32_t table_offset = 132;
     const uint32_t entry_size = 12;
-    if (!profile || size < table_offset || read_be32(profile) != size ||
+    if (!profile || size < table_offset || image_read_be32(profile) != size ||
         memcmp(profile + 16, "RGB ", 4) || memcmp(profile + 36, "acsp", 4)) {
         return false;
     }
-    uint32_t count = read_be32(profile + 128);
+    uint32_t count = image_read_be32(profile + 128);
     if (count > (size - table_offset) / entry_size) {
         return false;
     }
@@ -552,8 +533,8 @@ static bool tiff_hdr_profile(const unsigned char *profile, uint32_t size, int tr
         if (memcmp(entry, "cicp", 4)) {
             continue;
         }
-        uint32_t offset = read_be32(entry + 4);
-        uint32_t length = read_be32(entry + 8);
+        uint32_t offset = image_read_be32(entry + 4);
+        uint32_t length = image_read_be32(entry + 8);
         if (found || length != 12 || offset < table_end || offset > size - length ||
             offset % 4 != 0) {
             return false;
@@ -817,8 +798,8 @@ static bool avif_frame(avifEncoder *encoder, const Raster *raster, int depth,
     image->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
     image->yuvRange = AVIF_RANGE_FULL;
     if (metadata && metadata->has_clli) {
-        image->clli.maxCLL = (uint16_t)(read_be32(metadata->clli) / 10000);
-        image->clli.maxPALL = (uint16_t)(read_be32(metadata->clli + 4) / 10000);
+        image->clli.maxCLL = (uint16_t)(image_read_be32(metadata->clli) / 10000);
+        image->clli.maxPALL = (uint16_t)(image_read_be32(metadata->clli + 4) / 10000);
     }
     avifRGBImage rgb;
     avifRGBImageSetDefaults(&rgb, image);
@@ -874,8 +855,8 @@ static bool verify_avif(const char *path, uint32_t width, uint32_t height, int d
                  AVIF_COLOR_PRIMARIES_BT2020) &&
              decoder->image->transferCharacteristics == transfer &&
              decoder->image->yuvRange == AVIF_RANGE_FULL &&
-             (!metadata || (decoder->image->clli.maxCLL == read_be32(metadata->clli) / 10000 &&
-                            decoder->image->clli.maxPALL == read_be32(metadata->clli + 4) / 10000)) &&
+             (!metadata || (decoder->image->clli.maxCLL == image_read_be32(metadata->clli) / 10000 &&
+                            decoder->image->clli.maxPALL == image_read_be32(metadata->clli + 4) / 10000)) &&
              decoder->imageTiming.timescale > 0 &&
              decoder->imageTiming.durationInTimescales <= UINT64_MAX / 1000 &&
              decoder->imageTiming.timescale <= UINT64_MAX / delays[index] &&
@@ -958,9 +939,8 @@ static bool measure_apng(FILE *input, unsigned count, int transfer,
     int maximum = 0, average = 0;
     for (unsigned i = 0; i < count; i++) {
         uint32_t delay, length;
-        if (!read_number(input, &delay) || !delay || !read_number(input, &length) ||
-            length < 8 || length > MAX_FRAME_BYTES ||
-            (bytes += 8 + (uint64_t)length) > MAX_INCREMENTAL_BYTES) {
+        if (!image_stage_read_record(input, true, 8, MAX_FRAME_BYTES,
+                                     MAX_INCREMENTAL_BYTES, &bytes, &delay, &length)) {
             return false;
         }
         unsigned char *record = malloc(length);
@@ -976,8 +956,8 @@ static bool measure_apng(FILE *input, unsigned count, int transfer,
         if (!ok) {
             return false;
         }
-        int cll = read_be32(frame.clli) / 10000;
-        int fall = read_be32(frame.clli + 4) / 10000;
+        int cll = image_read_be32(frame.clli) / 10000;
+        int fall = image_read_be32(frame.clli + 4) / 10000;
         if (cll > maximum) {
             maximum = cll;
         }
@@ -1047,7 +1027,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
 #else
     (void)lossless;
 #endif
-    uint32_t magic, count = 0, loops, width = 0, height = 0, sequence = 0;
+    uint32_t count = 0, loops, width = 0, height = 0, sequence = 0;
     uint32_t delays[MAX_INCREMENTAL_FRAMES] = {0};
     uint32_t widths[MAX_INCREMENTAL_FRAMES] = {0}, heights[MAX_INCREMENTAL_FRAMES] = {0};
     uint32_t metadata_crc[MAX_INCREMENTAL_FRAMES] = {0};
@@ -1057,9 +1037,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
     // AVIF, JPEG XL and HEIF may retain codec state until final assembly.
     uint32_t frame_limit = apng || tiff ? MAX_INCREMENTAL_FRAMES : MAX_FRAMES;
     uint64_t byte_limit = apng || tiff ? MAX_INCREMENTAL_BYTES : MAX_STREAM_BYTES;
-    bool ok = input && read_number(input, &magic) && magic == 0x49415331 &&
-              read_number(input, &count) && count >= 2 && count <= frame_limit &&
-              read_number(input, &loops) && loops <= 65535 && (!tiff || !loops);
+    bool ok = image_stage_read_header(input, frame_limit, !tiff, &count, &loops);
     if (!ok) {
         goto done;
     }
@@ -1094,9 +1072,9 @@ static bool write_sequence(const char *source, const char *target, const char *f
     }
     for (uint32_t index = 0; index < count && ok; index++) {
         uint32_t length;
-        ok = read_number(input, &delays[index]) && (tiff ? !delays[index] : delays[index] > 0) &&
-             read_number(input, &length) && length >= 8 && length <= MAX_FRAME_BYTES;
-        if (!ok || (total_bytes += 8 + (uint64_t)length) > byte_limit) {
+        ok = image_stage_read_record(input, !tiff, 8, MAX_FRAME_BYTES, byte_limit,
+                                     &total_bytes, &delays[index], &length);
+        if (!ok) {
             ok = false;
             break;
         }
@@ -1437,10 +1415,10 @@ bool image_sequence_read_apng(const char *path, unsigned index, ImageSequenceFra
     if (fread(signature, 1, 8, file) != 8 || png_sig_cmp(signature, 0, 8)) {
         goto done;
     }
-    while (read_number(file, &length) && length <= sizeof(data) &&
+    while (image_read_stream_be32(file, &length) && length <= sizeof(data) &&
            (scanned += 12 + (uint64_t)length) <= MAX_OUTPUT_BYTES &&
            fread(type, 1, 4, file) == 4 && fread(data, 1, length, file) == length &&
-           read_number(file, &checksum)) {
+           image_read_stream_be32(file, &checksum)) {
         uLong crc = crc32(0, type, 4);
         if (crc32(crc, data, length) != checksum) {
             break;
@@ -1450,8 +1428,8 @@ bool image_sequence_read_apng(const char *path, unsigned index, ImageSequenceFra
                 !(data[8] == 8 || data[8] == 16)) {
                 break;
             }
-            frame->width = read_be32(data);
-            frame->height = read_be32(data + 4);
+            frame->width = image_read_be32(data);
+            frame->height = image_read_be32(data + 4);
             frame->depth = data[8];
             canvas = check_geometry(frame->width, frame->height, &total, MAX_PIXELS);
             if (!canvas) {
@@ -1489,8 +1467,8 @@ bool image_sequence_read_apng(const char *path, unsigned index, ImageSequenceFra
             if (!canvas || !color || animation || length != 8) {
                 break;
             }
-            frame->count = read_be32(data);
-            frame->loops = read_be32(data + 4);
+            frame->count = image_read_be32(data);
+            frame->loops = image_read_be32(data + 4);
             if (frame->count < 2 || frame->count > MAX_INCREMENTAL_FRAMES || index >= frame->count ||
                 frame->loops > 65535 || total * frame->count > MAX_INCREMENTAL_PIXELS) {
                 break;
@@ -1499,9 +1477,9 @@ bool image_sequence_read_apng(const char *path, unsigned index, ImageSequenceFra
         } else if (!memcmp(type, "fcTL", 4)) {
             if (!animation || length != 26 || current >= frame->count ||
                 (current && !payload) || (inflating && !complete) ||
-                read_be32(data) != sequence++ || read_be32(data + 4) != frame->width ||
-                read_be32(data + 8) != frame->height || read_be32(data + 12) ||
-                read_be32(data + 16) || data[24] || data[25]) {
+                image_read_be32(data) != sequence++ || image_read_be32(data + 4) != frame->width ||
+                image_read_be32(data + 8) != frame->height || image_read_be32(data + 12) ||
+                image_read_be32(data + 16) || data[24] || data[25]) {
                 break;
             }
             uint32_t numerator = ((uint32_t)data[20] << 8) | data[21];
@@ -1528,7 +1506,7 @@ bool image_sequence_read_apng(const char *path, unsigned index, ImageSequenceFra
         } else if (!memcmp(type, "IDAT", 4) || !memcmp(type, "fdAT", 4)) {
             bool first = !memcmp(type, "IDAT", 4);
             if ((first && (current != 1 || !length)) || (!first &&
-                (current < 2 || length < 5 || read_be32(data) != sequence++))) {
+                (current < 2 || length < 5 || image_read_be32(data) != sequence++))) {
                 break;
             }
             payload = true;

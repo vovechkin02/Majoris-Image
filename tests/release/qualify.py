@@ -10,6 +10,8 @@ from typing import Any
 
 from package_evidence import verify as verify_packages
 from source_release import source_digest
+from verify_image_corpus import verify_manifest
+from verify_raw_fixtures import verify as verify_raw
 
 CORE_TESTS = {
     "Source declaration documentation",
@@ -25,6 +27,7 @@ CORE_TESTS = {
     "HDR and wide-gamut presentation references",
     "Descriptive metadata carrier integrity",
     "Bounded APNG container timing",
+    "Shared binary fields and IAS1 staging",
     "Original-resolution crop and geometry fidelity",
     "Release qualification evidence policy",
     "Clean source and package qualification policy",
@@ -79,6 +82,7 @@ CORE_TESTS = {
     "Headless Core API",
     "Installed encoder catalog and option validation",
     "Full-resolution cross-format export",
+    "Consumer codec conversion matrix",
     "Encoded export transfer validation and publication",
     "Decoder selection and composited APNG frames",
     "Desktop thumbnail registration and output",
@@ -180,6 +184,31 @@ def verify_profile(
             )
 
     return options
+
+
+def verify_release_inputs(root: Path, build: Path, parser: argparse.ArgumentParser) -> None:
+    """Validate release configuration and licensed fixtures before package installation."""
+    info = build / "meson-info"
+    configured = json.loads((info / "meson-info.json").read_text(encoding="utf-8"))
+    if Path(configured["directories"]["source"]).resolve() != root:
+        parser.error("Meson build is configured for a different source tree")
+    # The installed phase is planned, not asserted to have already passed.
+    options = verify_profile(info, "release", True, parser)
+    raw_root = Path(options["raw_fixtures"])
+    corpus = Path(options["image_corpus"])
+    if not raw_root.is_absolute() or not corpus.is_absolute():
+        parser.error("Release fixture paths must be absolute")
+    result = verify_raw(raw_root, root / "tests/fixtures/raw-qualification.tsv")
+    if result["status"] != "verified":
+        parser.error(f"RAW preflight failed: {result['reason']}")
+    try:
+        rows = verify_manifest(corpus)
+        source_digest(root)
+    except (OSError, ValueError) as error:
+        parser.error(f"Release input preflight failed: {error}")
+    print(
+        f"Release inputs verified: {result['verified']} RAW and {len(rows)} corpus fixtures"
+    )
 
 
 def qualification_logs(build: Path) -> tuple[Path, Path]:
@@ -293,6 +322,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument(
+        "--preflight",
+        action="store_true",
+        help="Check full release inputs without installing or qualifying packages",
+    )
+    parser.add_argument(
         "--installed",
         action="store_true",
         help="Run installed consumer checks against packages in this environment",
@@ -307,6 +341,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"Configure the Meson build before qualifying it: {build}")
     root = Path(__file__).resolve().parents[2]
     report = build / "meson-logs/release-evidence.json"
+    if args.preflight:
+        if args.variant != "release" or args.installed or args.package_evidence is not None:
+            parser.error("Use --preflight only with the default release profile")
+        try:
+            verify_release_inputs(root, build, parser)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(f"Invalid release inputs: {error}")
+        return 0
     if args.variant == "release":
         report.unlink(missing_ok=True)
         if args.package_evidence is None:

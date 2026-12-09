@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "hdr-icc-metadata.h"
 
 #include <math.h>
@@ -8,22 +9,6 @@
 #define MAX_PROFILE_TAGS 256u
 #define MAX_DICTIONARY_RECORDS 256u
 #define MAX_NUMBER_TEXT 96u
-
-/** Reads an unsigned network-order integer from a validated span. */
-static uint32_t read32(const uint8_t *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-        ((uint32_t)data[2] << 8) | data[3];
-}
-
-/** Stores a network-order integer. */
-static void put32(uint8_t *data, uint32_t value)
-{
-    data[0] = value >> 24;
-    data[1] = value >> 16;
-    data[2] = value >> 8;
-    data[3] = value;
-}
 
 /** Identifies an exactly representable D65 mastering display without approximation. */
 static unsigned mastering_primaries(const uint8_t data[24])
@@ -48,8 +33,8 @@ static bool append_string(uint8_t *tag, size_t capacity, size_t *cursor,
     if (*cursor > capacity || length > capacity - *cursor) {
         return false;
     }
-    put32(record, (uint32_t)*cursor);
-    put32(record + 4, (uint32_t)length);
+    image_write_be32(record, (uint32_t)*cursor);
+    image_write_be32(record + 4, (uint32_t)length);
     for (const char *p = value; *p; p++) {
         tag[(*cursor)++] = 0;
         tag[(*cursor)++] = (uint8_t)*p;
@@ -61,7 +46,7 @@ static bool append_string(uint8_t *tag, size_t capacity, size_t *cursor,
 static bool append_levels(uint8_t *tag, size_t capacity, size_t *cursor, uint8_t *record,
     const char *name, const uint8_t *levels, unsigned primaries)
 {
-    uint32_t first = read32(levels), second = read32(levels + 4);
+    uint32_t first = image_read_be32(levels), second = image_read_be32(levels + 4);
     char value[64];
     int written = snprintf(value, sizeof(value), "%u.%04u,%u.%04u,%u",
         first / 10000, first % 10000, second / 10000, second % 10000, primaries);
@@ -85,8 +70,8 @@ bool image_hdr_icc_metadata_encode(const uint8_t *mdcv, const uint8_t *clli,
     size_t cursor = 16 + 16 * count;
     memset(tag, 0, cursor);
     memcpy(tag, "dict", 4);
-    put32(tag + 8, count);
-    put32(tag + 12, 16);
+    image_write_be32(tag + 8, count);
+    image_write_be32(tag + 12, 16);
     unsigned index = 0;
     if (mdcv && !append_levels(tag, capacity, &cursor, tag + 16 + 16 * index++,
         "MDCV", mdcv + 16, primaries)) {
@@ -103,7 +88,7 @@ bool image_hdr_icc_metadata_encode(const uint8_t *mdcv, const uint8_t *clli,
 /** Validates an offset/length pair without allowing access to the directory itself. */
 static bool valid_span(const uint8_t *pair, size_t start, size_t size, bool optional)
 {
-    uint32_t offset = read32(pair), length = read32(pair + 4);
+    uint32_t offset = image_read_be32(pair), length = image_read_be32(pair + 4);
     if (!offset) {
         return optional && !length;
     }
@@ -208,7 +193,7 @@ static bool read_dictionary(const uint8_t *tag, size_t size, ImageHdrPngMetadata
     if (size < 16 || memcmp(tag, "dict\0\0\0\0", 8)) {
         return false;
     }
-    unsigned count = read32(tag + 8), width = read32(tag + 12);
+    unsigned count = image_read_be32(tag + 8), width = image_read_be32(tag + 12);
     if ((width != 16 && width != 24 && width != 32) || count > MAX_DICTIONARY_RECORDS ||
         count > (size - 16) / width) {
         return false;
@@ -217,9 +202,9 @@ static bool read_dictionary(const uint8_t *tag, size_t size, ImageHdrPngMetadata
     bool seen_mastering = false, seen_light = false;
     for (unsigned i = 0; i < count; i++) {
         const uint8_t *record = tag + 16 + (size_t)i * width;
-        if (!valid_span(record, start, size, false) || !read32(record + 4) ||
-            read32(record + 4) % 2 || !valid_span(record + 8, start, size, true) ||
-            read32(record + 12) % 2) {
+        if (!valid_span(record, start, size, false) || !image_read_be32(record + 4) ||
+            image_read_be32(record + 4) % 2 || !valid_span(record + 8, start, size, true) ||
+            image_read_be32(record + 12) % 2) {
             return false;
         }
         for (unsigned j = 16; j < width; j += 8) {
@@ -227,15 +212,15 @@ static bool read_dictionary(const uint8_t *tag, size_t size, ImageHdrPngMetadata
                 return false;
             }
         }
-        const uint8_t *name = tag + read32(record);
-        bool mastering = name_matches(name, read32(record + 4), "MDCV");
-        bool light = name_matches(name, read32(record + 4), "CLL");
+        const uint8_t *name = tag + image_read_be32(record);
+        bool mastering = name_matches(name, image_read_be32(record + 4), "MDCV");
+        bool light = name_matches(name, image_read_be32(record + 4), "CLL");
         if (!mastering && !light) {
             continue;
         }
         double values[3];
         if ((mastering && seen_mastering) || (light && seen_light) ||
-            !read_levels(tag + read32(record + 8), read32(record + 12), values)) {
+            !read_levels(tag + image_read_be32(record + 8), image_read_be32(record + 12), values)) {
             return false;
         }
         if (mastering) {
@@ -255,8 +240,8 @@ static bool read_dictionary(const uint8_t *tag, size_t size, ImageHdrPngMetadata
             seen_light = true;
             // The current normalized content-light contract measures Rec.2020 maxRGB.
             if (values[2] == 9 && (values[0] || values[1])) {
-                put32(metadata->clli, (uint32_t)lround(values[0] * 10000));
-                put32(metadata->clli + 4, (uint32_t)lround(values[1] * 10000));
+                image_write_be32(metadata->clli, (uint32_t)lround(values[0] * 10000));
+                image_write_be32(metadata->clli + 4, (uint32_t)lround(values[1] * 10000));
                 if (!image_codec_hdr_valid_content_light(metadata->clli)) {
                     return false;
                 }
@@ -272,10 +257,10 @@ bool image_hdr_icc_metadata_read(const void *profile, size_t size, ImageHdrPngMe
 {
     const uint8_t *data = profile;
     if (!data || !metadata || size < 132 || size > MAX_PROFILE_BYTES ||
-        read32(data) != size || memcmp(data + 36, "acsp", 4)) {
+        image_read_be32(data) != size || memcmp(data + 36, "acsp", 4)) {
         return false;
     }
-    unsigned count = read32(data + 128);
+    unsigned count = image_read_be32(data + 128);
     if (count > MAX_PROFILE_TAGS || count > (size - 132) / 12) {
         return false;
     }
@@ -284,14 +269,14 @@ bool image_hdr_icc_metadata_read(const void *profile, size_t size, ImageHdrPngMe
     size_t length = 0;
     for (unsigned i = 0; i < count; i++) {
         const uint8_t *record = data + 132 + (size_t)i * 12;
-        if (!valid_span(record + 4, start, size, false) || read32(record + 4) % 4 ||
-            read32(record + 8) < 8) {
+        if (!valid_span(record + 4, start, size, false) || image_read_be32(record + 4) % 4 ||
+            image_read_be32(record + 8) < 8) {
             return false;
         }
-        uint32_t offset = read32(record + 4), extent = read32(record + 8);
+        uint32_t offset = image_read_be32(record + 4), extent = image_read_be32(record + 8);
         for (unsigned previous = 0; previous < i; previous++) {
             const uint8_t *other = data + 132 + (size_t)previous * 12;
-            uint32_t prior_offset = read32(other + 4), prior_size = read32(other + 8);
+            uint32_t prior_offset = image_read_be32(other + 4), prior_size = image_read_be32(other + 8);
             bool overlap = offset < prior_offset + prior_size && prior_offset < offset + extent;
             if (!memcmp(record, other, 4) || (overlap &&
                 (offset != prior_offset || extent != prior_size))) {
@@ -302,8 +287,8 @@ bool image_hdr_icc_metadata_read(const void *profile, size_t size, ImageHdrPngMe
             if (tag) {
                 return false;
             }
-            tag = data + read32(record + 4);
-            length = read32(record + 8);
+            tag = data + image_read_be32(record + 4);
+            length = image_read_be32(record + 8);
         }
     }
     ImageHdrPngMetadata parsed = {0};

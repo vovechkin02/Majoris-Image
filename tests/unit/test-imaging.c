@@ -147,8 +147,8 @@ static void staged_pixel_transport(void)
     int fd = g_file_open_tmp("imagekit-staged-XXXXXX", &path, &error);
     g_assert_no_error(error);
     g_assert_cmpint(fd, >=, 0);
-    // A sparse 16 Mi-pixel-plus-one-row input avoids allocating a second image.
-    const guint32 width = 4097, height = 4096;
+    // A sparse raster exceeds both the preview edge and pixel ceilings.
+    const guint32 width = 16385, height = 1024;
     const guint32 dimensions[] = {GUINT32_TO_BE(width), GUINT32_TO_BE(height)};
     const float pixel[] = {.25f, .5f, .75f, 1};
     g_assert_cmpint(write(fd, "MIF2", 4), ==, 4);

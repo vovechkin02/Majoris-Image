@@ -21,7 +21,6 @@ core_sources = files(
   'export/encoder-layouts.vala',
   'export/encoder-registry.vala',
   'export/encoder-catalog.vala',
-  'export/gain-map-pair-exporter.vala',
   'export/export-transaction.vala',
   'export/export-transfer.c',
   'render-options.vala',

@@ -10,7 +10,6 @@ worker_sources = files(
   'animation-writer.vala',
   'apng-range-writer.vala',
   'export-engine.vala',
-  'gain-map-pair-writer.vala',
   'fallback-metadata.vala',
   'lossless-jpeg.vala',
   'float-ops.vala',

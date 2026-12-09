@@ -55,89 +55,144 @@ namespace ImageKit {
             this.hdr_depths = hdr_depths;
         }
 
-        /** Returns the supported format families in stable catalog order. */
-        internal static EncoderFormat[] all () {
-            var jpeg = new EncoderFormat ("jpeg", "jpg", "image/jpeg", EncoderKind.JPEG,
-                { "jpg" }, { 8, 12, 16 }, {});
-            var png = new EncoderFormat ("png", "png", "image/png", EncoderKind.PNG,
-                {}, { 8, 16 }, { 16 });
-            var tiff = new EncoderFormat ("tiff", "tiff", "image/tiff", EncoderKind.TIFF,
-                { "tif" }, { 8, 16 }, { 32 });
-            var webp = new EncoderFormat ("webp", "webp", "image/webp", EncoderKind.WEBP,
-                {}, { 8 }, {});
-            var avif = new EncoderFormat ("avif", "avif", "image/avif", EncoderKind.AVIF,
-                {}, { 8, 10, 12 }, {});
-            var heif = new EncoderFormat ("heif", "heif", "image/heif", EncoderKind.HEIF,
-                { "heic" }, { 8, 10, 12 }, {});
-            var jxl = new EncoderFormat ("jxl", "jxl", "image/jxl", EncoderKind.JXL,
-                {}, { 8, 16 }, { 16, 32 });
-            var exr = new EncoderFormat ("exr", "exr", "image/x-exr", EncoderKind.EXR,
-                {}, {}, { 16, 32 });
-            var uhdr = new EncoderFormat ("uhdr", "jpg", "image/jpeg", EncoderKind.UHDR,
-                {}, {}, {});
-            var gif = new EncoderFormat ("gif", "gif", "image/gif", EncoderKind.GIF,
-                {}, { 8 }, {});
-            var jp2 = new EncoderFormat ("jp2", "jp2", "image/jp2", EncoderKind.JP2,
-                {}, { 8, 10, 12, 16 }, {});
-            var bmp = new EncoderFormat ("bmp", "bmp", "image/bmp", EncoderKind.BMP,
-                {}, { 8 }, {});
-            var ico = new EncoderFormat ("ico", "ico", "image/vnd.microsoft.icon", EncoderKind.ICO,
-                {}, { 8 }, {});
-            var qoi = new EncoderFormat ("qoi", "qoi", "image/qoi", EncoderKind.QOI,
-                {}, { 8 }, {});
-            var tga = new EncoderFormat ("tga", "tga", "image/x-tga", EncoderKind.TGA,
-                {}, { 8 }, {});
-            var dds = new EncoderFormat ("dds", "dds", "image/vnd-ms.dds", EncoderKind.DDS,
-                {}, { 8 }, { 16, 32 });
-            var pbm = new EncoderFormat ("pbm", "pbm", "image/x-portable-bitmap", EncoderKind.PBM,
-                {}, { 1 }, {});
-            var pgm = new EncoderFormat ("pgm", "pgm", "image/x-portable-graymap", EncoderKind.PGM,
-                {}, { 8, 16 }, {});
-            var ppm = new EncoderFormat ("ppm", "ppm", "image/x-portable-pixmap", EncoderKind.PPM,
-                { "pnm" }, { 8, 16 }, {});
-            var radiance = new EncoderFormat ("hdr", "hdr", "image/vnd.radiance",
-                EncoderKind.RADIANCE, { "rgbe" }, {}, { 32 });
-            var pfm = new EncoderFormat ("pfm", "pfm", "image/x-portable-floatmap", EncoderKind.PFM,
-                {}, {}, { 32 });
-            var pam = new EncoderFormat ("pam", "pam", "image/x-portable-arbitrarymap",
-                EncoderKind.PAM, {}, { 8, 16 }, {});
-            var pcx = new EncoderFormat ("pcx", "pcx", "image/x-pcx",
-                EncoderKind.PCX, {}, { 8 }, {});
-            var xbm = new EncoderFormat ("xbm", "xbm", "image/x-xbitmap",
-                EncoderKind.XBM, {}, { 1 }, {});
-            var xpm = new EncoderFormat ("xpm", "xpm", "image/x-xpixmap",
-                EncoderKind.XPM, {}, { 8 }, {});
-            var icns = new EncoderFormat ("icns", "icns", "image/x-icns",
-                EncoderKind.ICNS, {}, { 8 }, {});
-            var wbmp = new EncoderFormat ("wbmp", "wbmp", "image/vnd.wap.wbmp",
-                EncoderKind.WBMP, {}, { 1 }, {});
-            var farbfeld = new EncoderFormat ("farbfeld", "ff", "image/x-farbfeld",
-                EncoderKind.FARBFELD, { "ff" }, { 16 }, {});
-            var psd = new EncoderFormat ("psd", "psd", "image/vnd.adobe.photoshop",
-                EncoderKind.PSD, {}, { 8, 16 }, {});
-            var psb = new EncoderFormat ("psb", "psb", "image/x-photoshop-large",
-                EncoderKind.PSB, {}, { 8, 16 }, {});
-            var ktx = new EncoderFormat ("ktx", "ktx", "image/ktx",
-                EncoderKind.KTX, {}, { 8 }, { 16, 32 });
-            var ktx2 = new EncoderFormat ("ktx2", "ktx2", "image/ktx2",
-                EncoderKind.KTX2, {}, { 8 }, { 16, 32 });
-            var astc = new EncoderFormat ("astc", "astc", "image/astc",
-                EncoderKind.ASTC, {}, { 8 }, { 16 });
-            var j2k = new EncoderFormat ("j2k", "j2k", "image/x-jp2-codestream",
-                EncoderKind.J2K, {}, { 8, 10, 12, 16 }, {});
-            return { jpeg, png, tiff, webp, avif, heif, jxl, exr, uhdr, gif, jp2,
-                bmp, ico, qoi, tga, dds, pbm, pgm, ppm, radiance, pfm, pam, pcx, xbm, xpm,
-                icns, wbmp, farbfeld, psd, psb, ktx, ktx2, astc, j2k };
+        /** Constructs only the requested descriptor, using the stable identifier or alias. */
+        private static EncoderFormat? find (string id) {
+            switch (id) {
+                case "jpeg":
+                case "jpg":
+                    return new EncoderFormat ("jpeg", "jpg", "image/jpeg", EncoderKind.JPEG,
+                        { "jpg" }, { 8, 12, 16 }, {});
+                case "png":
+                    return new EncoderFormat ("png", "png", "image/png", EncoderKind.PNG,
+                        {}, { 8, 16 }, { 16 });
+                case "tiff":
+                case "tif":
+                    return new EncoderFormat ("tiff", "tiff", "image/tiff", EncoderKind.TIFF,
+                        { "tif" }, { 8, 16 }, { 32 });
+                case "webp":
+                    return new EncoderFormat ("webp", "webp", "image/webp", EncoderKind.WEBP,
+                        {}, { 8 }, {});
+                case "avif":
+                    return new EncoderFormat ("avif", "avif", "image/avif", EncoderKind.AVIF,
+                        {}, { 8, 10, 12 }, {});
+                case "heif":
+                case "heic":
+                    return new EncoderFormat ("heif", "heif", "image/heif", EncoderKind.HEIF,
+                        { "heic" }, { 8, 10, 12 }, {});
+                case "jxl":
+                    return new EncoderFormat ("jxl", "jxl", "image/jxl", EncoderKind.JXL,
+                        {}, { 8, 16 }, { 16, 32 });
+                case "exr":
+                    return new EncoderFormat ("exr", "exr", "image/x-exr", EncoderKind.EXR,
+                        {}, {}, { 16, 32 });
+                case "uhdr":
+                    return new EncoderFormat ("uhdr", "jpg", "image/jpeg", EncoderKind.UHDR,
+                        {}, {}, {});
+                case "gif":
+                    return new EncoderFormat ("gif", "gif", "image/gif", EncoderKind.GIF,
+                        {}, { 8 }, {});
+                case "jp2":
+                    return new EncoderFormat ("jp2", "jp2", "image/jp2", EncoderKind.JP2,
+                        {}, { 8, 10, 12, 16 }, {});
+                case "bmp":
+                    return new EncoderFormat ("bmp", "bmp", "image/bmp", EncoderKind.BMP,
+                        {}, { 8 }, {});
+                case "ico":
+                    return new EncoderFormat ("ico", "ico", "image/vnd.microsoft.icon", EncoderKind.ICO,
+                        {}, { 8 }, {});
+                case "qoi":
+                    return new EncoderFormat ("qoi", "qoi", "image/qoi", EncoderKind.QOI,
+                        {}, { 8 }, {});
+                case "tga":
+                    return new EncoderFormat ("tga", "tga", "image/x-tga", EncoderKind.TGA,
+                        {}, { 8 }, {});
+                case "dds":
+                    return new EncoderFormat ("dds", "dds", "image/vnd-ms.dds", EncoderKind.DDS,
+                        {}, { 8 }, { 16, 32 });
+                case "pbm":
+                    return new EncoderFormat ("pbm", "pbm", "image/x-portable-bitmap", EncoderKind.PBM,
+                        {}, { 1 }, {});
+                case "pgm":
+                    return new EncoderFormat ("pgm", "pgm", "image/x-portable-graymap", EncoderKind.PGM,
+                        {}, { 8, 16 }, {});
+                case "ppm":
+                case "pnm":
+                    return new EncoderFormat ("ppm", "ppm", "image/x-portable-pixmap", EncoderKind.PPM,
+                        { "pnm" }, { 8, 16 }, {});
+                case "hdr":
+                case "rgbe":
+                    return new EncoderFormat ("hdr", "hdr", "image/vnd.radiance",
+                        EncoderKind.RADIANCE, { "rgbe" }, {}, { 32 });
+                case "pfm":
+                    return new EncoderFormat ("pfm", "pfm", "image/x-portable-floatmap", EncoderKind.PFM,
+                        {}, {}, { 32 });
+                case "pam":
+                    return new EncoderFormat ("pam", "pam", "image/x-portable-arbitrarymap",
+                        EncoderKind.PAM, {}, { 8, 16 }, {});
+                case "pcx":
+                    return new EncoderFormat ("pcx", "pcx", "image/x-pcx",
+                        EncoderKind.PCX, {}, { 8 }, {});
+                case "xbm":
+                    return new EncoderFormat ("xbm", "xbm", "image/x-xbitmap",
+                        EncoderKind.XBM, {}, { 1 }, {});
+                case "xpm":
+                    return new EncoderFormat ("xpm", "xpm", "image/x-xpixmap",
+                        EncoderKind.XPM, {}, { 8 }, {});
+                case "icns":
+                    return new EncoderFormat ("icns", "icns", "image/x-icns",
+                        EncoderKind.ICNS, {}, { 8 }, {});
+                case "wbmp":
+                    return new EncoderFormat ("wbmp", "wbmp", "image/vnd.wap.wbmp",
+                        EncoderKind.WBMP, {}, { 1 }, {});
+                case "farbfeld":
+                case "ff":
+                    return new EncoderFormat ("farbfeld", "ff", "image/x-farbfeld",
+                        EncoderKind.FARBFELD, { "ff" }, { 16 }, {});
+                case "psd":
+                    return new EncoderFormat ("psd", "psd", "image/vnd.adobe.photoshop",
+                        EncoderKind.PSD, {}, { 8, 16 }, {});
+                case "psb":
+                    return new EncoderFormat ("psb", "psb", "image/x-photoshop-large",
+                        EncoderKind.PSB, {}, { 8, 16 }, {});
+                case "ktx":
+                    return new EncoderFormat ("ktx", "ktx", "image/ktx",
+                        EncoderKind.KTX, {}, { 8 }, { 16, 32 });
+                case "ktx2":
+                    return new EncoderFormat ("ktx2", "ktx2", "image/ktx2",
+                        EncoderKind.KTX2, {}, { 8 }, { 16, 32 });
+                case "astc":
+                    return new EncoderFormat ("astc", "astc", "image/astc",
+                        EncoderKind.ASTC, {}, { 8 }, { 16 });
+                case "j2k":
+                    return new EncoderFormat ("j2k", "j2k", "image/x-jp2-codestream",
+                        EncoderKind.J2K, {}, { 8, 10, 12, 16 }, {});
+                default:
+                    return null;
+            }
         }
 
-        /** Resolves a supported format or alias without consulting runtime codec plugins. */
-        internal static EncoderFormat lookup (string id) throws Error {
-            foreach (var format in all ()) {
-                if (format.id == id || id in format.aliases) {
-                    return format;
-                }
+        /** Returns independent descriptors in stable worker protocol catalog order. */
+        internal static EncoderFormat[] all () {
+            string[] ids = { "jpeg", "png", "tiff", "webp", "avif", "heif", "jxl", "exr",
+                "uhdr", "gif", "jp2", "bmp", "ico", "qoi", "tga", "dds", "pbm", "pgm", "ppm",
+                "hdr", "pfm", "pam", "pcx", "xbm", "xpm", "icns", "wbmp", "farbfeld", "psd",
+                "psb", "ktx", "ktx2", "astc", "j2k" };
+            var formats = new EncoderFormat[ids.length];
+            for (var index = 0; index < ids.length; index++) {
+                var format = find (ids[index]);
+                assert (format != null);
+                formats[index] = format;
             }
-            throw new ImageError.EXPORT (_("Invalid export options."));
+            return formats;
+        }
+
+        /** Resolves a supported format or alias without constructing the entire catalog. */
+        internal static EncoderFormat lookup (string id) throws Error {
+            var format = find (id);
+            if (format == null) {
+                throw new ImageError.EXPORT (_("Invalid export options."));
+            }
+            return format;
         }
 
         /** Identifies encoders with a timed-image output path. */
@@ -175,19 +230,18 @@ namespace ImageKit {
             var items = kind == EncoderKind.HEIF || kind == EncoderKind.AVIF;
             var profile_allowed = options.profile == "source" ||
                 (hdr ? options.profile == (items ? "rec2020" : "linear-srgb") :
-                    options.profile == "srgb" || (items && options.profile == "rec2020-sdr"));
+                    options.profile in sequence_sdr_profiles (true));
             var advanced = EncoderLayouts.uses_advanced_collection (this, options, hdr);
             var geometry = EncoderLayouts.texture_layout_name (this, options);
             if ((options.measures_hdr_light () && !(items && hdr && is_direct_hdr (options))) ||
                 !uses_collection_writer () || options.has_sequence_policy () ||
                 (kind == EncoderKind.EXR && options.compression == "source-channels") ||
-                EncoderLayouts.generates_mipmaps (this, options) ||
                 (geometry in new string[] { "mip-chain", "cube-mip-chain", "mip-array",
                     "cube-array-mip-chain" } &&
                     (options.width != 0 || options.height != 0 || options.scale != 1)) ||
                 (options.metadata != "remove-all" && !(items && options.metadata == "compatible")) ||
                 (!EncoderLayouts.uses_icon_collection_profile (this, options) && options.compression in new string[] {
-                    "generate-mipmaps", "dib", "mono", "jp2", "indexed1", "indexed4",
+                    "dib", "mono", "jp2", "indexed1", "indexed4",
                     "indexed8", "rle4", "rle8" }) ||
                 (options.compression in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
                     "bc4-snorm", "bc5-snorm" } &&
@@ -216,6 +270,21 @@ namespace ImageKit {
         internal bool supports_wide_sdr_sequence () {
             return kind in new EncoderKind[] { EncoderKind.PNG, EncoderKind.AVIF,
                 EncoderKind.HEIF, EncoderKind.JXL, EncoderKind.TIFF, EncoderKind.WEBP };
+        }
+
+        /** Identifies common wide-gamut staging for timed or independent images. */
+        private bool supports_wide_sdr_staging (bool pages) {
+            return pages ? kind in new EncoderKind[] { EncoderKind.TIFF,
+                EncoderKind.HEIF, EncoderKind.AVIF } : supports_wide_sdr_sequence ();
+        }
+
+        /** Shares the advertised and accepted SDR profile choices for sequences. */
+        private string[] sequence_sdr_profiles (bool pages) {
+            if (pages && kind == EncoderKind.TIFF) {
+                return profiles (false);
+            }
+            return supports_wide_sdr_staging (pages) ?
+                new string[] { "srgb", "rec2020-sdr" } : new string[] { "srgb" };
         }
 
         /** Identifies the new native sequence writer rather than the legacy strip saver. */
@@ -261,11 +330,9 @@ namespace ImageKit {
             if (hdr) {
                 profile_allowed = options.profile == "source" ||
                     options.profile == (pages && !direct ? "linear-srgb" : "rec2020");
-            } else if (pages) {
-                profile_allowed = options.profile in profiles (false);
             } else {
-                profile_allowed = options.profile in new string[] { "source", "srgb" } ||
-                    (supports_wide_sdr_sequence () && options.profile == "rec2020-sdr");
+                profile_allowed = options.profile == "source" ||
+                    options.profile in sequence_sdr_profiles (pages);
             }
             if ((options.measures_hdr_light () && !pages && (kind != EncoderKind.HEIF &&
                 kind != EncoderKind.AVIF && kind != EncoderKind.PNG)) ||
@@ -298,7 +365,7 @@ namespace ImageKit {
 
         /** Identifies animation carriers with verified container-wide descriptive insertion. */
         internal bool supports_animation_metadata () {
-            return kind == EncoderKind.PNG || kind == EncoderKind.JXL;
+            return kind == EncoderKind.PNG || kind == EncoderKind.JXL || kind == EncoderKind.WEBP;
         }
 
         /** Normalizes one staged image while leaving timing in the container transaction. */
@@ -790,9 +857,7 @@ namespace ImageKit {
                     if (target.is_png_gain_map (settings) || target.is_jxl_gain_map (settings)) {
                         settings.profile = settings.uses_hlg_gain_map_profile () ? "rec2020" : "srgb";
                     }
-                } else if (sequence && target.supports_wide_sdr_sequence () &&
-                    (!pages || target.kind in new EncoderKind[] { EncoderKind.TIFF,
-                        EncoderKind.HEIF, EncoderKind.AVIF }) &&
+                } else if (sequence && target.supports_wide_sdr_staging (pages) &&
                     !EncoderLayouts.uses_precision_layout (target, settings)) {
                     // A collection can contain different profiles. An unknown or wide-gamut
                     // animation uses a common Rec.2020 SDR space rather than clipping to sRGB.
@@ -941,18 +1006,11 @@ namespace ImageKit {
                 foreach (var option in hdr && (EncoderLayouts.supports_advanced_textures (this) || kind == EncoderKind.ASTC) ?
                     EncoderLayouts.hdr_texture_compressions (this) : EncoderLayouts.compression_options (this)) {
                     compression.add_string_element (option);
-                    if (hdr && EncoderLayouts.supports_advanced_textures (this)) {
-                        compression.add_string_element (option == "none" ? "generate-mipmaps" :
-                            "generate-mipmaps-" + option);
-                    }
                 }
             }
             if (!hdr && implemented) {
                 foreach (var selector in EncoderLayouts.astc_sdr_compressions (this)) {
                     compression.add_string_element (selector);
-                    if (kind != EncoderKind.ASTC) {
-                        compression.add_string_element ("generate-mipmaps-" + selector);
-                    }
                 }
             }
             mode.set_array_member ("compression-options", compression);
@@ -1122,9 +1180,8 @@ namespace ImageKit {
                 animation.set_int_member ("delay-quantum-ms", kind == EncoderKind.GIF ? 10 : 1);
                 animation.set_string_member ("profile", "srgb");
                 var sequence_profiles = new Json.Array ();
-                sequence_profiles.add_string_element ("srgb");
-                if (supports_wide_sdr_sequence ()) {
-                    sequence_profiles.add_string_element ("rec2020-sdr");
+                foreach (var profile in sequence_sdr_profiles (false)) {
+                    sequence_profiles.add_string_element (profile);
                 }
                 animation.set_array_member ("sdr-profiles", sequence_profiles);
                 animation.set_boolean_member ("direct-hdr", supports_direct_hdr ());
@@ -1164,15 +1221,7 @@ namespace ImageKit {
                         EncoderKind.ICNS, EncoderKind.KTX, EncoderKind.KTX2, EncoderKind.DDS });
                 multipage.set_boolean_member ("variable-page-size", variable_page_size ());
                 var page_profiles = new Json.Array ();
-                string[] choices;
-                if (kind == EncoderKind.TIFF) {
-                    choices = profiles (false);
-                } else if (kind == EncoderKind.HEIF || kind == EncoderKind.AVIF) {
-                    choices = { "srgb", "rec2020-sdr" };
-                } else {
-                    choices = { "srgb" };
-                }
-                foreach (var profile in choices) {
+                foreach (var profile in sequence_sdr_profiles (true)) {
                     page_profiles.add_string_element (profile);
                 }
                 multipage.set_array_member ("sdr-profiles", page_profiles);
@@ -1311,17 +1360,14 @@ namespace ImageKit {
                 ImageNative.collection_available ("dds-mip-chain") &&
                 ImageNative.collection_available ("ktx-mip-chain") &&
                 ImageNative.collection_available ("ktx2-mip-chain"));
-            root.set_boolean_member ("generated-mipmaps", true);
+            root.set_boolean_member ("generated-mipmaps", false);
             root.set_boolean_member ("priority2-parity-closure",
                 ImageNative.collection_available ("exr-channels:R,G,B,Z") &&
                 ImageNative.collection_available ("advanced-ktx2-array-bc7-linear"));
             root.set_boolean_member ("priority2-advanced-profiles", true);
             root.set_boolean_member ("priority2-specialist-layouts", true);
             root.set_boolean_member ("priority2-final-layouts", true);
-            root.set_boolean_member ("generated-bc-mipmaps",
-                ImageNative.raster_available ("dds-bc1") &&
-                ImageNative.raster_available ("dds-bc2") &&
-                ImageNative.raster_available ("dds-bc3"));
+            root.set_boolean_member ("generated-bc-mipmaps", false);
             root.set_boolean_member ("jp2-lossy-precision-layouts",
                 ImageNative.encoder_available ("jp2") && ImageNative.encoder_available ("j2k"));
             root.set_boolean_member ("jp2-precision-layouts", ImageNative.encoder_available ("jp2") &&
@@ -1380,6 +1426,7 @@ namespace ImageKit {
             root.set_boolean_member ("source-metadata", true);
             root.set_boolean_member ("extended-hdr", true);
             root.set_boolean_member ("sequence-descriptive-metadata", true);
+            root.set_boolean_member ("webp-animation-metadata", true);
             root.set_boolean_member ("measured-hdr-light", true);
             root.set_boolean_member ("measured-hdr-items", true);
             root.set_boolean_member ("heif-static-hdr", true);
@@ -1394,26 +1441,26 @@ namespace ImageKit {
             root.set_boolean_member ("heif-sequence-static-hdr",
                 ImageNative.animation_encoder_available ("heif"));
             root.set_boolean_member ("png-gain-map", true);
-            root.set_boolean_member ("png-gain-map-pair", true);
-            root.set_boolean_member ("png-gain-map-pair-primaries", true);
+            root.set_boolean_member ("png-gain-map-pair", false);
+            root.set_boolean_member ("png-gain-map-pair-primaries", false);
             root.set_boolean_member ("exr-reference-white", true);
             root.set_boolean_member ("jxl-tone-metadata", true);
-            root.set_boolean_member ("png-gain-map-pair-icc", true);
-            root.set_boolean_member ("png-gain-map-pair-icc-hdr", true);
-            root.set_boolean_member ("uhdr-gain-map-pair", ImageNative.gain_map_encoder_available (0));
-            root.set_boolean_member ("heif-gain-map-pair", ImageNative.gain_map_encoder_available (1));
-            root.set_boolean_member ("avif-gain-map-pair", ImageNative.gain_map_encoder_available (2));
-            root.set_boolean_member ("uhdr-gain-map-pair-primaries", ImageNative.gain_map_encoder_available (0));
-            root.set_boolean_member ("heif-gain-map-pair-primaries", ImageNative.gain_map_encoder_available (1));
-            root.set_boolean_member ("avif-gain-map-pair-primaries", ImageNative.gain_map_encoder_available (2));
+            root.set_boolean_member ("png-gain-map-pair-icc", false);
+            root.set_boolean_member ("png-gain-map-pair-icc-hdr", false);
+            root.set_boolean_member ("uhdr-gain-map-pair", false);
+            root.set_boolean_member ("heif-gain-map-pair", false);
+            root.set_boolean_member ("avif-gain-map-pair", false);
+            root.set_boolean_member ("uhdr-gain-map-pair-primaries", false);
+            root.set_boolean_member ("heif-gain-map-pair-primaries", false);
+            root.set_boolean_member ("avif-gain-map-pair-primaries", false);
             root.set_boolean_member ("jxl-gain-map", ImageNative.jxl_gain_map_available ());
             root.set_boolean_member ("jxl-gain-map-profiles",
                 ImageNative.jxl_gain_map_available ());
             root.set_boolean_member ("jxl-gain-map-hlg", ImageNative.jxl_gain_map_available ());
-            root.set_boolean_member ("jxl-gain-map-pair", ImageNative.jxl_gain_map_available ());
-            root.set_boolean_member ("jxl-gain-map-pair-primaries", ImageNative.jxl_gain_map_available ());
-            root.set_boolean_member ("jxl-gain-map-pair-icc", ImageNative.jxl_gain_map_available ());
-            root.set_boolean_member ("jxl-gain-map-pair-icc-hdr", ImageNative.jxl_gain_map_available ());
+            root.set_boolean_member ("jxl-gain-map-pair", false);
+            root.set_boolean_member ("jxl-gain-map-pair-primaries", false);
+            root.set_boolean_member ("jxl-gain-map-pair-icc", false);
+            root.set_boolean_member ("jxl-gain-map-pair-icc-hdr", false);
             root.set_array_member ("encoders", entries);
             var node = new Json.Node (Json.NodeType.OBJECT);
             node.set_object (root);

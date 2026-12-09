@@ -1,6 +1,7 @@
 #include "advanced-texture.h"
 #include "ktx-basis.h"
 #include "collection-writer.h"
+#include "staged-input.h"
 #include "texture-codecs.h"
 
 #include <stdlib.h>
@@ -11,28 +12,15 @@
 #define MAX_COLLECTION_IMAGES 128u
 #define MAX_ICON_BYTES 67108864u
 
-/** Reads one unsigned big-endian IAS1 field. */
-static bool read_number(FILE *file, uint32_t *value)
-{
-    unsigned char bytes[4];
-    if (fread(bytes, 1, 4, file) != 4) {
-        return false;
-    }
-    *value = (uint32_t)bytes[0] << 24 | (uint32_t)bytes[1] << 16 |
-             (uint32_t)bytes[2] << 8 | bytes[3];
-    return true;
-}
-
 /** Opens only a zero-loop IAS1 stream containing at least two images. */
 bool image_collection_open(CollectionInput *input, const char *path)
 {
     memset(input, 0, sizeof(*input));
     input->file = fopen(path, "rb");
-    uint32_t magic, loops;
+    uint32_t loops;
     input->bytes = 12;
-    if (!input->file || !read_number(input->file, &magic) || magic != 0x49415331 ||
-        !read_number(input->file, &input->count) || input->count < 2 ||
-        input->count > MAX_COLLECTION_IMAGES || !read_number(input->file, &loops) || loops) {
+    if (!image_stage_read_header(input->file, MAX_COLLECTION_IMAGES, false,
+                                 &input->count, &loops)) {
         image_collection_close(input);
         return false;
     }
@@ -43,10 +31,10 @@ bool image_collection_open(CollectionInput *input, const char *path)
 unsigned char *image_collection_next(CollectionInput *input, uint32_t *length)
 {
     uint32_t delay;
-    if (!input->file || input->index >= input->count ||
-        !read_number(input->file, &delay) || delay || !read_number(input->file, length) ||
-        !*length || *length > MAX_COLLECTION_PAYLOAD ||
-        input->bytes + 8 + *length > MAX_COLLECTION_BYTES) {
+    uint64_t bytes = input->bytes;
+    if (input->index >= input->count ||
+        !image_stage_read_record(input->file, false, 1, MAX_COLLECTION_PAYLOAD,
+                                 MAX_COLLECTION_BYTES, &bytes, &delay, length)) {
         return NULL;
     }
     unsigned char *data = malloc(*length);
@@ -54,7 +42,7 @@ unsigned char *image_collection_next(CollectionInput *input, uint32_t *length)
         free(data);
         return NULL;
     }
-    input->bytes += 8 + *length;
+    input->bytes = bytes;
     input->index++;
     return data;
 }

@@ -278,30 +278,23 @@ private async void verify_exports (string jpeg_path) throws Error {
     FileUtils.unlink (bitmap.get_path ());
     foreach (var id in new string[] { "dds", "ktx", "ktx2" }) {
         settings.format = id;
-        settings.compression = "generate-mipmaps";
-        var mipmap = File.new_for_path (Path.build_filename (directory, "generated." + id));
-        yield encoder.encode (qoi, mipmap, settings);
-        var mipmap_document = yield decoder.open (new ImageSource (mipmap));
-        assert (mipmap_document.page_count == 7 && mipmap_document.width == 64);
-        var last = yield mipmap_document.open_preview_index (6, 1);
-        assert (last.width == 1 && last.height == 1);
-        assert (Math.fabs (sample_channel (last.preview, 3) - 128.0 / 255) < 0.005);
-        FileUtils.unlink (mipmap.get_path ());
+        foreach (var selector in new string[] { "generate-mipmaps", "generate-mipmaps-bc3" }) {
+            settings.compression = selector;
+            var target = File.new_for_path (Path.build_filename (directory, "retired." + id));
+            FileUtils.set_contents (target.get_path (), "unchanged");
+            try {
+                yield encoder.encode (qoi, target, settings);
+                assert_not_reached ();
+            } catch (ImageError.EXPORT error) {
+                string contents;
+                FileUtils.get_contents (target.get_path (), out contents);
+                assert (contents == "unchanged");
+            } finally {
+                FileUtils.unlink (target.get_path ());
+            }
+        }
     }
-    // Check real worker export and page selection for generated compressed chains.
     settings.lossless = false;
-    foreach (var id in new string[] { "dds", "ktx", "ktx2" }) {
-        settings.format = id;
-        settings.compression = "generate-mipmaps-bc3";
-        var compressed_mip = File.new_for_path (Path.build_filename (directory, "bc-mip." + id));
-        yield encoder.encode (qoi, compressed_mip, settings);
-        var mip_document = yield decoder.open (new ImageSource (compressed_mip));
-        assert (mip_document.page_count == 7);
-        var last_level = yield mip_document.open_preview_index (6, 1);
-        assert (last_level.width == 1 && last_level.height == 1);
-        assert (Math.fabs (sample_channel (last_level.preview, 3) - 128.0 / 255) < 0.05);
-        FileUtils.unlink (compressed_mip.get_path ());
-    }
     settings.format = "ktx2";
     settings.alpha_mode = "preserve";
     foreach (var compression in new string[] { "bc3-zlib", "bc3-zstd" }) {

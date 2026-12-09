@@ -299,6 +299,10 @@ def measure(
             fallback_metadata["color_diagnostic"] = line.removeprefix("Fallback-color ")
         if line.startswith("Animation-all-sha256 "):
             fallback_metadata["animation_all_sha256"] = line.split()[1]
+        if line.startswith("Consumer-output-sha256 "):
+            if "consumer_output_sha256" in fallback_metadata:
+                raise RuntimeError(f"Duplicate consumer output fingerprint: {operation}")
+            fallback_metadata["consumer_output_sha256"] = line.split()[1]
     worker_launches = len(starts.read_text().splitlines())
     if operation == "cancel" and worker_launches != 1:
         raise RuntimeError("Worker cancellation requires exactly one sandbox launch")
@@ -551,6 +555,13 @@ def main() -> int:
                 if None in fingerprints or len(fingerprints) != 1:
                     raise RuntimeError(f"APNG output changed between samples: {mode}")
                 stats["animation_all_sha256"] = fingerprints.pop()
+            if mode in {"open", "jpeg", "render", "thumbnail", "animation"}:
+                fingerprints = {sample.get("consumer_output_sha256") for sample in samples}
+                if (len(fingerprints) != 1 or None in fingerprints or
+                    any(len(value) != 64 or any(c not in "0123456789abcdef" for c in value)
+                        for value in fingerprints if value is not None)):
+                    raise RuntimeError(f"Consumer output changed or missing: {mode}")
+                stats["consumer_output_sha256"] = fingerprints.pop()
             base = old.get("workloads", {}).get(mode)
             if base and base.get("fixture_sha256") == digest:
                 stats["baseline_median_ratio"] = median / base["median_seconds"]

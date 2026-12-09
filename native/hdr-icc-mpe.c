@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "hdr-icc-mpe.h"
 
 #include <math.h>
@@ -169,23 +170,10 @@ static bool environment_value(uint32_t signature, float *value, float *defined)
     return true;
 }
 
-/** Reads a big-endian 16-bit field. */
-static unsigned read_u16(const uint8_t *data)
-{
-    return ((unsigned)data[0] << 8) | data[1];
-}
-
-/** Reads a big-endian 32-bit field. */
-static uint32_t read_u32(const uint8_t *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-        ((uint32_t)data[2] << 8) | data[3];
-}
-
 /** Reads an IEEE binary32 field without alignment assumptions. */
 static float read_float(const uint8_t *data)
 {
-    uint32_t bits = read_u32(data);
+    uint32_t bits = image_read_be32(data);
     float value;
     memcpy(&value, &bits, sizeof(value));
     return value;
@@ -206,12 +194,12 @@ static bool finite_values(const uint8_t *data, size_t count)
 /** Validates a bounded sampled curve including its endpoint extension policy. */
 static bool sampled_curve(const uint8_t *data, size_t size)
 {
-    if (size < 24 || read_u16(data + 20) > 1 || !finite_values(data + 12, 2) ||
+    if (size < 24 || image_read_be16(data + 20) > 1 || !finite_values(data + 12, 2) ||
         read_float(data + 12) >= read_float(data + 16)) {
         return false;
     }
-    size_t count = read_u32(data + 8);
-    unsigned encoding = read_u16(data + 22);
+    size_t count = image_read_be32(data + 8);
+    unsigned encoding = image_read_be16(data + 22);
     const unsigned widths[] = {4, 2, 2, 1};
     if (encoding >= sizeof(widths) / sizeof(widths[0]) || count < 2 ||
         count > MAX_CURVE_ENTRIES || size != 24 + count * widths[encoding]) {
@@ -222,7 +210,7 @@ static bool sampled_curve(const uint8_t *data, size_t size)
     }
     if (encoding == 1) {
         for (size_t i = 0; i < count; i++) {
-            unsigned value = read_u16(data + 24 + 2 * i) & 0x7fff;
+            unsigned value = image_read_be16(data + 24 + 2 * i) & 0x7fff;
             if (value > 0x5800) {
                 return false;
             }
@@ -234,10 +222,10 @@ static bool sampled_curve(const uint8_t *data, size_t size)
 /** Validates the sequential formula and sampled segments of an ICC curve. */
 static bool segmented_curve(const uint8_t *data, size_t size, bool extended)
 {
-    if (size < 12 || read_u16(data + 10)) {
+    if (size < 12 || image_read_be16(data + 10)) {
         return false;
     }
-    unsigned count = read_u16(data + 8);
+    unsigned count = image_read_be16(data + 8);
     if (!count || count > 64 || size < 12 + 4 * (count - 1) ||
         !finite_values(data + 12, count - 1)) {
         return false;
@@ -249,20 +237,20 @@ static bool segmented_curve(const uint8_t *data, size_t size, bool extended)
     }
     size_t offset = 12 + 4 * (count - 1);
     for (unsigned i = 0; i < count; i++) {
-        if (size - offset < 12 || read_u32(data + offset + 4)) {
+        if (size - offset < 12 || image_read_be32(data + offset + 4)) {
             return false;
         }
         const uint8_t *segment = data + offset;
         size_t entries;
         if (!memcmp(segment, "parf", 4)) {
             const unsigned parameters[] = {4, 5, 5, 5, 5, 6};
-            unsigned type = read_u16(segment + 8);
-            if (read_u16(segment + 10) || type >= (extended ? 6u : 3u)) {
+            unsigned type = image_read_be16(segment + 8);
+            if (image_read_be16(segment + 10) || type >= (extended ? 6u : 3u)) {
                 return false;
             }
             entries = parameters[type];
         } else if (!memcmp(segment, "samf", 4) && i && i + 1 < count) {
-            entries = read_u32(segment + 8);
+            entries = image_read_be32(segment + 8);
             if (!entries || entries > MAX_CURVE_ENTRIES) {
                 return false;
             }
@@ -280,17 +268,17 @@ static bool segmented_curve(const uint8_t *data, size_t size, bool extended)
 /** Checks independent channel curves, allowing exact shared storage only. */
 static bool curve_set(const uint8_t *data, size_t size, bool extended)
 {
-    unsigned channels = read_u16(data + 8);
+    unsigned channels = image_read_be16(data + 8);
     size_t table_end = 12 + 8 * channels;
-    if (!channels || channels > MAX_MPE_CHANNELS || channels != read_u16(data + 10) ||
+    if (!channels || channels > MAX_MPE_CHANNELS || channels != image_read_be16(data + 10) ||
         size < table_end) {
         return false;
     }
     for (unsigned i = 0; i < channels; i++) {
-        size_t offset = read_u32(data + 12 + 8 * i);
-        size_t length = read_u32(data + 16 + 8 * i);
+        size_t offset = image_read_be32(data + 12 + 8 * i);
+        size_t length = image_read_be32(data + 16 + 8 * i);
         if (offset < table_end || offset % 4 || offset > size || length < 12 ||
-            length > size - offset || read_u32(data + offset + 4)) {
+            length > size - offset || image_read_be32(data + offset + 4)) {
             return false;
         }
         const uint8_t *curve = data + offset;
@@ -302,8 +290,8 @@ static bool curve_set(const uint8_t *data, size_t size, bool extended)
             return false;
         }
         for (unsigned j = 0; j < i; j++) {
-            size_t other = read_u32(data + 12 + 8 * j);
-            size_t other_size = read_u32(data + 16 + 8 * j);
+            size_t other = image_read_be32(data + 12 + 8 * j);
+            size_t other_size = image_read_be32(data + 16 + 8 * j);
             if (offset < other + other_size && other < offset + length &&
                 (offset != other || length != other_size)) {
                 return false;
@@ -370,7 +358,7 @@ static bool calculator_stream(const uint8_t *ops, unsigned count, unsigned depth
     }
     for (unsigned i = 0; i < count;) {
         const uint8_t *op = ops + 8 * i++;
-        unsigned first = read_u16(op + 4), length = read_u16(op + 6) + 1;
+        unsigned first = image_read_be16(op + 4), length = image_read_be16(op + 6) + 1;
         unsigned consume = 0, produce = 0;
         if (++state->work > MAX_CALCULATOR_WORK) {
             return false;
@@ -384,25 +372,25 @@ static bool calculator_stream(const uint8_t *ops, unsigned count, unsigned depth
             unsigned branches = 0;
             bool has_default = false;
             if (!memcmp(op, "if  ", 4)) {
-                sizes[branches++] = read_u32(op + 4);
+                sizes[branches++] = image_read_be32(op + 4);
                 if (i < count && !memcmp(ops + 8 * i, "else", 4)) {
-                    sizes[branches++] = read_u32(ops + 8 * i + 4);
+                    sizes[branches++] = image_read_be32(ops + 8 * i + 4);
                     i++;
                     has_default = true;
                 }
             } else {
-                if (read_u32(op + 4)) {
+                if (image_read_be32(op + 4)) {
                     return false;
                 }
                 while (i < count && !memcmp(ops + 8 * i, "case", 4)) {
-                    sizes[branches++] = read_u32(ops + 8 * i + 4);
+                    sizes[branches++] = image_read_be32(ops + 8 * i + 4);
                     i++;
                 }
                 if (!branches) {
                     return false;
                 }
                 if (i < count && !memcmp(ops + 8 * i, "dflt", 4)) {
-                    sizes[branches++] = read_u32(ops + 8 * i + 4);
+                    sizes[branches++] = image_read_be32(ops + 8 * i + 4);
                     i++;
                     has_default = true;
                 }
@@ -475,11 +463,11 @@ static bool calculator_stream(const uint8_t *ops, unsigned count, unsigned depth
                 return false;
             }
             state->work += elements->work[first];
-            consume = read_u16(element + 8);
-            produce = read_u16(element + 10);
+            consume = image_read_be16(element + 8);
+            produce = image_read_be16(element + 10);
         } else if (!memcmp(op, "env ", 4)) {
             float value, defined;
-            if (!environment_value(read_u32(op + 4), &value, &defined)) {
+            if (!environment_value(image_read_be32(op + 4), &value, &defined)) {
                 return false;
             }
             produce = 2;
@@ -535,17 +523,17 @@ static bool calculator(const uint8_t *data, size_t size, unsigned depth, unsigne
         return false;
     }
     CalculatorElements elements = {0};
-    elements.count = read_u32(data + 12);
-    elements.inputs = read_u16(data + 8);
-    elements.outputs = read_u16(data + 10);
+    elements.count = image_read_be32(data + 12);
+    elements.inputs = image_read_be16(data + 8);
+    elements.outputs = image_read_be16(data + 10);
     if (elements.count > MAX_CALCULATOR_ELEMENTS || elements.count > (size - 24) / 8) {
         return false;
     }
     size_t table_end = 24 + 8 * elements.count;
     size_t offsets[MAX_CALCULATOR_ELEMENTS + 1], lengths[MAX_CALCULATOR_ELEMENTS + 1];
     for (unsigned i = 0; i <= elements.count; i++) {
-        size_t offset = read_u32(data + 16 + 8 * i);
-        size_t length = read_u32(data + 20 + 8 * i);
+        size_t offset = image_read_be32(data + 16 + 8 * i);
+        size_t length = image_read_be32(data + 20 + 8 * i);
         if (offset < table_end || offset % 4 || offset > size || length < 12 ||
             length > size - offset) {
             return false;
@@ -585,7 +573,7 @@ static bool calculator(const uint8_t *data, size_t size, unsigned depth, unsigne
         }
     }
     const uint8_t *function = data + offsets[0];
-    unsigned count = read_u32(function + 8);
+    unsigned count = image_read_be32(function + 8);
     if (cursor != size || memcmp(function, "func\0\0\0\0", 8) || !count ||
         count > MAX_CALCULATOR_OPS || lengths[0] != 12 + 8 * count) {
         return false;
@@ -611,13 +599,13 @@ static double encoded_value(const uint8_t *data, unsigned encoding)
         return read_float(data);
     }
     if (encoding == 1) {
-        unsigned bits = read_u16(data), exponent = (bits >> 10) & 31;
+        unsigned bits = image_read_be16(data), exponent = (bits >> 10) & 31;
         unsigned mantissa = bits & 1023;
         double value = exponent == 31 ? NAN : exponent == 0 ?
             ldexp((double)mantissa, -24) : ldexp(1.0 + mantissa / 1024.0, (int)exponent - 15);
         return bits & 0x8000 ? -value : value;
     }
-    return encoding == 2 ? read_u16(data) / 65535.0 : data[0] / 255.0;
+    return encoding == 2 ? image_read_be16(data) / 65535.0 : data[0] / 255.0;
 }
 
 /** Validates extended or spectral CLUT storage before the upstream CMM integrates it. */
@@ -627,15 +615,15 @@ static bool extended_clut(const uint8_t *data, size_t size, bool emission, bool 
     // Both ICC.2 spectral CLUT elements include a 32-bit flags field before
     // the spectral range. The ordinary extended CLUT has no spectral range.
     size_t start = spectral ? 40 : 32;
-    if (size < start || (spectral && read_u32(data + 12))) {
+    if (size < start || (spectral && image_read_be32(data + 12))) {
         return false;
     }
-    unsigned encoding = spectral ? read_u16(data + start - 18) : read_u32(data + 12);
+    unsigned encoding = spectral ? image_read_be16(data + start - 18) : image_read_be32(data + 12);
     const unsigned widths[] = {4, 2, 2, 1};
     if (encoding >= sizeof(widths) / sizeof(widths[0])) {
         return false;
     }
-    unsigned inputs = read_u16(data + 8);
+    unsigned inputs = image_read_be16(data + 8);
     if (inputs > MAX_CLUT_DIMENSIONS) {
         return false;
     }
@@ -652,11 +640,11 @@ static bool extended_clut(const uint8_t *data, size_t size, bool emission, bool 
             return false;
         }
     }
-    unsigned channels = read_u16(data + 10);
+    unsigned channels = image_read_be16(data + 10);
     if (spectral) {
         const uint8_t *range = data + start - 24;
         double first = encoded_value(range, 1), last = encoded_value(range + 2, 1);
-        channels = read_u16(range + 4);
+        channels = image_read_be16(range + 4);
         if (!isfinite(first) || !isfinite(last) || first < 360 || first > 400 ||
             last < 700 || last > 830 || channels < 31 || channels > 128) {
             return false;
@@ -690,10 +678,10 @@ static bool bounded_element(const uint8_t *element, size_t size, bool extended,
     }
     (*budget)--;
     *work = 1;
-    if (size < 12 || read_u32(element + 4)) {
+    if (size < 12 || image_read_be32(element + 4)) {
         return false;
     }
-    unsigned inputs = read_u16(element + 8), outputs = read_u16(element + 10);
+    unsigned inputs = image_read_be16(element + 8), outputs = image_read_be16(element + 10);
     if (!inputs || !outputs || inputs > MAX_MPE_CHANNELS || outputs > MAX_MPE_CHANNELS ||
         (!extended && (inputs != 3 || outputs != 3))) {
         return false;
@@ -754,30 +742,30 @@ static bool supported(const uint8_t *data, size_t size, bool extended, unsigned 
 {
     if (!data || size < 24 || size > MAX_MPE_BYTES || memcmp(data, "mpet\0\0\0\0", 8) ||
         !inputs || inputs > MAX_MPE_CHANNELS || (!extended && inputs != 3) ||
-        read_u16(data + 8) != inputs || read_u16(data + 10) != 3) {
+        image_read_be16(data + 8) != inputs || image_read_be16(data + 10) != 3) {
         return false;
     }
-    unsigned count = read_u32(data + 12);
+    unsigned count = image_read_be32(data + 12);
     if (!count || count > 32 || count > (size - 16) / 8) {
         return false;
     }
     size_t table_end = 16 + 8 * count;
     unsigned budget = 128, total_work = 0, channels = inputs;
     for (unsigned i = 0; i < count; i++) {
-        size_t offset = read_u32(data + 16 + 8 * i);
-        size_t length = read_u32(data + 20 + 8 * i);
+        size_t offset = image_read_be32(data + 16 + 8 * i);
+        size_t length = image_read_be32(data + 20 + 8 * i);
         unsigned work = 0;
         if (offset < table_end || offset % 4 || offset > size || length > size - offset ||
-            length < 12 || read_u16(data + offset + 8) != channels ||
+            length < 12 || image_read_be16(data + offset + 8) != channels ||
             !bounded_element(data + offset, length, extended, 0, &budget, &work) ||
             work > MAX_CALCULATOR_WORK - total_work) {
             return false;
         }
         total_work += work;
-        channels = read_u16(data + offset + 10);
+        channels = image_read_be16(data + offset + 10);
         for (unsigned j = 0; j < i; j++) {
-            size_t other = read_u32(data + 16 + 8 * j);
-            size_t other_length = read_u32(data + 20 + 8 * j);
+            size_t other = image_read_be32(data + 16 + 8 * j);
+            size_t other_length = image_read_be32(data + 20 + 8 * j);
             if (offset < other + other_length && other < offset + length &&
                 (offset != other || length != other_length)) {
                 return false;
@@ -799,14 +787,6 @@ bool image_hdr_icc_mpe_supported_device(const uint8_t *data, size_t size, unsign
     return supported(data, size, true, inputs);
 }
 
-/** Writes a network-order integer in a private processing element. */
-static void write_u32(uint8_t *target, uint32_t value)
-{
-    for (unsigned i = 0; i < 4; i++) {
-        target[i] = (uint8_t)(value >> (24 - 8 * i));
-    }
-}
-
 /** Appends a constant calculator instruction to the bounded output stream. */
 static bool append_constant(uint8_t *target, unsigned *count, float value)
 {
@@ -816,7 +796,7 @@ static bool append_constant(uint8_t *target, unsigned *count, float value)
     uint32_t bits;
     memcpy(&bits, &value, sizeof(bits));
     memcpy(target + 8 * *count, "data", 4);
-    write_u32(target + 8 * *count + 4, bits);
+    image_write_be32(target + 8 * *count + 4, bits);
     (*count)++;
     return true;
 }
@@ -832,7 +812,7 @@ static bool bind_stream(const uint8_t *source, unsigned count, uint8_t *target,
         const uint8_t *operation = source + 8 * i++;
         if (!memcmp(operation, "env ", 4)) {
             float value, defined;
-            if (!environment_value(read_u32(operation + 4), &value, &defined) ||
+            if (!environment_value(image_read_be32(operation + 4), &value, &defined) ||
                 !append_constant(target, written, value) ||
                 !append_constant(target, written, defined)) {
                 return false;
@@ -852,7 +832,7 @@ static bool bind_stream(const uint8_t *source, unsigned count, uint8_t *target,
         unsigned branches = 0;
         if (conditional) {
             branch_positions[branches] = position;
-            branch_sizes[branches++] = read_u32(operation + 4);
+            branch_sizes[branches++] = image_read_be32(operation + 4);
         }
         while (i < count && (conditional ? !memcmp(source + 8 * i, "else", 4) :
                 !memcmp(source + 8 * i, "case", 4) || !memcmp(source + 8 * i, "dflt", 4))) {
@@ -861,7 +841,7 @@ static bool bind_stream(const uint8_t *source, unsigned count, uint8_t *target,
             }
             const uint8_t *marker = source + 8 * i++;
             branch_positions[branches] = *written;
-            branch_sizes[branches++] = read_u32(marker + 4);
+            branch_sizes[branches++] = image_read_be32(marker + 4);
             memcpy(target + 8 * (*written)++, marker, 8);
             if (conditional || !memcmp(marker, "dflt", 4)) {
                 break;
@@ -874,7 +854,7 @@ static bool bind_stream(const uint8_t *source, unsigned count, uint8_t *target,
                 return false;
             }
             i += branch_sizes[branch];
-            write_u32(target + 8 * branch_positions[branch] + 4, *written - before);
+            image_write_be32(target + 8 * branch_positions[branch] + 4, *written - before);
         }
     }
     return true;
@@ -885,14 +865,14 @@ static uint8_t *bind_function(const uint8_t *source, size_t *length)
 {
     uint8_t operations[8 * MAX_CALCULATOR_OPS];
     unsigned count = 0;
-    if (!bind_stream(source + 12, read_u32(source + 8), operations, &count, 0)) {
+    if (!bind_stream(source + 12, image_read_be32(source + 8), operations, &count, 0)) {
         return NULL;
     }
     *length = 12 + 8 * count;
     uint8_t *result = malloc(*length);
     if (result) {
         memcpy(result, source, 8);
-        write_u32(result + 8, count);
+        image_write_be32(result + 8, count);
         memcpy(result + 12, operations, 8 * count);
     }
     return result;
@@ -901,14 +881,14 @@ static uint8_t *bind_function(const uint8_t *source, size_t *length)
 /** Rebuilds a checked calculator or MPE directory with private, bound records. */
 static uint8_t *bind_directory(const uint8_t *source, bool calculator, size_t *length)
 {
-    unsigned count = read_u32(source + 12) + (calculator ? 1 : 0);
+    unsigned count = image_read_be32(source + 12) + (calculator ? 1 : 0);
     uint8_t *records[32] = {0};
     size_t sizes[32] = {0};
     size_t bytes = 16 + 8 * count;
     uint8_t *result = NULL;
     for (unsigned i = 0; i < count; i++) {
-        const uint8_t *record = source + read_u32(source + 16 + 8 * i);
-        size_t extent = read_u32(source + 20 + 8 * i);
+        const uint8_t *record = source + image_read_be32(source + 16 + 8 * i);
+        size_t extent = image_read_be32(source + 20 + 8 * i);
         if (calculator && i == 0) {
             records[i] = bind_function(record, &sizes[i]);
         } else if (!memcmp(record, "calc", 4)) {
@@ -933,8 +913,8 @@ static uint8_t *bind_directory(const uint8_t *source, bool calculator, size_t *l
         memcpy(result, source, 16);
         size_t cursor = 16 + 8 * count;
         for (unsigned i = 0; i < count; i++) {
-            write_u32(result + 16 + 8 * i, (uint32_t)cursor);
-            write_u32(result + 20 + 8 * i, (uint32_t)sizes[i]);
+            image_write_be32(result + 16 + 8 * i, (uint32_t)cursor);
+            image_write_be32(result + 20 + 8 * i, (uint32_t)sizes[i]);
             memcpy(result + cursor, records[i], sizes[i]);
             cursor += (sizes[i] + 3) & ~(size_t)3;
         }

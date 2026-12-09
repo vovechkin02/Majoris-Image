@@ -92,57 +92,13 @@ static gboolean is_data_texture(const char *format)
         !strcmp(format, "ktx2-bc4-snorm") || !strcmp(format, "ktx2-bc5-snorm");
 }
 
-/** Resolves explicit automatic mip-chain selectors to a validated container codec. */
-static const char *mipmap_family(const char *format)
-{
-    static const struct {
-        const char *selector;
-        const char *codec;
-    } modes[] = {
-        {"dds-generate-mipmaps", "dds"}, {"ktx-generate-mipmaps", "ktx"},
-        {"ktx2-generate-mipmaps", "ktx2"},
-        {"dds-generate-mipmaps-bc1", "dds-bc1"},
-        {"dds-generate-mipmaps-bc2", "dds-bc2"},
-        {"dds-generate-mipmaps-bc3", "dds-bc3"},
-        {"dds-generate-mipmaps-bc4", "dds-bc4"},
-        {"dds-generate-mipmaps-bc5", "dds-bc5"},
-        {"dds-generate-mipmaps-bc4-snorm", "dds-bc4-snorm"},
-        {"dds-generate-mipmaps-bc5-snorm", "dds-bc5-snorm"},
-        {"ktx-generate-mipmaps-bc1", "ktx-bc1"},
-        {"ktx-generate-mipmaps-bc2", "ktx-bc2"},
-        {"ktx-generate-mipmaps-bc3", "ktx-bc3"},
-        {"ktx-generate-mipmaps-bc4", "ktx-bc4"},
-        {"ktx-generate-mipmaps-bc5", "ktx-bc5"},
-        {"ktx-generate-mipmaps-bc4-snorm", "ktx-bc4-snorm"},
-        {"ktx-generate-mipmaps-bc5-snorm", "ktx-bc5-snorm"},
-        {"ktx2-generate-mipmaps-bc1", "ktx2-bc1"},
-        {"ktx2-generate-mipmaps-bc2", "ktx2-bc2"},
-        {"ktx2-generate-mipmaps-bc3", "ktx2-bc3"},
-        {"ktx2-generate-mipmaps-bc4", "ktx2-bc4"},
-        {"ktx2-generate-mipmaps-bc5", "ktx2-bc5"},
-        {"ktx2-generate-mipmaps-bc4-snorm", "ktx2-bc4-snorm"},
-        {"ktx2-generate-mipmaps-bc5-snorm", "ktx2-bc5-snorm"},
-    };
-    char base[64];
-    if (!strncmp(format, "ktx2-", 5)) {
-        image_texture_split_supercompression(format, base);
-        format = base;
-    }
-    for (unsigned index = 0; index < G_N_ELEMENTS(modes); index++) {
-        if (!strcmp(format, modes[index].selector)) {
-            return modes[index].codec;
-        }
-    }
-    return NULL;
-}
-
 /** Identifies formats handled by the bounded native texture container adapter. */
 static gboolean is_texture(const char *format)
 {
     char payload[24];
     bool zstd;
     return image_basis_available(format) || image_texture_supercompressed_bc(format, payload, &zstd) ||
-        mipmap_family(format) || is_data_texture(format) || !strcmp(format, "ktx") ||
+        is_data_texture(format) || !strcmp(format, "ktx") ||
         !strcmp(format, "ktx2") ||
         !strcmp(format, "ktx-bc1") || !strcmp(format, "ktx-bc2") || !strcmp(format, "ktx-bc3") ||
         !strcmp(format, "ktx2-bc1") || !strcmp(format, "ktx2-bc2") || !strcmp(format, "ktx2-bc3") ||
@@ -183,10 +139,6 @@ gboolean image_codec_raster_available(const char *format)
     bool zstd;
     if (image_texture_supercompressed_bc(format, payload, &zstd)) {
         return image_codec_raster_available(payload);
-    }
-    const char *mipmap = mipmap_family(format);
-    if (mipmap && strchr(mipmap, '-')) {
-        return image_codec_raster_available(mipmap);
     }
     if (is_data_texture(format) || (is_texture(format) && strncmp(format, "ktx-bc", 6) &&
          strncmp(format, "ktx2-bc", 7)) ||
@@ -341,17 +293,18 @@ gboolean image_codec_advanced_texture_write(VipsImage *image, const char *path,
     char outer_base[64];
     unsigned scheme = image_texture_split_supercompression(compression, outer_base);
     compression = outer_base;
-    gboolean generate = !strcmp(compression, "generate-mipmaps") ||
-        !strncmp(compression, "generate-mipmaps-", 17);
-    const char *selector = generate ? (!strcmp(compression, "generate-mipmaps") ? "none" :
-        compression + 17) : compression;
+    if (!strcmp(compression, "generate-mipmaps") || !strncmp(compression, "generate-mipmaps-", 17)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+            "Generating texture mipmaps was retired");
+        return FALSE;
+    }
     if (scheme && strcmp(format, "ktx2")) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
             "Outer texture compression requires KTX2");
         return FALSE;
     }
     ImageAdvancedTextureFormat representation = image_advanced_texture_selector(format,
-        depth, selector);
+        depth, compression);
     gboolean sdr = image_advanced_texture_is_sdr(representation);
     if (representation == IMAGE_TEXTURE_UNRECOGNIZED || image->Xsize <= 0 || image->Ysize <= 0 ||
         image->Xsize > 16384 || image->Ysize > 16384 ||
@@ -375,8 +328,8 @@ gboolean image_codec_advanced_texture_write(VipsImage *image, const char *path,
         }
     }
     if (valid) {
-        valid = image_advanced_texture_write_levels(path, format, representation,
-            image->Xsize, image->Ysize, image->Bands, sdr ? normalized : raw, generate);
+        valid = image_advanced_texture_write(path, format, representation,
+            image->Xsize, image->Ysize, image->Bands, sdr ? normalized : raw);
         if (valid && scheme) {
             valid = image_texture_supercompress_file(path, scheme);
             if (!valid) {
@@ -752,17 +705,10 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
             }
             samples = rgba;
         }
-        const char *mipmap = mipmap_family(format);
         if (image_basis_available(format) ? image_basis_write(path, format, image->Xsize,
-                image->Ysize, samples) : mipmap ? image_texture_generate_mipmaps(path, mipmap,
-                image->Xsize, image->Ysize, samples) :
-            image_texture_write(path, format, image->Xsize, image->Ysize, samples)) {
-            char base[64];
-            unsigned scheme = mipmap ? image_texture_split_supercompression(format, base) : 0;
-            if (!scheme || image_texture_supercompress_file(path, scheme)) {
-                return TRUE;
-            }
-            remove(path);
+                image->Ysize, samples) : image_texture_write(path, format, image->Xsize,
+                image->Ysize, samples)) {
+            return TRUE;
         }
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "Cannot encode requested texture layout");

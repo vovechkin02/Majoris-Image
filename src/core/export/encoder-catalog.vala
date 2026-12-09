@@ -40,12 +40,12 @@ namespace ImageKit {
             var texture_layouts_v2 = read_capability (object, "texture-layouts-v2");
             var cube_arrays = read_capability (object, "texture-cube-arrays");
             var bc_supercompression = read_capability (object, "ktx2-bc-supercompression");
-            var generated_mipmaps = read_capability (object, "generated-mipmaps");
+            read_capability (object, "generated-mipmaps");
             var parity_closure = read_capability (object, "priority2-parity-closure");
             var advanced_profiles = read_capability (object, "priority2-advanced-profiles");
             var specialist_layouts = read_capability (object, "priority2-specialist-layouts");
             var final_layouts = read_capability (object, "priority2-final-layouts");
-            var generated_bc_mipmaps = read_capability (object, "generated-bc-mipmaps");
+            read_capability (object, "generated-bc-mipmaps");
             var jp2_precision_layouts = read_capability (object, "jp2-precision-layouts");
             var jp2_lossy_layouts = read_capability (object, "jp2-lossy-precision-layouts");
             var tiff_sample_layouts = read_capability (object, "tiff-sample-layouts");
@@ -64,8 +64,6 @@ namespace ImageKit {
             var rgb565 = read_capability (object, "bmp-rgb565");
             var bmp_rle = read_capability (object, "bmp-rle");
             var indexed = read_capability (object, "indexed-bitmap-variants");
-            var supports_generated_bc_mipmaps = generated_mipmaps &&
-                generated_bc_mipmaps;
             var supports_texture_layouts_v2 = texture_layouts &&
                 texture_layouts_v2;
             var supports_bc_signed = bc_data && bc_signed;
@@ -84,20 +82,17 @@ namespace ImageKit {
             var apng_range = read_capability (object, "apng-range");
             var source_metadata = read_capability (object, "source-metadata");
             var sequence_metadata = read_capability (object, "sequence-descriptive-metadata");
+            var webp_metadata = read_capability (object, "webp-animation-metadata") && sequence_metadata;
             var heif_static_hdr = read_capability (object, "heif-static-hdr");
             var supports_heif_static_hdr = extended_hdr && heif_static_hdr;
             var tiff_static_hdr = read_capability (object, "tiff-icc-static-hdr");
             var supports_tiff_static_hdr = extended_hdr && tiff_static_hdr;
             var png_gain_map = read_capability (object, "png-gain-map");
-            var png_pair = read_capability (object, "png-gain-map-pair");
-            var supports_png_pair = png_gain_map && png_pair;
             var jxl_gain_map = read_capability (object, "jxl-gain-map");
             var jxl_profiles = read_capability (object, "jxl-gain-map-profiles");
             var supports_jxl_profiles = jxl_gain_map && jxl_profiles;
             var jxl_hlg = read_capability (object, "jxl-gain-map-hlg");
             var supports_jxl_hlg = supports_jxl_profiles && jxl_hlg;
-            var jxl_pair = read_capability (object, "jxl-gain-map-pair");
-            var supports_jxl_pair = supports_jxl_hlg && jxl_pair;
             var entries = encoders.get_array ();
             var formats = EncoderFormat.all ();
             if (entries.get_length () != formats.length) {
@@ -193,6 +188,11 @@ namespace ImageKit {
                     description.get_object_member ("sdr").set_string_member (
                         "bptc-decoder-scope", "bc7-all-modes");
                 }
+                var animation_description = description.get_object_member ("animation");
+                if (animation_description.get_boolean_member ("available") && format.supports_animation_metadata () &&
+                    (format.kind == EncoderKind.WEBP ? webp_metadata : sequence_metadata)) {
+                    animation_description.set_string_member ("metadata", "compatible");
+                }
                 var collection = description.get_object_member ("multipage");
                 if (format.kind == EncoderKind.EXR) {
                     collection.set_boolean_member ("named-float-channels", parity_closure &&
@@ -282,9 +282,6 @@ namespace ImageKit {
                         var mode = description.get_object_member ("sdr");
                         var compression = new Json.Array ();
                         compression.add_string_element ("none");
-                        if (generated_mipmaps) {
-                            compression.add_string_element ("generate-mipmaps");
-                        }
                         if (advanced_textures) {
                             compression.add_string_element ("bc7-mode6");
                         }
@@ -426,9 +423,7 @@ namespace ImageKit {
                     var filtered = new Json.Array ();
                     for (uint option = 0; option < original.get_length (); option++) {
                         var token = original.get_string_element (option);
-                        if ((!generated_mipmaps && token == "generate-mipmaps") ||
-                            (!supports_generated_bc_mipmaps && token.has_prefix ("generate-mipmaps-")) ||
-                            (!bmp_bitfields && token in new string[] { "rgb555", "bgra" }) ||
+                        if ((!bmp_bitfields && token in new string[] { "rgb555", "bgra" }) ||
                             (!pam_gray && token in new string[] { "grayscale", "grayscale-alpha" })) {
                             continue;
                         }
@@ -442,8 +437,7 @@ namespace ImageKit {
                         mode.set_boolean_member ("exact-gray-samples", pam_gray &&
                             mode.get_boolean_member ("available"));
                     } else {
-                        mode.set_boolean_member ("generated-mipmaps", generated_mipmaps &&
-                            mode.get_boolean_member ("available"));
+                        mode.set_boolean_member ("generated-mipmaps", false);
                     }
                 }
                 if (format.kind == EncoderKind.TIFF) {
@@ -517,8 +511,6 @@ namespace ImageKit {
                         for (uint option = 0; option < original.get_length (); option++) {
                             var token = original.get_string_element (option);
                             if (token == "predictive" || token.has_prefix ("basis-") ||
-                                token == "generate-mipmaps-bc7-mode6" ||
-                                (range == "hdr" && token.has_prefix ("generate-mipmaps")) ||
                                 (format.kind == EncoderKind.EXR && !(token in
                                     new string[] { "none", "deflate", "lzw" })) ||
                                 (format.kind == EncoderKind.PFM && token == "grayscale")) {
@@ -540,7 +532,7 @@ namespace ImageKit {
                     var filtered = new Json.Array ();
                     for (uint option = 0; option < original.get_length (); option++) {
                         var token = original.get_string_element (option);
-                        if (token != "bc7-linear" && token != "generate-mipmaps-bc7-linear") {
+                        if (token != "bc7-linear") {
                             filtered.add_string_element (token);
                         }
                     }
@@ -622,8 +614,8 @@ namespace ImageKit {
             catalog.set_boolean_member ("texture-layouts-v2", supports_texture_layouts_v2);
             catalog.set_boolean_member ("texture-cube-arrays", cube_arrays);
             catalog.set_boolean_member ("ktx2-bc-supercompression", bc_supercompression);
-            catalog.set_boolean_member ("generated-mipmaps", generated_mipmaps);
-            catalog.set_boolean_member ("generated-bc-mipmaps", supports_generated_bc_mipmaps);
+            catalog.set_boolean_member ("generated-mipmaps", false);
+            catalog.set_boolean_member ("generated-bc-mipmaps", false);
             catalog.set_boolean_member ("priority2-parity-closure", parity_closure);
             catalog.set_boolean_member ("priority2-advanced-profiles", advanced_profiles);
             catalog.set_boolean_member ("priority2-specialist-layouts", specialist_layouts);
@@ -641,6 +633,7 @@ namespace ImageKit {
             catalog.set_boolean_member ("icns-indexed", icns_indexed);
             catalog.set_boolean_member ("apng-range", apng_range);
             catalog.set_boolean_member ("sequence-descriptive-metadata", sequence_metadata);
+            catalog.set_boolean_member ("webp-animation-metadata", webp_metadata);
             catalog.set_boolean_member ("extended-hdr", extended_hdr);
             catalog.set_boolean_member ("heif-static-hdr", supports_heif_static_hdr);
             catalog.set_boolean_member ("tiff-icc-static-hdr", supports_tiff_static_hdr);
@@ -665,28 +658,22 @@ namespace ImageKit {
                 supports_extended_sequence && supports_heif_static_hdr &&
                 heif_collection_hdr);
             catalog.set_boolean_member ("png-gain-map", png_gain_map);
-            catalog.set_boolean_member ("png-gain-map-pair", supports_png_pair);
-            foreach (var carrier in new string[] { "uhdr", "heif", "avif" }) {
+            foreach (var carrier in new string[] { "png", "jxl", "uhdr", "heif", "avif" }) {
                 var flag = carrier + "-gain-map-pair";
-                var available = read_capability (object, flag);
-                catalog.set_boolean_member (flag, available);
-                var gamut = read_capability (object, flag + "-primaries");
-                catalog.set_boolean_member (flag + "-primaries", available && gamut);
+                read_capability (object, flag);
+                catalog.set_boolean_member (flag, false);
+                read_capability (object, flag + "-primaries");
+                catalog.set_boolean_member (flag + "-primaries", false);
+                if (carrier == "png" || carrier == "jxl") {
+                    foreach (var suffix in new string[] { "-icc", "-icc-hdr" }) {
+                        read_capability (object, flag + suffix);
+                        catalog.set_boolean_member (flag + suffix, false);
+                    }
+                }
             }
             catalog.set_boolean_member ("jxl-gain-map", jxl_gain_map);
             catalog.set_boolean_member ("jxl-gain-map-profiles", supports_jxl_profiles);
             catalog.set_boolean_member ("jxl-gain-map-hlg", supports_jxl_hlg);
-            catalog.set_boolean_member ("jxl-gain-map-pair", supports_jxl_pair);
-            foreach (var carrier in new string[] { "png", "jxl" }) {
-                describe_pair_flag (object, catalog, carrier, "-primaries",
-                    carrier == "png" ? supports_png_pair : supports_jxl_pair);
-            }
-            foreach (var carrier in new string[] { "png", "jxl" }) {
-                foreach (var suffix in new string[] { "-icc", "-icc-hdr" }) {
-                    describe_pair_flag (object, catalog, carrier, suffix,
-                        carrier == "png" ? supports_png_pair : supports_jxl_pair);
-                }
-            }
             foreach (var flag in new string[] { "exr-reference-white", "jxl-tone-metadata" }) {
                 catalog.set_boolean_member (flag, read_capability (object, flag));
             }
@@ -709,13 +696,5 @@ namespace ImageKit {
             return node.get_boolean ();
         }
 
-        /** Validates an independent rendition option even when its parent is unavailable. */
-        private static void describe_pair_flag (Json.Object source, Json.Object catalog,
-                                                string carrier, string suffix,
-                                                bool available) throws Error {
-            var flag = carrier + "-gain-map-pair" + suffix;
-            var capability = read_capability (source, flag);
-            catalog.set_boolean_member (flag, available && capability);
-        }
     }
 }

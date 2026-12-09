@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,13 +70,6 @@ bool image_raster_configure_dds(MagickWand *wand, const char *compression)
         MagickSetOption(wand, "dds:mipmaps", "0") != MagickFalse;
 }
 
-/** Reads a DDS little-endian 32-bit header field. */
-static uint32_t read_le32(const unsigned char *bytes)
-{
-    return (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 |
-        (uint32_t)bytes[2] << 16 | (uint32_t)bytes[3] << 24;
-}
-
 /** Returns the legacy FourCC for one supported BC format. */
 static const char *dds_fourcc(const char *compression)
 {
@@ -103,10 +97,10 @@ static bool verify_dds(const uint8_t *header, size_t length, uint32_t width, uin
     uint64_t payload = ((uint64_t)width + 3) / 4 * (((uint64_t)height + 3) / 4) *
         (!strcmp(compression, "dxt1") ? 8 : 16);
     return length == 128 + payload && !memcmp(header, "DDS ", 4) &&
-        read_le32(header + 4) == 124 && read_le32(header + 12) == height &&
-        read_le32(header + 16) == width && read_le32(header + 28) <= 1 &&
-        read_le32(header + 76) == 32 && (read_le32(header + 80) & 4) &&
-        !memcmp(header + 84, fourcc, 4) && !read_le32(header + 112);
+        image_read_le32(header + 4) == 124 && image_read_le32(header + 12) == height &&
+        image_read_le32(header + 16) == width && image_read_le32(header + 28) <= 1 &&
+        image_read_le32(header + 76) == 32 && (image_read_le32(header + 80) & 4) &&
+        !memcmp(header + 84, fourcc, 4) && !image_read_le32(header + 112);
 }
 
 /** Verifies compressed output before it can be published by the host. */

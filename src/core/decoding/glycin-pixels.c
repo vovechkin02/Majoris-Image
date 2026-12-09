@@ -4,6 +4,8 @@
 #include <gio/gio.h>
 #include <glycin.h>
 
+#include "pixel-transport-limits.h"
+
 // Glycin stores integer components in native byte order, with no alignment guarantee.
 /** Reads a 16-bit sample from Glycin frame bytes with the correct layout. */
 static inline guint16 read_sample16(const guint8 *data)
@@ -180,16 +182,19 @@ static GBytes *convert_pixels(GlyFrame *frame, int edge, double left, double top
         return NULL;
     }
     // The private disk transport does not change in-memory preview limits.
-    guint64 pixel_limit = storage ? 67108863 : 16777216;
-    if (*width > 16384 || *height > 16384 || (guint64)*width * *height > pixel_limit ||
+    guint64 pixel_limit = storage ? IMAGE_STAGED_PIXEL_LIMIT : IMAGE_PREVIEW_PIXEL_LIMIT;
+    int edge_limit = storage ? IMAGE_STAGED_EDGE_LIMIT : IMAGE_PREVIEW_EDGE_LIMIT;
+    if (*width > edge_limit || *height > edge_limit || (guint64)*width * *height > pixel_limit ||
         (storage && edge != 0)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
                             "Glycin output exceeds the pixel transport budget");
         return NULL;
     }
     gsize count = (gsize)*width * *height * 4;
-    gsize row_count = (gsize)*width * 4;
-    float *out = g_try_new(float, storage ? row_count : count);
+    // Even wider export rows use at most the original 256 KiB conversion buffer.
+    int block_pixels = MIN(*width, (int)IMAGE_PREVIEW_EDGE_LIMIT);
+    gsize block_count = (gsize)block_pixels * 4;
+    float *out = g_try_new(float, storage ? block_count : count);
     if (!out) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "Glycin preview memory limit");
         return NULL;
@@ -283,16 +288,18 @@ static GBytes *convert_pixels(GlyFrame *frame, int edge, double left, double top
                     sum[3] += weight;
                 }
             }
-            float *dst = out + 4 * ((storage ? 0 : (gsize)y * *width) + x);
+            int block_x = storage && x >= block_pixels ? x % block_pixels : x;
+            float *dst = out + 4 * ((storage ? 0 : (gsize)y * *width) + block_x);
             for (int c = 0; c < 3; c++) {
                 dst[c] = sum[3] > 0 ? sum[c] / sum[3] : 0;
             }
             dst[3] = CLAMP(sum[3] / ((sx1 - sx0) * (sy1 - sy0)), 0, 1);
-        }
-        if (storage && !g_output_stream_write_all(storage, out, row_count * sizeof(float),
-                                                  NULL, stop, error)) {
-            g_free(out);
-            return NULL;
+            if (storage && (block_x + 1 == block_pixels || x + 1 == *width) &&
+                !g_output_stream_write_all(storage, out, (gsize)(block_x + 1) * 4 * sizeof(float),
+                                          NULL, stop, error)) {
+                g_free(out);
+                return NULL;
+            }
         }
     }
     if (storage) {

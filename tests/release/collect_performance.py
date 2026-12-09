@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect reproducible APNG, queue-cancellation, and GTK memory measurements.
+"""Collect reproducible consumer, APNG, queue-cancellation, and GTK memory measurements.
 
 Run only on built Debian/Majoris trees. Results are raw evidence, never a
 release pass without comparison to a matched earlier source revision.
@@ -118,16 +118,48 @@ def summarize(values: list[float], label: str, output: str | None = None) -> dic
     return record
 
 
-def record_apng(
+def summarize_consumer(name: str, record: dict, expected_samples: int) -> dict:
+    """Require one measured request and the same decoded output in every sample."""
+    output = record.get("consumer_output_sha256")
+    fixture = record.get("fixture_sha256")
+    if not isinstance(output, str) or not re.fullmatch(r"[0-9a-f]{64}", output):
+        raise RuntimeError(f"Missing consumer output fingerprint for {name}")
+    if not isinstance(fixture, str) or not re.fullmatch(r"[0-9a-f]{64}", fixture):
+        raise RuntimeError(f"Missing consumer fixture fingerprint for {name}")
+    samples = record.get("samples")
+    if not isinstance(samples, list) or len(samples) != expected_samples:
+        raise RuntimeError(f"Incomplete consumer measurements for {name}")
+    values = []
+    for sample in samples:
+        phase = sample.get("phases", {}).get("workload", {})
+        elapsed = phase.get("us", 0)
+        if (type(elapsed) is not int or elapsed <= 0 or phase.get("events") != 1 or
+                sample.get("consumer_output_sha256") != output):
+            raise RuntimeError(f"Invalid consumer measurement for {name}")
+        values.append(elapsed / 1e6)
+    result = summarize(values, fixture, output)
+    result["fixture_sha256"] = fixture
+    result["unit"] = "seconds"
+    return result
+
+
+def record_image_workloads(
     root: Path, build: Path, workdir: Path, samples: int
 ) -> tuple[dict, dict]:
-    """Measure long-frame APNGs using the existing sandbox-aware benchmark runner."""
+    """Measure ordinary requests and long APNGs with the sandbox-aware runner."""
     fixtures = [build / "tests" / f"animation-{count}.apng" for count in (10, 50, 100)]
     fixtures.append(build / "tests/animation-composite.apng")
     for path in fixtures:
         if not path.is_file():
             raise RuntimeError(f"Missing generated APNG fixture: {path}")
-    report_path = workdir / "apng-benchmarks.json"
+    consumer_fixtures = {
+        "open": root / "tests/fixtures/rgb16.png",
+        "jpeg": build / "tests/photo-workload.jpg",
+        "render": build / "tests/photo-workload.jpg",
+        "thumbnail": build / "tests/photo-workload.jpg",
+        "animation": build / "tests/animated.gif",
+    }
+    report_path = workdir / "image-benchmarks.json"
     command = [
         sys.executable, str(root / "tests/benchmarks/run_benchmarks.py"),
         "--build", str(build),
@@ -137,10 +169,14 @@ def record_apng(
     ] + [
         f"animation-apng-{count}={path}"
         for count, path in zip((10, 50, 100), fixtures[:3], strict=True)
-    ] + [f"animation-apng-composite={fixtures[3]}"]
-    execute(command, root, workdir / "apng-run.log", timeout=2700)
+    ] + [f"animation-apng-composite={fixtures[3]}"] + [
+        f"{name}={path}" for name, path in consumer_fixtures.items()
+    ]
+    execute(command, root, workdir / "image-run.log", timeout=2700)
     source = json.loads(report_path.read_text(encoding="utf-8"))
     results = {}
+    for name in consumer_fixtures:
+        results[name] = summarize_consumer(name, source["workloads"][name], samples)
     for name in (
         "animation-apng-10", "animation-apng-50", "animation-apng-100",
         "animation-apng-composite",
@@ -294,7 +330,7 @@ def record_viewers(root: Path, build: Path, workdir: Path, samples: int) -> dict
 
 def collect(root: Path, build: Path, workdir: Path, samples: int) -> dict:
     """Combine matching hardware and build metadata with all required measurements."""
-    apng, source = record_apng(root, build, workdir, samples)
+    images, source = record_image_workloads(root, build, workdir, samples)
     result = {
         "schema": 3, "version": source["version"],
         "harness_sha256": benchmark_harness_hash(root),
@@ -307,7 +343,7 @@ def collect(root: Path, build: Path, workdir: Path, samples: int) -> dict:
         },
         "build_options": source["build_options"],
         "compilers": source["compilers"], "codecs": source["codecs"],
-        "workloads": apng,
+        "workloads": images,
         "gpu_memory_qualification": "not_measured: needs physical GPU/compositor",
     }
     result["workloads"].update(record_scheduler(root, build, workdir, samples))

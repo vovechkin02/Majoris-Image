@@ -520,7 +520,33 @@ static void test_full_resolution(void)
     g_bytes_unref(data.bytes);
     make_frame(&data, &layouts[0], 16385, 1);
     expect_error(frame, loop, 0, NULL, G_IO_ERROR_NO_SPACE);
-    // A crop can fit the transport limit even when the full source does not.
+    // Export-only staging supports a wider row without allocating a larger conversion block.
+    g_autoptr(GOutputStream) wide_output = g_memory_output_stream_new_resizable();
+    Result wide = {.loop = loop};
+    g_atomic_int_set(&enforce_row_allocation, 1);
+    image_glycin_stage_async((GlyFrame *)frame, wide_output, FALSE, FALSE, NULL, complete, &wide);
+    wait_for_conversion(&wide);
+    g_atomic_int_set(&enforce_row_allocation, 0);
+    g_assert_no_error(wide.error);
+    g_assert_cmpint(wide.width, ==, 16385);
+    g_assert_cmpint(wide.height, ==, 1);
+    GMemoryOutputStream *wide_memory = G_MEMORY_OUTPUT_STREAM(wide_output);
+    const guint8 *wide_payload = g_memory_output_stream_get_data(wide_memory);
+    g_assert_cmpuint(g_memory_output_stream_get_data_size(wide_memory), ==, 12 + 16385u * 16);
+    for (int index = 0; index < 2; index++) {
+        int start_x = index == 0 ? 0 : 16384;
+        int pixels = index == 0 ? 16384 : 1;
+        Result part = {.loop = loop};
+        image_glycin_pixels_profile_async((GlyFrame *)frame, 0, (double)start_x / 16385,
+            0, (double)pixels / 16385, 1, TRUE, FALSE, FALSE, NULL, complete, &part);
+        wait_for_conversion(&part);
+        g_assert_no_error(part.error);
+        g_assert_cmpmem(wide_payload + 12 + (gsize)start_x * 16, (gsize)pixels * 16,
+                       g_bytes_get_data(part.bytes, NULL), g_bytes_get_size(part.bytes));
+        g_bytes_unref(part.bytes);
+    }
+    g_bytes_unref(wide.bytes);
+    // A crop can fit the preview transport limit even when the full source does not.
     g_autoptr(GOutputStream) crop_output = g_memory_output_stream_new_resizable();
     Result cropped = {.loop = loop};
     image_glycin_stage_crop_async((GlyFrame *)frame, crop_output, 0.5, 0, 0.5, 1,

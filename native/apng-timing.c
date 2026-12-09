@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "apng-timing.h"
 
 #include <stdio.h>
@@ -7,13 +8,6 @@
 #define TIMING_MAX_BYTES (256u * 1024u * 1024u)
 #define TIMING_MAX_CHUNK (32u * 1024u * 1024u)
 #define TIMING_MAX_FRAMES 65536u
-
-/** Reads a PNG network-order integer. */
-static uint32_t read_be32(const unsigned char *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-           ((uint32_t)data[2] << 8) | data[3];
-}
 
 /** Validates a complete chunk using a fixed-size scratch buffer and retains its prefix. */
 static bool read_chunk(FILE *file, const unsigned char *type, uint32_t length,
@@ -33,15 +27,15 @@ static bool read_chunk(FILE *file, const unsigned char *type, uint32_t length,
         crc = crc32(crc, buffer, (uInt)size);
         remaining -= (uint32_t)size;
     }
-    return fread(checksum, 1, 4, file) == 4 && crc == read_be32(checksum);
+    return fread(checksum, 1, 4, file) == 4 && crc == image_read_be32(checksum);
 }
 
 /** Validates frame geometry and reads the exact rounded microsecond duration. */
 static bool read_control(const unsigned char *data, uint32_t width, uint32_t height,
                          bool default_frame, uint64_t *duration)
 {
-    uint32_t w = read_be32(data + 4), h = read_be32(data + 8);
-    uint32_t x = read_be32(data + 12), y = read_be32(data + 16);
+    uint32_t w = image_read_be32(data + 4), h = image_read_be32(data + 8);
+    uint32_t x = image_read_be32(data + 12), y = image_read_be32(data + 16);
     unsigned numerator = (unsigned)data[20] * 256 + data[21];
     unsigned denominator = (unsigned)data[22] * 256 + data[23];
     denominator = denominator ? denominator : 100;
@@ -71,7 +65,7 @@ bool image_apng_read_timing(const char *path, unsigned expected, uint64_t *durat
         goto done;
     }
     while (fread(header, 1, 8, file) == 8) {
-        uint32_t size = read_be32(header);
+        uint32_t size = image_read_be32(header);
         const unsigned char *type = header + 4;
         scanned += 12 + (uint64_t)size;
         if (size > TIMING_MAX_CHUNK || scanned > TIMING_MAX_BYTES ||
@@ -85,21 +79,21 @@ bool image_apng_read_timing(const char *path, unsigned expected, uint64_t *durat
             if (width || size != 13 || scanned != 33 || data[10] || data[11] || data[12] > 1) {
                 break;
             }
-            width = read_be32(data);
-            height = read_be32(data + 4);
+            width = image_read_be32(data);
+            height = image_read_be32(data + 4);
             if (!width || !height || width > 0x7fffffffu || height > 0x7fffffffu) {
                 break;
             }
         } else if (!width) {
             break;
         } else if (!memcmp(type, "acTL", 4)) {
-            if (animation || idat || size != 8 || read_be32(data) != expected) {
+            if (animation || idat || size != 8 || image_read_be32(data) != expected) {
                 break;
             }
             animation = true;
         } else if (!memcmp(type, "fcTL", 4)) {
             if (!animation || size != 26 || current >= expected || (current && !payload) ||
-                read_be32(data) != sequence++) {
+                image_read_be32(data) != sequence++) {
                 break;
             }
             if (!current) {
@@ -123,7 +117,7 @@ bool image_apng_read_timing(const char *path, unsigned expected, uint64_t *durat
             payload = current && (payload || size > 0);
         } else if (!memcmp(type, "fdAT", 4)) {
             if (!idat || !current || (default_frame && current == 1) || size < 4 ||
-                read_be32(data) != sequence++) {
+                image_read_be32(data) != sequence++) {
                 break;
             }
             payload = payload || size > 4;

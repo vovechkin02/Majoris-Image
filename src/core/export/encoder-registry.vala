@@ -168,49 +168,42 @@ namespace ImageKit {
             yield encode_media_input (input, frame.hdr, destination, settings, recipe, stop, false);
         }
 
-        /**
-         * Compatibility authoring API; ordinary conversion uses ExportOptions.for_conversion().
-         * Authors an RGB gain map from independently supplied, aligned SDR and HDR
-         * linear RGBA buffers. Destination extensions select PNG, JPEG XL, JPEG Ultra HDR,
-         * HEIF or AVIF. Ultra HDR containers require opaque inputs and an SDR base.
-         * Samples use the 203-nit working-white convention; dimensions
-         * and alpha must match. Base transfer is srgb, pq, or hlg (1000-nit reference display).
-         * No resizing, tone mapping or source metadata is applied. The worker rejects invalid
-         * samples and publishes only a successfully reopened staged result.
-         */
+        /** Retired independent rendition authoring; use ordinary HDR image conversion instead. */
         public async void encode_gain_map_pair (PixelBuffer sdr, PixelBuffer hdr,
                                                File destination, string base_transfer = "srgb",
                                                Cancellable? cancel = null) throws Error {
-            yield GainMapPairExporter.encode (this, worker, sdr, hdr, destination, base_transfer, 0, "", cancel);
+            if (cancel != null) {
+                cancel.set_error_if_cancelled ();
+            }
+            throw new ImageError.UNSUPPORTED ("Independent HDR rendition authoring was retired; convert an HDR image instead");
         }
 
-        /** Authors an independent five-carrier pair with explicit conventional D65 RGB primaries. */
+        /** Retired independent rendition authoring; use ordinary HDR image conversion instead. */
         public async void encode_gain_map_pair_with_primaries (PixelBuffer sdr, PixelBuffer hdr,
             File destination, string base_transfer, string primaries,
             Cancellable? cancel = null) throws Error {
-            int selected = primaries == "srgb" ? 1 : primaries == "display-p3" ? 12 :
-                primaries == "rec2020" ? 9 : 0;
-            if (selected == 0 || (base_transfer == "hlg" && selected != 9)) {
-                throw new ImageError.EXPORT ("Invalid gain-map base primaries");
+            if (cancel != null) {
+                cancel.set_error_if_cancelled ();
             }
-            yield GainMapPairExporter.encode (this, worker, sdr, hdr, destination, base_transfer,
-                selected, "", cancel);
+            throw new ImageError.UNSUPPORTED ("Independent HDR rendition authoring was retired; convert an HDR image instead");
         }
 
-        /** Authors a PNG or JPEG XL pair with an explicit supported colorimetric SDR ICC profile. */
+        /** Retired independent rendition authoring; use ordinary HDR image conversion instead. */
         public async void encode_gain_map_pair_with_icc (PixelBuffer sdr, PixelBuffer hdr,
             File destination, Bytes profile, Cancellable? cancel = null) throws Error {
-            yield encode_gain_map_pair_with_icc_transfer (sdr, hdr, destination, "srgb", profile, cancel);
+            if (cancel != null) {
+                cancel.set_error_if_cancelled ();
+            }
+            throw new ImageError.UNSUPPORTED ("Independent HDR rendition authoring was retired; convert an HDR image instead");
         }
 
-        /** Authors a supported custom colorimetric SDR, PQ or HLG base with explicit transfer selection. */
+        /** Retired independent rendition authoring; use ordinary HDR image conversion instead. */
         public async void encode_gain_map_pair_with_icc_transfer (PixelBuffer sdr, PixelBuffer hdr,
             File destination, string base_transfer, Bytes profile, Cancellable? cancel = null) throws Error {
-            if (profile.get_size () < 132 || profile.get_size () > 1024 * 1024) {
-                throw new ImageError.COLOR_PROFILE ("Invalid custom gain-map ICC profile size");
+            if (cancel != null) {
+                cancel.set_error_if_cancelled ();
             }
-            yield GainMapPairExporter.encode (this, worker, sdr, hdr, destination, base_transfer, 0,
-                Base64.encode (profile.get_data ()), cancel);
+            throw new ImageError.UNSUPPORTED ("Independent HDR rendition authoring was retired; convert an HDR image instead");
         }
 
         /** Encodes a file-backed canonical frame; omitted options infer a fidelity-first format. */
@@ -494,14 +487,10 @@ namespace ImageKit {
                 transform, cancel, true);
         }
 
-        /** Owns the full sequence transaction, including the original source pin. */
-        private async void encode_container (ImageDocument document, File destination,
-                                             int first, int count, ExportOptions settings,
-                                             RenderOptions? transform, Cancellable? cancel,
-                                             bool pages = false) throws Error {
-            if (document.timed_sequence && !document.animated) {
-                throw new ImageError.UNSUPPORTED ("The decoder exposes only a sequence preview");
-            }
+        /** Plans the same container profile and metadata policy used for complete-document export. */
+        private static ExportOptions plan_container_conversion (ImageDocument document,
+                                                               ExportOptions settings, bool pages)
+                                                               throws Error {
             if (settings.uses_conversion_policy ()) {
                 settings.validate ();
                 if (pages && document.mime_type == "image/tiff" && !document.animated &&
@@ -524,6 +513,48 @@ namespace ImageKit {
                 }
                 settings.metadata = "remove-all";
             }
+            return settings;
+        }
+
+        /**
+         * Plans a complete fidelity conversion without extracting the selected still.
+         * The returned profile identifies the destination staging gamut, not proof that
+         * every source color fits it. Use the original request for the actual export.
+         */
+        public ExportOptions plan_complete_document (ImageDocument document, ExportOptions options)
+                                                      throws Error {
+            if (document.timed_sequence && !document.animated) {
+                throw new ImageError.UNSUPPORTED ("The decoder exposes only a sequence preview");
+            }
+            if (!document.animated && document.page_count <= 1) {
+                return plan_conversion (document, options);
+            }
+            var settings = options.snapshot ();
+            settings.validate ();
+            if (!settings.uses_conversion_policy ()) {
+                throw new ImageError.EXPORT ("A fidelity conversion policy is required");
+            }
+            var pages = !document.animated;
+            settings = plan_container_conversion (document, settings, pages);
+            var capability = EncoderFormat.lookup (settings.format);
+            if (pages) {
+                capability.validate_collection (settings, document.hdr);
+            } else {
+                capability.validate_animation (settings, document.hdr);
+            }
+            return settings;
+        }
+
+        /** Owns the full sequence transaction, including the original source pin. */
+        private async void encode_container (ImageDocument document, File destination,
+                                             int first, int count, ExportOptions settings,
+                                             RenderOptions? transform, Cancellable? cancel,
+                                             bool pages = false) throws Error {
+            if (document.timed_sequence && !document.animated) {
+                throw new ImageError.UNSUPPORTED ("The decoder exposes only a sequence preview");
+            }
+            settings = plan_container_conversion (document, settings, pages);
+            var capability = EncoderFormat.lookup (settings.format);
             if (pages) {
                 capability.validate_collection (settings, document.hdr);
                 if (EncoderLayouts.uses_named_exr_channels (capability, settings) &&
@@ -708,7 +739,6 @@ namespace ImageKit {
             var advanced_texture = EncoderLayouts.supports_advanced_textures (format) &&
                 (settings.compression == "bc7-mode6" || settings.output_hdr (false) ||
                     settings.dynamic_range == "preserve");
-            var mipmaps = EncoderLayouts.generates_mipmaps (format, settings);
             var precision_layout = EncoderLayouts.uses_precision_layout (format, settings);
             var parity_closure = EncoderLayouts.needs_parity_closure (format, settings);
             var advanced_profiles = EncoderLayouts.needs_advanced_profiles (format, settings);
@@ -732,7 +762,7 @@ namespace ImageKit {
             var icns_indexed = settings.format == "icns" &&
                 settings.compression in new string[] { "indexed4", "indexed8" };
             var needs_variant = parity_closure || advanced_profiles || final_layout || specialist ||
-                advanced_texture || precision_layout || mipmaps || bmp_bitfields || pam_gray ||
+                advanced_texture || precision_layout || bmp_bitfields || pam_gray ||
                 tiff_extended || bc_data || bc_signed || ktx2_bc || bmp_rle ||
                 bc_supercompression || icns_indexed || settings.measures_hdr_light () ||
                 settings.uses_extended_gain_map_profile () || format.is_png_gain_map (settings);
@@ -768,9 +798,7 @@ namespace ImageKit {
                 final_layout ? "priority2-final-layouts" :
                 specialist ? "priority2-specialist-layouts" : advanced_texture ? "advanced-still-textures" :
                 bc_supercompression ? "ktx2-bc-supercompression" :
-                precision_layout ? precision_capability : mipmaps ?
-                (settings.compression == "generate-mipmaps" ? "generated-mipmaps" :
-                    "generated-bc-mipmaps") : bmp_bitfields ? "bmp-bitfield-variants" :
+                precision_layout ? precision_capability : bmp_bitfields ? "bmp-bitfield-variants" :
                 pam_gray ? "pam-gray" : tiff_extended ?
                 (settings.compression == "packbits" ? "tiff-packbits" : "tiff-zstd") :
                 bc_signed ? "bc-signed-textures" : bc_data ? "bc-data-textures" :
@@ -792,6 +820,10 @@ namespace ImageKit {
             if (settings.metadata != "remove-all" && !settings.retain_page_metadata &&
                 !root.get_boolean_member_with_default ("sequence-descriptive-metadata", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for sequence descriptive metadata");
+            }
+            if (!pages && id == "webp" && settings.metadata != "remove-all" &&
+                !root.get_boolean_member_with_default ("webp-animation-metadata", false)) {
+                throw new ImageError.CODEC_MISSING ("Update the worker for WebP animation metadata");
             }
             if (settings.has_jxl_tone_mapping () &&
                 !root.get_boolean_member_with_default ("jxl-tone-metadata", false)) {

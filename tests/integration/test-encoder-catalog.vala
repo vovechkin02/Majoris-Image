@@ -61,16 +61,16 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (root.get_boolean_member ("extended-sequence-hdr"));
     assert (root.get_boolean_member ("apng-static-hdr"));
     assert (root.get_boolean_member ("apng-source-mastering"));
-    assert (root.get_boolean_member ("jxl-gain-map-pair") == jxl_gain_maps);
-    assert (root.get_boolean_member ("png-gain-map-pair"));
-    assert (root.get_boolean_member ("png-gain-map-pair-primaries"));
-    assert (root.get_boolean_member ("jxl-gain-map-pair-primaries") == jxl_gain_maps);
-    assert (root.get_boolean_member ("uhdr-gain-map-pair") == gain_map);
-    assert (root.get_boolean_member ("heif-gain-map-pair") == containers);
-    assert (root.get_boolean_member ("avif-gain-map-pair") == containers);
-    assert (root.get_boolean_member ("uhdr-gain-map-pair-primaries") == gain_map);
-    assert (root.get_boolean_member ("heif-gain-map-pair-primaries") == containers);
-    assert (root.get_boolean_member ("avif-gain-map-pair-primaries") == containers);
+    assert (!root.get_boolean_member ("jxl-gain-map-pair"));
+    assert (!root.get_boolean_member ("png-gain-map-pair"));
+    assert (!root.get_boolean_member ("png-gain-map-pair-primaries"));
+    assert (!root.get_boolean_member ("jxl-gain-map-pair-primaries"));
+    assert (!root.get_boolean_member ("uhdr-gain-map-pair"));
+    assert (!root.get_boolean_member ("heif-gain-map-pair"));
+    assert (!root.get_boolean_member ("avif-gain-map-pair"));
+    assert (!root.get_boolean_member ("uhdr-gain-map-pair-primaries"));
+    assert (!root.get_boolean_member ("heif-gain-map-pair-primaries"));
+    assert (!root.get_boolean_member ("avif-gain-map-pair-primaries"));
     assert (root.get_boolean_member ("heif-collection-static-hdr"));
     assert (root.get_boolean_member ("measured-hdr-items"));
     assert (root.get_boolean_member ("bc-data-textures"));
@@ -122,8 +122,8 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (root.get_boolean_member ("ktx2-bc-supercompression"));
     assert (find_format (entries, "ktx2").get_object_member ("multipage")
         .get_boolean_member ("bc-supercompression"));
-    assert (root.get_boolean_member ("generated-mipmaps"));
-    assert (root.get_boolean_member ("generated-bc-mipmaps"));
+    assert (!root.get_boolean_member ("generated-mipmaps"));
+    assert (!root.get_boolean_member ("generated-bc-mipmaps"));
     assert (root.get_boolean_member ("jp2-precision-layouts"));
     assert (root.get_boolean_member ("tiff-sample-layouts"));
     assert (root.get_boolean_member ("tiff-linear-sample-layouts"));
@@ -484,7 +484,7 @@ int main (string[] args) {
         check_options (id, false, 8, true, "bc7-balanced");
         check_options (id, false, 8, true, "bc7-linear");
         check_options (id, false, 8, false, "bc7-linear", true);
-        check_options (id, false, 8, true, "generate-mipmaps-bc7-linear");
+        check_options (id, false, 8, false, "generate-mipmaps-bc7-linear");
         check_options (id, false, 8, false, "bc7-balanced", true);
         check_options (id, true, 16, true, "bc6h-sfloat-balanced");
         check_options (id, false, 8, true, "bc7-mode6");
@@ -536,10 +536,10 @@ int main (string[] args) {
     check_options ("pam", false, 16, true, "grayscale-alpha", true);
     check_options ("png", false, 8, false, "generate-mipmaps");
     foreach (var id in new string[] { "dds", "ktx", "ktx2" }) {
-        check_options (id, false, 8, true, "generate-mipmaps", true);
+        check_options (id, false, 8, false, "generate-mipmaps", true);
         foreach (var profile in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
             "bc4-snorm", "bc5-snorm" }) {
-            check_options (id, false, 8, true, "generate-mipmaps-" + profile);
+            check_options (id, false, 8, false, "generate-mipmaps-" + profile);
             check_options (id, false, 8, false, "generate-mipmaps-" + profile, true);
         }
     }

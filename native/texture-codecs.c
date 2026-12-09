@@ -1847,6 +1847,7 @@ uint8_t *image_texture_read(const char *path, const char *format, uint32_t *widt
     return image_texture_read_page(path, format, 0, width, height, &count);
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Converts one linear-light sample to the nearest sRGB byte. */
 static uint8_t linear_to_srgb(double value)
 {
@@ -1958,6 +1959,7 @@ bool image_texture_generate_mipmaps(const char *path, const char *format, uint32
     }
     return success;
 }
+#endif
 
 /** Writes a single BC surface inside a lossless KTX2 supercompressed level. */
 static bool write_supercompressed_bc(FILE *file, const char *payload, bool zstd,

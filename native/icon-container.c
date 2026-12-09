@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,21 +11,6 @@
 #define ICON_ENTRY_LIMIT 256
 #define ICON_BYTE_LIMIT (64U * 1024 * 1024)
 #define ICON_PIXEL_LIMIT (32ULL * 1024 * 1024)
-
-/** Reads a four-byte big-endian ICNS length or image dimension. */
-static uint32_t read_be32(const unsigned char *bytes)
-{
-    return (uint32_t)bytes[0] << 24 | (uint32_t)bytes[1] << 16 |
-           (uint32_t)bytes[2] << 8 | bytes[3];
-}
-
-/** Writes a four-byte big-endian ICNS length. */
-static void write_be32(unsigned char *bytes, uint32_t value)
-{
-    for (unsigned index = 0; index < 4; index++) {
-        bytes[index] = (unsigned char)(value >> (24 - 8 * index));
-    }
-}
 
 /** Resolves the physical square dimensions of supported modern ICNS element types. */
 static unsigned icon_size(const unsigned char *type)
@@ -184,7 +170,7 @@ bool image_icon_read(MagickWand *wand, const char *path, int page, size_t *pages
     if (page < 0 || fread(header, 1, 8, file) != 8 || memcmp(header, "icns", 4)) {
         goto done;
     }
-    length = read_be32(header + 4);
+    length = image_read_be32(header + 4);
     if (length < 8 || length > ICON_BYTE_LIMIT || fseek(file, 0, SEEK_END) ||
         ftell(file) != (long)length) {
         goto done;
@@ -194,7 +180,7 @@ bool image_icon_read(MagickWand *wand, const char *path, int page, size_t *pages
             fseek(file, offset, SEEK_SET) || fread(header, 1, 8, file) != 8) {
             goto done;
         }
-        uint32_t chunk = read_be32(header + 4);
+        uint32_t chunk = image_read_be32(header + 4);
         unsigned size = icon_size(header);
         if (chunk < 8 || chunk > length - offset) {
             goto done;
@@ -265,8 +251,8 @@ bool image_icon_read(MagickWand *wand, const char *path, int page, size_t *pages
             if (chunk >= 32 && fread(png, 1, sizeof(png), file) == sizeof(png)) {
                 bool png_entry = !memcmp(png, "\x89PNG\r\n\x1a\n", 8);
                 bool jp2_entry = image_icon_jp2_signature(png, sizeof(png));
-                if (png_entry && (read_be32(png + 8) != 13 || memcmp(png + 12, "IHDR", 4) ||
-                    read_be32(png + 16) != size || read_be32(png + 20) != size)) {
+                if (png_entry && (image_read_be32(png + 8) != 13 || memcmp(png + 12, "IHDR", 4) ||
+                    image_read_be32(png + 16) != size || image_read_be32(png + 20) != size)) {
                     goto done;
                 }
                 if (jp2_entry) {
@@ -347,10 +333,10 @@ static bool write_legacy_48(MagickWand *wand, const char *path)
     }
     unsigned char header[16] = {'i', 'c', 'n', 's'};
     unsigned char mask_header[8] = {'h', '8', 'm', 'k'};
-    write_be32(header + 4, sizeof(header) + sizeof(rgb) + sizeof(mask_header) + sizeof(mask));
+    image_write_be32(header + 4, sizeof(header) + sizeof(rgb) + sizeof(mask_header) + sizeof(mask));
     memcpy(header + 8, "ih32", 4);
-    write_be32(header + 12, sizeof(rgb) + 8);
-    write_be32(mask_header + 4, sizeof(mask_header) + sizeof(mask));
+    image_write_be32(header + 12, sizeof(rgb) + 8);
+    image_write_be32(mask_header + 4, sizeof(mask_header) + sizeof(mask));
     FILE *file = fopen(path, "wb");
     if (!file) {
         return false;
@@ -390,9 +376,9 @@ static bool write_modern_icon(const char *path, const char *type, const uint8_t 
         return false;
     }
     unsigned char header[16] = {'i', 'c', 'n', 's'};
-    write_be32(header + 4, (uint32_t)size + 16);
+    image_write_be32(header + 4, (uint32_t)size + 16);
     memcpy(header + 8, type, 4);
-    write_be32(header + 12, (uint32_t)size + 8);
+    image_write_be32(header + 12, (uint32_t)size + 8);
     FILE *file = fopen(path, "wb");
     if (!file) {
         return false;
@@ -474,9 +460,9 @@ bool image_icon_write_monochrome(MagickWand *wand, const char *path)
     }
     unsigned char header[16] = {'i', 'c', 'n', 's'};
     size_t length = pixels / 4;
-    write_be32(header + 4, (uint32_t)(sizeof(header) + length));
+    image_write_be32(header + 4, (uint32_t)(sizeof(header) + length));
     memcpy(header + 8, size == 16 ? "ics#" : size == 32 ? "ICN#" : "ich#", 4);
-    write_be32(header + 12, (uint32_t)(8 + length));
+    image_write_be32(header + 12, (uint32_t)(8 + length));
     FILE *file = fopen(path, "wb");
     if (!file) {
         return false;
@@ -536,9 +522,9 @@ bool image_icon_write_indexed(MagickWand *wand, const char *path, unsigned depth
     header[11] = depth == 4 ? '4' : '8';
     memcpy(mask_header, mini ? "icm#" : width == 16 ? "s8mk" :
         width == 32 ? "l8mk" : "h8mk", 4);
-    write_be32(header + 4, (uint32_t)(sizeof(header) + length + sizeof(mask_header) + mask_length));
-    write_be32(header + 12, (uint32_t)(length + 8));
-    write_be32(mask_header + 4, (uint32_t)(mask_length + 8));
+    image_write_be32(header + 4, (uint32_t)(sizeof(header) + length + sizeof(mask_header) + mask_length));
+    image_write_be32(header + 12, (uint32_t)(length + 8));
+    image_write_be32(mask_header + 4, (uint32_t)(mask_length + 8));
     FILE *file = fopen(path, "wb");
     if (!file) {
         return false;

@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "binary-fields.h"
 #include "png-gain-map.h"
 
 #include <math.h>
@@ -65,19 +66,6 @@ typedef struct {
     size_t curve_size[3];
 } ColorSpace;
 
-/** Reads a big-endian PNG or ICC scalar. */
-static uint32_t read32(const uint8_t *p)
-{
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-        ((uint32_t)p[2] << 8) | p[3];
-}
-
-/** Reads an unsigned big-endian sample. */
-static unsigned read16(const uint8_t *p)
-{
-    return ((unsigned)p[0] << 8) | p[1];
-}
-
 /** Detects carrier markers without allocating ordinary PNG payloads. */
 static int probe(FILE *file)
 {
@@ -95,7 +83,7 @@ static int probe(FILE *file)
         if (!memcmp(header + 4, "IEND", 4)) {
             return 0;
         }
-        if (fseeko(file, (off_t)read32(header) + 4, SEEK_CUR)) {
+        if (fseeko(file, (off_t)image_read_be32(header) + 4, SEEK_CUR)) {
             return 0;
         }
     }
@@ -112,13 +100,13 @@ static bool scan(const uint8_t *bytes, size_t size, Carrier *carrier)
     size_t offset = 8;
     bool idat = false;
     for (unsigned i = 0; i < PNG_GAIN_MAX_CHUNKS && size - offset >= 12; i++) {
-        size_t length = read32(bytes + offset);
+        size_t length = image_read_be32(bytes + offset);
         const uint8_t *type = bytes + offset + 4;
         const uint8_t *data = type + 4;
         if (length > size - offset - 12 ||
             (i == 0 && (length != 13 || memcmp(type, "IHDR", 4))) ||
             (i != 0 && !memcmp(type, "IHDR", 4)) ||
-            crc32(crc32(0, type, 4), data, (uInt)length) != read32(data + length)) {
+            crc32(crc32(0, type, 4), data, (uInt)length) != image_read_be32(data + length)) {
             return false;
         }
         offset += length + 12;
@@ -155,7 +143,7 @@ static bool scan(const uint8_t *bytes, size_t size, Carrier *carrier)
                 return false;
             }
             for (unsigned j = 0; j < 8; j++) {
-                carrier->xy[j] = read32(data + 4 * j) / 100000.0;
+                carrier->xy[j] = image_read_be32(data + 4 * j) / 100000.0;
             }
             carrier->chromaticities = true;
         } else if (!memcmp(type, "acTL", 4)) {
@@ -274,10 +262,10 @@ static bool icc_space(const Raster *raster, ColorSpace *space, bool curves)
         return true;
     }
     const char *names[] = {"rTRC", "gTRC", "bTRC"};
-    unsigned count = read32(profile + 128);
+    unsigned count = image_read_be32(profile + 128);
     for (unsigned i = 0; i < count; i++) {
         const uint8_t *entry = profile + 132 + 12 * i;
-        size_t offset = read32(entry + 4), length = read32(entry + 8);
+        size_t offset = image_read_be32(entry + 4), length = image_read_be32(entry + 8);
         for (unsigned c = 0; c < 3; c++) {
             if (!memcmp(entry, names[c], 4)) {
                 if (space->curve[c] || offset > size || length > size - offset) {
@@ -406,7 +394,7 @@ static double sample(const Raster *raster, uint32_t x, uint32_t y, unsigned c)
 {
     size_t index = ((size_t)y * raster->width + x) * raster->bands + c;
     return raster->depth == 8 ? raster->pixels[index] / 255.0 :
-        read16(raster->pixels + 2 * index) / 65535.0;
+        image_read_be16(raster->pixels + 2 * index) / 65535.0;
 }
 
 /** Reconstructs gain at pixel centers with clamped bilinear interpolation. */
@@ -624,7 +612,7 @@ int image_png_gain_map_read(const char *path, ImagePngGainMap *result)
     ImageGainMapMetadata metadata;
     Raster base = {0}, map = {0};
     ok = ok && scan(bytes, (size_t)length, &outer) && !outer.animated && outer.map &&
-        outer.metadata && outer.metadata_size == 4 && !read32(outer.metadata) &&
+        outer.metadata && outer.metadata_size == 4 && !image_read_be32(outer.metadata) &&
         scan(outer.map, outer.map_size, &inner) && !inner.animated && !inner.map &&
         image_codec_gain_map_parse(inner.metadata, inner.metadata_size, &metadata) &&
         decode(bytes, (size_t)length, &base, false) &&
@@ -787,6 +775,7 @@ bool image_png_gain_map_write(const char *path, uint32_t width, uint32_t height,
     return ok;
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Writes independently supplied, aligned SDR and HDR renditions as an RGB gain map. */
 bool image_png_gain_map_write_pair_primaries(const char *path, uint32_t width, uint32_t height,
     unsigned bands, const float *sdr, const float *hdr, int transfer, int primaries)
@@ -902,6 +891,7 @@ bool image_png_gain_map_write_pair(const char *path, uint32_t width, uint32_t he
     return image_png_gain_map_write_pair_primaries(path, width, height, bands, sdr, hdr,
         transfer, 0);
 }
+#endif
 
 /** Releases a decoded raster and clears all associated facts. */
 void image_png_gain_map_clear(ImagePngGainMap *result)

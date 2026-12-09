@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "gain-map.h"
 
 #include "hdr-transfer.h"
@@ -18,31 +19,15 @@
 #define GAIN_MAP_BASE_SPACE 0x40u
 #define GAIN_MAP_COMMON_DENOMINATOR 0x08u
 
-/** Reads an unsigned big-endian value from a length-checked field. */
-static uint32_t read_u32(const uint8_t *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-        ((uint32_t)data[2] << 8) | data[3];
-}
-
-/** Writes a big-endian unsigned integer into a pre-sized output field. */
-static void write_u32(uint8_t *data, uint32_t value)
-{
-    data[0] = (uint8_t)(value >> 24);
-    data[1] = (uint8_t)(value >> 16);
-    data[2] = (uint8_t)(value >> 8);
-    data[3] = (uint8_t)value;
-}
-
 /** Decodes a signed or unsigned rational using an exact-size checked payload. */
 static bool read_rational(const uint8_t **cursor, uint32_t common, bool signed_value,
                           double *value)
 {
-    uint32_t numerator = read_u32(*cursor);
+    uint32_t numerator = image_read_be32(*cursor);
     *cursor += 4;
     uint32_t denominator = common;
     if (!common) {
-        denominator = read_u32(*cursor);
+        denominator = image_read_be32(*cursor);
         *cursor += 4;
     }
     if (!denominator) {
@@ -111,7 +96,7 @@ bool image_codec_gain_map_parse(const uint8_t *data, size_t length,
     const uint8_t *cursor = data + 5;
     uint32_t common = 0;
     if (shared) {
-        common = read_u32(cursor);
+        common = image_read_be32(cursor);
         cursor += 4;
         if (!common) {
             return false;
@@ -166,17 +151,18 @@ bool image_codec_gain_map_pack_rendition(double headroom, double maximum,
     if (channels == 3) {
         data[4] |= GAIN_MAP_MULTI_CHANNEL;
     }
-    write_u32(data + 5, GAIN_MAP_DENOMINATOR);
-    write_u32(data + (hdr_base ? 9 : 13),
+    image_write_be32(data + 5, GAIN_MAP_DENOMINATOR);
+    image_write_be32(data + (hdr_base ? 9 : 13),
               (uint32_t)ceil(headroom * GAIN_MAP_DENOMINATOR));
     for (unsigned channel = 0; channel < channels; channel++) {
         uint8_t *parameters = data + 17 + 20 * channel;
-        write_u32(parameters + 4, (uint32_t)ceil(maximum * GAIN_MAP_DENOMINATOR));
-        write_u32(parameters + 8, GAIN_MAP_DENOMINATOR);
+        image_write_be32(parameters + 4, (uint32_t)ceil(maximum * GAIN_MAP_DENOMINATOR));
+        image_write_be32(parameters + 8, GAIN_MAP_DENOMINATOR);
     }
     return true;
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Writes the signed common-denominator metadata for independently supplied renditions. */
 bool image_codec_gain_map_pack_pair(double headroom, bool hdr_base, uint8_t data[77])
 {
@@ -186,9 +172,9 @@ bool image_codec_gain_map_pack_pair(double headroom, bool hdr_base, uint8_t data
     }
     for (unsigned channel = 0; channel < 3; channel++) {
         uint8_t *parameters = data + 17 + 20 * channel;
-        write_u32(parameters, (uint32_t)(int32_t)(-GAIN_MAP_PAIR_RANGE * GAIN_MAP_DENOMINATOR));
-        write_u32(parameters + 12, (uint32_t)(GAIN_MAP_PAIR_OFFSET * GAIN_MAP_DENOMINATOR));
-        write_u32(parameters + 16, (uint32_t)(GAIN_MAP_PAIR_OFFSET * GAIN_MAP_DENOMINATOR));
+        image_write_be32(parameters, (uint32_t)(int32_t)(-GAIN_MAP_PAIR_RANGE * GAIN_MAP_DENOMINATOR));
+        image_write_be32(parameters + 12, (uint32_t)(GAIN_MAP_PAIR_OFFSET * GAIN_MAP_DENOMINATOR));
+        image_write_be32(parameters + 16, (uint32_t)(GAIN_MAP_PAIR_OFFSET * GAIN_MAP_DENOMINATOR));
     }
     return true;
 }
@@ -322,6 +308,7 @@ bool image_codec_gain_map_author_pair(const double sdr[3], const double hdr[3], 
     return image_codec_gain_map_author_pair_primaries(sdr, hdr, transfer,
         transfer == 18 ? 9 : 1, base, gain, peak);
 }
+#endif
 
 /** Prepares bounded sRGB or PQ samples and scalar or per-channel logarithmic ratios. */
 bool image_codec_gain_map_author_pixel(const double rgb[3], bool hdr_base,
@@ -430,6 +417,7 @@ bool image_codec_gain_map_apply(const ImageGainMapMetadata *metadata, const doub
     return true;
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Converts a pair to full-range sRGB8 and BT.709 linear HDR without tone mapping. */
 bool image_codec_gain_map_ultra_samples_primaries(const float sdr[4], const float hdr[4],
     int primaries, uint8_t base[4], float linear_hdr[4])
@@ -467,6 +455,8 @@ bool image_codec_gain_map_ultra_samples(const float sdr[4], const float hdr[4],
 {
     return image_codec_gain_map_ultra_samples_primaries(sdr, hdr, 1, base, linear_hdr);
 }
+#endif
+
 
 /** Checks packed RGBA dimensions, stride and both input and output byte extents. */
 bool image_codec_gain_map_rgba_layout(unsigned width, unsigned height, unsigned decoded_width,

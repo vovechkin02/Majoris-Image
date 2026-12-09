@@ -35,22 +35,6 @@ namespace ImageNative {
     /** Reads the supported embedded PNG gain-map representation. */
     [CCode (cname = "image_codec_png_gain_map_read")]
     public Vips.Image? png_gain_map_read (string path) throws GLib.Error;
-    /** Writes an independent PNG rendition pair from canonical working-light samples. */
-    [CCode (cname = "image_codec_png_gain_map_write_pair")]
-    public bool png_gain_map_write_pair (Vips.Image sdr, Vips.Image hdr, string path,
-        int transfer) throws GLib.Error;
-    /** Encodes independent PNG renditions in explicit D65 RGB primaries. */
-    [CCode (cname = "image_codec_png_gain_map_write_pair_primaries")]
-    public bool png_gain_map_write_pair_primaries (Vips.Image sdr, Vips.Image hdr,
-        string path, int transfer, int primaries) throws GLib.Error;
-    /** Encodes custom PNG ICC pairs with an explicit base transfer. */
-    [CCode (cname = "image_codec_png_gain_map_write_pair_icc_transfer")]
-    public bool png_gain_map_write_pair_icc_transfer (Vips.Image sdr, Vips.Image hdr, string path, int transfer,
-        [CCode (array_length_type = "size_t")] uint8[] profile) throws GLib.Error;
-    /** Writes independent PNG renditions using an explicit custom SDR ICC profile. */
-    [CCode (cname = "image_codec_png_gain_map_write_pair_icc")]
-    public bool png_gain_map_write_pair_icc (Vips.Image sdr, Vips.Image hdr, string path,
-        [CCode (array_length_type = "size_t")] uint8[] profile) throws GLib.Error;
     /** Writes the requested PNG gain-map profile. */
     [CCode (cname = "image_codec_png_gain_map_write")]
     public bool png_gain_map_write (Vips.Image image, string path, int transfer,
@@ -64,18 +48,6 @@ namespace ImageNative {
     [CCode (cname = "image_codec_jxl_gain_map_write_profile")]
     public bool jxl_gain_map_write_profile (Vips.Image image, string path, bool hdr_base,
         bool rgb_map) throws GLib.Error;
-    /** Encodes independent SDR and HDR renditions in an isolated worker. */
-    [CCode (cname = "image_codec_jxl_gain_map_write_pair")]
-    public bool jxl_gain_map_write_pair (Vips.Image sdr, Vips.Image hdr, string path,
-                                         int transfer) throws GLib.Error;
-    /** Encodes custom JPEG XL ICC pairs with an explicit base transfer. */
-    [CCode (cname = "image_codec_jxl_gain_map_write_pair_icc")]
-    public bool jxl_gain_map_write_pair_icc (Vips.Image sdr, Vips.Image hdr, string path, int transfer,
-        [CCode (array_length_type = "size_t")] uint8[] profile) throws GLib.Error;
-    /** Encodes independent JXL renditions in explicit D65 RGB primaries. */
-    [CCode (cname = "image_codec_jxl_gain_map_write_pair_primaries")]
-    public bool jxl_gain_map_write_pair_primaries (Vips.Image sdr, Vips.Image hdr,
-        string path, int transfer, int primaries) throws GLib.Error;
     [CCode (cname = "image_codec_jxl_gain_map_write_hlg")]
     public bool jxl_gain_map_write_hlg (Vips.Image image, string path, bool rgb_map)
         throws GLib.Error;
@@ -174,14 +146,6 @@ namespace ImageNative {
     [CCode (cname = "image_codec_ultra_encode")]
     public bool ultra_encode (Vips.Image image, string path, int format,
         int quality) throws GLib.Error;
-    /** Encodes opaque Ultra HDR renditions using the selected RGB gamut. */
-    [CCode (cname = "image_codec_ultra_encode_pair_primaries")]
-    public bool ultra_encode_pair_primaries (Vips.Image sdr, Vips.Image hdr, string path,
-        int format, int primaries) throws GLib.Error;
-    /** Encodes independent opaque SDR/HDR renditions using the Ultra HDR backend. */
-    [CCode (cname = "image_codec_ultra_encode_pair")]
-    public bool ultra_encode_pair (Vips.Image sdr, Vips.Image hdr, string path,
-        int format) throws GLib.Error;
     [CCode (cname = "image_codec_convert_profile")]
     public Vips.Image convert_profile (Vips.Image linear, string profile,
         int depth) throws GLib.Error;
@@ -337,6 +301,9 @@ namespace ImageNative {
     /** Reads standard JPEG XL EXIF/XML boxes without decoding pixels. */
     [CCode (cname = "image_codec_jxl_metadata_surrogate")]
     public bool jxl_metadata_surrogate (string source, string target) throws GLib.Error;
+    /** Reads global WebP animation EXIF/XMP without decoding the frames. */
+    [CCode (cname = "image_codec_webp_animation_metadata_surrogate")]
+    public bool webp_animation_metadata_surrogate (string source, string target) throws GLib.Error;
     /** Checks the selected decoded raster for validated mastering metadata. */
     [CCode (cname = "image_codec_has_mastering_payload")]
     public bool has_mastering_payload (Vips.Image image);

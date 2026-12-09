@@ -839,6 +839,41 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         } finally {
             FileUtils.unlink (jxl_target.get_path ());
         }
+        var webp_target = File.new_for_path (Path.build_filename (wide_directory, "wide.webp"));
+        try {
+            var webp_options = ExportOptions.for_conversion ("webp");
+            webp_options.lossless = true;
+            var planned = new EncoderRegistry ().plan_complete_document (wide, webp_options);
+            assert (planned.profile == "rec2020-sdr" && planned.metadata == "compatible");
+            assert (webp_options.profile == "source");
+            yield new EncoderRegistry ().encode_complete_document (wide, webp_target, webp_options);
+            var webp_document = yield registry.open (new ImageSource (webp_target));
+            assert (webp_document.color_managed && webp_document.frame_count == wide.frame_count &&
+                webp_document.loop_count == wide.loop_count);
+            yield new EncoderRegistry ().encode_complete_document (webp_document, wide_target);
+            var webp_tags = new GExiv2.Metadata ();
+            assert (webp_tags.open_path (wide_target.get_path ()));
+            assert (webp_tags.try_get_tag_string ("Exif.Image.Artist") == "ImageKit fixture");
+            assert ("Exif.GPSInfo.GPSLatitude" in webp_tags.get_exif_tags ());
+            for (var index = 0; index < wide.frame_count; index++) {
+                var expected = yield wide.open_frame (index);
+                var actual = yield webp_document.open_frame (index);
+                assert (actual.frame_duration_us == expected.frame_duration_us);
+                for (var channel = 0; channel < 4; channel++) {
+                    assert (Math.fabs (sample_float_channel (actual.preview, 0, channel) -
+                        sample_float_channel (expected.preview, 0, channel)) < 0.035);
+                }
+            }
+            webp_options.metadata = "remove-identifying";
+            yield new EncoderRegistry ().encode_complete_document (wide, webp_target, webp_options);
+            var private_webp = yield registry.open (new ImageSource (webp_target));
+            yield new EncoderRegistry ().encode_complete_document (private_webp, wide_target);
+            assert (webp_tags.open_path (wide_target.get_path ()));
+            assert (!("Exif.Image.Artist" in webp_tags.get_exif_tags ()));
+            assert (!("Exif.GPSInfo.GPSLatitude" in webp_tags.get_exif_tags ()));
+        } finally {
+            FileUtils.unlink (webp_target.get_path ());
+        }
         var private_options = ExportOptions.for_conversion ("png");
         private_options.metadata = "remove-identifying";
         yield new EncoderRegistry ().encode_complete_document (wide, wide_target, private_options);

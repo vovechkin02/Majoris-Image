@@ -142,13 +142,6 @@ namespace ImageKit {
                     "planar", "tiled" } ? options.compression : "rgb";
         }
 
-        /** Identifies generated mip-chain requests separately from explicit collections. */
-        internal static bool generates_mipmaps (EncoderFormat format, ExportOptions options) {
-            return format.kind in new EncoderKind[] { EncoderKind.DDS, EncoderKind.KTX, EncoderKind.KTX2 } &&
-                (options.compression == "generate-mipmaps" ||
-                 options.compression.has_prefix ("generate-mipmaps-"));
-        }
-
         /** Returns standardized two-dimensional ASTC footprints. */
         internal static string[] astc_footprints () {
             return { "4x4", "5x4", "5x5", "6x5", "6x6", "8x5", "8x6", "8x8",
@@ -290,10 +283,6 @@ namespace ImageKit {
         /** Returns the block codec independently of the selected texture geometry. */
         internal static string texture_compression (EncoderFormat format, ExportOptions options) {
             var token = texture_selector_without_outer (format, options);
-            if (generates_mipmaps (format, options)) {
-                return token == "generate-mipmaps" ? "none" :
-                    token.substring ("generate-mipmaps-".length);
-            }
             var layout = texture_layout_name (format, options);
             if (layout == "") {
                 return token;
@@ -321,8 +310,6 @@ namespace ImageKit {
                 (format.kind == EncoderKind.EXR && !(options.compression in
                     new string[] { "none", "deflate", "lzw" })) ||
                 (format.kind == EncoderKind.PFM && options.compression == "grayscale") ||
-                (generates_mipmaps (format, options) && (options.output_hdr (false) ||
-                    options.dynamic_range == "preserve" || texture_compression (format, options) in new string[] { "bc7-mode6", "bc7-balanced", "bc7-linear" })) ||
                 (texture_layout_name (format, options) in new string[] { "mip-array", "cube-array-mip-chain" } &&
                     !uses_advanced_collection (format, options, options.output_hdr (false)));
         }
@@ -359,10 +346,6 @@ namespace ImageKit {
                 }
                 if (ktx2) {
                     selectors += "bc5-snorm";
-                }
-                selectors += "generate-mipmaps";
-                foreach (var block in sdr_bc_compressions ()) {
-                    selectors += "generate-mipmaps-" + block;
                 }
                 if (ktx2) {
                     foreach (var suffix in new string[] { "-zlib", "-zstd" }) {
@@ -483,7 +466,7 @@ namespace ImageKit {
                 }
                 return;
             }
-            if (uses_basis (format, options) && (options.lossless || generates_mipmaps (format, options))) {
+            if (uses_basis (format, options) && options.lossless) {
                 throw new ImageError.EXPORT ("Basis requires explicit lossy still or collection output");
             }
             if ((supports_advanced_textures (format) || format.kind == EncoderKind.ASTC) && is_hdr_texture_block (format, options)) {

@@ -96,6 +96,24 @@ def cases(descriptions: tuple[str, ...]) -> list[dict]:
             for case in descriptions]
 
 
+def application_record(name: str) -> dict:
+    """Create an unchecked application record for a new live identity capture."""
+    return {
+        "revision": "",
+        "binary_sha256": "",
+        "runtime_evidence": "",
+        "scenarios": cases(APPLICATION_CASES[name]),
+        "performance": {
+            "workload": "",
+            "sample_ms": [],
+            "median_limit_ms": None,
+            "peak_rss_mib": None,
+            "rss_limit_mib": None,
+            "evidence": "",
+        },
+    }
+
+
 def display_record(mode: str, patches: list[dict]) -> dict:
     """Create measurement slots for one SDR or HDR configuration."""
     return {
@@ -124,14 +142,7 @@ def prepare(root: Path, software_path: Path, directory: Path) -> None:
     record = {
         "source_sha256": digest, "software_sha256": sha256(software_copy),
         "operator": "", "session": "",
-        "applications": {
-            name: {"revision": "", "binary_sha256": "", "runtime_evidence": "",
-                   "scenarios": cases(descriptions),
-                   "performance": {"workload": "", "sample_ms": [],
-                                   "median_limit_ms": None, "peak_rss_mib": None,
-                                   "rss_limit_mib": None, "evidence": ""}}
-            for name, descriptions in APPLICATION_CASES.items()
-        },
+        "applications": {name: application_record(name) for name in APPLICATION_CASES},
         "displays": [display_record(mode, patches) for mode in ("sdr", "hdr")],
         "matched_performance": "",
     }
@@ -183,11 +194,24 @@ def capture_application(root: Path, directory: Path, name: str, pid: int,
                 "source_sha256": digest, "software_sha256": sha256(software_path),
                 "mapped_libraries": libraries}
     filename = f"{name}-runtime.json"
-    (directory / filename).write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-    record["applications"][name].update(revision=revision, binary_sha256=binary_hash,
-                                        runtime_evidence=filename)
-    record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    # A new capture must not inherit workflow outcomes or performance results
+    # observed under an earlier application process or build.
     (directory / "target-evidence.json").unlink(missing_ok=True)
+    app = application_record(name)
+    app.update(revision=revision, binary_sha256=binary_hash, runtime_evidence=filename)
+    record["applications"][name] = app
+    with tempfile.TemporaryDirectory(dir=directory) as temporary:
+        staged = Path(temporary)
+        (staged / filename).write_text(
+            json.dumps(evidence, indent=2) + "\n", encoding="utf-8"
+        )
+        (staged / record_path.name).write_text(
+            json.dumps(record, indent=2) + "\n", encoding="utf-8"
+        )
+        # Publish the unchecked worksheet first: interrupted capture cannot
+        # leave old passing observations paired with a new runtime record.
+        (staged / record_path.name).replace(record_path)
+        (staged / filename).replace(directory / filename)
 
 
 def attachment(directory: Path, name: object, hashes: dict) -> Path:

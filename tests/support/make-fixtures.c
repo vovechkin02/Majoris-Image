@@ -4,11 +4,12 @@
 
 int main(int argc, char **argv)
 {
-    if (argc != 11 || VIPS_INIT(argv[0])) {
+    if (argc != 12 || VIPS_INIT(argv[0])) {
         return 1;
     }
     VipsImage *pattern = NULL, *repeated = NULL, *tiff = NULL, *raster = NULL;
     VipsImage *still = NULL, *webp = NULL;
+    VipsImage *photo_region = NULL, *photo_rgb = NULL;
     VipsImage *working = NULL, *profiled = NULL, *gray = NULL;
     g_autoptr(GError) error = NULL;
     int rc = 1;
@@ -33,6 +34,14 @@ int main(int argc, char **argv)
         vips_crop(repeated, &tiff, 0, 0, 20000, 10000, NULL) ||
         vips_tiffsave(tiff, argv[1], "tile", TRUE, "bigtiff", TRUE, "compression",
                       VIPS_FOREIGN_TIFF_COMPRESSION_DEFLATE, NULL)) {
+        goto done;
+    }
+
+    // A deterministic 12-megapixel photographic-size workload, independent
+    // of licensed external fixtures. Keep the tiny JPEG for pixel regressions.
+    if (vips_crop(repeated, &photo_region, 0, 0, 4000, 3000, NULL) ||
+        vips_colourspace(photo_region, &photo_rgb, VIPS_INTERPRETATION_sRGB, NULL) ||
+        vips_jpegsave(photo_rgb, argv[11], "Q", 90, NULL)) {
         goto done;
     }
 
@@ -124,6 +133,8 @@ int main(int argc, char **argv)
     }
     rc = 0;
 done:
+    g_clear_object(&photo_rgb);
+    g_clear_object(&photo_region);
     g_clear_object(&still);
     g_clear_object(&webp);
     g_clear_object(&gray);

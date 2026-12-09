@@ -149,17 +149,20 @@ retention paths; older workers do not advertise them.
 
 ## Sequence and collection descriptive metadata
 
-APNG and JPEG XL animation conversion can retain compatible global descriptive
+APNG, JPEG XL and WebP animation conversion can retain compatible global descriptive
 metadata and supported explicit privacy policies. HEIF/AVIF independent
 collections attach and verify each item's own compatible EXIF/XMP payload;
 TIFF retains page-local metadata. Structural dimensions, orientation and
 stale thumbnails are not copied as descriptive tags. Metadata is not inherited
-from an unrelated item. The final carrier is verified before publication.
+from an unrelated item. The final carrier is verified before publication. WebP animation attaches global
+EXIF/XMP to a clean RIFF container, retaining its encoded frame and ICC chunks;
+IPTC is not supported by this carrier. A bounded independent read-back checks
+filtered tag values. The worker advertises `webp-animation-metadata` separately
+from legacy sequence capability; older workers cannot promise this retention.
 
 ## Outstanding limitations
 
-Generic Glycin ICC color-state verification, WebP animation descriptive
-metadata, timed HEIF/AVIF descriptive track metadata, additional collection
+Generic Glycin ICC color-state verification, timed HEIF/AVIF descriptive track metadata, additional collection
 carriers, arbitrary frame-local tags, proprietary maker notes and dynamic HDR
 metadata remain limited. Unsupported metadata is not silently promised by the
 strict retention policies. See [current release readiness](RELEASE.md) for

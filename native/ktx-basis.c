@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,19 +17,6 @@ typedef struct {
     uint32_t width, height, levels, layers, faces;
     bool array, mip_array, mip, cube, uastc, zstd;
 } BasisLayout;
-
-/** Reads a little-endian 32-bit header field. */
-static uint32_t read_number(const uint8_t *bytes)
-{
-    return (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 |
-        (uint32_t)bytes[2] << 16 | (uint32_t)bytes[3] << 24;
-}
-
-/** Reads an unsigned little-endian KTX2 offset or length. */
-static uint64_t read_wide(const uint8_t *bytes)
-{
-    return read_number(bytes) | (uint64_t)read_number(bytes + 4) << 32;
-}
 
 /** Returns a mip dimension, bounded below by one texel. */
 static uint32_t edge(uint32_t value, unsigned level)
@@ -101,29 +89,29 @@ static bool inspect(const char *path, BasisLayout *layout, bool *linear, bool *p
     long length = valid ? ftell(file) : -1;
     valid = valid && length >= 80 && (uint64_t)length <= BASIS_BYTE_LIMIT &&
         !fseek(file, 0, SEEK_SET) && fread(header, 1, sizeof(header), file) == sizeof(header) &&
-        !memcmp(header, magic, sizeof(magic)) && read_number(header + 12) == 0 &&
-        read_number(header + 28) == 0 && read_number(header + 16) == 1;
+        !memcmp(header, magic, sizeof(magic)) && image_read_le32(header + 12) == 0 &&
+        image_read_le32(header + 28) == 0 && image_read_le32(header + 16) == 1;
     if (valid) {
         memset(layout, 0, sizeof(*layout));
-        layout->width = read_number(header + 20);
-        layout->height = read_number(header + 24);
-        layout->layers = read_number(header + 32);
+        layout->width = image_read_le32(header + 20);
+        layout->height = image_read_le32(header + 24);
+        layout->layers = image_read_le32(header + 32);
         layout->array = layout->layers != 0;
         layout->layers = layout->layers ? layout->layers : 1;
-        layout->faces = read_number(header + 36);
-        layout->levels = read_number(header + 40);
-        uint32_t scheme = read_number(header + 44), offset = read_number(header + 48);
-        uint32_t size = read_number(header + 52);
+        layout->faces = image_read_le32(header + 36);
+        layout->levels = image_read_le32(header + 40);
+        uint32_t scheme = image_read_le32(header + 44), offset = image_read_le32(header + 48);
+        uint32_t size = image_read_le32(header + 52);
         valid = valid_layout(layout) && size >= 16 && size <= 1024 * 1024 &&
             offset >= 80 + 24 * layout->levels && (uint64_t)offset + size <= (uint64_t)length &&
-            read_number(header + 60) <= 1024 * 1024 && !fseek(file, offset, SEEK_SET) &&
+            image_read_le32(header + 60) <= 1024 * 1024 && !fseek(file, offset, SEEK_SET) &&
             fread(dfd, 1, sizeof(dfd), file) == sizeof(dfd) &&
             ((dfd[12] == 163 && scheme == 1) || (dfd[12] == 166 && (scheme == 0 || scheme == 2))) &&
             (dfd[13] == 0 || dfd[13] == 1) && (dfd[14] == 1 || dfd[14] == 2) &&
             (dfd[15] == 0 || dfd[15] == 1);
         if (valid) {
-            uint64_t kvd_offset = read_number(header + 56), kvd_size = read_number(header + 60);
-            uint64_t sgd_offset = read_wide(header + 64), sgd_size = read_wide(header + 72);
+            uint64_t kvd_offset = image_read_le32(header + 56), kvd_size = image_read_le32(header + 60);
+            uint64_t sgd_offset = image_read_le64(header + 64), sgd_size = image_read_le64(header + 72);
             valid = kvd_offset <= (uint64_t)length && kvd_size <= (uint64_t)length - kvd_offset &&
                 sgd_offset <= (uint64_t)length && sgd_size <= (uint64_t)length - sgd_offset &&
                 sgd_size <= BASIS_BYTE_LIMIT && !fseek(file, 80, SEEK_SET);
@@ -133,8 +121,8 @@ static bool inspect(const char *path, BasisLayout *layout, bool *linear, bool *p
                 if (!valid) {
                     break;
                 }
-                uint64_t start = read_wide(index), stored = read_wide(index + 8);
-                uint64_t expanded = read_wide(index + 16);
+                uint64_t start = image_read_le64(index), stored = image_read_le64(index + 8);
+                uint64_t expanded = image_read_le64(index + 16);
                 uint64_t blocks = (uint64_t)((edge(layout->width, level) + 3) / 4) *
                     ((edge(layout->height, level) + 3) / 4) * layout->faces * layout->layers * 16;
                 valid = start >= 80 + 24 * layout->levels && start <= (uint64_t)length &&

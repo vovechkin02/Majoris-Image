@@ -2,14 +2,15 @@
 """Verify fail-closed performance comparison without requiring the native toolchain."""
 
 import copy
+import hashlib
 import math
 import statistics
 import tempfile
 import unittest
 from pathlib import Path
 
-from compare_performance import REQUIRED_WORKLOADS, compare
-from collect_performance import benchmark_harness_hash, parse_viewer_report
+from compare_performance import CONSUMER_WORKLOADS, REQUIRED_WORKLOADS, compare
+from collect_performance import benchmark_harness_hash, parse_viewer_report, summarize_consumer
 
 
 def reference() -> dict:
@@ -19,6 +20,8 @@ def reference() -> dict:
         values[name] = {
             "fixture_sha256": "fixture-" + name,
             "output_sha256": (
+                hashlib.sha256(name.encode()).hexdigest()
+                if name in CONSUMER_WORKLOADS else
                 "output-" + name if name.startswith("animation-") else None
             ),
             "count": 7, "median_value": 100.0, "mad_value": 0.0,
@@ -107,6 +110,33 @@ class ViewerReportParsingTests(unittest.TestCase):
             parse_viewer_report(self.output([2_000] * 6), "viewer-large", True)
 
 
+class ConsumerMeasurementTests(unittest.TestCase):
+    """Exercise actual consumer sample reduction without the native toolchain."""
+
+    def test_request_timing_excludes_validation(self) -> None:
+        """Use the request phase rather than thumbnail read-back or process teardown."""
+        output = "a" * 64
+        fixture = "b" * 64
+        record = {
+            "consumer_output_sha256": output,
+            "fixture_sha256": fixture,
+            "samples": [
+                {"phases": {"workload": {"us": elapsed, "events": 1}},
+                 "consumer_output_sha256": output, "wall_seconds": 20.0}
+                for elapsed in (100_000, 200_000, 300_000)
+            ],
+        }
+        result = summarize_consumer("thumbnail", record, 3)
+        self.assertEqual(result["median_value"], 0.2)
+        self.assertEqual(result["fixture_sha256"], fixture)
+        self.assertEqual(result["output_sha256"], output)
+        with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+            summarize_consumer("thumbnail", record, 4)
+        record["samples"][0]["consumer_output_sha256"] = "c" * 64
+        with self.assertRaisesRegex(RuntimeError, "Invalid consumer measurement"):
+            summarize_consumer("thumbnail", record, 3)
+
+
 class PerformanceComparisonTests(unittest.TestCase):
     """Exercise release-gate decisions independently of measured native workloads."""
 
@@ -114,6 +144,23 @@ class PerformanceComparisonTests(unittest.TestCase):
         """Equivalent timings under identical conditions qualify successfully."""
         earlier = reference()
         self.assertEqual(compare(earlier, copy.deepcopy(earlier))["status"], "passed")
+
+    def test_missing_consumer_fingerprint_is_inconclusive(self) -> None:
+        """Matching timing alone cannot qualify an ordinary image request."""
+        earlier = reference()
+        current = copy.deepcopy(earlier)
+        for report in (earlier, current):
+            report["workloads"]["thumbnail"]["output_sha256"] = None
+        result = compare(earlier, current)
+        self.assertEqual(result["status"], "inconclusive")
+        self.assertIn("Missing consumer-output", result["workloads"]["thumbnail"]["reason"])
+
+    def test_changed_consumer_output_is_inconclusive(self) -> None:
+        """Faster decoding cannot compensate for changed displayed pixels."""
+        earlier = reference()
+        current = copy.deepcopy(earlier)
+        current["workloads"]["jpeg"]["output_sha256"] = "different"
+        self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_blocked_reference_with_valid_workloads_is_inconclusive(self) -> None:
         """A blocked collector cannot qualify even with copied workload data."""

@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "hdr-metadata.h"
 
 #include <math.h>
@@ -5,20 +6,6 @@
 #include <sys/types.h>
 #include <zlib.h>
 #include <string.h>
-
-/** Stores a two-byte unsigned integer in network byte order. */
-static void put_u16(uint8_t *target, uint16_t value)
-{
-    target[0] = value >> 8;
-    target[1] = value & 255;
-}
-
-/** Stores a four-byte unsigned integer in network byte order. */
-static void put_u32(uint8_t *target, uint32_t value)
-{
-    put_u16(target, value >> 16);
-    put_u16(target + 2, value & 65535);
-}
 
 /** Packs explicit static mastering-display and content-light metadata. */
 bool image_codec_hdr_metadata_pack(const char *display, double minimum, double maximum,
@@ -43,23 +30,16 @@ bool image_codec_hdr_metadata_pack(const char *display, double minimum, double m
     memset(clli, 0, 8);
     if (primaries) {
         for (int index = 0; index < 6; index++) {
-            put_u16(mdcv + 2 * index, primaries[index]);
+            image_write_be16(mdcv + 2 * index, primaries[index]);
         }
-        put_u16(mdcv + 12, 15635);
-        put_u16(mdcv + 14, 16450);
-        put_u32(mdcv + 16, (uint32_t)lround(maximum * 10000));
-        put_u32(mdcv + 20, (uint32_t)lround(minimum * 10000));
+        image_write_be16(mdcv + 12, 15635);
+        image_write_be16(mdcv + 14, 16450);
+        image_write_be32(mdcv + 16, (uint32_t)lround(maximum * 10000));
+        image_write_be32(mdcv + 20, (uint32_t)lround(minimum * 10000));
     }
-    put_u32(clli, (uint32_t)cll * 10000);
-    put_u32(clli + 4, (uint32_t)fall * 10000);
+    image_write_be32(clli, (uint32_t)cll * 10000);
+    image_write_be32(clli + 4, (uint32_t)fall * 10000);
     return true;
-}
-
-/** Reads a four-byte unsigned network-order value. */
-static uint32_t read_u32(const uint8_t *value)
-{
-    return ((uint32_t)value[0] << 24) | ((uint32_t)value[1] << 16) |
-        ((uint32_t)value[2] << 8) | value[3];
 }
 
 /** Reads a bounded PNG prefix without crossing the caller's record boundary. */
@@ -83,7 +63,7 @@ bool image_codec_hdr_png_metadata_record(FILE *file, size_t size,
     }
     while (scanned <= size && size - scanned >= 12 &&
            fread(header, 1, 8, file) == 8) {
-        uint32_t length = read_u32(header);
+        uint32_t length = image_read_be32(header);
         if (length > size - scanned - 12 ||
             (scanned == 8 && (length != 13 || memcmp(header + 4, "IHDR", 4)))) {
             break;
@@ -135,7 +115,7 @@ bool image_codec_hdr_png_metadata_record(FILE *file, size_t size,
             uint8_t crc[4];
             if (*present || length != expected || fread(target, 1, length, file) != length ||
                 fread(crc, 1, 4, file) != 4 ||
-                crc32(crc32(0, header + 4, 4), target, length) != read_u32(crc)) {
+                crc32(crc32(0, header + 4, 4), target, length) != image_read_be32(crc)) {
                 break;
             }
             *present = true;
@@ -146,7 +126,7 @@ bool image_codec_hdr_png_metadata_record(FILE *file, size_t size,
     // Static HDR chunks without their required color signal are not valid.
     if (((metadata->has_mdcv || metadata->has_clli) && !metadata->has_cicp) ||
         (metadata->has_srgb && metadata->srgb[0] > 3) ||
-        (metadata->has_gamma && !read_u32(metadata->gamma))) {
+        (metadata->has_gamma && !image_read_be32(metadata->gamma))) {
         ok = false;
     }
 done:
@@ -183,7 +163,7 @@ bool image_codec_hdr_valid_mastering(const uint8_t data[24])
             return false;
         }
     }
-    uint32_t maximum = read_u32(data + 16), minimum = read_u32(data + 20);
+    uint32_t maximum = image_read_be32(data + 16), minimum = image_read_be32(data + 20);
     return maximum > minimum && maximum <= 100000000;
 }
 
@@ -193,8 +173,8 @@ bool image_codec_hdr_valid_content_light(const uint8_t data[8])
     if (!data) {
         return false;
     }
-    uint32_t cll = read_u32(data);
-    uint32_t fall = read_u32(data + 4);
+    uint32_t cll = image_read_be32(data);
+    uint32_t fall = image_read_be32(data + 4);
     return cll <= 100000000 && fall <= 100000000 && (!cll || fall <= cll);
 }
 
@@ -202,7 +182,7 @@ bool image_codec_hdr_valid_content_light(const uint8_t data[8])
 static bool write_mastering(FILE *file, const uint8_t data[24])
 {
     uint8_t header[8] = {0, 0, 0, 24, 'm', 'D', 'C', 'V'}, crc[4];
-    put_u32(crc, crc32(crc32(0, header + 4, 4), data, 24));
+    image_write_be32(crc, crc32(crc32(0, header + 4, 4), data, 24));
     return fwrite(header, 1, 8, file) == 8 && fwrite(data, 1, 24, file) == 24 &&
            fwrite(crc, 1, 4, file) == 4;
 }
@@ -229,7 +209,7 @@ bool image_codec_hdr_copy_mastering(const char *source, const char *target,
     bool ok = input && output && fread(header, 1, 8, input) == 8 &&
               fwrite(header, 1, 8, output) == 8;
     while (ok && !ended && fread(header, 1, 8, input) == 8) {
-        uint32_t length = read_u32(header);
+        uint32_t length = image_read_be32(header);
         total += 12 + (uint64_t)length;
         if (total > 268435456 || !memcmp(header + 4, "mDCV", 4) ||
             !memcmp(header + 4, "acTL", 4)) {
@@ -252,7 +232,7 @@ bool image_codec_hdr_copy_mastering(const char *source, const char *target,
                 length -= part;
             }
         }
-        ok = ok && fread(buffer, 1, 4, input) == 4 && read_u32(buffer) == crc &&
+        ok = ok && fread(buffer, 1, 4, input) == 4 && image_read_be32(buffer) == crc &&
              fwrite(buffer, 1, 4, output) == 4;
     }
     ok = ok && inserted && ended && fgetc(input) == EOF && !ferror(input);

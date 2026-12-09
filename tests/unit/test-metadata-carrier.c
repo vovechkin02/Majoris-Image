@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "metadata-carrier.h"
 #include "metadata-heif.h"
 
@@ -108,6 +109,49 @@ static void check_item_png(void)
     assert(image_metadata_png_item_read(bytes, size, &payload));
     assert(!payload.exif && !payload.xmp);
     image_metadata_payload_clear(&payload);
+}
+
+/** Replaces existing item tags without changing encoded color or raster chunks. */
+static void check_item_replacement(void)
+{
+    uint8_t original[4096], existing[4096], result[4096], bytes[4096];
+    png("target.png", false);
+    size_t original_size = read_file("target.png", original);
+    png("donor.png", true);
+    assert(image_metadata_png_item_copy("donor.png", "target.png", "temporary"));
+    size_t existing_size = read_file("target.png", existing);
+    assert(existing_size > original_size);
+    size_t inserted = existing_size - original_size;
+    ImageMetadataPayload replacement = {0};
+    uint8_t text[] = "<new/>";
+    replacement.xmp = text;
+    replacement.xmp_size = sizeof(text) - 1;
+    assert(image_metadata_png_surrogate(&replacement, "replacement.png"));
+    assert(image_metadata_png_item_copy("replacement.png", "target.png", "temporary"));
+    size_t result_size = read_file("target.png", result);
+    size_t retained = result_size - original_size;
+    assert(retained < inserted);
+    assert(!memcmp(original, result, 33));
+    assert(!memcmp(original + 33, result + 33 + retained, original_size - 33));
+    ImageMetadataPayload actual = {0};
+    assert(image_metadata_png_item_read(result, result_size, &actual));
+    assert(!actual.exif && actual.xmp_size == sizeof(text) - 1 &&
+        !memcmp(actual.xmp, text, sizeof(text) - 1));
+    image_metadata_payload_clear(&actual);
+    // Idempotent replacement must not duplicate the new metadata.
+    assert(image_metadata_png_item_copy("replacement.png", "target.png", "temporary"));
+    assert(read_file("target.png", bytes) == result_size && !memcmp(bytes, result, result_size));
+    // Corrupt the raster checksum, then ensure the transaction fails without replacing it.
+    FILE *file = fopen("target.png", "r+b");
+    assert(file && !fseek(file, -13, SEEK_END));
+    int previous = fgetc(file);
+    assert(previous != EOF && !fseek(file, -1, SEEK_CUR));
+    assert(fputc(previous ^ 1, file) != EOF && !fclose(file));
+    assert(read_file("target.png", result) == result_size);
+    assert(!image_metadata_png_item_copy("replacement.png", "target.png", "temporary"));
+    assert(read_file("target.png", bytes) == result_size && !memcmp(bytes, result, result_size));
+    assert(access("temporary", F_OK) != 0);
+    assert(!unlink("replacement.png"));
 }
 
 /** Writes a standard APP1 marker. */
@@ -275,6 +319,74 @@ static void check_jxl(void)
     assert(!payload.exif && !payload.xmp);
 }
 
+/** Checks WebP metadata round trips, exact frame preservation, and invalid RIFF rejection. */
+static void check_webp_animation(void)
+{
+    // Two lossless 2x2 encoded frames; sentinel ICC tests byte-preserving transport.
+    const uint8_t original[] = {
+        0x52, 0x49, 0x46, 0x46, 0x90, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x58, 0x0a, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x49, 0x43, 0x43, 0x50, 0x03, 0x00,
+        0x00, 0x00, 0x69, 0x63, 0x63, 0x00, 0x41, 0x4e, 0x49, 0x4d, 0x06, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x41, 0x4e, 0x4d, 0x46,
+        0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x00, 0x01, 0x00, 0x00, 0x32, 0x00, 0x00, 0x02, 0x56, 0x50, 0x38, 0x4c,
+        0x0f, 0x00, 0x00, 0x00, 0x2f, 0x01, 0x40, 0x00, 0x10, 0x07, 0x10, 0xfd,
+        0x8f, 0x02, 0x06, 0x22, 0xa2, 0xff, 0x01, 0x00, 0x41, 0x4e, 0x4d, 0x46,
+        0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x00, 0x01, 0x00, 0x00, 0x50, 0x00, 0x00, 0x00, 0x56, 0x50, 0x38, 0x4c,
+        0x0f, 0x00, 0x00, 0x00, 0x2f, 0x01, 0x40, 0x00, 0x00, 0x07, 0xd0, 0xff,
+        0x88, 0xfe, 0x07, 0x22, 0xa2, 0xff, 0x01, 0x00,
+    };
+    const uint8_t exif[] = {'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8_t xmp[] = "<xmp />";
+    ImageMetadataPayload payload = {(uint8_t *)exif, sizeof(exif), (uint8_t *)xmp, sizeof(xmp) - 1};
+    FILE *file = fopen("target.webp", "wb");
+    assert(file && fwrite(original, 1, sizeof(original), file) == sizeof(original) && !fclose(file));
+    ImageMetadataPayload extracted = {0};
+    assert(image_metadata_webp_animation_read("target.webp", &extracted));
+    assert(!extracted.exif && !extracted.xmp);
+    assert(image_metadata_webp_animation_copy(&payload, "target.webp", "temporary"));
+    uint8_t result[4096], unchanged[4096];
+    size_t size = read_file("target.webp", result);
+    assert(size == sizeof(original) + 8 + sizeof(exif) - 6 + 8 + sizeof(xmp));
+    assert(image_read_le32(result + 4) == size - 8);
+    assert(result[20] == (original[20] | 0x0c));
+    assert(!memcmp(result, original, 4) && !memcmp(result + 8, original + 8, 12));
+    assert(!memcmp(result + 21, original + 21, sizeof(original) - 21));
+    assert(image_metadata_webp_animation_read("target.webp", &extracted));
+    assert(extracted.exif_size == sizeof(exif) && !memcmp(extracted.exif, exif, sizeof(exif)));
+    assert(extracted.xmp_size == sizeof(xmp) - 1 && !memcmp(extracted.xmp, xmp, sizeof(xmp) - 1));
+    image_metadata_payload_clear(&extracted);
+    assert(!image_metadata_webp_animation_copy(&payload, "target.webp", "temporary"));
+    assert(read_file("target.webp", unchanged) == size && !memcmp(unchanged, result, size));
+    assert(access("temporary", F_OK) != 0);
+
+    // A flag/payload mismatch must not be accepted as a privacy-verified source.
+    file = fopen("target.webp", "r+b");
+    assert(file && !fseek(file, 20, SEEK_SET) && fputc(original[20], file) >= 0 && !fclose(file));
+    assert(!image_metadata_webp_animation_read("target.webp", &extracted));
+    assert(!extracted.exif && !extracted.xmp);
+    assert(!image_metadata_webp_animation_copy(&payload, "target.webp", "temporary"));
+    assert(access("temporary", F_OK) != 0);
+
+    // Truncation and forged chunk sizes fail without replacing the target.
+    file = fopen("target.webp", "wb");
+    assert(file && fwrite(original, 1, sizeof(original) - 1, file) == sizeof(original) - 1 && !fclose(file));
+    assert(!image_metadata_webp_animation_read("target.webp", &extracted));
+    assert(!image_metadata_webp_animation_copy(&payload, "target.webp", "temporary"));
+    assert(read_file("target.webp", unchanged) == sizeof(original) - 1);
+    assert(!memcmp(unchanged, original, sizeof(original) - 1));
+    memcpy(unchanged, original, sizeof(original));
+    image_write_le32(unchanged + 34, UINT32_MAX);
+    file = fopen("target.webp", "wb");
+    assert(file && fwrite(unchanged, 1, sizeof(original), file) == sizeof(original) && !fclose(file));
+    assert(!image_metadata_webp_animation_read("target.webp", &extracted));
+    assert(!image_metadata_webp_animation_copy(&payload, "target.webp", "temporary"));
+    assert(read_file("target.webp", result) == sizeof(original) && !memcmp(result, unchanged, sizeof(original)));
+    assert(access("temporary", F_OK) != 0);
+}
+
 /** Tests real libheif EXIF and XMP item serialization without modifying the encoded image. */
 static void check_heif(void)
 {
@@ -330,11 +442,13 @@ int main(void)
     assert(mkdtemp(directory) && !chdir(directory));
     check_png();
     check_item_png();
+    check_item_replacement();
     check_jxl();
     check_generated_geometry();
     check_png_geometry();
+    check_webp_animation();
     check_heif();
-    const char *files[] = {"donor.png", "target.png", "donor.jpg", "target.jxl", "target.avif", "surrogate.png"};
+    const char *files[] = {"donor.png", "target.png", "donor.jpg", "target.jxl", "target.avif", "surrogate.png", "target.webp"};
     for (size_t index = 0; index < sizeof(files) / sizeof(files[0]); index++) {
         unlink(files[index]);
     }

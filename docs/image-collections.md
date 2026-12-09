@@ -55,13 +55,10 @@ layouts, optionally with a `-bc1`, `-bc2`, `-bc3`, `-bc4`, `-bc5`,
 all faces at each level must be equal and square. A mip chain has 2–15
 supplied levels, largest first, with each edge halved to a minimum of 1.
 Combined chains use level-first, face-second page order, with 12–90 pages.
-The extended selectors require `texture-layouts-v2`. For one source image,
-use the still export selector `generate-mipmaps` (requires `generated-mipmaps`)
-to generate uncompressed RGBA8 levels down to 1×1. The collection API rejects
-this still-only selector. Appending a supported BC1–BC5 suffix selects
-compressed generated mip levels (`generated-bc-mipmaps`), using normalized
-numeric filtering for data channels. Cube arrays and combined
-block/supercompression are not provided.
+The extended selectors require `texture-layouts-v2`. Automatic mip generation
+from one source image (`generate-mipmaps` and suffixed variants) is retired.
+The supplied-level collection and ordinary single-surface conversion paths
+remain available. The legacy generated-mipmap capabilities report false.
 The native reader supports canonical RGBA8 and BC1–BC5 cube and mip layouts
 within a total of 128 surfaces and 128 MiB decoded samples.
 

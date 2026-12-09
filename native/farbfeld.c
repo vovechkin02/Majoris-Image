@@ -1,23 +1,9 @@
+#include "binary-fields.h"
 #include "farbfeld.h"
 
 #include <string.h>
 
 #define MAX_EDGE 1000000u
-
-/** Reads an unsigned big-endian geometry field. */
-static uint32_t read_be32(const uint8_t *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-           ((uint32_t)data[2] << 8) | data[3];
-}
-
-/** Writes an unsigned big-endian geometry field. */
-static void put_be32(uint8_t *data, uint32_t value)
-{
-    for (unsigned index = 0; index < 4; index++) {
-        data[index] = (uint8_t)(value >> (24 - 8 * index));
-    }
-}
 
 /** Checks dimensions before any raster mapping or row allocation. */
 static bool valid_geometry(uint32_t width, uint32_t height, uint64_t limit)
@@ -33,7 +19,7 @@ bool image_farbfeld_geometry(const uint8_t *header, uint64_t length,
     if (!header || length < 16 || memcmp(header, "farbfeld", 8)) {
         return false;
     }
-    uint32_t columns = read_be32(header + 8), rows = read_be32(header + 12);
+    uint32_t columns = image_read_be32(header + 8), rows = image_read_be32(header + 12);
     if (!valid_geometry(columns, rows, IMAGE_FARBFELD_INPUT_PIXELS) ||
         length != 16 + (uint64_t)columns * rows * 8) {
         return false;
@@ -50,8 +36,8 @@ bool image_farbfeld_header(uint8_t header[16], uint32_t width, uint32_t height)
         return false;
     }
     memcpy(header, "farbfeld", 8);
-    put_be32(header + 8, width);
-    put_be32(header + 12, height);
+    image_write_be32(header + 8, width);
+    image_write_be32(header + 12, height);
     return true;
 }
 

@@ -96,6 +96,32 @@ namespace ImageKit {
             }
         }
 
+        /** Selects a bounded global animation reader without borrowing item-local tags. */
+        internal static FallbackMetadata read_animation (string source, string output,
+                                                         string policy) throws Error {
+            var input = File.new_for_path (source).read ();
+            var prefix = input.read_bytes (12);
+            input.close ();
+            unowned uint8[] bytes = prefix.get_data ();
+            if (bytes.length != 12 || bytes[0] != 'R' || bytes[1] != 'I' ||
+                bytes[2] != 'F' || bytes[3] != 'F' || bytes[8] != 'W' ||
+                bytes[9] != 'E' || bytes[10] != 'B' || bytes[11] != 'P') {
+                return read_jxl (source, output, policy);
+            }
+            var path = output + ".source-tags.png";
+            try {
+                ImageNative.webp_animation_metadata_surrogate (source, path);
+                return read (path, policy);
+            } catch (Error error) {
+                if (policy == "compatible") {
+                    return new FallbackMetadata ();
+                }
+                throw error;
+            } finally {
+                FileUtils.unlink (path);
+            }
+        }
+
         /** Checks whether a policy has any selected descriptive metadata. */
         internal bool empty () {
             return tags.get_size () == 0;
@@ -226,7 +252,7 @@ namespace ImageKit {
 
         /** Limits the donor to metadata families actually supported by the destination. */
         private void filter_carrier (string format, string policy) throws Error {
-            if (!(format in new string[] { "jxl", "heif", "avif", "uhdr" })) {
+            if (!(format in new string[] { "jxl", "heif", "avif", "uhdr", "webp-animation" })) {
                 return;
             }
             // Collect names before mutating the JSON object.
@@ -305,12 +331,18 @@ namespace ImageKit {
         }
 
         /** Attaches selected metadata after encoding without replacing color or geometry. */
-        internal void write (string path, ExportOptions settings, string? donor = null) throws Error {
+        internal void write (string path, ExportOptions settings, string? donor = null,
+                             bool animation = false) throws Error {
+            if (animation && settings.format == "webp") {
+                filter_carrier ("webp-animation", settings.metadata);
+            }
             if (settings.metadata == "remove-all") {
                 return;
             }
             if (empty ()) {
-                if (settings.metadata != "compatible" && settings.format in new string[] {
+                if (animation && settings.format == "webp") {
+                    verify_webp_animation (path, settings.metadata);
+                } else if (settings.metadata != "compatible" && settings.format in new string[] {
                     "jpeg", "tiff", "webp", "png" }) {
                     verify (path, settings.metadata);
                 }
@@ -334,13 +366,17 @@ namespace ImageKit {
                     }
                     return;
                 }
-                if (settings.format in new string[] { "png", "jxl" }) {
+                if (settings.format in new string[] { "png", "jxl" } ||
+                    (animation && settings.format == "webp")) {
                     var prepared = donor ?? prepare_donor (path, settings);
                     if (prepared != null) {
-                        ImageNative.attach_descriptive_metadata (prepared, path, settings.format);
+                        ImageNative.attach_descriptive_metadata (prepared, path,
+                            animation && settings.format == "webp" ? "webp-animation" : settings.format);
                         // PNG readers expose the same tag families as the donor. JPEG XL
                         // framing preserves exact donor bytes even without an Exiv2 reader.
-                        if (settings.format == "png") {
+                        if (animation && settings.format == "webp") {
+                            verify_webp_animation (path, settings.metadata);
+                        } else if (settings.format == "png") {
                             verify (path, settings.metadata);
                         }
                     }
@@ -353,6 +389,17 @@ namespace ImageKit {
                 }
             } catch (Error error) {
                 throw new ImageError.EXPORT ("Fallback metadata: %s", error.message);
+            }
+        }
+
+        /** Verifies the actual WebP container's global tags through a private PNG surrogate. */
+        private void verify_webp_animation (string path, string policy) throws Error {
+            var surrogate = path + ".verified-tags.png";
+            try {
+                ImageNative.webp_animation_metadata_surrogate (path, surrogate);
+                verify (surrogate, policy);
+            } finally {
+                FileUtils.unlink (surrogate);
             }
         }
 

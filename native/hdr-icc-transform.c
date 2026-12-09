@@ -1,3 +1,4 @@
+#include "binary-fields.h"
 #include "hdr-icc-device.h"
 #include "hdr-icc-transform.h"
 
@@ -50,17 +51,10 @@ struct ImageHdrIccTransform {
     unsigned device_channels;
 };
 
-/** Reads a big-endian ICC integer. */
-static uint32_t read_u32(const uint8_t *data)
-{
-    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
-        ((uint32_t)data[2] << 8) | data[3];
-}
-
 /** Reads a signed ICC s15Fixed16 value. */
 static double read_fixed(const uint8_t *data)
 {
-    uint32_t value = read_u32(data);
+    uint32_t value = image_read_be32(data);
     return (value > INT32_MAX ? (double)value - 4294967296.0 : value) / 65536.0;
 }
 
@@ -69,29 +63,29 @@ static bool inspect_profile(const void *data, size_t size, ProfileInfo *info)
 {
     const uint8_t *bytes = data;
     if (!bytes || !info || size < 132 || size > MAX_PROFILE_BYTES ||
-        read_u32(bytes) != size || memcmp(bytes + 36, "acsp", 4) ||
+        image_read_be32(bytes) != size || memcmp(bytes + 36, "acsp", 4) ||
         (bytes[8] != 2 && bytes[8] != 4 && bytes[8] != 5)) {
         return false;
     }
     memset(info, 0, sizeof(*info));
     info->version = bytes[8];
-    unsigned count = read_u32(bytes + 128);
+    unsigned count = image_read_be32(bytes + 128);
     if (!count || count > MAX_PROFILE_TAGS || count > (size - 132) / 12) {
         return false;
     }
     size_t table_end = 132 + (size_t)count * 12;
     for (unsigned i = 0; i < count; i++) {
         const uint8_t *entry = bytes + 132 + 12 * i;
-        size_t offset = read_u32(entry + 4);
-        size_t length = read_u32(entry + 8);
+        size_t offset = image_read_be32(entry + 4);
+        size_t length = image_read_be32(entry + 8);
         if (offset < table_end || offset > size || offset % 4 || length < 8 ||
             length > size - offset) {
             return false;
         }
         for (unsigned j = 0; j < i; j++) {
             const uint8_t *previous = bytes + 132 + 12 * j;
-            size_t start = read_u32(previous + 4);
-            size_t end = start + read_u32(previous + 8);
+            size_t start = image_read_be32(previous + 4);
+            size_t end = start + image_read_be32(previous + 8);
             if (!memcmp(entry, previous, 4) ||
                 (offset < end && start < offset + length &&
                  (start != offset || end != offset + length))) {
@@ -181,7 +175,7 @@ static bool lut_contract(const uint8_t *bytes, const ProfileInfo *info, int tran
 {
     double white[3], luminance[3];
     bool projection = info->version == 5 &&
-        image_hdr_icc_pcs_requires_projection(bytes, read_u32(bytes));
+        image_hdr_icc_pcs_requires_projection(bytes, image_read_be32(bytes));
     if (memcmp(bytes + 12, "mntrRGB ", 8) ||
         (memcmp(bytes + 20, "XYZ ", 4) && memcmp(bytes + 20, "Lab ", 4)) ||
         !xyz_tag(info->white, white) || !xyz_tag(info->luminance, luminance) ||
@@ -200,7 +194,7 @@ static bool lut_contract(const uint8_t *bytes, const ProfileInfo *info, int tran
     if (info->version == 5) {
         if (projection) {
             size_t projected_size;
-            uint8_t *projected = image_hdr_icc_pcs_project(bytes, read_u32(bytes),
+            uint8_t *projected = image_hdr_icc_pcs_project(bytes, image_read_be32(bytes),
                 &projected_size);
             if (!projected) {
                 return false;
@@ -575,6 +569,7 @@ void image_hdr_icc_transform_free(ImageHdrIccTransform *transform)
     }
 }
 
+#ifdef IMAGE_CODEC_TEST_FIXTURES
 /** Owns the explicitly paired relative-colorimetric forward and inverse CMMs. */
 typedef struct {
     ImageHdrIccTransform *forward;
@@ -736,3 +731,5 @@ bool image_icc_pair_init_colorimetric(ImageIccPairProfile *result, const uint8_t
     *result = candidate;
     return true;
 }
+#endif
+

@@ -71,6 +71,7 @@ hdr_representations_test = executable(
   ['test-hdr-representations.c', '../../native/hdr-transfer.c', '../../native/gain-map.c'],
   include_directories: include_directories('../../native'),
   dependencies: math,
+  c_args: ['-DIMAGE_CODEC_TEST_FIXTURES=1'],
 )
 test('HDR display and ISO gain-map references', hdr_representations_test, suite: 'unit')
 
@@ -93,6 +94,7 @@ hdr_icc_pair_test = executable(
    '../../native/hdr-transfer.c', '../../native/gain-map.c'],
   include_directories: include_directories('../../native'),
   dependencies: math,
+  c_args: ['-DIMAGE_CODEC_TEST_FIXTURES=1'],
 )
 test('Custom ICC gain-map SDR PQ and HLG endpoints', hdr_icc_pair_test,
   args: custom_pair_fixtures, suite: 'unit')
@@ -100,7 +102,7 @@ test('Custom ICC gain-map SDR PQ and HLG endpoints', hdr_icc_pair_test,
 png_gain_map_test = executable(
   'test-png-gain-map',
   'test-png-gain-map.c',
-  dependencies: native_api,
+  dependencies: native_fixture_api,
 )
 test('PNG ISO gain-map carrier round trips', png_gain_map_test,
   args: custom_pair_fixtures, suite: 'unit')
@@ -152,7 +154,7 @@ test('Registered ICC HDR metadata and independent TIFF pages', hdr_icc_metadata_
 hdr_icc_transform_test = executable(
   'test-hdr-icc-transform',
   'test-hdr-icc-transform.c',
-  dependencies: native_api,
+  dependencies: native_fixture_api,
   c_args: native_c_args,
 )
 test('HDR ICC.1 colorimetric LUT contracts', hdr_icc_transform_test, args: ['icc1'], suite: 'unit')
@@ -197,7 +199,7 @@ test('PQ and HLG sequence static metadata round trip', hdr_sequence_metadata_tes
 jxl_gain_map_test = executable(
   'test-jxl-gain-map',
   'test-jxl-gain-map.c',
-  dependencies: native_api,
+  dependencies: native_fixture_api,
   c_args: native_c_args,
 )
 test('JPEG XL gain-map raster round trip', jxl_gain_map_test,
@@ -244,7 +246,7 @@ test('Specialist JPEG, Basis and OpenEXR layouts', specialist_codec_test, suite:
 advanced_texture_test = executable(
   'test-advanced-texture',
   'test-advanced-texture.c',
-  dependencies: native_api,
+  dependencies: native_fixture_api,
 )
 test('Advanced float and BPTC texture profiles', advanced_texture_test, suite: 'unit')
 
@@ -279,7 +281,7 @@ test('Texture mip chains, cubemaps and signed data blocks', texture_layout_test,
 generated_mipmap_test = executable(
   'test-generated-mipmaps',
   'test-generated-mipmaps.c',
-  dependencies: native_api,
+  dependencies: native_fixture_api,
 )
 test('Generated texture mip chains', generated_mipmap_test, suite: 'unit')
 
@@ -336,7 +338,7 @@ exr_tests = executable('test-exr', 'test-exr.cpp', dependencies: native_api)
 color_tests = executable(
   'test-imaging',
   'test-imaging.c',
-  dependencies: native_api,
+  dependencies: native_fixture_api,
   c_args: native_c_args,
 )
 png_test = executable(
@@ -400,6 +402,7 @@ if glycin.found()
   glycin_pixels_test = executable(
     'test-glycin-pixels',
     ['test-glycin-pixels.c', '../../src/core/decoding/glycin-pixels.c'],
+    include_directories: include_directories('../../native'),
     dependencies: [glycin, gio, math],
     link_args: [
       '-Wl,--wrap=gly_frame_get_width',
@@ -466,3 +469,10 @@ apng_timing_test = executable(
   dependencies: test_zlib,
 )
 test('Bounded APNG container timing', apng_timing_test, suite: 'unit')
+
+staged_input_test = executable(
+  'test-staged-input',
+  ['test-staged-input.c', '../../native/staged-input.c'],
+  include_directories: include_directories('../../native'),
+)
+test('Shared binary fields and IAS1 staging', staged_input_test, suite: 'unit')

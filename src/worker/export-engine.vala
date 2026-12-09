@@ -262,13 +262,13 @@ namespace ImageKit {
             if (capability.uses_raster_adapter ()) {
                 try {
                     var raster_id = capability.id;
-                    if (EncoderLayouts.uses_basis (capability, settings) || EncoderLayouts.generates_mipmaps (capability, settings) ||
+                    if (EncoderLayouts.uses_basis (capability, settings) ||
                         EncoderLayouts.texture_outer_compression (capability, settings) != "" ||
                         EncoderLayouts.supercompressed_block (capability, settings) != "" ||
                         ((capability.kind == EncoderKind.DDS || capability.kind == EncoderKind.KTX ||
                          capability.kind == EncoderKind.KTX2) &&
                          settings.compression in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
-                             "bc4-snorm", "bc5-snorm", "generate-mipmaps" }) ||
+                             "bc4-snorm", "bc5-snorm" }) ||
                         (capability.kind == EncoderKind.KTX2 &&
                          settings.compression in new string[] { "zlib", "zstd" }) ||
                         (capability.kind == EncoderKind.BMP &&

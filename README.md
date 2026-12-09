@@ -13,13 +13,18 @@ non-destructive crop surface (`ImageKitCropView`).
 Applications do not need to implement their own image decode pipelines.
 ImageKit is a fidelity-first image control, not a photographic editor. Its
 pixel operations are limited to presentation, format conversion and basic
-geometry. Creative adjustments and filters are not supported. See the
-[product scope](docs/product-scope.md) for the compatibility policy. See the
+geometry. Creative adjustments and filters are not supported. Independent
+HDR rendition assembly and automatic DDS/KTX/KTX2 mipmap generation have
+been retired; existing image decoding and ordinary conversion remain supported.
+See the [migration contract](docs/api-2.md#independent-hdr-rendition-pairs)
+and [product scope](docs/product-scope.md) for the compatibility policy. See the
 [release readiness guide](docs/RELEASE.md) and
 [target-system qualification](docs/target-qualification.md) for the current software,
 package, physical-display and consumer qualification requirements. The
 [historical verification index](docs/verification/README.md) retains earlier
-implementation reports without treating them as current release evidence.
+implementation reports without treating them as current release evidence. The mandatory [consumer codec conversion matrix](docs/TESTING.md#ordinary-codec-conversion-matrix)
+qualifies the ordinary Save As workflow across the existing encoder catalog;
+matched performance qualification checks decoded output as well as timing.
 
 ## Contents
 
@@ -45,10 +50,11 @@ implementation reports without treating them as current release evidence.
   probe metadata before accepting Glycin fallback output.
 - Region rendering, zoom, pan, rotation, flipping, progressive viewport
   tiles and a bounded cache in the optional GTK4 viewer.
-- Compatible global EXIF/XMP retention in APNG and JPEG XL animation conversion,
+- Compatible global EXIF/XMP retention in APNG, JPEG XL and WebP animation conversion,
   and verified item-local descriptive metadata in HEIF/AVIF collections.
 - Original-resolution fallback crop staging writes selected rows rather than
-  transporting the entire source raster; full-frame resource limits remain.
+  transporting the entire source raster. Export-only fallback staging accepts
+  edges up to 32,768 pixels within the unchanged total pixel and 1 GiB budgets.
 - Built-in image thumbnailing and a freedesktop desktop thumbnailer.
 - Non-destructive render recipes and image export, including Ultra
   HDR gain maps in the full profile and **lossless JPEG quarter-turn export** in 2.0.1.
@@ -308,7 +314,8 @@ MAJORIS_IMAGE_WORKER="$PWD/build/src/worker/majoris-image-worker" \
   build/examples/majoris-image-demo
 ```
 
-Consult [`examples/`](examples/) and [the complete widget guide](docs/api-2.md)
+Consult the [consumer integration guide](docs/consumer-integration.md),
+[`examples/`](examples/) and [the complete widget guide](docs/api-2.md)
 for C, GtkBuilder, GI and Vala integration details, gestures and accessibility.
 
 ## Public API reference
@@ -351,6 +358,7 @@ so its tightly packed stride is `width × 16`.
 | `RenderOptions` | `validate()`, `serialize()`, `deserialize(string)`, `copy()` | Non-destructive image recipe and transformations |
 | `ExportOptions` | `for_conversion(format)`, `for_destination(File, bool convert_to_sdr=false)`, `set_composite_background(red, green, blue)`, `validate()`; format, dimensions, bit depth, dynamic range, alpha mode, background RGB, quality, profile, metadata and lossless properties | Export policy |
 | `EncoderRegistry` | `installed_encoders(Cancellable?)`, `encode(ImageSource, File destination, ExportOptions?, RenderOptions?, Cancellable?)`, `encode_document(ImageDocument, File, ExportOptions?, RenderOptions?, Cancellable?)` | Discover installed export capabilities, validate and publish a still output |
+| `EncoderRegistry` | `plan_complete_document(ImageDocument, ExportOptions)` | Inspect negotiated whole-document profile, precision and metadata policy before export |
 | `EncoderRegistry` | `encode_complete_document(ImageDocument, File, ExportOptions?, Cancellable?)` | Preserve an entire still, animation or multipage collection; never silently flatten |
 | `EncoderRegistry` | `encode_animation(ImageDocument, File, int first_frame, int frame_count, ExportOptions?, RenderOptions?, Cancellable?)`, `encode_sequence(ImageDocument, int first_index, File[], ExportOptions, RenderOptions?, Cancellable?)` | Timed GIF/WebP/APNG/AVIF/HEIF/JPEG XL conversion and consecutive still extraction |
 | `EncoderRegistry` | `encode_multipage(ImageDocument, File, int first_index, int page_count, ExportOptions?, RenderOptions?, Cancellable?)` | Assemble independent image collections |
@@ -511,6 +519,7 @@ contact and any applicable target-platform qualification.
 
 ## Documentation and contribution
 
+- [Consumer integration for Photos, Files and Media](docs/consumer-integration.md)
 - [Detailed public API and format capabilities](docs/api-2.md)
 - [Architecture and GoF design record](docs/architecture.md)
 - [Tests, fixtures, benchmarks and release procedures](docs/TESTING.md)

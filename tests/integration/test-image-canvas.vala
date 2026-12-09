@@ -31,8 +31,11 @@ private Bytes displayed_pixel (ImageCanvas canvas, double image_x, double image_
     canvas.get_parent ().snapshot_child (canvas, snapshot);
     var node = snapshot.to_node ();
     assert (node != null);
+    Graphene.Point local = {}, parent = {};
+    local.init ((float) x, (float) y);
+    assert (canvas.compute_point (canvas.get_parent (), local, out parent));
     Graphene.Rect bounds = {};
-    bounds.init ((float) Math.floor (x), (float) Math.floor (y), 1, 1);
+    bounds.init ((float) Math.floor (parent.x), (float) Math.floor (parent.y), 1, 1);
     var renderer = canvas.get_native ().get_renderer ();
     var downloader = new Gdk.TextureDownloader (renderer.render_texture (node, bounds));
     downloader.set_format (Gdk.MemoryFormat.R8G8B8A8);

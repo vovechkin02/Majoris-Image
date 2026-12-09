@@ -64,6 +64,12 @@ publish_gate = shared_module(
   'cache-publish-gate.c',
   dependencies: meson.get_compiler('c').find_library('dl'),
 )
+cache_client = executable(
+  'test-thumbnail-cache-client',
+  'test-thumbnail-cache-client.vala',
+  dependencies: core_api,
+  vala_args: ['--pkg=posix'],
+)
 test(
   'Cross-process thumbnail publication',
   python,
@@ -71,11 +77,11 @@ test(
   args: isolated + [
     python.full_path(),
     files('cache_processes.py'),
-    thumbnailer,
+    cache_client,
     fixture_dir / 'rgb16.png',
     publish_gate,
   ],
-  depends: [worker, thumbnailer, publish_gate],
+  depends: [worker, cache_client, publish_gate],
   env: worker_env,
   timeout: 40,
 )

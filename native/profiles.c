@@ -127,6 +127,34 @@ gboolean image_codec_verify_sequence_sdr_profile(VipsImage *image)
         image_sequence_rec2020_profile_matches(data, size);
 }
 
+/** Saves a wide-gamut WebP animation with the verified ICC profile as its only metadata. */
+gboolean image_codec_write_wide_webp_animation(VipsImage *image, const char *target,
+    int quality, gboolean lossless, GError **error)
+{
+    const void *profile = NULL;
+    size_t size = 0;
+    if (vips_image_get_blob(image, VIPS_META_ICC_NAME, &profile, &size) ||
+        !image_sequence_rec2020_profile_matches(profile, size)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Invalid staged WebP color profile");
+        return FALSE;
+    }
+    g_autofree char *profile_path = g_strconcat(target, ".icc", NULL);
+    if (!g_file_set_contents(profile_path, profile, (gssize)size, error)) {
+        return FALSE;
+    }
+    // libvips can synthesize EXIF when strip is off. Supply the ICC explicitly.
+    int status = vips_webpsave(image, target, "Q", quality, "lossless", lossless,
+                              "strip", TRUE, "profile", profile_path, NULL);
+    g_unlink(profile_path);
+    if (status) {
+        g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", vips_error_buffer());
+        vips_error_clear();
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /** Creates the output ICC profile corresponding to the requested color mode. */
 static cmsHPROFILE make_profile(const char *name)
 {

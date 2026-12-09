@@ -485,9 +485,14 @@ staged_input_test = executable(
 )
 test('Shared binary fields and IAS1 staging', staged_input_test, suite: 'unit')
 
+worker_operation_source = configure_file(
+  input: '../../src/worker/worker-operation.vala',
+  output: 'worker-operation.vala',
+  copy: true,
+)
 worker_operation_test = executable(
   'test-worker-operation',
-  ['test-worker-operation.vala', '../../src/worker/worker-operation.vala'],
+  ['test-worker-operation.vala', worker_operation_source],
   dependencies: gio,
 )
 test('Typed worker operation compatibility', worker_operation_test, suite: 'unit')

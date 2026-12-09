@@ -6,12 +6,19 @@ thumbnailer = executable(
   install: true,
   install_dir: get_option('libexecdir'),
 )
+thumbnail_type_sources = []
+thumbnail_fs = import('fs')
+foreach name : ['decoding/decoder-catalog.vala', 'decoding/decoder-types.vala', 'image-error.vala']
+  thumbnail_type_sources += configure_file(
+    input: '../core' / name,
+    output: thumbnail_fs.name(name),
+    copy: true,
+  )
+endforeach
 thumbnail_mime_generator = executable(
   'majoris-image-thumbnail-types',
   'mime-registration.vala',
-  '../../src/core/decoding/decoder-catalog.vala',
-  '../../src/core/decoding/decoder-types.vala',
-  '../../src/core/image-error.vala',
+  thumbnail_type_sources,
   '../../native/glycin-discovery.c',
   dependencies: [gio, gee, json],
   link_with: native_bridge,

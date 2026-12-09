@@ -16,9 +16,14 @@ test(
   ],
   timeout: 40,
 )
+protocol_catalog_source = configure_file(
+  input: '../../src/core/export/encoder-catalog.vala',
+  output: 'encoder-catalog.vala',
+  copy: true,
+)
 protocol_smoke = executable(
   'test-protocol-smoke',
-  ['test-worker-protocol.vala', '../../src/core/export/encoder-catalog.vala'] + worker_contract,
+  ['test-worker-protocol.vala', protocol_catalog_source] + worker_contract,
   dependencies: [gio, json, math],
 )
 test(

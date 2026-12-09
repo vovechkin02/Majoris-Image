@@ -331,7 +331,7 @@ gboolean image_codec_attach_descriptive_metadata(const char *donor, const char *
         ImageMetadataPayload payload = {0};
         ok = image_metadata_payload_read(donor, &payload) &&
             image_metadata_png_surrogate(&payload, surrogate) &&
-            image_metadata_png_copy(surrogate, target, temporary);
+            image_metadata_png_item_copy(surrogate, target, temporary);
         remove(surrogate);
         image_metadata_payload_clear(&payload);
     } else if (!strcmp(format, "jxl")) {

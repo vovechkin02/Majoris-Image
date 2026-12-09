@@ -416,8 +416,45 @@ static bool finish_copy(FILE *input, FILE *output, bool ok, const char *target,
     return false;
 }
 
-/** Inserts donor chunks immediately after IHDR, retaining all original bytes verbatim. */
-bool image_metadata_png_copy(const char *donor, const char *target, const char *temporary)
+/** Copies a private staging raster, dropping only existing descriptive chunks. */
+static bool copy_png_item_raster(FILE *input, FILE *output)
+{
+    uint8_t header[8], buffer[65536];
+    for (unsigned chunk = 0; chunk < 8192u; chunk++) {
+        if (fread(header, 1, sizeof(header), input) != sizeof(header)) {
+            return false;
+        }
+        uint32_t length = read_u32(header);
+        if (length > 0x7fffffffu) {
+            return false;
+        }
+        size_t prefix = length < 32 ? length : 32;
+        if (fread(buffer, 1, prefix, input) != prefix) {
+            return false;
+        }
+        bool drop = descriptive_png(header + 4, buffer, prefix);
+        if (!drop && (!write_bytes(output, header, sizeof(header)) ||
+            !write_bytes(output, buffer, prefix))) {
+            return false;
+        }
+        size_t remaining = (size_t)length - prefix + 4;
+        while (remaining) {
+            size_t block = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
+            if (fread(buffer, 1, block, input) != block ||
+                (!drop && !write_bytes(output, buffer, block))) {
+                return false;
+            }
+            remaining -= block;
+        }
+        if (!memcmp(header + 4, "IEND", 4)) {
+            return !length && fgetc(input) == EOF && !ferror(input);
+        }
+    }
+    return false;
+}
+
+/** Inserts donor chunks after IHDR and optionally replaces existing descriptive chunks. */
+static bool png_copy(const char *donor, const char *target, const char *temporary, bool item)
 {
     if (!strcmp(donor, target) || !strcmp(donor, temporary) || !strcmp(target, temporary)) {
         return false;
@@ -433,9 +470,21 @@ bool image_metadata_png_copy(const char *donor, const char *target, const char *
         !memcmp(header + 12, "IHDR", 4) &&
         crc32(0, header + 12, 17) == read_u32(header + 29) &&
         write_bytes(output, header, sizeof(header)) && copy_png_tags(bytes, size, output) &&
-        copy_rest(input, output);
+        (item ? copy_png_item_raster(input, output) : copy_rest(input, output));
     free(bytes);
     return finish_copy(input, output, ok, target, temporary);
+}
+
+/** Inserts donor chunks while retaining the original raster stream verbatim. */
+bool image_metadata_png_copy(const char *donor, const char *target, const char *temporary)
+{
+    return png_copy(donor, target, temporary, false);
+}
+
+/** Replaces synthetic or existing descriptive chunks in a private item staging PNG. */
+bool image_metadata_png_item_copy(const char *donor, const char *target, const char *temporary)
+{
+    return png_copy(donor, target, temporary, true);
 }
 
 /** Writes a regular-sized JPEG XL metadata box with an optional EXIF offset. */

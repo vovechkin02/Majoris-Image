@@ -25,6 +25,8 @@ bool image_metadata_png_item_read(const uint8_t *data, size_t size, ImageMetadat
 bool image_metadata_png_surrogate(const ImageMetadataPayload *payload, const char *path);
 /** Copies approved descriptive PNG chunks without rewriting any original target chunk. */
 bool image_metadata_png_copy(const char *donor, const char *target, const char *temporary);
+/** Replaces descriptive chunks in a private item staging PNG while preserving its raster. */
+bool image_metadata_png_item_copy(const char *donor, const char *target, const char *temporary);
 /** Adds EXIF/XML boxes to a raw or boxed JPEG XL stream without changing its codestream. */
 bool image_metadata_jxl_copy(const ImageMetadataPayload *payload, const char *target,
                              const char *temporary);

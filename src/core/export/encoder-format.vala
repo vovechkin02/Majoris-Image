@@ -173,9 +173,9 @@ namespace ImageKit {
             options.validate ();
             var hdr = options.output_hdr (source_hdr);
             var items = kind == EncoderKind.HEIF || kind == EncoderKind.AVIF;
-            string[] allowed_profiles = hdr ? (items ? new string[] { "source", "rec2020" } :
-                new string[] { "source", "linear-srgb" }) : items ?
-                new string[] { "source", "srgb", "rec2020-sdr" } : new string[] { "source", "srgb" };
+            var profile_allowed = options.profile == "source" ||
+                (hdr ? options.profile == (items ? "rec2020" : "linear-srgb") :
+                    options.profile == "srgb" || (items && options.profile == "rec2020-sdr"));
             var advanced = EncoderLayouts.uses_advanced_collection (this, options, hdr);
             var geometry = EncoderLayouts.texture_layout_name (this, options);
             if ((options.measures_hdr_light () && !(items && hdr && is_direct_hdr (options))) ||
@@ -206,7 +206,7 @@ namespace ImageKit {
                 (items && options.lossless) ||
                 (hdr && !advanced && kind != EncoderKind.EXR && (!items || !is_direct_hdr (options))) ||
                 (kind == EncoderKind.EXR && !hdr) ||
-                !(options.profile in allowed_profiles)) {
+                !profile_allowed) {
                 throw new ImageError.EXPORT ("Incompatible independent collection options");
             }
             resolve (options, source_hdr);
@@ -257,11 +257,16 @@ namespace ImageKit {
             var hdr = options.output_hdr (source_hdr);
             var pages = kind == EncoderKind.TIFF;
             var direct = hdr && is_direct_hdr (options);
-            string[] allowed_profiles = hdr ? (pages && !direct ?
-                new string[] { "source", "linear-srgb" } :
-                new string[] { "source", "rec2020" }) : pages ? profiles (false) :
-                supports_wide_sdr_sequence () ? new string[] { "source", "srgb", "rec2020-sdr" } :
-                new string[] { "source", "srgb" };
+            bool profile_allowed;
+            if (hdr) {
+                profile_allowed = options.profile == "source" ||
+                    options.profile == (pages && !direct ? "linear-srgb" : "rec2020");
+            } else if (pages) {
+                profile_allowed = options.profile in profiles (false);
+            } else {
+                profile_allowed = options.profile in new string[] { "source", "srgb" } ||
+                    (supports_wide_sdr_sequence () && options.profile == "rec2020-sdr");
+            }
             if ((options.measures_hdr_light () && !pages && (kind != EncoderKind.HEIF &&
                 kind != EncoderKind.AVIF && kind != EncoderKind.PNG)) ||
                 (!supports_animation () && !pages) ||
@@ -270,7 +275,7 @@ namespace ImageKit {
                 (hdr && !pages && !supports_direct_hdr ()) ||
                 (kind == EncoderKind.HEIF && options.lossless) ||
                 (hdr && !pages && !is_direct_hdr (options)) ||
-                !(options.profile in allowed_profiles) ||
+                !profile_allowed ||
                 (options.metadata != "remove-all" && !(pages && options.retain_page_metadata) &&
                     !(!pages && supports_animation_metadata () && options.metadata in new string[] {
                         "compatible", "remove-gps", "remove-identifying" })) ||
@@ -1159,9 +1164,14 @@ namespace ImageKit {
                         EncoderKind.ICNS, EncoderKind.KTX, EncoderKind.KTX2, EncoderKind.DDS });
                 multipage.set_boolean_member ("variable-page-size", variable_page_size ());
                 var page_profiles = new Json.Array ();
-                string[] choices = kind == EncoderKind.TIFF ? profiles (false) :
-                    kind in new EncoderKind[] { EncoderKind.HEIF, EncoderKind.AVIF } ?
-                    new string[] { "srgb", "rec2020-sdr" } : new string[] { "srgb" };
+                string[] choices;
+                if (kind == EncoderKind.TIFF) {
+                    choices = profiles (false);
+                } else if (kind == EncoderKind.HEIF || kind == EncoderKind.AVIF) {
+                    choices = { "srgb", "rec2020-sdr" };
+                } else {
+                    choices = { "srgb" };
+                }
                 foreach (var profile in choices) {
                     page_profiles.add_string_element (profile);
                 }

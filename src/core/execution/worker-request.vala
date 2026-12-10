@@ -81,6 +81,10 @@ namespace ImageKit {
         public DecodeOptions options { get; set; default = new DecodeOptions (); }
         /** Export settings embedded in the worker request. */
         public ExportOptions export_options { get; set; default = new ExportOptions (); }
+#if !CORE_WORKER_CLIENT
+        /** Private processing request populated only after decoding the wire object. */
+        internal EncoderSettings processing_options = new EncoderSettings ();
+#endif
         /** Explicit export selection: none, frame, page, animation, sequence, collection, or range. */
         public string export_selection { get; set; default = "none"; }
         /** Source URI used for thumbnail cache metadata. */
@@ -107,26 +111,27 @@ namespace ImageKit {
 #endif
 
         /** Identifies collections whose HDR policies cannot be ignored by older workers. */
-        private bool uses_extended_collection () {
+        private bool uses_extended_collection (EncoderSettings encoding) {
             return selection_mode () == ExportSelection.COLLECTION &&
-                (export_options.requires_extended_hdr_protocol () ||
-                 export_options.retain_hdr_mastering);
+                (encoding.requires_extended_hdr_protocol () ||
+                 encoding.retain_hdr_mastering);
         }
 
 #if !WORKER_PROCESS
         /** Encodes the current request, probe or recipe using its versioned JSON schema. */
         public string serialize () {
+            var encoding = EncoderSettings.from_legacy (export_options);
             var node = Json.gobject_serialize (this);
             var object = node.get_object ();
             if (selection_mode () != ExportSelection.NONE) {
                 object.set_int_member ("version", selection_mode () == ExportSelection.ANIMATION ? 4 : 3);
                 object.set_string_member ("export-selection", export_selection);
                 object.get_object_member ("options").set_int_member ("page", options.page);
-            } else if (export_options.requires_policy_protocol ()) {
+            } else if (encoding.requires_policy_protocol ()) {
                 // Old workers reject version 2 instead of silently ignoring a new policy.
                 object.set_int_member ("version", 2);
             }
-            if (export_options.requires_hdr_protocol ()) {
+            if (encoding.requires_hdr_protocol ()) {
                 object.set_int_member ("version", 5);
                 var fields = object.get_object_member ("export-options");
                 fields.set_string_member ("hdr-representation", export_options.hdr_representation);
@@ -144,7 +149,7 @@ namespace ImageKit {
             if (selection_mode () == ExportSelection.SEQUENCE) {
                 object.set_int_member ("version", 7);
             }
-            if (export_options.requires_extended_hdr_protocol ()) {
+            if (encoding.requires_extended_hdr_protocol ()) {
                 object.set_int_member ("version", 8);
                 var fields = object.get_object_member ("export-options");
                 fields.set_string_member ("hdr-gamut-policy", export_options.hdr_gamut_policy);
@@ -162,7 +167,7 @@ namespace ImageKit {
                 object.set_int_member ("sequence-frames", sequence_frames);
             }
             if (export_options.retain_page_metadata || export_options.retain_hdr_mastering ||
-                uses_extended_collection ()) {
+                uses_extended_collection (encoding)) {
                 object.set_int_member ("version", 11);
                 var fields = object.get_object_member ("export-options");
                 fields.set_boolean_member ("retain-page-metadata", export_options.retain_page_metadata);
@@ -174,16 +179,16 @@ namespace ImageKit {
                 transform.write_hlg_fields (fields);
                 fields.set_boolean_member ("straighten-crop", transform.straighten_crop);
             }
-            if (uses_extended_collection () && transform.version != 4) {
+            if (uses_extended_collection (encoding) && transform.version != 4) {
                 object.set_int_member ("version", 13);
             }
-            if (export_options.uses_hlg_gain_map_profile ()) {
+            if (encoding.uses_hlg_gain_map_profile ()) {
                 object.set_int_member ("version", 15);
-            } else if (export_options.uses_extended_gain_map_profile ()) {
+            } else if (encoding.uses_extended_gain_map_profile ()) {
                 object.set_int_member ("version", 14);
             }
             var tone_fields = object.get_object_member ("export-options");
-            if (export_options.has_jxl_tone_mapping ()) {
+            if (encoding.has_jxl_tone_mapping ()) {
                 object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
                 object.set_int_member ("version", 22);
                 tone_fields.set_double_member ("jxl-min-nits", export_options.jxl_min_nits);
@@ -197,7 +202,7 @@ namespace ImageKit {
             }
             var decoder_fields = object.get_object_member ("options");
             if (options.icc_environment != "") {
-                if (options.icc_visualization_profile == "" && !export_options.has_jxl_tone_mapping ()) {
+                if (options.icc_visualization_profile == "" && !encoding.has_jxl_tone_mapping ()) {
                     object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
                     object.set_int_member ("version", 16);
                 }
@@ -206,7 +211,7 @@ namespace ImageKit {
                 decoder_fields.remove_member ("icc-environment");
             }
             if (options.icc_visualization_profile != "") {
-                if (!export_options.has_jxl_tone_mapping ()) {
+                if (!encoding.has_jxl_tone_mapping ()) {
                     object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
                     object.set_int_member ("version", 18);
                 }
@@ -310,24 +315,28 @@ namespace ImageKit {
                 RenderOptions.translate_recipe (recipe, false);
             }
             var request = Json.gobject_deserialize (typeof (WorkerRequest), node) as WorkerRequest;
-            if (request == null || request.export_options == null ||
-                request.selection_mode () == ExportSelection.INVALID ||
+            if (request == null || request.export_options == null) {
+                throw new ImageError.DECODE ("Invalid decoder request");
+            }
+            var encoding = EncoderSettings.from_legacy (request.export_options);
+            request.processing_options = encoding;
+            if (request.selection_mode () == ExportSelection.INVALID ||
                 request.transform == null ||
-                request.version != (request.export_options.uses_hlg_gain_map_profile () ? 15 :
-                    request.export_options.uses_extended_gain_map_profile () ? 14 :
+                request.version != (encoding.uses_hlg_gain_map_profile () ? 15 :
+                    encoding.uses_extended_gain_map_profile () ? 14 :
                     request.transform.version == 4 ? 12 :
-                    request.uses_extended_collection () ? 13 :
-                    request.export_options.retain_page_metadata ||
-                    request.export_options.retain_hdr_mastering ? 11 :
+                    request.uses_extended_collection (encoding) ? 13 :
+                    encoding.retain_page_metadata ||
+                    encoding.retain_hdr_mastering ? 11 :
                     request.selection_mode () == ExportSelection.RANGE ? 10 :
                     request.selection_mode () == ExportSelection.COLLECTION ? 9 :
-                    request.export_options.requires_extended_hdr_protocol () ? 8 :
+                    encoding.requires_extended_hdr_protocol () ? 8 :
                     request.selection_mode () == ExportSelection.SEQUENCE ? 7 :
                     request.transform.version == 3 ? 6 :
-                    request.export_options.requires_hdr_protocol () ? 5 :
+                    encoding.requires_hdr_protocol () ? 5 :
                     request.selection_mode () == ExportSelection.ANIMATION ? 4 :
                     request.selection_mode () != ExportSelection.NONE ? 3 :
-                    request.export_options.requires_policy_protocol () ? 2 : 1) ||
+                    encoding.requires_policy_protocol () ? 2 : 1) ||
                 request.options == null ||
                 request.options.page < 0 || request.options.page > 100000 ||
                 request.options.raw_quality < 0 || request.options.raw_quality > 1 ||
@@ -336,8 +345,8 @@ namespace ImageKit {
                 throw new ImageError.DECODE ("Invalid decoder request");
             }
             if (custom_wire == 22) {
-                if (!request.export_options.has_jxl_tone_mapping () ||
-                    EncoderFormat.lookup (request.export_options.format).kind != ImageFormat.JPEG_XL ||
+                if (!encoding.has_jxl_tone_mapping () ||
+                    EncoderFormat.lookup (encoding.format).kind != ImageFormat.JPEG_XL ||
                     !(request.selection_mode () in new ExportSelection[] {
                     ExportSelection.NONE,
                     ExportSelection.FRAME,
@@ -346,7 +355,7 @@ namespace ImageKit {
                 })) {
                     throw new ImageError.DECODE ("Invalid JPEG XL tone metadata selection");
                 }
-                request.export_options.validate ();
+                encoding.validate ();
             }
             if (request.selection_mode () != ExportSelection.NONE) {
                 var root = node.get_object ();
@@ -379,15 +388,15 @@ namespace ImageKit {
                     request.sequence_frames > EncoderFormat.MAX_INCREMENTAL_IMAGES ||
                     request.options.page >= EncoderFormat.MAX_INCREMENTAL_IMAGES ||
                     request.sequence_frames > EncoderFormat.MAX_INCREMENTAL_IMAGES -
-                        request.options.page || request.export_options.requires_extended_hdr_protocol ()) {
+                        request.options.page || encoding.requires_extended_hdr_protocol ()) {
                     throw new ImageError.DECODE ("Invalid APNG range request");
                 }
             }
-            if (request.version == 13 && (!(request.export_options.format in
-                new string[] { "heif", "avif" }) || request.export_options.retain_page_metadata)) {
+            if (request.version == 13 && (!(encoding.format in
+                new string[] { "heif", "avif" }) || encoding.retain_page_metadata)) {
                 throw new ImageError.DECODE ("Invalid extended HDR collection settings");
             }
-            if (request.export_options.requires_hdr_protocol ()) {
+            if (encoding.requires_hdr_protocol ()) {
                 // JSON-GLib may default a missing property; require the complete HDR contract.
                 var root = node.get_object ();
                 var hdr_node = root.has_member ("export-options")
@@ -416,7 +425,7 @@ namespace ImageKit {
                     request.sequence_frames != 0) {
                     throw new ImageError.DECODE ("Invalid gain-map profile selection");
                 }
-                request.export_options.validate ();
+                encoding.validate ();
             }
             if (request.transform.version == 4) {
                 if (!(request.selection_mode () in new ExportSelection[] { ExportSelection.NONE, ExportSelection.PAGE }) ||
@@ -427,8 +436,8 @@ namespace ImageKit {
                     node.get_object ().get_object_member ("transform"));
             }
             if (request.version == 11 || request.version == 13 ||
-                request.export_options.retain_page_metadata ||
-                request.export_options.retain_hdr_mastering) {
+                encoding.retain_page_metadata ||
+                encoding.retain_hdr_mastering) {
                 var fields = node.get_object ().get_object_member ("export-options");
                 foreach (var key in new string[] { "retain-page-metadata", "retain-hdr-mastering" }) {
                     var value = fields.has_member (key) ? fields.get_member (key) : null;
@@ -436,19 +445,19 @@ namespace ImageKit {
                         throw new ImageError.DECODE ("Missing source metadata retention policy");
                     }
                 }
-                request.export_options.validate ();
+                encoding.validate ();
                 if (request.selection_mode () == ExportSelection.RANGE || request.selection_mode () == ExportSelection.ANIMATION ||
                     (request.selection_mode () == ExportSelection.COLLECTION && request.version != 13) ||
                     (request.selection_mode () == ExportSelection.SEQUENCE &&
-                        !request.export_options.retain_page_metadata &&
-                        !(request.export_options.retain_hdr_mastering &&
-                          EncoderFormat.lookup (request.export_options.format).kind in
+                        !encoding.retain_page_metadata &&
+                        !(encoding.retain_hdr_mastering &&
+                          EncoderFormat.lookup (encoding.format).kind in
                               new ImageFormat[] { ImageFormat.PNG, ImageFormat.HEIF,
                                   ImageFormat.AVIF }))) {
                     throw new ImageError.DECODE ("Invalid source metadata selection");
                 }
             }
-            if (request.version == 8 || request.export_options.requires_extended_hdr_protocol ()) {
+            if (request.version == 8 || encoding.requires_extended_hdr_protocol ()) {
                 var fields = node.get_object ().get_object_member ("export-options");
                 foreach (var key in new string[] { "hdr-gamut-policy", "mastering-display",
                     "mastering-min-nits", "mastering-max-nits", "max-cll-nits", "max-fall-nits" }) {
@@ -462,7 +471,7 @@ namespace ImageKit {
                         throw new ImageError.DECODE ("Incomplete extended HDR export policy");
                     }
                 }
-                request.export_options.validate ();
+                encoding.validate ();
             }
             if (request.transform.version >= 3) {
                 var fields = node.get_object ().get_object_member ("transform");

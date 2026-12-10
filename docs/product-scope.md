@@ -42,8 +42,8 @@ The old neutral photographic properties are absent. Serialized nonneutral
 legacy effects are rejected at both recipe and worker boundaries.
 
 The underlying codec-facing `ExportOptions` and `RenderOptions`, including
-specialist layout and source interpretation settings, remain during the
-subsequent strongly typed processing migration. This is not complete removal
+specialist layout and source interpretation settings, remain as compatibility interfaces. Ordinary encoder processing now uses
+private typed settings, not the legacy export object. This is not complete removal
 of every low-level specialist API. Native decoding and ordinary conversion
 remain necessary for fidelity and format coverage.
 
@@ -51,8 +51,8 @@ remain necessary for fidelity and format coverage.
 
 Use Vala for owned policy and orchestration; use C with GLib/GIO where necessary
 for native APIs and validated kernels. Prefer enums, flags and existing types
-for closed choices. A single adapter translates typed conversion options to
-existing wire tokens. Do not alter public ABI or serialized identifiers silently.
+for closed choices. A private encoder settings object carries typed policies through Core and the
+worker. The compatibility adapter translates at the existing wire boundary. Do not alter public ABI or serialized identifiers silently.
 The registry is the authority for format aliases, not a second format list.
 
 The desktop thumbnail command writes only the requested output for host-managed

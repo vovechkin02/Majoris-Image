@@ -10,7 +10,7 @@ namespace ImageKit {
             throws Error;
 
         /** Writes output using the selected codec while preserving validated export settings. */
-        internal static void write (string source, string target, ExportOptions options,
+        internal static void write (string source, string target, EncoderSettings options,
                                     RenderOptions transform) throws Error {
             options.validate ();
             var normalized = transform.copy ();

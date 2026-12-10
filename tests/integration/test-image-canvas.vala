@@ -152,7 +152,34 @@ private async void verify_canvas (ImageCanvas canvas) throws Error {
         assert (data[0] >= 250 && data[1] <= 5 && data[3] >= 250);
         assert (raster.revision == 1);
     }
+    // A raster above the canonical snapshot limit must still render bounded visible tiles.
+    var large = new MutablePixelBuffer (6000, 4000, PixelFormat.RGBA8);
+    large.fill_region (PixelRegion (2990, 1990, 20, 20), red);
+    bool center_presented = false;
+    ulong center_handler = canvas.region_presented.connect ((region) => {
+        if (3000 >= region.x && 3000 < region.x + region.width &&
+            2000 >= region.y && 2000 < region.y + region.height) {
+            center_presented = true;
+        }
+    });
+    var started = get_monotonic_time ();
+    canvas.buffer = large;
+    canvas.actual_size ();
+    yield wait_for (() => center_presented);
+    var large_display = displayed_pixel (canvas, 3000, 2000);
+    unowned uint8[] large_data = large_display.get_data ();
+    assert (large_data[0] >= 250 && large_data[1] <= 5 && large_data[3] >= 250);
+    report_raster_phase ("canvas-24mp-visible", started);
+    center_presented = false;
+    started = get_monotonic_time ();
+    large.fill_region (PixelRegion (2990, 1990, 20, 20), green);
+    yield wait_for (() => center_presented);
+    var modified = displayed_pixel (canvas, 3000, 2000);
+    unowned uint8[] modified_data = modified.get_data ();
+    assert (modified_data[0] <= 5 && modified_data[1] >= 250 && modified_data[3] >= 250);
+    report_raster_phase ("canvas-24mp-dirty", started);
     canvas.buffer = null;
+    canvas.disconnect (center_handler);
     canvas.disconnect (handler);
 }
 

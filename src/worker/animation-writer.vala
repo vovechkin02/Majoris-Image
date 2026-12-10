@@ -2,9 +2,9 @@ namespace ImageKit {
     /** Encodes the bounded IAS1 PNG sequence inside the existing isolated worker. */
     internal class AnimationWriter : Object {
         /** Reads normalized frames, joins them vertically and verifies the encoded timeline. */
-        internal static void write (string source, string output, ExportOptions settings)
+        internal static void write (string source, string output, EncoderSettings settings)
                                     throws Error {
-            var capability = EncoderFormat.lookup (settings.format);
+            var capability = settings.descriptor ();
             capability.validate_animation (settings);
             capability.validate_installed (settings);
             if (capability.kind != ImageFormat.GIF && capability.kind != ImageFormat.WEBP) {

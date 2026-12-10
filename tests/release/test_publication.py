@@ -12,9 +12,11 @@ from publication import (
     review,
     verify_log,
     verify_packages,
+    verify_performance_log,
     verify_source_archive,
 )
-from qualify import CORE_TESTS, GTK_TESTS, RELEASE_TESTS
+from qualify import (CORE_TESTS, GTK_TESTS, RASTER_BENCHMARKS, RASTER_SAMPLES, RELEASE_TESTS,
+                     read_raster_measurements)
 from source_release import (
     EXECUTABLES,
     ROOT_DIRECTORIES,
@@ -73,6 +75,20 @@ class PublicationTests(unittest.TestCase):
             path = self.logs / f"installed-cycle-{cycle}.log"
             path.write_text(f"Synthetic cycle {cycle}\n")
             self.software["cycle_log_sha256"][cycle] = sha256(path)
+        self.performance = self.logs / "performance-qualification.json"
+        self.performance_rows = [
+            {"name": name, "result": "OK", "returncode": 0,
+             "stdout": "\n".join(f"Raster-phase {phase} elapsed_us=1000 peak_rss_kib=2000"
+                                 for phase in phases * RASTER_SAMPLES)}
+            for name, phases in sorted(RASTER_BENCHMARKS.items())
+        ]
+        self.performance.write_text("\n".join(json.dumps(row) for row in self.performance_rows))
+        self.software["performance_workloads"] = "executed_not_compared"
+        self.software["performance_evidence"] = {
+            "log": self.performance.name, "sha256": sha256(self.performance),
+            "benchmarks": sorted(RASTER_BENCHMARKS),
+            "raster_measurements": read_raster_measurements(self.performance),
+        }
         self.software_path = self.logs / "release-evidence.json"
         self.software_path.write_text(json.dumps(self.software))
         (self.target / "software-evidence.json").write_bytes(self.software_path.read_bytes())
@@ -121,6 +137,17 @@ class PublicationTests(unittest.TestCase):
         self.software["qualification_log_sha256"] = sha256(self.log)
         with self.assertRaisesRegex(ValueError, "incomplete"):
             verify_log(self.log, self.software)
+
+    def test_performance_log(self) -> None:
+        """Reject substituted or incomplete benchmark evidence and changed timings."""
+        self.assertEqual(verify_performance_log(self.logs, self.software), sha256(self.performance))
+        self.performance_rows[0]["stdout"] = ""
+        self.performance.write_text("\n".join(json.dumps(row) for row in self.performance_rows))
+        with self.assertRaisesRegex(ValueError, "Performance log changed"):
+            verify_performance_log(self.logs, self.software)
+        self.software["performance_evidence"]["sha256"] = sha256(self.performance)
+        with self.assertRaisesRegex(ValueError, "raster phases"):
+            verify_performance_log(self.logs, self.software)
 
     def test_packages(self) -> None:
         """Detect substituted and missing production packages by exact archive hash."""

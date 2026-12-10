@@ -36,6 +36,14 @@ The two pages in `multipage.tiff` carry `Creator 1` / `Creator 2` and
 page-local metadata selection and export tests. Original 16-bit pixel data
 and dimensions are unchanged.
 
+`mixed-profile-pages.tiff` is a synthetic CC0 two-page 8 × 8 RGB16 TIFF.
+Both pages contain the same code values (8192, 32768, 4096). The first page
+embeds a Little CMS sRGB profile with a normalized creation date and unspecified
+profile ID; the second embeds `custom-rgb-gamma.icc`. Generated with tifffile
+using separate TIFF directories and tag 34675 for each ICC payload. The fixture
+checks exact independent ICC digests and reopened colors during complete TIFF
+conversion; tifffile is not needed at build or test time.
+
 `named-planes.tiff` is a generated CC0 four-page 4x3 grayscale TIFF for
 named OpenEXR channel assembly. Reproduce using Pillow: create four mode L
 images of size (4, 3) filled with 255, 0, 255 and 128, then save the first

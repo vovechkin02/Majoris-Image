@@ -27,7 +27,10 @@ rm -f "$first_cycle" "$evidence" "$build/meson-logs/release-evidence.json" \
     "$build/meson-logs/debian-package.log" "$build/meson-logs/installed-cycle-1.log" \
     "$build/meson-logs/installed-cycle-2.log" \
     "$build/meson-logs/qualification.json" "$build/meson-logs/testlog-qualification.json" \
-    "$build/meson-logs/raw-preflight.json"
+    "$build/meson-logs/raw-preflight.json" \
+    "$build/meson-logs/performance-qualification.json" \
+    "$build/meson-logs/benchmarklog-performance-qualification.json" \
+    "$build/meson-logs/testlog-performance-qualification.json"
 rm -rf -- "$build/release-artifacts"
 # Fail on incomplete profiles or missing licensed fixtures before building or
 # modifying the installed package set. The final gate still runs real tests.

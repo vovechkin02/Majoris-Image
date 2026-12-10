@@ -69,12 +69,23 @@ namespace ImageKit {
                     check (Vips.premultiply (image, out next, "max_alpha", 1.0, null));
                     image = next;
                 }
-                if (recipe.nearest_neighbor) {
-                    check (Vips.resize (image, out next, factor, "kernel", 0, null));
+                if (factor < 1.0 / 16 && (int64) image.width () * image.height () > 16777216) {
+                    // Narrow the raster before the vertical filter requests a deep source window.
+                    if (recipe.nearest_neighbor) {
+                        check (Vips.resize (image, out next, factor, "vscale", 1.0, "kernel", 0, null));
+                        check (Vips.resize (next, out image, 1.0, "vscale", factor, "kernel", 0, null));
+                    } else {
+                        check (Vips.resize (image, out next, factor, "vscale", 1.0, null));
+                        check (Vips.resize (next, out image, 1.0, "vscale", factor, null));
+                    }
                 } else {
-                    check (Vips.resize (image, out next, factor, null));
+                    if (recipe.nearest_neighbor) {
+                        check (Vips.resize (image, out next, factor, "kernel", 0, null));
+                    } else {
+                        check (Vips.resize (image, out next, factor, null));
+                    }
+                    image = next;
                 }
-                image = next;
                 if (alpha) {
                     check (Vips.unpremultiply (image, out next, "max_alpha", 1.0, null));
                     image = next;
@@ -134,10 +145,10 @@ namespace ImageKit {
         /** Prepares image samples for codec-specific output. Errors propagate to the caller. */
         public static void export_image (string source, string target, RenderOptions recipe,
             bool strip = false, int depth = 16) throws Error {
-            var options = new ExportOptions ();
+            var options = new EncoderSettings ();
             options.format = target.substring (target.last_index_of (".") + 1).down ();
             options.bit_depth = depth;
-            options.metadata = strip ? "remove-all" : "preserve";
+            options.set_metadata_mode (strip ? ExportMetadataMode.REMOVE_ALL : ExportMetadataMode.PRESERVE);
             ExportEngine.write (render (source, recipe), target, options, false);
         }
     }

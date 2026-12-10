@@ -348,7 +348,6 @@ render_options_benchmark = executable(
   'benchmark-render-options',
   ['benchmark-render-options.vala', render_options_source, render_error_source],
   dependencies: [gio, json, math],
-  vala_args: render_options_vala_args,
 )
 foreach workload : ['copy', 'default-comparison']
   benchmark(

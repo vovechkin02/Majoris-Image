@@ -4,8 +4,8 @@ namespace ImageKit {
         /** Writes the existing IAS1 transport, with one encoded still on disk at a time. */
         internal static void write (string source, string output, WorkerRequest request)
                                     throws Error {
-            var settings = request.export_options;
-            var capability = EncoderFormat.lookup (settings.format);
+            var settings = request.processing_options;
+            var capability = settings.descriptor ();
             var hdr = request.hdr_hint == 1;
             capability.validate_animation (settings, hdr);
             if (!capability.supports_animation () || request.sequence_frames < 2 ||

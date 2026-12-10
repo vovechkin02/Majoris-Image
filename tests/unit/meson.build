@@ -40,9 +40,14 @@ decoder_policy_test_source = configure_file(
   output: 'decoder-policy-test-impl.vala',
   copy: true,
 )
+decoder_timing_test_source = configure_file(
+  input: '../../src/core/decoding/decoder-timing.vala',
+  output: 'decoder-timing-test-impl.vala',
+  copy: true,
+)
 decoder_policy_test = executable(
   'test-decoder-policy',
-  ['test-decoder-policy.vala', decoder_policy_test_source],
+  ['test-decoder-policy.vala', decoder_policy_test_source, decoder_timing_test_source],
   dependencies: gio,
 )
 test('Private decoder routing compatibility', decoder_policy_test, suite: 'unit')
@@ -404,7 +409,6 @@ if get_option('gtk')
   presentation_test = executable(
     'test-presentation-policy',
     ['test-presentation-policy.vala', policy_source],
-    vala_args: ['--define=PRESENTATION_POLICY_ONLY'],
     include_directories: include_directories('../../src/gtk'),
     dependencies: gtk_api,
   )
@@ -447,7 +451,6 @@ render_options_test = executable(
   'test-render-options',
   ['test-render-options.vala', render_options_source, render_error_source],
   dependencies: [gio, json, math],
-  vala_args: render_options_vala_args,
 )
 test('Render recipe copying and compatibility', render_options_test, suite: 'unit')
 

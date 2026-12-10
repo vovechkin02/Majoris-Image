@@ -111,13 +111,17 @@ private async void verify_animation (ImageView view, File animation, File direct
     var decoder = new DecoderRegistry ();
     var still = directory.get_child ("displayed.TIF");
     view.rotate_clockwise ();
-    yield view.export_still (still);
+    yield view.export_image (still);
+    var legacy = directory.get_child ("displayed-legacy.TIF");
+    yield view.export_still (legacy);
     var rotated = yield decoder.open (new ImageSource (still));
     var recipe = new RenderOptions ();
     recipe.turns = 1;
     var expected = yield selected.render_edit (recipe, 4096);
     assert (rotated.hdr && rotated.has_alpha);
     compare (expected, rotated.preview, 0.001);
+    var legacy_result = yield decoder.open (new ImageSource (legacy));
+    compare (rotated.preview, legacy_result.preview, 0.001);
     view.rotate_counterclockwise ();
     var encoder = new EncoderRegistry ();
     var incompatible = directory.get_child ("complete.tiff");
@@ -187,7 +191,8 @@ private async void verify_canvas_export (ImageCropView crop, File directory) thr
     var output = directory.get_child ("canvas-sdr.png");
     var sdr = new ConversionOptions (ImageFormat.PNG);
     sdr.dynamic_range = DynamicRangePolicy.SDR;
-    yield selection.export_to (output, sdr);
+    var imported = yield MutablePixelBuffer.from_crop (selection, PixelFormat.RGBA32F);
+    yield converter.convert_mutable (imported, output, sdr);
     var document = yield new DecoderRegistry ().open (new ImageSource (output));
     assert (!document.hdr && document.has_alpha && document.width == 4 && document.height == 3);
     assert (raster.get_pixel (1, 1).red == 2);

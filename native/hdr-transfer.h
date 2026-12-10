@@ -10,6 +10,10 @@
 /** Returns the common luminance placement for the legacy tone mode (0, 1 or 2). */
 double image_codec_tone_placement(int mode);
 
+/** Maps linear destination RGB using normalized colorant luminance weights. */
+bool image_codec_tone_map_weighted_rgb(const double rgb[3], const double weights[3],
+                                       int mode, double output[3]);
+
 /** Maps already converted linear RGB to bounded SDR in its destination primaries. */
 bool image_codec_tone_map_rgb(const double rgb[3], int primaries, int mode, double output[3]);
 

@@ -411,7 +411,7 @@ namespace ImageKit {
             image_height = retained.get_height ();
             page_count = 1;
             bool external_hdr;
-            var decision = Presentation.external (retained, out external_hdr);
+            var decision = PresentationOutput.external (retained, out external_hdr);
             hdr_source = external_hdr;
             publish_presentation (decision);
             state = ViewState.READY;
@@ -489,20 +489,20 @@ namespace ImageKit {
                 }
             }
             while (is_current (request)) {
-                var decision = Presentation.inspect (this, presentation_policy, value.hdr);
+                var decision = PresentationOutput.inspect (this, presentation_policy, value.hdr);
                 var requested = decision;
                 Gdk.Texture prepared;
                 try {
-                    prepared = yield Presentation.render_texture (value, decision, stop);
+                    prepared = yield PresentationOutput.render_texture (value, decision, stop);
                 } catch (Error error) {
                     if (decision.encoding == PresentationEncoding.WORKING || stop.is_cancelled ()) {
                         throw error;
                     }
-                    decision = Presentation.failed (presentation_policy, value.hdr);
-                    prepared = yield Presentation.render_texture (value, decision, stop);
+                    decision = PresentationOutput.failed (presentation_policy, value.hdr);
+                    prepared = yield PresentationOutput.render_texture (value, decision, stop);
                 }
                 stop.set_error_if_cancelled ();
-                var latest = Presentation.inspect (this, presentation_policy, value.hdr);
+                var latest = PresentationOutput.inspect (this, presentation_policy, value.hdr);
                 if (!requested.same_pixels (latest)) {
                     continue;
                 }
@@ -599,12 +599,12 @@ namespace ImageKit {
             if (source == null) {
                 if (texture != null) {
                     bool external_hdr;
-                    publish_presentation (Presentation.external (texture, out external_hdr));
+                    publish_presentation (PresentationOutput.external (texture, out external_hdr));
                 }
                 return;
             }
             var hdr = source.hdr;
-            var decision = Presentation.inspect (this, presentation_policy, hdr);
+            var decision = PresentationOutput.inspect (this, presentation_policy, hdr);
             if (presentation_pending && pending_decision.same_pixels (decision)) {
                 // A duplicate monitor/feedback notification does not restart conversion.
                 pending_decision = decision;
@@ -643,18 +643,18 @@ namespace ImageKit {
             try {
                 Gdk.Texture prepared;
                 try {
-                    prepared = yield Presentation.render_texture (source, decision, stop);
+                    prepared = yield PresentationOutput.render_texture (source, decision, stop);
                 } catch (Error error) {
                     if (decision.encoding == PresentationEncoding.WORKING || stop.is_cancelled ()) {
                         throw error;
                     }
-                    decision = Presentation.failed (presentation_policy, hdr);
-                    prepared = yield Presentation.render_texture (source, decision, stop);
+                    decision = PresentationOutput.failed (presentation_policy, hdr);
+                    prepared = yield PresentationOutput.render_texture (source, decision, stop);
                 }
                 if (disposed || stop.is_cancelled () || request != presentation_generation) {
                     return;
                 }
-                var latest = Presentation.inspect (this, presentation_policy, hdr);
+                var latest = PresentationOutput.inspect (this, presentation_policy, hdr);
                 if (!pending_decision.same_pixels (latest)) {
                     update_presentation ();
                     return;
@@ -663,7 +663,7 @@ namespace ImageKit {
                 texture = prepared;
                 presentation_pending = false;
                 publish_presentation (decision.same_pixels (pending_decision) ?
-                    pending_decision : Presentation.failed (presentation_policy, hdr));
+                    pending_decision : PresentationOutput.failed (presentation_policy, hdr));
             } catch (Error error) {
                 if (!stop.is_cancelled () && request == presentation_generation) {
                     warning = error.message;
@@ -759,13 +759,7 @@ namespace ImageKit {
          */
         public async void export_still (File destination, ExportOptions? options = null,
                                         Cancellable? cancel = null) throws Error {
-            var selection = selected_document;
-            if (state != ViewState.READY || selection == null ||
-                (selection.timed_sequence && !selection.animated) ||
-                (selection.animated && selection.frame != current_frame) ||
-                (!selection.animated && selection.page != current_page)) {
-                throw new IOError.INVALID_ARGUMENT ("No exportable image selection is ready");
-            }
+            var selection = require_export_selection ();
             var recipe = new RenderOptions ();
             int rotation;
             bool flip_x, flip_y;
@@ -774,6 +768,32 @@ namespace ImageKit {
             recipe.flip_x = flip_x;
             recipe.flip_y = flip_y;
             yield new EncoderRegistry ().encode_document (selection, destination, options, recipe, cancel);
+        }
+
+        /** Exports the selected original image using only ordinary typed conversion options. */
+        public async void export_image (File destination, ConversionOptions? options = null,
+                                        Cancellable? cancel = null) throws Error {
+            var selection = require_export_selection ();
+            int rotation;
+            bool flip_x, flip_y;
+            crop_orientation (out rotation, out flip_x, out flip_y);
+            var crop = new ImageCrop (selection,
+                PixelRegion (0, 0, selection.width, selection.height),
+                (CropRotation) rotation, flip_x, flip_y);
+            var settings = options ?? ConversionOptions.for_destination (destination);
+            yield crop.export_to (destination, settings, cancel);
+        }
+
+        /** Rejects stale selections and presentation-only textures before saving. */
+        private ImageDocument require_export_selection () throws Error {
+            var selection = selected_document;
+            if (state != ViewState.READY || selection == null ||
+                (selection.timed_sequence && !selection.animated) ||
+                (selection.animated && selection.frame != current_frame) ||
+                (!selection.animated && selection.page != current_page)) {
+                throw new IOError.INVALID_ARGUMENT ("No exportable image selection is ready");
+            }
+            return selection;
         }
 
         /** Keep the supplied source alive, including privately staged stream or memory inputs. */
@@ -1138,7 +1158,7 @@ namespace ImageKit {
             }
             if (presented.encoding != PresentationEncoding.WORKING) {
                 var source = frame_source ?? document;
-                var latest = Presentation.inspect (this, presentation_policy,
+                var latest = PresentationOutput.inspect (this, presentation_policy,
                     source != null ? source.hdr : hdr_source);
                 return !presentation_pending && presented.same_pixels (latest);
             }

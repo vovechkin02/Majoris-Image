@@ -95,6 +95,7 @@ to false and are applied after rotation. `region`, `document`, `rotation`,
 | --- | --- |
 | `render_preview(edge, cancel)` | Original-source crop scaled to a maximum edge of 1–4096, without implicit SDR conversion |
 | `render_pixels(cancel)` | Exact canonical float32 linear RGBA, with source HDR range; no scaling |
+| `render_region(region, cancel)` | Exact bounded rectangle in the rotated and mirrored crop output coordinates |
 | `export_to(destination, options, cancel)` | Direct original-resolution export using `ConversionOptions` and the shared protected encoder |
 
 The immutable pixel budget is 16,384 pixels on either edge and 16,777,216 pixels
@@ -154,6 +155,8 @@ converter for intentional display or export conversion.
 | Method | Contract |
 | --- | --- |
 | `from_pixels(pixels, format, dynamic_range, cancel)` | Copy canonical pixels into explicitly selected storage and range; revision starts at zero |
+| `supports_storage(width, height, format)` | Check packed byte and staged geometry limits without allocation |
+| `from_document(document, format, cancel)` / `from_crop(crop, format, cancel)` | Asynchronously import original-resolution selected pixels in bounded regions; revision starts at zero |
 | `get_pixel(x, y)` / `set_pixel(x, y, color)` | Read or replace a single canonical sample |
 | `read_region(region)` | Independent packed `GLib.Bytes`, no padding |
 | `write_region(region, bytes, source_stride)` | Replace from matching native-endian packed storage; zero stride means tight rows, otherwise exact stride × height bytes |
@@ -173,20 +176,22 @@ avoids dangling pointers, stale writeback, and accidental mutation of GDK/worker
 snapshots. Access must be serialized by one owning thread/context; this is not a
 concurrent collection. Import/snapshot are cancellable at row boundaries.
 Large synchronous operations belong off the GTK main thread using exclusively
-owned storage; transfer immutable snapshots between threads. All formats retain
-the canonical geometry budget of 16,384 per edge and 16,777,216 total pixels;
-packed storage is at most 256 MiB and a full snapshot can allocate another
-256 MiB. A region operation allocates only the requested output. Allocation
+owned storage; transfer immutable snapshots between threads. Packed mutable storage is independently bounded to 256 MiB, 16,384 per edge
+and 67,108,863 pixels (the existing MIF2 transport limit). Canonical snapshots
+still retain their 16,777,216 pixel limit; oversized snapshots fail before
+allocation. A region operation allocates only the requested output. Allocation
 failure at the system level is subject to GLib allocation behavior.
 
-To import a selected original image, capture `ImageCrop(document,
-PixelRegion(0, 0, document.width, document.height))` and await `render_pixels()`;
-then call `from_pixels()` with its `dynamic_range` and desired storage. Do not
-import a downsampled preview as if it were the full image. For export use
-`ImageConverter.convert_pixels(buffer.snapshot(), buffer.dynamic_range,
-destination, options, cancel)`. Snapshots are independent of subsequent edits
-and contain no source-file descriptive metadata. This is a raster, not a
-layer/brush/undo model. GTK `ImageCanvas` presents the mutable raster.
+To import a selected original image, await `MutablePixelBuffer.from_document()`
+or `from_crop()` with the desired storage format. These operations decode bounded
+regions, preserve the selected range and validate source identity. For export use
+`ImageConverter.convert_mutable(buffer, destination, options, cancel)` or
+`convert_mutable_region(buffer, region, destination, options, cancel)`. Staging
+writes a private MIF2 file in canonical strips and rejects concurrent mutations
+with `IOError.BUSY`. Once staging succeeds, later edits do not change the saved
+raster. There is no source-file descriptive metadata. Snapshots remain available
+for bounded independent copies. See [large raster limits](large-raster.md).
+This is a raster, not a layer/brush/undo model.
 
 ## ImageCanvas (Priority 8)
 
@@ -195,9 +200,9 @@ layer/brush/undo model. GTK `ImageCanvas` presents the mutable raster.
 `MutablePixelBuffer` owned on the same GTK context. It retains the buffer,
 observes committed `changed` rectangles, and disconnects on replacement or
 release. Setting `buffer = null` clears it. No drawing tools are implemented.
-Import original pixels with the crop/snapshot API described above; export a
-buffer snapshot through `ImageConverter`. Large synchronous full-image imports
-and snapshots require exclusive ownership outside GTK's main loop.
+Import original pixels with the bounded document/crop API above; export the
+mutable raster through `ImageConverter.convert_mutable()`. Large synchronous
+copies require exclusive ownership outside GTK's main loop.
 
 | Property or method | Contract |
 | --- | --- |
@@ -274,6 +279,12 @@ historical decode/export tokens for compatibility; it is not a new creative
 adjustment or mastering option. Legacy JSON property names remain unchanged.
 
 ## Focused ImageView (Priority 4)
+
+Use `yield view.export_image(destination, options, cancel)` to save the selected
+original frame or page, including quarter-turn rotation and mirroring. The
+optional `ConversionOptions` defaults to destination-inferred fidelity-first
+settings. Display tone mapping, zoom and pan do not affect the result.
+`export_still()` remains an ABI 3 compatibility entry point.
 
 `ImageView` is a sealed `Gtk.Widget`; applications own their menus, toolbars,
 file selection, playback controls and error UI. All widget operations run on

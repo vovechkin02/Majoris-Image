@@ -30,10 +30,12 @@ parallel publication framework is introduced.
 - Source ZIP and TAR creation and identity checks: use the existing
   `tests/release/source_release.py` tool; see [release instructions](RELEASE.md).
 
-The local environment lacks Meson, valac and the full development stack. No
-compiled test, package installation, ABI comparison, performance or physical
-qualification result is asserted for this revision. The earlier Codex build
-was for 0.1.9 and is historical evidence only.
+The initial local environment lacked Meson, valac and the full development
+stack. Subsequent Codex qualification of the 0.1.16 baseline recorded 101
+passing Meson tests, 112 passing Python policy tests, 406 required Core and
+139 required GTK ABI exports, and two package installation cycles. The formal
+release gate remained blocked by the maintainer identity and licensed corpus.
+These results do not qualify 0.1.17; see [conversion fidelity](conversion-fidelity.md).
 
 ## Release owner actions
 
@@ -48,3 +50,20 @@ profiles or synthetic success records.
 Known scope, fidelity and engineering limitations from previous stabilization
 stages remain documented in [product scope](product-scope.md),
 [conversion fidelity](conversion-fidelity.md) and [engineering cleanup](engineering-cleanup.md).
+
+## 0.1.21 qualification extension
+
+The installed Core consumer now exercises the 24 MP mutable import/export
+regression, including regional export, HDR alpha, cancellation and mutation
+rejection. The canvas consumer retains both display scales. The release gate
+checks the complete registered benchmark inventory against a fresh Meson log;
+publication revalidates that log and its raw raster observations. See
+[large-raster performance qualification](large-raster.md#performance-qualification-0121).
+The target checklist additionally requires real Files cache reuse across
+restarts and large Paintbrush import, editing and regional export.
+
+The 0.1.21 changes do not alter production codec or public ABI source. Full
+compilation, installed-package execution, actual target application workflows,
+matched performance and physical HDR/GPU/stylus qualification remain to be
+performed on the provisioned runner. No external evidence is inferred from
+source-policy tests.

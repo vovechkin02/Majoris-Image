@@ -244,6 +244,10 @@ namespace ImageNative {
     [CCode (cname = "image_codec_tone_map_for_primaries")]
     public Vips.Image tone_map_for_primaries (Vips.Image image, int mode, int primaries)
         throws GLib.Error;
+    /** Maps in the resolved encoder ICC gamut while retaining working pixels. */
+    [CCode (cname = "image_codec_tone_map_for_profile")]
+    public Vips.Image tone_map_for_profile (Vips.Image image, int mode, string profile)
+        throws GLib.Error;
     /** Interprets original HLG samples with an explicit reference display. */
     [CCode (cname = "image_codec_to_linear_hlg")]
     public Vips.Image to_linear_hlg (Vips.Image image, double peak_nits, double gamma)

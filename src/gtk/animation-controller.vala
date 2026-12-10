@@ -320,14 +320,14 @@ namespace ImageKit {
             prefetched = null;
             if (loaded.source != null &&
                 !loaded.requested_decision.same_pixels (
-                    Presentation.inspect (view, view.presentation_policy, loaded.source.hdr))) {
+                    PresentationOutput.inspect (view, view.presentation_policy, loaded.source.hdr))) {
                 prefetch.begin ();
                 return;
             }
             if (loaded.source != null) {
-                var latest = Presentation.inspect (view, view.presentation_policy, loaded.source.hdr);
+                var latest = PresentationOutput.inspect (view, view.presentation_policy, loaded.source.hdr);
                 loaded.decision = loaded.decision.same_pixels (latest) ? latest :
-                    Presentation.failed (view.presentation_policy, loaded.source.hdr);
+                    PresentationOutput.failed (view.presentation_policy, loaded.source.hdr);
             }
             advance_due = manual_advance = false;
             publish_frame (loaded, next_frame_index (), frames_presented + 1);
@@ -342,7 +342,7 @@ namespace ImageKit {
                 if (view == null) {
                     throw new IOError.CANCELLED ("Viewer was disposed");
                 }
-                var decision = Presentation.inspect (view, view.presentation_policy, frame.hdr);
+                var decision = PresentationOutput.inspect (view, view.presentation_policy, frame.hdr);
                 var requested = decision;
                 stop.set_error_if_cancelled ();
                 var cached = find_prepared (frame, decision);
@@ -351,19 +351,19 @@ namespace ImageKit {
                 }
                 Gdk.Texture texture;
                 try {
-                    texture = yield Presentation.render_texture (frame, decision, stop);
+                    texture = yield PresentationOutput.render_texture (frame, decision, stop);
                 } catch (Error error) {
                     if (decision.encoding == PresentationEncoding.WORKING || stop.is_cancelled () || view == null) {
                         throw error;
                     }
-                    decision = Presentation.failed (view.presentation_policy, frame.hdr);
-                    texture = yield Presentation.render_texture (frame, decision, stop);
+                    decision = PresentationOutput.failed (view.presentation_policy, frame.hdr);
+                    texture = yield PresentationOutput.render_texture (frame, decision, stop);
                 }
                 stop.set_error_if_cancelled ();
                 if (view == null) {
                     throw new IOError.CANCELLED ("Viewer was disposed");
                 }
-                var latest = Presentation.inspect (view, view.presentation_policy, frame.hdr);
+                var latest = PresentationOutput.inspect (view, view.presentation_policy, frame.hdr);
                 if (!requested.same_pixels (latest)) {
                     continue;
                 }
@@ -371,7 +371,7 @@ namespace ImageKit {
                 result.source = frame;
                 result.requested_decision = latest;
                 result.decision = decision.same_pixels (latest) ? latest :
-                    Presentation.failed (view.presentation_policy, frame.hdr);
+                    PresentationOutput.failed (view.presentation_policy, frame.hdr);
                 return result;
             }
         }

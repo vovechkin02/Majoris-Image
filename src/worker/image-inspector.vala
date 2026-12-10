@@ -160,7 +160,8 @@ namespace ImageKit {
         /** Inspects an image and prepares the pixels requested by the worker. */
         internal static ImageProbe inspect_and_prepare_pixels (string path, int hdr_hint, int page,
                                                         out Vips.Image? prepared,
-                                                            int sequence_frames = 0) throws Error {
+                                                            int sequence_frames = 0,
+                                                            bool forward_rows = false) throws Error {
             prepared = null;
             var probe = new ImageProbe ();
             probe.color_managed = true;
@@ -476,6 +477,20 @@ namespace ImageKit {
             }
             if (signature.length >= 8 && read_be32 (signature, 0) == 0x89504e47 &&
                 read_be32 (signature, 4) == 0x0d0a1a0a) {
+                // Preserve the streaming loader when attaching PNG color metadata.
+                if (forward_rows && page == 0 && !probe.timed_sequence &&
+                    (int64) image.width () * image.height () > 16777216) {
+                    int orientation = 1;
+                    if (image.type_of ("orientation") == Type.INVALID ||
+                        (image.get_int ("orientation", out orientation) == 0 && orientation == 1)) {
+                        image = Vips.Image.from_file (path, "fail_on", 2,
+                            "access", Vips.Access.SEQUENTIAL, null);
+                        if (image == null) {
+                            throw new ImageError.CORRUPT ("%s", Vips.error_buffer ());
+                        }
+                        prepared = image;
+                    }
+                }
                 ImageNative.annotate_png_hdr (image, path);
                 if (image.type_of ("majoris-image-hdr") != Type.INVALID) {
                     prepared = image;

@@ -3,6 +3,9 @@
 #include <stdint.h>
 
 #include <vips/vips.h>
+
+#include "hdr-icc-matrix.h"
+
 G_BEGIN_DECLS
 /**
  * image_codec_develop_raw:
@@ -120,6 +123,14 @@ VipsImage *image_codec_tone_map(VipsImage *image, int mode, GError **error);
  */
 VipsImage *image_codec_tone_map_for_primaries(VipsImage *image, int mode, int primaries,
                                              GError **error);
+
+/** Maps in a validated destination matrix-shaper gamut, returning working RGB(A). */
+VipsImage *image_codec_tone_map_for_matrix(VipsImage *image, int mode,
+                                          const ImageHdrIccMatrix *matrix, GError **error);
+
+/** Maps using the actual encoder ICC profile; non-matrix source profiles retain sRGB mapping. */
+VipsImage *image_codec_tone_map_for_profile(VipsImage *image, int mode,
+                                           const char *profile_name, GError **error);
 
 /**
  * image_codec_to_linear_hlg:

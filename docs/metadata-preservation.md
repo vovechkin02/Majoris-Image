@@ -13,8 +13,10 @@ profile. The worker reopens the file and compares the exact profile bytes.
 Unsupported or malformed RGB profiles, non-RGB output profiles and lost profile
 bytes fail; fixed-sRGB encoders retain their documented fixed-profile contract.
 ICC blobs are bounded to 4 MiB. A source with authoritative CICP signaling is
-not relabeled with a conflicting ICC blob. HDR-to-SDR and explicit named-profile
-conversion retain the existing output-color policies. Untagged input does not
+not relabeled with a conflicting ICC blob. HDR-to-SDR maps in the selected
+standard or compatible matrix-shaper gamut before encoding. Ordinary SDR TIFF
+complete conversion with source color policy selects each page independently
+and verifies its compatible ICC bytes through staging and final assembly. Untagged input does not
 acquire a claim of an original ICC profile: it uses the documented sRGB default.
 
 Glycin 1 does not attest its ICC-converted output color state. Tagged or

@@ -378,8 +378,8 @@ namespace ImageKit {
                 return;
             }
             bool hdr = raster.dynamic_range == ImageDynamicRange.HDR;
-            var next = fallback ? Presentation.failed (presentation_policy, hdr) :
-                Presentation.inspect (this, presentation_policy, hdr);
+            var next = fallback ? PresentationOutput.failed (presentation_policy, hdr) :
+                PresentationOutput.inspect (this, presentation_policy, hdr);
             if (!decision.same_pixels (next)) {
                 reset_tiles ();
             }

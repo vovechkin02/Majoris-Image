@@ -20,6 +20,10 @@ namespace ImageKit {
                     return ImageNative.tone_map_for_primaries (input, (int) mode, DISPLAY_P3_PRIMARIES);
                 case EncoderColorProfile.REC2020_SDR:
                     return ImageNative.tone_map_for_primaries (input, (int) mode, REC2020_PRIMARIES);
+                case EncoderColorProfile.ADOBE_RGB:
+                case EncoderColorProfile.PROPHOTO:
+                case EncoderColorProfile.SOURCE:
+                    return ImageNative.tone_map_for_profile (input, (int) mode, profile.token ());
                 default:
                     return map (input, mode);
             }

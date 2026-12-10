@@ -85,20 +85,23 @@ namespace ImageKit {
         }
 #if HAVE_GLYCIN
         /** Converts a Glycin frame to ImageKit pixel storage with a bounded preview edge. */
-        [CCode (cname = "image_glycin_pixels_profile_async", finish_name = "image_glycin_pixels_finish")]
+        [CCode (cname = "image_glycin_pixels_profile_async", finish_name = "image_glycin_pixels_finish",
+            cheader_filename = "decoding/glycin-pixels.h")]
         private extern static async Bytes convert (Gly.Frame frame, int edge, double left, double top,
                                                    double crop_width, double crop_height, bool nearest,
                                                    bool gray_icc, bool linear_rgb, Cancellable stop,
                                                    out int w, out int h, out int depth) throws Error;
 
         /** Writes full-resolution working samples to a private file on a worker thread. */
-        [CCode (cname = "image_glycin_stage_async", finish_name = "image_glycin_pixels_finish")]
+        [CCode (cname = "image_glycin_stage_async", finish_name = "image_glycin_pixels_finish",
+            cheader_filename = "decoding/glycin-pixels.h")]
         private extern static async Bytes stage_frame (Gly.Frame frame, OutputStream storage,
             bool gray_icc, bool linear_rgb, Cancellable stop,
             out int w, out int h, out int depth) throws Error;
 
         /** Stages only the selected source rectangle for a full-resolution geometry preview. */
-        [CCode (cname = "image_glycin_stage_crop_async", finish_name = "image_glycin_pixels_finish")]
+        [CCode (cname = "image_glycin_stage_crop_async", finish_name = "image_glycin_pixels_finish",
+            cheader_filename = "decoding/glycin-pixels.h")]
         private extern static async Bytes stage_crop (Gly.Frame frame, OutputStream storage,
             double left, double top, double width, double height, bool gray_icc, bool linear_rgb,
             Cancellable stop, out int w, out int h, out int depth) throws Error;

@@ -59,6 +59,15 @@ sRGB tone-mapped encoding. Hardware stylus pressure and physical HDR output
 remain target qualification requirements. See the
 [0.1.7 verification report](verification/verification-0.1.7-image-canvas.md).
 
+## Large mutable raster (0.1.18)
+
+`Large mutable raster import and export` uses the real sandboxed worker for a
+24 MP RGBA8 round trip, selected-region export, mutation during staging,
+cancellation, and HDR half-float export. The existing mutable storage, crop
+geometry and canvas tests also exercise the separated byte budget, exact crop
+output coordinates and large canvas dirty-tile updates. These new compiled
+checks are required, not recorded as passed until executed on the target stack.
+
 ## Mutable pixel storage (0.1 Priority 7)
 
 `Mutable pixel storage and snapshots` exercises the public Vala bindings for

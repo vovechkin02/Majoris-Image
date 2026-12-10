@@ -1,3 +1,48 @@
+majoris-image (1:0.1.21) unstable; urgency=medium
+
+  * Exercise the original-resolution 24 MP raster workflow using installed APIs.
+  * Measure large raster import, export, visible canvas and dirty updates.
+  * Bind the complete fresh benchmark log to software and publication evidence.
+  * Extend actual Files and Paintbrush qualification scenarios.
+
+ -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 08:00:00 +1100
+
+majoris-image (1:0.1.20) unstable; urgency=medium
+
+  * Separate private decoder timing and GTK output adapters from shared policy.
+  * Isolate typed encoder settings and policies from the ABI compatibility object.
+  * Consolidate shared Core and worker build inputs and extend existing tests.
+  * Update current architecture and qualification records without changing public APIs.
+
+ -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 06:48:00 +1100
+
+majoris-image (1:0.1.19) unstable; urgency=medium
+
+  * Store closed encoder policy choices directly in private typed settings.
+  * Keep ABI 3 export options as a compatibility and worker serialization adapter.
+  * Add typed selected-image export to ImageView and extend protocol regression tests.
+  * Preserve existing codecs, source fidelity and worker protocol versions.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 20:54:00 +1100
+
+majoris-image (1:0.1.18) unstable; urgency=medium
+
+  * Separate packed mutable storage limits from canonical snapshot geometry.
+  * Add bounded original-source import and file-backed mutable raster export.
+  * Verify revision stability and preserve the worker and publication limits.
+  * Add large raster, crop, installed API and canvas regression coverage.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 19:04:00 +1100
+
+majoris-image (1:0.1.17) unstable; urgency=medium
+
+  * Map HDR-to-SDR exports in Adobe RGB, ProPhoto RGB and validated ICC matrix gamuts.
+  * Preserve compatible independent SDR TIFF page profiles during complete conversion.
+  * Extend numerical and consumer fidelity regression coverage.
+  * Record the Codex-tested 0.1.16 baseline separately from current qualification.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 18:00:00 +1100
+
 majoris-image (1:0.1.16) unstable; urgency=medium
 
   * Require typed component and shared tone-mapping tests during qualification.

@@ -94,7 +94,7 @@ namespace ImageKit {
         /** Big-endian magic identifying the private staged animation transport. */
         internal const uint32 ANIMATION_MAGIC = 0x49415331;
 
-        /** Stable identifier accepted by ExportOptions.format. */
+        /** Stable identifier accepted by EncoderSettings.format. */
         internal string id;
         /** Preferred filename extension, without a leading dot. */
         internal string extension;
@@ -326,7 +326,7 @@ namespace ImageKit {
 
 #if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Validates untimed collection policies before staging any selected images. */
-        internal void validate_collection (ExportOptions options, bool source_hdr) throws Error {
+        internal void validate_collection (EncoderSettings options, bool source_hdr) throws Error {
             if (kind == ImageFormat.TIFF) {
                 validate_animation (options, source_hdr);
                 return;
@@ -431,7 +431,7 @@ namespace ImageKit {
 
 #if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Validates a resolved sequence mode against the source range and format contract. */
-        internal void validate_animation (ExportOptions options, bool source_hdr = false)
+        internal void validate_animation (EncoderSettings options, bool source_hdr = false)
                                           throws Error {
             options.validate ();
             var hdr = options.output_hdr (source_hdr);
@@ -485,8 +485,8 @@ namespace ImageKit {
 
 #if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Normalizes one staged image while leaving timing in the container transaction. */
-        internal ExportOptions sequence_still_settings (ExportOptions settings,
-                                                         ExportOptions resolved, bool pages) {
+        internal EncoderSettings sequence_still_settings (EncoderSettings settings,
+                                                         EncoderSettings resolved, bool pages) {
             var advanced = pages && EncoderLayouts.uses_advanced_collection (this, settings, resolved.hdr);
             var native_pages = pages && (kind == ImageFormat.TIFF || kind == ImageFormat.OPEN_EXR ||
                 advanced || EncoderLayouts.uses_icon_collection_profile (this, settings));
@@ -499,8 +499,10 @@ namespace ImageKit {
             still.set_color_profile (resolved.hdr ? (linear_pages ? EncoderColorProfile.LINEAR_SRGB :
                 EncoderColorProfile.REC2020) : EncoderColorProfile.SRGB);
             if (!resolved.hdr && (settings.color_profile () == EncoderColorProfile.REC2020_SDR ||
-                (kind == ImageFormat.TIFF && (settings.color_profile () != EncoderColorProfile.SOURCE ||
-                    still.retain_page_metadata)))) {
+                (pages && kind == ImageFormat.TIFF &&
+                    (settings.color_profile () != EncoderColorProfile.SOURCE ||
+                    still.retain_page_metadata || (settings.range_mode () != ExportRangeMode.LEGACY &&
+                        !EncoderLayouts.uses_precision_layout (this, settings)))))) {
                 still.set_color_profile (settings.color_profile ());
             }
             if (pages && EncoderLayouts.uses_named_exr_channels (this, settings)) {
@@ -579,7 +581,7 @@ namespace ImageKit {
         }
 
         /** Applies an explicit timing conversion without silently changing exact timing. */
-        internal int64 sequence_delay (int64 duration_us, ExportOptions options) throws Error {
+        internal int64 sequence_delay (int64 duration_us, EncoderSettings options) throws Error {
             int64 quantum = kind == ImageFormat.GIF ? 10000 : 1000;
             int64 duration_ms;
             if (options.timing_mode () == SequenceTiming.CONSTANT) {
@@ -612,7 +614,7 @@ namespace ImageKit {
         }
 
         /** Resolves the requested representation while preserving legacy gain-map defaults. */
-        internal HdrRepresentation representation (ExportOptions options) {
+        internal HdrRepresentation representation (EncoderSettings options) {
             if (options.representation_mode () != HdrRepresentation.LEGACY) {
                 return options.representation_mode ();
             }
@@ -621,25 +623,25 @@ namespace ImageKit {
         }
 
         /** Identifies the JPEG XL forward or backward gain-map authoring modes. */
-        internal bool is_jxl_gain_map (ExportOptions options) {
+        internal bool is_jxl_gain_map (EncoderSettings options) {
             return kind == ImageFormat.JPEG_XL && (representation (options) == HdrRepresentation.GAIN_MAP ||
                 options.uses_extended_gain_map_profile ());
         }
 
         /** Identifies explicitly selected Android-compatible PNG gain-map profiles. */
-        internal bool is_png_gain_map (ExportOptions options) {
+        internal bool is_png_gain_map (EncoderSettings options) {
             return kind == ImageFormat.PNG && (representation (options) == HdrRepresentation.GAIN_MAP ||
                 options.uses_extended_gain_map_profile ());
         }
 
         /** Identifies integer PQ/HLG instead of linear or gain-map data. */
-        internal bool is_direct_hdr (ExportOptions options) {
+        internal bool is_direct_hdr (EncoderSettings options) {
             var mode = representation (options);
             return mode == HdrRepresentation.PQ || mode == HdrRepresentation.HLG;
         }
 
         /** Returns the transfer-specific permitted absolute channel peak. */
-        internal double direct_peak (ExportOptions options) {
+        internal double direct_peak (EncoderSettings options) {
             return options.peak_luminance_nits != 0 ? options.peak_luminance_nits :
                 representation (options) == HdrRepresentation.HLG ? 1000 : 10000;
         }
@@ -656,7 +658,7 @@ namespace ImageKit {
         }
 
         /** Identifies source-dependent JPEG coefficient transforms, not pixel re-encoding. */
-        internal bool is_coefficient_export (ExportOptions options) {
+        internal bool is_coefficient_export (EncoderSettings options) {
             return kind == ImageFormat.JPEG && options.lossless &&
                 options.compression != "predictive";
         }
@@ -682,7 +684,7 @@ namespace ImageKit {
         }
 
         /** Describes whether this mode can carry continuous alpha samples. */
-        internal bool supports_alpha (bool hdr, ExportOptions? options = null) {
+        internal bool supports_alpha (bool hdr, EncoderSettings? options = null) {
             if (hdr && uses_gain_map () && (options == null || !is_direct_hdr (options))) {
                 return false;
             }
@@ -746,7 +748,7 @@ namespace ImageKit {
         }
 
         /** Rejects incompatible range, precision, profile and compression requests. */
-        internal void validate (ExportOptions options) throws Error {
+        internal void validate (EncoderSettings options) throws Error {
             if (is_coefficient_export (options)) {
                 if (options.range_mode () != ExportRangeMode.LEGACY || options.hdr ||
                     options.get_alpha_policy () != ExportAlphaMode.LEGACY) {
@@ -765,7 +767,7 @@ namespace ImageKit {
         }
 
         /** Checks whether a source-dependent range request could use a given mode. */
-        private bool accepts_mode (ExportOptions options, bool hdr) {
+        private bool accepts_mode (EncoderSettings options, bool hdr) {
             try {
                 validate_mode (options, hdr);
                 return true;
@@ -781,7 +783,7 @@ namespace ImageKit {
         }
 
         /** Identifies still modes with a bounded descriptive metadata adapter. */
-        internal bool supports_descriptive_metadata (ExportOptions options, bool hdr) {
+        internal bool supports_descriptive_metadata (EncoderSettings options, bool hdr) {
             if (EncoderLayouts.uses_precision_layout (this, options) || EncoderLayouts.uses_extended_jpeg (this, options) ||
                 is_coefficient_export (options)) {
                 return false;
@@ -798,7 +800,7 @@ namespace ImageKit {
         }
 
         /** Validates a specific output mode before encoding or checking installation. */
-        private void validate_mode (ExportOptions options, bool hdr) throws Error {
+        private void validate_mode (EncoderSettings options, bool hdr) throws Error {
             if (options.has_jxl_tone_mapping () && (!hdr || kind != ImageFormat.JPEG_XL ||
                 is_jxl_gain_map (options) || !(options.metadata_mode () in new ExportMetadataMode[] {
                     ExportMetadataMode.REMOVE_ALL,
@@ -875,8 +877,9 @@ namespace ImageKit {
             }
             if (hdr && (is_jxl_gain_map (options) || is_png_gain_map (options))) {
                 if (options.bit_depth != 0 || options.lossless || options.quality != 90 ||
-                    !(options.profile in (options.uses_hlg_gain_map_profile () ?
-                        new string[] { "source", "rec2020" } : new string[] { "source", "srgb" })) ||
+                    (options.color_profile () != EncoderColorProfile.SOURCE &&
+                        options.color_profile () != (options.uses_hlg_gain_map_profile () ?
+                            EncoderColorProfile.REC2020 : EncoderColorProfile.SRGB)) ||
                     (options.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
                         (!(options.metadata_mode () in new ExportMetadataMode[] {
                     ExportMetadataMode.COMPATIBLE,
@@ -926,7 +929,7 @@ namespace ImageKit {
 
 #if CORE_WORKER_CLIENT
         /** Checks policy shape without assuming the source has a particular dynamic range. */
-        internal void validate_conversion (ExportOptions options) throws Error {
+        internal void validate_conversion (EncoderSettings options) throws Error {
             // Unlike a legacy request, a conversion can select an alternate encoder (JPEG
             // to Ultra HDR). Validate concrete range/representation combinations at planning.
             if (options.lossless && kind == ImageFormat.JPEG) {
@@ -942,21 +945,21 @@ namespace ImageKit {
         }
 
         /** Chooses an existing encoding contract, without modifying the caller's request. */
-        internal ExportOptions plan_conversion (ExportOptions options, bool source_hdr,
-            bool sequence = false, bool pages = false, string source_profile = "source",
+        internal EncoderSettings plan_conversion (EncoderSettings options, bool source_hdr,
+            bool sequence = false, bool pages = false, EncoderColorProfile source_profile = EncoderColorProfile.SOURCE,
             bool media = false, bool source_alpha = false, bool independent_page = false,
             int source_depth = 0, bool signaled_hdr = false) throws Error {
             var settings = options.snapshot ();
-            settings.format = id;
+            settings.select_format (this);
             var explicit_sdr = options.range_mode () == ExportRangeMode.FIDELITY_SDR;
             // Linear-only containers can store SDR luminance without inventing highlights.
             var linear_only = kind in new ImageFormat[] { ImageFormat.OPEN_EXR, ImageFormat.PFM,
                 ImageFormat.RADIANCE_HDR };
             var hdr = !explicit_sdr && (source_hdr || linear_only);
             if (kind == ImageFormat.JPEG && hdr) {
-                settings.format = "uhdr";
+                settings.select_format (lookup_format (ImageFormat.ULTRA_HDR_JPEG));
             }
-            var target = lookup (settings.format);
+            var target = settings.descriptor ();
             if ((hdr && !target.supports_hdr ()) || (!hdr && target.sdr_depths.length == 0)) {
                 throw new ImageError.EXPORT ("Destination cannot preserve the requested dynamic range; choose a compatible format or explicit SDR conversion");
             }
@@ -997,19 +1000,24 @@ namespace ImageKit {
                         settings.set_color_profile (settings.uses_hlg_gain_map_profile () ?
                             EncoderColorProfile.REC2020 : EncoderColorProfile.SRGB);
                     }
+                } else if (sequence && pages && target.kind == ImageFormat.TIFF &&
+                    !source_hdr && !EncoderLayouts.uses_precision_layout (target, settings)) {
+                    // TIFF directories can carry independent ICC profiles. Choose from each
+                    // selected page, rather than forcing the collection into one common gamut.
+                    settings.set_color_profile (EncoderColorProfile.SOURCE);
                 } else if (sequence && target.supports_wide_sdr_staging (pages) &&
                     !EncoderLayouts.uses_precision_layout (target, settings)) {
                     // A collection can contain different profiles. An unknown or wide-gamut
                     // animation uses a common Rec.2020 SDR space rather than clipping to sRGB.
-                    settings.set_color_profile (pages || source_profile != "srgb" ?
+                    settings.set_color_profile (pages || source_profile != EncoderColorProfile.SRGB ?
                         EncoderColorProfile.REC2020_SDR : EncoderColorProfile.SRGB);
                 } else if (sequence || media || target.uses_fixed_profile () ||
                     target.kind == ImageFormat.GIF || EncoderLayouts.uses_precision_layout (target, settings) ||
                     EncoderLayouts.uses_extended_jpeg (target, settings)) {
                     settings.set_color_profile (EncoderColorProfile.SRGB);
                 } else {
-                    settings.profile = source_hdr && source_profile == "source" ?
-                        "rec2020-sdr" : source_profile;
+                    settings.set_color_profile (source_hdr && source_profile == EncoderColorProfile.SOURCE ?
+                        EncoderColorProfile.REC2020_SDR : source_profile);
                 }
             }
             if (settings.metadata_mode () == ExportMetadataMode.COMPATIBLE) {
@@ -1067,7 +1075,7 @@ namespace ImageKit {
 #endif
 
         /** Resolves source-dependent range and automatic sample depth in a private snapshot. */
-        internal ExportOptions resolve (ExportOptions options, bool source_hdr) throws Error {
+        internal EncoderSettings resolve (EncoderSettings options, bool source_hdr) throws Error {
             options.validate ();
             var hdr = options.output_hdr (source_hdr);
             validate_mode (options, hdr);
@@ -1426,7 +1434,7 @@ namespace ImageKit {
         }
 
         /** Checks the selected representation, not the legacy aggregate HDR flag. */
-        private bool available_for (ExportOptions options, bool hdr) {
+        private bool available_for (EncoderSettings options, bool hdr) {
             if (hdr && is_png_gain_map (options)) {
                 return true;
             }
@@ -1440,7 +1448,7 @@ namespace ImageKit {
         }
 
         /** Checks availability before opening source pixels; coefficient JPEG is separate. */
-        internal void validate_installed (ExportOptions options) throws Error {
+        internal void validate_installed (EncoderSettings options) throws Error {
             if (kind == ImageFormat.TIFF && EncoderLayouts.uses_precision_layout (this, options) &&
                 !ImageNative.encoder_available ("tiff-deflate")) {
                 throw new ImageError.CODEC_MISSING ("Requested TIFF sample layout is unavailable");

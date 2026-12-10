@@ -144,10 +144,10 @@ namespace ImageKit {
             to_encoder_options ();
         }
 
-        /** Translates typed settings once at the legacy encoder boundary. */
-        internal ExportOptions to_encoder_options () throws Error {
+        /** Builds private typed processing settings without legacy token serialization. */
+        internal EncoderSettings to_encoder_options () throws Error {
             var descriptor = EncoderFormat.lookup_format (format);
-            var settings = ExportOptions.for_conversion (descriptor.id);
+            var settings = EncoderSettings.for_format (descriptor);
             switch (dynamic_range) {
                 case DynamicRangePolicy.PRESERVE:
                     break;

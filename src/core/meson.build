@@ -1,8 +1,24 @@
-remote_publication_sources = files('export/non-native-publication.vala', 'operation-profile.vala')
-core_sources = files(
+encoder_contract_sources = files(
+  'export/encoder-format.vala',
+  'export/encoder-layouts.vala',
+  'export/encoder-policies.vala',
+  'export/encoder-settings.vala',
+  'export/export-options.vala',
+)
+worker_contract = files(
   'color/tone-mapping-mode.vala',
   'color/working-color.vala',
   'image-error.vala',
+  'decoding/decoder-types.vala',
+  'decoding/decoder-backend.vala',
+  'decoding/image-probe.vala',
+  'render-options.vala',
+  'decoding/decode-options.vala',
+  'execution/worker-request.vala',
+  'execution/worker-failure.vala',
+) + encoder_contract_sources
+remote_publication_sources = files('export/non-native-publication.vala', 'operation-profile.vala')
+core_sources = files(
   'format-registry.vala',
   'image-source.vala',
   'interop/media-frame.vala',
@@ -16,46 +32,35 @@ core_sources = files(
   'image-metadata.vala',
   'image-document.vala',
   'image-crop.vala',
-  'decoding/decoder-types.vala',
-  'decoding/decoder-backend.vala',
   'decoding/decoder-catalog.vala',
   'decoding/decoder-policy.vala',
-  'decoding/image-probe.vala',
+  'decoding/decoder-timing.vala',
   'decoding/decoder-registry.vala',
   'decoding/glycin-fallback.vala',
   'decoding/source-precision.vala',
-  'export/encoder-format.vala',
-  'export/encoder-layouts.vala',
   'export/encoder-registry.vala',
   'export/encoder-catalog.vala',
   'export/export-transaction.vala',
   'export/export-transfer.c',
-  'render-options.vala',
-  'export/export-options.vala',
   'export/conversion-options.vala',
   'export/image-converter.vala',
   'thumbnail/thumbnail-generator.vala',
   'thumbnail/thumbnail-service.vala',
   'preload-manager.vala',
   'execution/job-scheduler.vala',
-  'decoding/decode-options.vala',
-  'execution/worker-request.vala',
   'execution/worker-client.vala',
   'execution/worker-output-reader.c',
-  'execution/worker-failure.vala',
   'execution/worker-path.c',
   'thumbnail/thumbnail-png.c',
   'capability-contract.c',
-) + remote_publication_sources
+) + worker_contract + remote_publication_sources
 core_dependencies = [gio, gee, json, math, dependency('zlib')]
-# The shared worker contract only needs recipe copying and serialization.
-render_options_vala_args = ['--define=RENDER_OPTIONS_DEFAULT_CHECK']
 core_vala_args = [
   # Worker-only contract methods remain available to the worker and protocol tests.
   '--define=CORE_WORKER_CLIENT',
   '--shared-library=libmajoris-image.so.3',
   '--hide-internal',
-] + render_options_vala_args
+]
 if glycin.found()
   core_dependencies += [glycin]
   core_sources += files(
@@ -101,21 +106,6 @@ core_api = declare_dependency(
   link_with: core_library,
   include_directories: core_includes,
   dependencies: [gio],
-)
-worker_contract = files(
-  'color/tone-mapping-mode.vala',
-  'color/working-color.vala',
-  'image-error.vala',
-  'decoding/decoder-types.vala',
-  'decoding/decoder-backend.vala',
-  'decoding/image-probe.vala',
-  'render-options.vala',
-  'export/encoder-format.vala',
-  'export/encoder-layouts.vala',
-  'export/export-options.vala',
-  'decoding/decode-options.vala',
-  'execution/worker-request.vala',
-  'execution/worker-failure.vala',
 )
 pkg.generate(
   core_library,

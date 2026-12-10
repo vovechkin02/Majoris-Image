@@ -71,6 +71,7 @@ private void verify_failure_round_trips () {
 private void verify_export_policy_round_trip () {
     try {
         var legacy = WorkerRequest.deserialize ("{\"version\":1}");
+        assert (legacy.transform.is_default ());
         assert (legacy.export_options.dynamic_range == "legacy");
         assert (legacy.export_options.alpha_mode == "legacy");
         var options = legacy.export_options;
@@ -211,14 +212,14 @@ private void verify_sequence_round_trip () {
             // An older HDR worker must not interpret a sequence as a still.
         }
         var gif = EncoderFormat.lookup ("gif");
-        var options = new ExportOptions ();
-        options.sequence_timing = "nearest";
+        var options = new EncoderSettings ();
+        options.set_timing_mode (SequenceTiming.NEAREST);
         assert (gif.sequence_delay (15000, options) == 20);
         assert (gif.sequence_delay (1000, options) == 10);
-        options.sequence_timing = "constant";
+        options.set_timing_mode (SequenceTiming.CONSTANT);
         options.sequence_duration_ms = 40;
         assert (gif.sequence_delay (15000, options) == 40);
-        options.sequence_timing = "exact";
+        options.set_timing_mode (SequenceTiming.EXACT);
         try {
             gif.sequence_delay (15000, options);
             assert_not_reached ();
@@ -444,7 +445,7 @@ private void verify_source_metadata_round_trip () {
         request.export_options.max_fall_nits = -1;
         parsed = WorkerRequest.deserialize (request.serialize ());
         assert (parsed.version == 11 && parsed.export_options.retain_hdr_mastering &&
-            parsed.export_options.measures_hdr_light () && parsed.options.page == 2);
+            parsed.processing_options.measures_hdr_light () && parsed.options.page == 2);
     } catch (Error error) {
         assert_not_reached ();
     }
@@ -644,7 +645,7 @@ private void verify_extended_gain_map_profiles () {
             request.export_options.profile = hlg ? "rec2020" : "srgb";
             var parsed = WorkerRequest.deserialize (request.serialize ());
             assert (parsed.version == version && parsed.export_options.hdr_representation == mode);
-            assert (EncoderFormat.lookup ("jxl").resolve (parsed.export_options, true)
+            assert (EncoderFormat.lookup ("jxl").resolve (parsed.processing_options, true)
                 .bit_depth == 0);
             var parser = new Json.Parser ();
             parser.load_from_data (request.serialize ());
@@ -914,7 +915,7 @@ private void verify_layout_compatibility () {
     try {
         var ktx2 = EncoderFormat.lookup ("ktx2");
         var astc = EncoderFormat.lookup ("astc");
-        var options = new ExportOptions ();
+        var options = new EncoderSettings ();
         options.compression = "cube-array-mip-chain-bc3-zstd";
         assert (EncoderLayouts.texture_layout_name (ktx2, options) == "cube-array-mip-chain");
         assert (EncoderLayouts.texture_outer_compression (ktx2, options) == "-zstd");
@@ -962,9 +963,9 @@ private void verify_layout_compatibility () {
         options.set_color_profile (EncoderColorProfile.SRGB);
         EncoderLayouts.validate_sample_layout (tiff, options, false);
         options.set_color_profile (EncoderColorProfile.LINEAR_SRGB);
-        options.hdr_representation = "linear";
+        options.set_representation_mode (HdrRepresentation.LINEAR);
         EncoderLayouts.validate_sample_layout (tiff, options, true);
-        options.hdr_representation = "pq";
+        options.set_representation_mode (HdrRepresentation.PQ);
         options.set_color_profile (EncoderColorProfile.REC2020);
         EncoderLayouts.validate_sample_layout (tiff, options, true);
         options.set_color_profile (EncoderColorProfile.SRGB);
@@ -1034,7 +1035,7 @@ private void verify_catalog_capabilities () {
 
 /** Exercises every closed policy token and verifies compatibility with the JSON envelope. */
 private void verify_typed_policy_round_trip () {
-    var suffix_settings = new ExportOptions ();
+    var suffix_settings = new EncoderSettings ();
     foreach (var format in EncoderFormat.all ()) {
         suffix_settings.format = format.id;
         assert (suffix_settings.output_extension () ==
@@ -1042,7 +1043,7 @@ private void verify_typed_policy_round_trip () {
     }
     suffix_settings.format = "invalid-format";
     assert (suffix_settings.output_extension () == "invalid-format");
-    var color_profile_settings = new ExportOptions ();
+    var color_profile_settings = new EncoderSettings ();
     foreach (var token in new string[] {
         "source", "srgb", "display-p3", "adobe-rgb",
         "prophoto", "rec2020-sdr", "rec2020", "linear-srgb"
@@ -1050,12 +1051,14 @@ private void verify_typed_policy_round_trip () {
         var mode = EncoderColorProfile.from_token (token);
         assert (mode != EncoderColorProfile.INVALID && mode.token () == token);
         color_profile_settings.set_color_profile (mode);
-        assert (color_profile_settings.profile == token);
+        assert (color_profile_settings.to_legacy ().profile == token);
         assert (color_profile_settings.color_profile () == mode);
     }
-    color_profile_settings.profile = "invalid-policy";
+    var invalid_profile = new ExportOptions ();
+    invalid_profile.profile = "invalid-policy";
+    color_profile_settings = EncoderSettings.from_legacy (invalid_profile);
     assert (color_profile_settings.color_profile () == EncoderColorProfile.INVALID);
-    var metadata_mode_settings = new ExportOptions ();
+    var metadata_mode_settings = new EncoderSettings ();
     foreach (var token in new string[] {
         "preserve", "remove-all", "remove-gps", "remove-identifying",
         "compatible"
@@ -1063,12 +1066,14 @@ private void verify_typed_policy_round_trip () {
         var mode = ExportMetadataMode.from_token (token);
         assert (mode != ExportMetadataMode.INVALID && mode.token () == token);
         metadata_mode_settings.set_metadata_mode (mode);
-        assert (metadata_mode_settings.metadata == token);
+        assert (metadata_mode_settings.to_legacy ().metadata == token);
         assert (metadata_mode_settings.metadata_mode () == mode);
     }
-    metadata_mode_settings.metadata = "invalid-policy";
+    var invalid_metadata = new ExportOptions ();
+    invalid_metadata.metadata = "invalid-policy";
+    metadata_mode_settings = EncoderSettings.from_legacy (invalid_metadata);
     assert (metadata_mode_settings.metadata_mode () == ExportMetadataMode.INVALID);
-    var representation_mode_settings = new ExportOptions ();
+    var representation_mode_settings = new EncoderSettings ();
     foreach (var token in new string[] {
         "legacy", "pq", "hlg", "gain-map",
         "gain-map-hdr-base", "gain-map-rgb", "gain-map-hdr-base-rgb", "gain-map-hlg-base", "gain-map-hlg-base-rgb", "linear"
@@ -1076,46 +1081,61 @@ private void verify_typed_policy_round_trip () {
         var mode = HdrRepresentation.from_token (token);
         assert (mode != HdrRepresentation.INVALID && mode.token () == token);
         representation_mode_settings.set_representation_mode (mode);
-        assert (representation_mode_settings.hdr_representation == token);
+        assert (representation_mode_settings.to_legacy ().hdr_representation == token);
         assert (representation_mode_settings.representation_mode () == mode);
+        bool hlg_base = mode == HdrRepresentation.GAIN_MAP_HLG_BASE ||
+            mode == HdrRepresentation.GAIN_MAP_HLG_BASE_RGB;
+        bool extended = hlg_base || mode == HdrRepresentation.GAIN_MAP_HDR_BASE ||
+            mode == HdrRepresentation.GAIN_MAP_RGB ||
+            mode == HdrRepresentation.GAIN_MAP_HDR_BASE_RGB;
+        assert (representation_mode_settings.uses_hlg_gain_map_profile () == hlg_base);
+        assert (representation_mode_settings.uses_extended_gain_map_profile () == extended);
     }
-    representation_mode_settings.hdr_representation = "invalid-policy";
+    var invalid_hdr_representation = new ExportOptions ();
+    invalid_hdr_representation.hdr_representation = "invalid-policy";
+    representation_mode_settings = EncoderSettings.from_legacy (invalid_hdr_representation);
     assert (representation_mode_settings.representation_mode () == HdrRepresentation.INVALID);
-    var gamut_mode_settings = new ExportOptions ();
+    var gamut_mode_settings = new EncoderSettings ();
     foreach (var token in new string[] {
         "reject", "clip", "compress"
     }) {
         var mode = HdrGamutMode.from_token (token);
         assert (mode != HdrGamutMode.INVALID && mode.token () == token);
         gamut_mode_settings.set_gamut_mode (mode);
-        assert (gamut_mode_settings.hdr_gamut_policy == token);
+        assert (gamut_mode_settings.to_legacy ().hdr_gamut_policy == token);
         assert (gamut_mode_settings.gamut_mode () == mode);
     }
-    gamut_mode_settings.hdr_gamut_policy = "invalid-policy";
+    var invalid_hdr_gamut_policy = new ExportOptions ();
+    invalid_hdr_gamut_policy.hdr_gamut_policy = "invalid-policy";
+    gamut_mode_settings = EncoderSettings.from_legacy (invalid_hdr_gamut_policy);
     assert (gamut_mode_settings.gamut_mode () == HdrGamutMode.INVALID);
-    var mastering_mode_settings = new ExportOptions ();
+    var mastering_mode_settings = new EncoderSettings ();
     foreach (var token in new string[] {
         "none", "rec2020", "display-p3", "srgb"
     }) {
         var mode = MasteringDisplay.from_token (token);
         assert (mode != MasteringDisplay.INVALID && mode.token () == token);
         mastering_mode_settings.set_mastering_mode (mode);
-        assert (mastering_mode_settings.mastering_display == token);
+        assert (mastering_mode_settings.to_legacy ().mastering_display == token);
         assert (mastering_mode_settings.mastering_mode () == mode);
     }
-    mastering_mode_settings.mastering_display = "invalid-policy";
+    var invalid_mastering_display = new ExportOptions ();
+    invalid_mastering_display.mastering_display = "invalid-policy";
+    mastering_mode_settings = EncoderSettings.from_legacy (invalid_mastering_display);
     assert (mastering_mode_settings.mastering_mode () == MasteringDisplay.INVALID);
-    var timing_mode_settings = new ExportOptions ();
+    var timing_mode_settings = new EncoderSettings ();
     foreach (var token in new string[] {
         "exact", "nearest", "constant"
     }) {
         var mode = SequenceTiming.from_token (token);
         assert (mode != SequenceTiming.INVALID && mode.token () == token);
         timing_mode_settings.set_timing_mode (mode);
-        assert (timing_mode_settings.sequence_timing == token);
+        assert (timing_mode_settings.to_legacy ().sequence_timing == token);
         assert (timing_mode_settings.timing_mode () == mode);
     }
-    timing_mode_settings.sequence_timing = "invalid-policy";
+    var invalid_sequence_timing = new ExportOptions ();
+    invalid_sequence_timing.sequence_timing = "invalid-policy";
+    timing_mode_settings = EncoderSettings.from_legacy (invalid_sequence_timing);
     assert (timing_mode_settings.timing_mode () == SequenceTiming.INVALID);
     try {
         var request = new WorkerRequest ();
@@ -1141,7 +1161,50 @@ private void verify_typed_policy_round_trip () {
     }
 }
 
+/** Checks that legacy transport data and independent typed snapshots cannot alias. */
+private void verify_encoder_settings_snapshot () {
+    try {
+        var defaults = new ExportOptions ();
+        var restored = EncoderSettings.from_legacy (defaults).to_legacy ();
+        assert (Json.to_string (Json.gobject_serialize (defaults), false) ==
+            Json.to_string (Json.gobject_serialize (restored), false));
+        var legacy = new ExportOptions ();
+        legacy.format = "tif";
+        legacy.profile = "srgb";
+        var typed = EncoderSettings.from_legacy (legacy);
+        assert (typed.descriptor ().kind == ImageFormat.TIFF);
+        assert (typed.to_legacy ().format == "tif");
+        legacy.profile = "source";
+        assert (typed.color_profile () == EncoderColorProfile.SRGB);
+        var copy = typed.snapshot ();
+        typed.set_color_profile (EncoderColorProfile.SOURCE);
+        assert (copy.color_profile () == EncoderColorProfile.SRGB);
+        typed.set_range_mode (ExportRangeMode.SDR);
+        typed.set_alpha_policy (ExportAlphaMode.PRESERVE);
+        typed.set_tone_mapping (ToneMappingMode.BRIGHT);
+        assert (typed.to_legacy ().dynamic_range == "sdr");
+        assert (typed.to_legacy ().alpha_mode == "preserve");
+        assert (typed.to_legacy ().tone_mode == "bright");
+        assert (copy.range_mode () == ExportRangeMode.LEGACY);
+        var request = new WorkerRequest ();
+        var decoded = WorkerRequest.deserialize (request.serialize ());
+        decoded.export_options.profile = "srgb";
+        assert (decoded.processing_options.color_profile () == EncoderColorProfile.SOURCE);
+        legacy.dynamic_range = "invalid-policy";
+        assert (EncoderSettings.from_legacy (legacy).range_mode () == ExportRangeMode.INVALID);
+        try {
+            legacy.validate ();
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            // Invalid legacy input must never be normalized into a valid choice.
+        }
+    } catch (Error error) {
+        assert_not_reached ();
+    }
+}
+
 int main () {
+    verify_encoder_settings_snapshot ();
     verify_typed_policy_round_trip ();
     verify_format_inventory ();
     verify_layout_compatibility ();

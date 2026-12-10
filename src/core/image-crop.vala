@@ -93,11 +93,57 @@ namespace ImageKit {
             return pixels;
         }
 
+        /** Renders an exact bounded rectangle in the oriented crop's output coordinates. */
+        public async PixelBuffer render_region (PixelRegion selection,
+                                                Cancellable? cancel = null) throws Error {
+            if (!selection.is_within (width, height)) {
+                throw new IOError.INVALID_ARGUMENT ("Region is outside the crop output");
+            }
+            if (!PixelBuffer.supports_dimensions (selection.width, selection.height)) {
+                throw new ImageError.MEMORY ("Crop region exceeds the canonical snapshot budget");
+            }
+            // Undo output-axis mirrors before undoing the quarter turn on pixel edges.
+            int x = flip_x ? width - selection.x - selection.width : selection.x;
+            int y = flip_y ? height - selection.y - selection.height : selection.y;
+            int w = selection.width;
+            int h = selection.height;
+            PixelRegion original;
+            switch (rotation) {
+                case CropRotation.CLOCKWISE_90:
+                    original = PixelRegion (y, region.height - x - w, h, w);
+                    break;
+                case CropRotation.CLOCKWISE_180:
+                    original = PixelRegion (region.width - x - w, region.height - y - h, w, h);
+                    break;
+                case CropRotation.CLOCKWISE_270:
+                    original = PixelRegion (region.width - y - h, x, h, w);
+                    break;
+                default:
+                    original = PixelRegion (x, y, w, h);
+                    break;
+            }
+            original.x += region.x;
+            original.y += region.y;
+            var part = new ImageCrop (document, original, rotation, flip_x, flip_y);
+            int edge = int.max (selection.width, selection.height);
+            // A bounded edge also supports the fallback worker's rotated-region contract.
+            PixelBuffer pixels;
+            if (edge <= 4096) {
+                pixels = yield part.render_preview (edge, cancel);
+            } else {
+                pixels = yield part.render_pixels (cancel);
+            }
+            if (pixels.width != selection.width || pixels.height != selection.height) {
+                throw new ImageError.INVALID_RESPONSE ("Crop region did not return exact dimensions");
+            }
+            return pixels;
+        }
+
         /** Exports directly from the selected original source using the typed encoder policy. */
         public async void export_to (File destination, ConversionOptions options,
                                      Cancellable? cancel = null) throws Error {
             var settings = options.to_encoder_options ();
-            yield new EncoderRegistry ().encode_document (document, destination, settings,
+            yield new EncoderRegistry ().encode_document_typed (document, destination, settings,
                 create_recipe (), cancel);
         }
     }

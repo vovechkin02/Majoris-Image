@@ -738,10 +738,54 @@ private async void verify_named_exr_export (string directory) throws Error {
     }
 }
 
+/** Preserves each TIFF page's independent source ICC through typed complete conversion. */
+private async void verify_independent_page_profiles (string directory) throws Error {
+    var decoder = new DecoderRegistry ();
+    var source = new ImageSource (File.new_for_path (Path.build_filename (directory,
+        "mixed-profile-pages.tiff")));
+    var document = yield decoder.open (source);
+    assert (!document.hdr && document.page_count == 2);
+    var target = File.new_for_path (Path.build_filename (Environment.get_tmp_dir (),
+        "mixed-profile-export.tiff"));
+    var options = new ConversionOptions (ImageFormat.TIFF);
+    options.metadata_policy = MetadataPolicy.REMOVE;
+    options.sample_depth = SampleDepth.BIT_16;
+    var converter = new ImageConverter ();
+    try {
+        yield converter.convert_complete_document (document, target, options);
+        var result = yield decoder.open (new ImageSource (target));
+        assert (!result.hdr && result.page_count == 2);
+        string? first_digest = null;
+        for (var index = 0; index < 2; index++) {
+            var expected = yield document.open_page (index);
+            var actual = yield result.open_page (index);
+            var parser = new Json.Parser ();
+            parser.load_from_data (expected.metadata.json);
+            string digest = parser.get_root ().get_object ().get_object_member ("colour")
+                .get_string_member ("source-icc-sha256");
+            parser.load_from_data (actual.metadata.json);
+            assert (parser.get_root ().get_object ().get_object_member ("colour")
+                .get_string_member ("source-icc-sha256") == digest);
+            if (index == 0) {
+                first_digest = digest;
+            } else {
+                assert (digest != first_digest);
+            }
+            for (var channel = 0; channel < 4; channel++) {
+                assert (Math.fabs (sample (expected.preview, 0, 0, channel) -
+                    sample (actual.preview, 0, 0, channel)) < 0.001);
+            }
+        }
+    } finally {
+        FileUtils.unlink (target.get_path ());
+    }
+}
+
 async void verify_headless_core_api (string directory, string large_path) throws Error {
     yield verify_named_exr_export (directory);
     yield verify_failed_stream_ownership ();
     yield verify_selected_page_export (new DecoderRegistry (), directory);
+    yield verify_independent_page_profiles (directory);
     var recipe = RenderOptions.deserialize ("{\"version\":2,\"nearest-neighbour\":true}");
     assert (recipe.nearest_neighbor);
     var saved = recipe.serialize ();

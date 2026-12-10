@@ -48,15 +48,15 @@ namespace ImageKit {
             }
             switch (scope) {
                 case ConversionScope.SELECTED:
-                    settings = encoder.plan_conversion (document, settings);
+                    settings = encoder.plan_conversion_typed (document, settings);
                     break;
                 case ConversionScope.COMPLETE:
-                    settings = encoder.plan_complete_document (document, settings);
+                    settings = encoder.plan_complete_document_typed (document, settings);
                     break;
                 default:
                     throw new IOError.INVALID_ARGUMENT ("Invalid conversion scope");
             }
-            var descriptor = EncoderFormat.lookup (settings.format);
+            var descriptor = settings.descriptor ();
             var range = settings.output_hdr (document.hdr) ? ImageDynamicRange.HDR :
                 ImageDynamicRange.SDR;
             var count = scope == ConversionScope.COMPLETE ?
@@ -77,14 +77,14 @@ namespace ImageKit {
             }
             switch (scope) {
                 case ConversionScope.SELECTED:
-                    yield encoder.encode (source, destination, settings, null, cancel);
+                    yield encoder.encode_typed (source, destination, settings, null, cancel);
                     break;
                 case ConversionScope.COMPLETE:
                     var decode = new DecodeOptions ();
                     decode.preview_size = 1;
                     decode.raw_preview_first = false;
                     var document = yield new DecoderRegistry ().open (source, decode, cancel);
-                    yield encoder.encode_complete_document (document, destination, settings, cancel);
+                    yield encoder.encode_complete_document_typed (document, destination, settings, cancel);
                     break;
                 default:
                     throw new IOError.INVALID_ARGUMENT ("Invalid conversion scope");
@@ -105,6 +105,22 @@ namespace ImageKit {
                 dynamic_range == ImageDynamicRange.HDR, destination, settings, null, cancel);
         }
 
+        /** Exports a mutable raster without materializing a full canonical PixelBuffer. */
+        public async void convert_mutable (MutablePixelBuffer buffer, File destination,
+                                           ConversionOptions options, Cancellable? cancel = null)
+                                           throws Error {
+            yield convert_mutable_region (buffer, PixelRegion (0, 0, buffer.width, buffer.height),
+                destination, options, cancel);
+        }
+
+        /** Exports a stable mutable rectangle through the same isolated still encoder. */
+        public async void convert_mutable_region (MutablePixelBuffer buffer, PixelRegion region,
+            File destination, ConversionOptions options, Cancellable? cancel = null) throws Error {
+            var settings = options.to_encoder_options ();
+            settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
+            yield new EncoderRegistry ().encode_mutable (buffer, region, destination, settings, cancel);
+        }
+
         /** Encodes the default still without exposing backend or worker parameters. */
         public async void convert (ImageSource source, File destination, ConversionOptions options,
                                    Cancellable? cancel = null) throws Error {
@@ -116,7 +132,7 @@ namespace ImageKit {
                                             ConversionOptions options,
                                             Cancellable? cancel = null) throws Error {
             var settings = options.to_encoder_options ();
-            yield new EncoderRegistry ().encode_document (document, destination, settings, null, cancel);
+            yield new EncoderRegistry ().encode_document_typed (document, destination, settings, null, cancel);
         }
 
         /** Preserves a compatible existing sequence or collection; never silently flattens it. */
@@ -124,7 +140,7 @@ namespace ImageKit {
                                                      ConversionOptions options,
                                                      Cancellable? cancel = null) throws Error {
             var settings = options.to_encoder_options ();
-            yield new EncoderRegistry ().encode_complete_document (document, destination, settings,
+            yield new EncoderRegistry ().encode_complete_document_typed (document, destination, settings,
                 cancel);
         }
 

@@ -7,8 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from installed_consumers import check_canvas
-from qualify import (CORE_TESTS, GTK_TESTS, RELEASE_TESTS, qualification_logs,
+from installed_consumers import check_canvas, check_headless
+from qualify import (CORE_TESTS, GTK_TESTS, RASTER_BENCHMARKS, RASTER_SAMPLES, RELEASE_TESTS,
+                     qualification_logs, verify_performance_results,
                      read_test_results, verify_release_inputs, verify_test_results)
 
 
@@ -141,6 +142,54 @@ class QualificationEvidenceTests(unittest.TestCase):
         for executable in ("./canvas-check", "./input-check"):
             scales = {call[0]["GDK_SCALE"] for call in calls if executable in call}
             self.assertEqual(scales, {"1", "2"})
+
+    def test_installed_large_raster(self) -> None:
+        """Require the installed Vala API to compile and execute the large raster regression."""
+        with patch("installed_consumers.run", return_value="/usr/lib") as run:
+            check_headless({})
+        calls = [call.args for call in run.call_args_list]
+        self.assertTrue(any("valac" in call and "large-raster-check" in call for call in calls))
+        self.assertTrue(any("./large-raster-check" in call for call in calls))
+
+    def test_fresh_performance_results(self) -> None:
+        """Require every benchmark and fresh positive phase measurements."""
+        build = self.path.parent / "build"
+        info = build / "meson-info"
+        info.mkdir(parents=True)
+        log = build / "meson-logs/performance-qualification.json"
+        log.parent.mkdir()
+        names = set(RASTER_BENCHMARKS) | {"Additional benchmark"}
+        (info / "intro-benchmarks.json").write_text(json.dumps([
+            {"name": name, "suite": ["majoris-image:performance"]} for name in sorted(names)
+        ]))
+        rows = [
+            {"name": name, "result": "OK", "returncode": 0,
+             "stdout": "\n".join(f"Raster-phase {phase} elapsed_us=1000 peak_rss_kib=2000"
+                                 for phase in RASTER_BENCHMARKS.get(name, ()) * RASTER_SAMPLES)}
+            for name in sorted(names)
+        ]
+
+        def run_benchmarks(*_args: str, **_kwargs: object) -> None:
+            """Simulate Meson output; previous logs must not survive the start of a run."""
+            self.assertFalse(log.exists())
+            log.write_text("\n".join(json.dumps(row) for row in rows))
+
+        log.write_text("old evidence")
+        with patch("qualify.run", side_effect=run_benchmarks):
+            measured = verify_performance_results(build)["raster_measurements"]
+            self.assertEqual(len(measured), 5)
+            self.assertTrue(all(len(samples) == RASTER_SAMPLES for samples in measured.values()))
+            extra = rows.pop(0)
+            with self.assertRaisesRegex(ValueError, "omitted or failed"):
+                verify_performance_results(build)
+            rows.insert(0, dict(extra, result="SKIP", returncode=77))
+            with self.assertRaisesRegex(ValueError, "omitted or failed"):
+                verify_performance_results(build)
+            rows[0] = extra
+            raster = next(row for row in rows if row["name"] in RASTER_BENCHMARKS)
+            raster["stdout"] = raster["stdout"].replace("elapsed_us=1000", "elapsed_us=0")
+            with self.assertRaisesRegex(ValueError, "Invalid raster measurement"):
+                verify_performance_results(build)
 
     def test_release_requires_all_selected_results(self) -> None:
         """Reject an omitted or skipped newly registered release test."""

@@ -1,9 +1,7 @@
 #include <math.h>
 #include <string.h>
 
-#include <gio/gio.h>
-#include <glycin.h>
-
+#include "glycin-pixels.h"
 #include "pixel-transport-limits.h"
 
 // Glycin stores integer components in native byte order, with no alignment guarantee.

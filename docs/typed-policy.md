@@ -1,45 +1,64 @@
 # Typed policy boundary
 
-Majoris-Image 0.1.12 consolidates closed export choices in private Vala enums.
-`ConversionOptions` remains the ordinary public conversion entry point. The
-legacy `ExportOptions` string properties retain their GObject names, defaults,
-setter and getter signatures, and worker JSON tokens. Internal accessors map
-these properties to closed enums, preserving invalid-token rejection. The
-accessors intentionally do not introduce parallel GObject properties or cached
-state: a legacy caller or JSON deserializer can update the original property
-without invalidating a second representation.
+Since Majoris-Image 0.1.19, the encoder pipeline separates ordinary conversion settings from the ABI 3
+compatibility object. `ConversionOptions` constructs a private `EncoderSettings`
+request directly. The encoder registry captures independent settings before
+asynchronous processing; its legacy public overloads convert `ExportOptions`
+once at entry. `ImageView.export_image()` and `ImageCrop.export_to()` use the
+ordinary typed API. In 0.1.20, `encoder-policies.vala` and
+`encoder-settings.vala` own the private contract; `export-options.vala` contains
+only the ABI compatibility object. All three are compiled from one shared
+encoder contract source list.
 
-| Policy | Internal type |
+| Policy | Processing representation |
 | --- | --- |
+| Destination format | `EncoderFormat` descriptor with `ImageFormat` identity |
 | Export range | `ExportRangeMode` |
 | Alpha | `ExportAlphaMode` |
 | Output color profile | `EncoderColorProfile` |
 | Metadata | `ExportMetadataMode` |
 | HDR encoding representation | `HdrRepresentation` |
 | HDR gamut handling | `HdrGamutMode` |
-| Source mastering display identity | `MasteringDisplay` |
+| Mastering display identity | `MasteringDisplay` |
 | Sequence timing | `SequenceTiming` |
-| Worker export selection | `ExportSelection` |
-| Tone mapping | `ToneMappingMode` |
+| Export tone mapping | `ToneMappingMode` |
 
-Core capability validation, profile lists, sequence staging, HDR representation
-selection, worker dispatch and GTK presentation consume typed choices. Public
-catalog JSON and C codec interfaces retain the existing tokens. The public
-`DecodeOptions.set_tone_mapping()` method validates enum inputs and
-`ImageDocument.tone_mapping()` exposes the effective decode policy. Unknown
-legacy decode tone strings still fall back to automatic; export validation
-still rejects unknown tone strings.
+The typed request stores closed choices as enums, not strings. Core planning,
+layout validation, sequence processing, native encoder dispatch, and worker
+validation use these choices. The worker client serializes through the existing
+`ExportOptions` GObject schema; the worker parses the object once into an
+independent processing request. External field names, protocol versions,
+legacy aliases, native codec tokens and GObject property defaults remain
+unchanged. Invalid closed choices remain invalid and are rejected by validation.
+Compression and layout grammar, MIME identifiers, filename extensions and
+external ICC data retain their existing representations.
 
-The migration is additive to ABI 3 (library version 3.1.0). No wire version is
-changed. Existing format identifiers, aliases, metadata semantics, native codec
-contracts, and resource limits are retained. Arbitrary ICC data, MIME types,
-codec-specific compression/layout grammar, external profile identifiers and
-JSON member names remain strings. The compatibility properties are still stored
-as strings, and some complex format-specific decisions still operate on tokens;
-this is not a complete retirement of the legacy export or render API.
+## Compatibility and retirement
 
-The existing worker protocol regression test includes typed-token round trips,
-invalid-token checks, and a selected frame with typed tone mapping. Full native
-and Vala compilation, installed ABI comparison, and conversion regression
-qualification are required before release; no new runtime qualification is
-claimed for this revision.
+The public ABI 3 `ExportOptions` properties and `EncoderRegistry` entry points
+remain available for existing consumers, but are no longer the ordinary
+processing representation. `RenderOptions`, legacy decode tone strings, and
+specialist codec properties remain available where required by existing ABI
+or codec semantics. This release does not physically remove these properties.
+
+| Legacy interface | Preferred ordinary API |
+| --- | --- |
+| `ExportOptions` and direct registry export | `ConversionOptions`, `ImageConverter` |
+| `ImageView.export_still()` | `ImageView.export_image()` |
+| Crop and orientation recipes | `ImageCrop` and `ImageCropView` |
+| Manual HDR mastering and gamut settings | Automatic fidelity-first conversion |
+| Sequence timing authoring | Preserve original timing with `ConversionScope.COMPLETE` |
+| Decode tone strings | `DecodeOptions.set_tone_mapping()` |
+
+Physical removal requires a deliberate ABI transition and migration of
+installed consumers. Source interpretation, codec-specific metadata retention
+and existing container decoding must not be removed with authoring interfaces.
+No new specialist public configuration is introduced.
+
+## Verification
+
+The protocol regression covers typed-token round trips, independent snapshots,
+legacy default serialization, format aliases, invalid requests and worker-side
+separation. The installed workflow also compares typed and legacy selected
+image export. Full compilation, ABI comparison and conversion regression
+qualification must be repeated; these source changes are not yet qualified.

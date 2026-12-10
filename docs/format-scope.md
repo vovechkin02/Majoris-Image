@@ -64,12 +64,14 @@ HDR-to-SDR or alpha-loss requests are necessary when a destination cannot
 preserve the source. Display P3/Rec.2020, ICC/CICP and supported native ICC.2
 interpretation remain available; unverified generic Glycin 1 ICC output cannot
 be treated as verified source color. Source-preserving typed conversion rejects
-such a fallback document; an explicitly chosen destination profile permits
-best-effort conversion without an attestation of source fidelity. HDR-to-SDR
-export maps within sRGB, Display P3 or Rec.2020 when that destination is
-negotiated, without clipping wide working samples back to sRGB. Common Rec.2020 staging does not promise
-preservation of arbitrary colors outside that gamut or independent per-frame
-profiles. Native HDR texture submission is not proof of physical HDR output.
+such a fallback document; the staged-export boundary also rejects tagged or
+unverified-transfer fallback pixels for explicitly chosen destinations.
+HDR-to-SDR export maps within sRGB, Display P3, Rec.2020, Adobe RGB, ProPhoto
+RGB or a validated compatible matrix ICC gamut, without clipping wide working
+samples back to sRGB. Ordinary source-preserving SDR TIFF page conversion
+retains compatible page-local ICC profiles; common Rec.2020 staging for other
+sequences does not promise preservation of arbitrary colors outside that gamut
+or independent timed-frame profiles. Native HDR texture submission is not proof of physical HDR output.
 
 Fallback export uses bounded transport, up to 67,108,863 pixels, 32,768 pixels
 per staged dimension and 1 GiB. Crops stage selected original-resolution rows

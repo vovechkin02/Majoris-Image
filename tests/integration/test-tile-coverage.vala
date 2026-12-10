@@ -42,7 +42,24 @@ private void assert_plan (TileBounds bounds, int width, int height, double zoom,
     assert (covered == (int64) (clipped_right - clipped_left) * (clipped_bottom - clipped_top));
 }
 
+/** Checks shared forward and inverse transforms for every orthogonal orientation. */
+private void verify_viewport_round_trip () {
+    for (int turn = 0; turn < 4; turn++) {
+        for (int mirror = 0; mirror < 4; mirror++) {
+            var transform = ViewportTransform (160, 120, -32, -48, 2.5, turn,
+                (mirror & 1) != 0, (mirror & 2) != 0);
+            double widget_x, widget_y, image_x, image_y;
+            transform.to_widget (23.5, 42.5, out widget_x, out widget_y);
+            transform.to_image (widget_x, widget_y, out image_x, out image_y);
+            assert (Math.fabs (image_x - 23.5) < 0.000001);
+            assert (Math.fabs (image_y - 42.5) < 0.000001);
+        }
+    }
+}
+
+/** Verifies tile geometry against viewport bounds and bounded allocations. */
 private void verify_tile_geometry () {
+    verify_viewport_round_trip ();
     assert_plan ({ 0, 0, 1920, 1080 }, 20000, 10000, 1, false, 12);
     assert_plan ({ 0, 0, 3840, 2160 }, 20000, 10000, 1, false, 40);
     assert_plan ({ 0, 0, 5120, 2880 }, 20000, 10000, 1, false, 60);
@@ -324,6 +341,10 @@ private async void verify_tile_cache_coverage_and_cancellation (string path, str
     var hlg_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
     assert (hlg_tiles.size == 1 && hlg_tiles[0] != linear_tiles[0]);
     var wide = Presentation.choose (PresentationPolicy.AUTOMATIC, true, DisplayCapability.PREFERRED_P3);
+    assert (wide.same_pixels (Presentation.choose (PresentationPolicy.AUTOMATIC, true,
+        DisplayCapability.PREFERRED_P3)));
+    assert (!wide.same_pixels (Presentation.choose (PresentationPolicy.AUTOMATIC, true,
+        DisplayCapability.UNKNOWN)));
     cache.reset_encoding (hdr, wide.tone_map, wide.encoding);
     var wide_tiles = cache.visible ({0, 0, hdr.width, hdr.height}, 1);
     assert (wide_tiles.size == 1 && wide_tiles[0] != hlg_tiles[0]);

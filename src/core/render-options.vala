@@ -237,7 +237,6 @@ namespace ImageKit {
             return result;
         }
 
-#if RENDER_OPTIONS_DEFAULT_CHECK
         /** Tests whether normalized recipe parameters equal the unedited defaults. */
         internal bool is_default () {
             // The comparison runs on a validated copy after crop and sampling are normalized.
@@ -246,7 +245,6 @@ namespace ImageKit {
                 hlg_system_gamma == 1.2 &&
                 crop_x == 0 && crop_y == 0 && crop_width == 1 && crop_height == 1;
         }
-#endif
 
         /** Preserves JSON-GLib default-equivalence when copying a float adjustment. */
         private static double copy_double (double value, double default_value) {

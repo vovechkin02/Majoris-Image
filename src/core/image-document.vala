@@ -212,7 +212,7 @@ namespace ImageKit {
         public async int64[] read_frame_durations (Cancellable? cancel = null) throws Error {
             var stop = cancel ?? new Cancellable ();
             stop.set_error_if_cancelled ();
-            var operation = DecoderRoute.frame_timing_operation (decoder, mime_type);
+            var operation = DecoderTiming.frame_timing_operation (decoder, mime_type);
             if (!animated || frame_count < 2 || frame_count > 65536 || identity == "" ||
                 !worker.supports_builtin_operations () || operation == null) {
                 throw new ImageError.UNSUPPORTED ("No container-only frame timing available");
@@ -368,7 +368,7 @@ namespace ImageKit {
             if (preview_edge != 0) {
                 requested.preview_size = preview_edge;
             }
-            if (identity != "" && DecoderRoute.uses_known_frame_count (decoder)) {
+            if (identity != "" && DecoderTiming.uses_known_frame_count (decoder)) {
                 requested.sequence_frames = frame_count;
             }
             if (route == DecoderRoute.FALLBACK && !animated && index == 0) {
@@ -488,7 +488,7 @@ namespace ImageKit {
             var requested = require_identity ? export_decode_options () : options.copy ();
             requested.source_hdr = hdr ? 1 : 0;
             var route = DecoderRoute.from_label (decoder);
-            if (identity != "" && DecoderRoute.uses_known_frame_count (decoder)) {
+            if (identity != "" && DecoderTiming.uses_known_frame_count (decoder)) {
                 requested.sequence_frames = frame_count;
             }
             requested.sdr_presentation = tone_map;
@@ -531,7 +531,7 @@ namespace ImageKit {
             request.raw_preview_only = false;
             request.sdr_presentation = false;
             request.source_hdr = -1;
-            request.sequence_frames = identity != "" && DecoderRoute.uses_known_frame_count (decoder)
+            request.sequence_frames = identity != "" && DecoderTiming.uses_known_frame_count (decoder)
                 ? frame_count : 0;
             return request;
         }

@@ -37,7 +37,10 @@ changes. Do not register a second independent image decoder.
 
 Bind an `ImageCanvas` to a `MutablePixelBuffer`. The host owns tools and undo
 history, handles the canvas pointer signal, and commits validated pixel/region
-writes. Export immutable snapshots through `ImageConverter.convert_pixels()`.
+writes. Import original-resolution pixels with `MutablePixelBuffer.from_document()`
+or `from_crop()`. Save with `ImageConverter.convert_mutable()` or
+`convert_mutable_region()`; a full float32 snapshot is not required. See
+[large raster limits](large-raster.md).
 
 ## Media
 

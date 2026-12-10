@@ -16,26 +16,14 @@ double image_codec_tone_placement(int mode)
     }
 }
 
-/** Applies the reference Reinhard curve and neutral-axis gamut compression. */
-bool image_codec_tone_map_rgb(const double rgb[3], int primaries, int mode, double output[3])
+/** Applies the reference curve in a linear RGB space with normalized luminance weights. */
+bool image_codec_tone_map_weighted_rgb(const double rgb[3], const double weights[3],
+                                       int mode, double output[3])
 {
-    if (!rgb || !output || mode < 0 || mode > 2) {
+    if (!rgb || !weights || !output || mode < 0 || mode > 2) {
         return false;
     }
-    double luminance;
-    switch (primaries) {
-    case 1:
-        luminance = .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
-        break;
-    case 9:
-        luminance = .26270021 * rgb[0] + .67799807 * rgb[1] + .05930172 * rgb[2];
-        break;
-    case 12:
-        luminance = .22897456 * rgb[0] + .69173852 * rgb[1] + .07928691 * rgb[2];
-        break;
-    default:
-        return false;
-    }
+    double luminance = weights[0] * rgb[0] + weights[1] * rgb[1] + weights[2] * rgb[2];
     if (!isfinite(luminance)) {
         return false;
     }
@@ -62,6 +50,24 @@ bool image_codec_tone_map_rgb(const double rgb[3], int primaries, int mode, doub
         output[channel] = fmin(1, fmax(0, mapped + scale * chroma[channel]));
     }
     return true;
+}
+
+/** Selects the established CICP luminance weights without changing preview behavior. */
+bool image_codec_tone_map_rgb(const double rgb[3], int primaries, int mode, double output[3])
+{
+    static const double srgb[] = {.2126, .7152, .0722};
+    static const double rec2020[] = {.26270021, .67799807, .05930172};
+    static const double p3[] = {.22897456, .69173852, .07928691};
+    switch (primaries) {
+    case 1:
+        return image_codec_tone_map_weighted_rgb(rgb, srgb, mode, output);
+    case 9:
+        return image_codec_tone_map_weighted_rgb(rgb, rec2020, mode, output);
+    case 12:
+        return image_codec_tone_map_weighted_rgb(rgb, p3, mode, output);
+    default:
+        return false;
+    }
 }
 
 /** Maps canonical linear sRGB in the destination gamut and returns working RGB. */

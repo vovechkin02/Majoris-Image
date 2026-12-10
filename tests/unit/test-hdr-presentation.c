@@ -74,6 +74,34 @@ static void verify_destination_gamut(void)
     assert(!image_codec_tone_map_working_rgb(green, 9, 3, output));
 }
 
+/** Verifies a non-CICP luminance basis preserves the curve and bounded chroma. */
+static void verify_weighted_curve(void)
+{
+    const double weights[] = {.297344, .627360, .075296};
+    const double input[] = {-.2, 2.4, .1};
+    const double neutral[] = {2, 2, 2};
+    double output[3];
+    for (int mode = 0; mode < 3; mode++) {
+        assert(image_codec_tone_map_weighted_rgb(input, weights, mode, output));
+        double light = weights[0] * input[0] + weights[1] * input[1] + weights[2] * input[2];
+        double scaled = light * image_codec_tone_placement(mode);
+        double actual = 0;
+        for (unsigned channel = 0; channel < 3; channel++) {
+            assert(output[channel] >= 0 && output[channel] <= 1);
+            actual += weights[channel] * output[channel];
+        }
+        assert(fabs(actual - scaled / (1 + scaled)) < 1e-12);
+        assert(image_codec_tone_map_weighted_rgb(neutral, weights, mode, output));
+        double expected = 2 * image_codec_tone_placement(mode);
+        for (unsigned channel = 0; channel < 3; channel++) {
+            assert(fabs(output[channel] - expected / (1 + expected)) < 1e-12);
+        }
+    }
+    const double invalid[] = {NAN, 0, 1};
+    assert(!image_codec_tone_map_weighted_rgb(input, invalid, 0, output));
+    assert(!image_codec_tone_map_weighted_rgb(input, weights, 3, output));
+}
+
 /** Checks cancellation at the start of conversion. */
 static bool canceled(void *data)
 {
@@ -267,6 +295,7 @@ int main(void)
 {
     verify_working_curve();
     verify_destination_gamut();
+    verify_weighted_curve();
     neutral_reference(IMAGE_PRESENTATION_SRGB_TONE_MAPPED, 2, 3.2 / 4.2);
     neutral_reference(IMAGE_PRESENTATION_PQ, 1, .580689);
     neutral_reference(IMAGE_PRESENTATION_PQ, 1000.f / 203, .751827);

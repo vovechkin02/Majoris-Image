@@ -1,5 +1,8 @@
 [CCode (cheader_filename = "vips/vips.h")]
 namespace Vips {
+    /** Controls whether a foreign loader must support out-of-order row access. */
+    [CCode (cname = "VipsAccess", cprefix = "VIPS_ACCESS_")]
+    public enum Access { RANDOM, SEQUENTIAL }
     [CCode (cname = "VipsOperationRelational", cprefix = "VIPS_OPERATION_RELATIONAL_")]
     public enum Relation { EQUAL, NOTEQ, LESS, LESSEQ, MORE, MOREEQ }
     [CCode (cname = "VipsOperationMath", cprefix = "VIPS_OPERATION_MATH_")]

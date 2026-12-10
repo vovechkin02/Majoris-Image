@@ -28,6 +28,8 @@ def check_builder() -> None:
     assert callable(ImageKit.EncoderRegistry.plan_complete_document)
     assert callable(ImageKit.EncoderRegistry.encode_complete_document)
     assert callable(ImageKit.EncoderRegistry.encode_complete_document_finish)
+    assert callable(ImageKitGtk.ImageView.export_image)
+    assert callable(ImageKitGtk.ImageView.export_image_finish)
     assert callable(ImageKitGtk.ImageView.export_still)
     assert callable(ImageKitGtk.ImageView.export_still_finish)
     assert callable(ImageKit.ImageDocument.read_frame_durations)
@@ -77,6 +79,14 @@ def check_builder() -> None:
     assert canvas.props.buffer is None and canvas.props.show_transparency
     assert canvas.get_accessible_role() == Gtk.AccessibleRole.IMG
     assert callable(ImageKit.MutablePixelBuffer.snapshot)
+    assert ImageKit.MutablePixelBuffer.supports_storage(6000, 4000, ImageKit.PixelFormat.RGBA8)
+    assert callable(ImageKit.MutablePixelBuffer.from_document)
+    assert callable(ImageKit.MutablePixelBuffer.from_crop)
+    assert callable(ImageKit.ImageCrop.render_region)
+    assert callable(ImageKit.ImageConverter.convert_mutable)
+    assert callable(ImageKit.ImageConverter.convert_mutable_finish)
+    assert callable(ImageKit.ImageConverter.convert_mutable_region)
+    assert callable(ImageKit.ImageConverter.convert_mutable_region_finish)
     assert callable(ImageKit.ImageConverter.convert_pixels)
     assert callable(ImageKit.ImageConverter.convert_pixels_finish)
     assert callable(ImageKitGtk.ImageCropView.capture_crop)

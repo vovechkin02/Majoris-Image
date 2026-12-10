@@ -127,7 +127,7 @@ private void verify_precision () throws Error {
         new MutablePixelBuffer (16384, 16384);
         assert_not_reached ();
     } catch (ImageError.MEMORY error) {
-        // Reject beyond the common snapshot budget before allocating.
+        // Reject beyond the packed storage budget before allocating.
     }
     var opaque = new MutablePixelBuffer (1, 1, PixelFormat.RGB8);
     try {
@@ -146,12 +146,34 @@ private void verify_precision () throws Error {
     }
 }
 
+/** Verifies the format-dependent packed budget independently of the canonical limit. */
+private void verify_storage_limits () throws Error {
+    assert (MutablePixelBuffer.supports_storage (6000, 4000, PixelFormat.RGBA8));
+    assert (MutablePixelBuffer.supports_storage (7680, 4320, PixelFormat.RGBA16F));
+    assert (!MutablePixelBuffer.supports_storage (6000, 4000, PixelFormat.RGBA32F));
+    assert (!MutablePixelBuffer.supports_storage (8192, 8192, PixelFormat.RGBA8));
+    assert (!MutablePixelBuffer.supports_storage (16385, 1, PixelFormat.RGB8));
+    assert (!MutablePixelBuffer.supports_storage (int.MAX, int.MAX, PixelFormat.RGBA8));
+    assert (!MutablePixelBuffer.supports_storage (1, 1, (PixelFormat) 99));
+    var buffer = new MutablePixelBuffer (4097, 4096, PixelFormat.RGBA8);
+    try {
+        buffer.snapshot ();
+        assert_not_reached ();
+    } catch (ImageError.MEMORY error) {
+        assert (buffer.revision == 0);
+    }
+    buffer.set_pixel (4096, 4095, PixelColor (1, 0, 0, 1));
+    var region = buffer.snapshot_region (PixelRegion (4096, 4095, 1, 1));
+    assert (region.get_pixel (0, 0).red == 1);
+}
+
 /** Runs the focused public Vala binding tests without requiring GTK or a worker. */
 int main (string[] args) {
     try {
         verify_formats ();
         verify_regions ();
         verify_precision ();
+        verify_storage_limits ();
     } catch (Error error) {
         stderr.printf ("%s\n", error.message);
         return 1;

@@ -1,5 +1,6 @@
 #include <math.h>
 
+
 #include "bridge.h"
 #include "hdr-transfer.h"
 
@@ -101,6 +102,61 @@ static void verify_wide_worker_mapping(void)
     g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
 }
 
+/** Verifies destination ICC mapping and the subsequent 16-bit encoder transform. */
+static void verify_profile_mapping(void)
+{
+    // Independent linear working coordinates for two units of destination green.
+    const float samples[][4] = {{-.79667f, 1.99998f, -.08588f, .5f},
+        {-1.45509f, 2.46348f, -.30658f, .5f}};
+    const char *profiles[] = {"adobe-rgb", "prophoto"};
+    for (unsigned index = 0; index < G_N_ELEMENTS(profiles); index++) {
+        g_autoptr(VipsImage) source = vips_image_new_from_memory_copy(samples[index],
+            sizeof(samples[index]), 1, 1, 4, VIPS_FORMAT_FLOAT);
+        g_assert_nonnull(source);
+        source->Type = VIPS_INTERPRETATION_scRGB;
+        vips_image_set_int(source, "majoris-image-working-linear", 1);
+        vips_image_set_int(source, "majoris-image-hdr", 1);
+        g_autoptr(GError) error = NULL;
+        g_autoptr(VipsImage) mapped = image_codec_tone_map_for_profile(source, 0,
+            profiles[index], &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(mapped);
+        g_autofree double *pixel = NULL;
+        int count = 0;
+        g_assert_cmpint(vips_getpoint(mapped, &pixel, &count, 0, 0, NULL), ==, 0);
+        g_assert_cmpint(count, ==, 4);
+        g_assert_cmpfloat(pixel[0], <, -.1);
+        g_assert_cmpfloat(pixel[1], >, .5);
+        g_assert_cmpfloat(pixel[3], ==, .5);
+        g_autoptr(VipsImage) encoded = image_codec_convert_profile(mapped, profiles[index],
+            16, &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(encoded);
+        g_autofree double *codes = NULL;
+        g_assert_cmpint(vips_getpoint(encoded, &codes, &count, 0, 0, NULL), ==, 0);
+        g_assert_cmpint(count, ==, 4);
+        g_assert_cmpfloat(codes[0], <, 0.025 * 65535);
+        g_assert_cmpfloat(codes[1], >, 0.8 * 65535);
+        g_assert_cmpfloat(codes[2], <, 0.025 * 65535);
+        g_assert_cmpfloat_with_epsilon(codes[3], 32768, 1);
+        // Reuse the actual destination ICC as a custom source-profile request.
+        const void *profile = NULL;
+        size_t size = 0;
+        g_assert_cmpint(vips_image_get_blob(encoded, VIPS_META_ICC_NAME, &profile, &size), ==, 0);
+        vips_image_set_blob_copy(source, "majoris-image-source-icc", profile, size);
+        g_autoptr(VipsImage) custom = image_codec_tone_map_for_profile(source, 0, "source", &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(custom);
+        g_autofree double *actual = NULL;
+        g_assert_cmpint(vips_getpoint(custom, &actual, &count, 0, 0, NULL), ==, 0);
+        for (unsigned channel = 0; channel < 4; channel++) {
+            g_assert_cmpfloat_with_epsilon(actual[channel], pixel[channel], 1e-6);
+        }
+        g_assert_null(image_codec_tone_map_for_profile(source, 0, "invalid-profile", &error));
+        g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    }
+}
+
 /** Registers the shared-kernel integration test with GLib and libvips. */
 int main(int argc, char **argv)
 {
@@ -110,6 +166,7 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/color/tone-map/worker", verify_worker_mapping);
     g_test_add_func("/color/tone-map/wide-worker", verify_wide_worker_mapping);
+    g_test_add_func("/color/tone-map/icc-destination", verify_profile_mapping);
     int status = g_test_run();
     vips_shutdown();
     return status;

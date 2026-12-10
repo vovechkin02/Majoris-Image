@@ -1,21 +1,21 @@
 namespace ImageKit {
     /** Encodes a rendered image into the requested destination format. */
-    public class ExportEngine : Object {
+    internal class ExportEngine : Object {
         /**
          * Writes output using the selected codec while preserving validated export settings.
          * Errors propagate to the caller.
          */
-        public static void write (Vips.Image input, string target, ExportOptions options,
+        internal static void write (Vips.Image input, string target, EncoderSettings options,
             bool source_hdr) throws Error {
             write_with_source (input, target, options, source_hdr, null);
         }
 
         /** Encodes with a trusted original source path only for explicit mastering retention. */
         internal static void write_with_source (Vips.Image input, string target,
-            ExportOptions options, bool source_hdr, string? mastering_source, int mastering_page = -1,
+            EncoderSettings options, bool source_hdr, string? mastering_source, int mastering_page = -1,
             Vips.Image? mastering_frame = null, string? metadata_donor = null) throws Error {
             Vips.Image image = input;
-            var capability = EncoderFormat.lookup (options.format);
+            var capability = options.descriptor ();
             if (options.format == "exr" && options.compression == "source-channels") {
                 throw new ImageError.EXPORT ("OpenEXR source-channel copy requires the original source");
             }
@@ -113,7 +113,7 @@ namespace ImageKit {
                             ImageNative.direct_jxl_write_tone (image, target, settings.bit_depth,
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
-                                settings.quality, settings.lossless, settings.hdr_gamut_policy,
+                                settings.quality, settings.lossless, settings.gamut_mode ().token (),
                                 settings.jxl_min_nits, settings.jxl_linear_below,
                                 settings.jxl_relative_to_max_display);
                             return;
@@ -124,7 +124,7 @@ namespace ImageKit {
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
                                 settings.quality, tiff_compression_selector (settings.compression, true),
-                                settings.lossless, settings.hdr_gamut_policy, mastering_frame,
+                                settings.lossless, settings.gamut_mode ().token (), mastering_frame,
                                 settings.max_cll_nits, settings.max_fall_nits);
                             return;
                         }
@@ -134,7 +134,7 @@ namespace ImageKit {
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
                                 settings.quality, tiff_compression_selector (settings.compression, true),
-                                settings.lossless, settings.hdr_gamut_policy, mastering_source,
+                                settings.lossless, settings.gamut_mode ().token (), mastering_source,
                                 mastering_page, settings.max_cll_nits, settings.max_fall_nits);
                             return;
                         }
@@ -144,7 +144,7 @@ namespace ImageKit {
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
                                 settings.quality, tiff_compression_selector (settings.compression, true),
-                                settings.lossless, settings.hdr_gamut_policy, mastering_source,
+                                settings.lossless, settings.gamut_mode ().token (), mastering_source,
                                 settings.max_cll_nits, settings.max_fall_nits);
                             return;
                         }
@@ -154,7 +154,7 @@ namespace ImageKit {
                             settings.reference_white_nits, capability.direct_peak (settings),
                             settings.quality, tiff_compression_selector (settings.compression, true),
                             settings.lossless,
-                            settings.hdr_gamut_policy, settings.mastering_display,
+                            settings.gamut_mode ().token (), settings.mastering_mode ().token (),
                             settings.mastering_min_nits, settings.mastering_max_nits,
                             settings.max_cll_nits, settings.max_fall_nits);
                     } catch (Error error) {
@@ -377,7 +377,7 @@ namespace ImageKit {
         }
 
         /** Applies the selected alpha policy in linear working space. */
-        private static Vips.Image apply_alpha_policy (Vips.Image image, ExportOptions settings,
+        private static Vips.Image apply_alpha_policy (Vips.Image image, EncoderSettings settings,
                                                        EncoderFormat capability) throws Error {
             if (!image.has_alpha () || settings.get_alpha_policy () == ExportAlphaMode.LEGACY) {
                 return image;

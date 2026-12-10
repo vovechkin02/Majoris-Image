@@ -197,7 +197,8 @@ private async void verify_color_and_precision (ImageConverter converter, Decoder
     options.sample_depth = SampleDepth.BIT_16;
     try {
         foreach (var profile in new ConversionColorSpace[] { ConversionColorSpace.SRGB,
-            ConversionColorSpace.DISPLAY_P3, ConversionColorSpace.REC_2020_SDR }) {
+            ConversionColorSpace.DISPLAY_P3, ConversionColorSpace.REC_2020_SDR,
+            ConversionColorSpace.ADOBE_RGB, ConversionColorSpace.PROPHOTO_RGB }) {
             options.color_space = profile;
             yield converter.convert_pixels (buffer.snapshot (), buffer.dynamic_range, target, options);
             var reopened = yield decoder.open (new ImageSource (target));

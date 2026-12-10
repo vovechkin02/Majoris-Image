@@ -1,4 +1,4 @@
-# Release readiness — Majoris-Image 0.1.16
+# Release readiness — Majoris-Image 0.1.21
 
 ImageKit is a reusable image display, conversion, crop and mutable canvas component. Its existing
 viewing and conversion format inventory, native codecs, ABI 3 and worker
@@ -57,14 +57,14 @@ The build's `meson-logs` directory contains fresh test logs, `debian-package.log
 `installed-cycle-1.log`, `installed-cycle-2.log`, `package-cycle-1.json`, `package-evidence.json` and,
 only after successful software qualification, `release-evidence.json`.
 The latter identifies the source SHA-256, installed package payload inventories,
-package archive hashes, required test count, exact qualification log hash, both installed-cycle log hashes and
+package archive hashes, required test count, exact qualification and performance log hashes, benchmark identities and raw raster observations, both installed-cycle log hashes and
 outstanding qualification categories.
 The exact candidate package files, source tarball and source ZIP are copied into
 `release-artifacts` as soon as package compilation succeeds, even if later
 qualification fails. Artifact presence alone does not establish qualification;
 require fresh `release-evidence.json`. The protected release CI uploads these
 alongside logs.
-A successful benchmark run is not a matched performance acceptance decision. The required consumer codec matrix exercises all 34 still encoder
+The performance gate requires every registered performance benchmark to execute successfully, including three isolated samples of each new raster workload. It removes stale log candidates and fingerprints the fresh Meson JSON log. Publication checks that log again and reconstructs the five phase measurements. A successful benchmark run is not a matched performance acceptance decision. The required consumer codec matrix exercises all 34 still encoder
 identifiers in the full profile. Matched performance must include fingerprinted
 ordinary preview, crop, thumbnail and GIF traversal requests in addition to
 the existing scaling and lifecycle workloads. See [testing](TESTING.md).
@@ -95,18 +95,21 @@ a trusted runner. Keep them with the exact tested packages.
 
 ## Current status
 
-Historical reference-package and Codex 0.1.9 build results are not qualification
-for the 0.1.16 revision. The 112 source-policy tests and declaration checker
-have passed locally. The expected ABI 3 symbol lists now include 406 Core and
-139 GTK exports, including the typed component interfaces. Retained names were
-cross-checked against the historical 0.1.9 binaries where available; newer typed
-tone-mapping and desktop-cache declarations require current-build verification. Native/Vala compilation, the expanded conversion matrix,
-installed consumers, ABI 3 comparison, package cycles, matched performance and
-physical target qualification must be repeated against this source. See the
-[current cleanup record](engineering-cleanup.md) and [qualification changes](production-qualification.md).
+The Codex 0.1.16 baseline recorded 101 passing Meson tests, a separate 97-test
+software qualification run, all 34 encoder identities, 406 Core and 139 GTK
+required ABI symbols, and two completed Debian installation cycles. That evidence
+is for 0.1.16, not this modified revision. The 0.1.17 source-policy tests,
+declaration checker and standalone native HDR/ICC numerical regressions passed
+locally. The full Meson build, new ICC worker and independent TIFF-page tests,
+expanded conversion matrix, installed consumers, ABI comparison, package cycles,
+matched performance and physical target qualification must be repeated against
+this source, including large mutable raster import/export, canvas regressions,
+typed encoder configuration, the 0.1.20 shared-policy build refactor and the 0.1.21 installed large-raster and benchmark-evidence changes. See [large raster limits](large-raster.md) and [conversion fidelity](conversion-fidelity.md) and the historical
+[qualification changes](production-qualification.md).
 
 Known software limitations include unverified generic Glycin ICC fallback,
-colors outside the common Rec.2020 sequence staging gamut, carrier-dependent
+non-matrix ICC gamut mapping, colors outside the common Rec.2020 timed sequence
+staging gamut, carrier-dependent
 metadata retention and bounded full-frame fallback exports. See
 [format scope](format-scope.md) and [metadata preservation](metadata-preservation.md).
 

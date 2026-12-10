@@ -5,6 +5,36 @@ mutable_pixel_test = executable(
 )
 test('Mutable pixel storage and snapshots', mutable_pixel_test, suite: 'integration')
 
+mutable_measurement_source = configure_file(
+  input: '../support/raster-measurement.vala',
+  output: 'mutable-raster-measurement.vala',
+  copy: true,
+)
+large_mutable_test = executable(
+  'test-large-mutable-pixels',
+  ['test-large-mutable-pixels.vala', mutable_measurement_source],
+  dependencies: [core_api, math],
+)
+test(
+  'Large mutable raster import and export',
+  python,
+  suite: 'integration',
+  args: isolated + [large_mutable_test],
+  depends: worker,
+  env: worker_env,
+  timeout: 300,
+)
+
+benchmark(
+  'Large mutable raster import and export performance',
+  python,
+  suite: 'performance',
+  args: isolated + ['--repeat', '3', large_mutable_test],
+  depends: worker,
+  env: worker_env,
+  timeout: 1050,
+)
+
 decoder_test = executable(
   'test-decoders', 'test-decoder-selection.vala', dependencies: [core_api, gexiv, json],
 )
@@ -246,7 +276,6 @@ if get_option('gtk')
   tile_test = executable(
     'test-tile-coverage',
     ['test-tile-coverage.vala', tile_source, tile_texture_source, tile_policy_source, viewport_source],
-    vala_args: ['--define=PRESENTATION_POLICY_ONLY', '--define=TILE_COVERAGE_TEST'],
     dependencies: [gtk_api, gee, math],
     include_directories: include_directories('../../src/gtk'),
   )
@@ -298,9 +327,14 @@ if get_option('gtk')
   ] + workflow_sequences
   photos_args += [fallback_qoi_fixture]
   display = xvfb.found() ? [xvfb.full_path(), '-a'] : []
+  canvas_measurement_source = configure_file(
+    input: '../support/raster-measurement.vala',
+    output: 'canvas-raster-measurement.vala',
+    copy: true,
+  )
   canvas_test = executable(
     'test-image-canvas',
-    'test-image-canvas.vala',
+    ['test-image-canvas.vala', canvas_measurement_source],
     dependencies: [gtk_api, math],
   )
   test(
@@ -310,6 +344,14 @@ if get_option('gtk')
     args: isolated + display + [canvas_test],
     env: worker_env,
     timeout: 45,
+  )
+  benchmark(
+    'GTK large mutable canvas presentation performance',
+    python,
+    suite: 'performance',
+    args: isolated + ['--repeat', '3'] + display + [canvas_test],
+    env: worker_env,
+    timeout: 180,
   )
   test(
     'Files public preview workflow',

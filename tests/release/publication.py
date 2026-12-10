@@ -9,7 +9,8 @@ import zipfile
 from pathlib import Path
 
 from package_evidence import PACKAGES, command, maintainer, verify_cycle_logs
-from qualify import CORE_TESTS, GTK_TESTS, RELEASE_TESTS, read_test_results
+from qualify import (CORE_TESTS, GTK_TESTS, RASTER_BENCHMARKS, RELEASE_TESTS,
+                     performance_logs, read_raster_measurements, read_test_results)
 from source_release import ROOT_DIRECTORIES, source_digest, source_files, source_mode, verify_zip
 from target_qualification import read_json, require, sha256, text, validate
 
@@ -68,6 +69,28 @@ def verify_log(log: Path, software: dict) -> None:
             "Unexpected unsuccessful software test result")
 
 
+def verify_performance_log(logs: Path, software: dict) -> str:
+    """Reject missing, replaced, skipped or incomplete benchmark evidence."""
+    evidence = software.get("performance_evidence")
+    require(isinstance(evidence, dict) and
+            software.get("performance_workloads") == "executed_not_compared",
+            "Missing performance qualification evidence")
+    candidates = [path for path in performance_logs(logs.parent) if path.is_file()]
+    require(len(candidates) == 1 and candidates[0].name == evidence.get("log"),
+            "Expected one fresh performance log")
+    path = candidates[0]
+    digest = sha256(path)
+    require(digest == evidence.get("sha256"), "Performance log changed")
+    results = read_test_results(path)
+    require(evidence.get("benchmarks") == sorted(results) and
+            RASTER_BENCHMARKS.keys() <= results.keys() and
+            all(result == "OK" for result in results.values()),
+            "Incomplete performance qualification")
+    require(evidence.get("raster_measurements") == read_raster_measurements(path),
+            "Raster measurements changed")
+    return digest
+
+
 def review(root: Path, artifacts: Path, logs: Path, target: Path, reviewer: str) -> dict:
     """Bind the complete current-source software and reviewed target evidence to artifacts."""
     contact = maintainer(root)
@@ -83,6 +106,7 @@ def review(root: Path, artifacts: Path, logs: Path, target: Path, reviewer: str)
                   if path.is_file()]
     require(len(candidates) == 1, "Expected one fresh software qualification log")
     verify_log(candidates[0], software)
+    performance_digest = verify_performance_log(logs, software)
     verify_cycle_logs(logs, software)
     current = validate(root, target)
     require(current == read_json(target / "target-evidence.json"),
@@ -100,6 +124,7 @@ def review(root: Path, artifacts: Path, logs: Path, target: Path, reviewer: str)
         "maintainer": contact, "reviewer": reviewer,
         "software_sha256": sha256(software_path),
         "qualification_log_sha256": sha256(candidates[0]),
+        "performance_log_sha256": performance_digest,
         "target_sha256": sha256(target / "target-evidence.json"),
         "source_archive_sha256": sha256(archive),
         "source_zip_sha256": sha256(source_zip), "packages": packages,

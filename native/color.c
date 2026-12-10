@@ -1,4 +1,5 @@
 #include <math.h>
+#include <string.h>
 
 #include <lcms2.h>
 
@@ -34,6 +35,30 @@ static void free_context(void *data)
     }
     image_hdr_icc_transform_free(ctx->hdr_transform);
     g_free(ctx);
+}
+
+/** Matches the exact sRGB profile the encoder writes, apart from its creation date and ID. */
+static gboolean is_reference_srgb(VipsImage *image)
+{
+    const void *data = NULL;
+    size_t size = 0;
+    guint8 expected[1024];
+    if (vips_image_get_blob(image, VIPS_META_ICC_NAME, &data, &size) || !data ||
+        size < 132 || size > sizeof expected) {
+        return FALSE;
+    }
+    cmsHPROFILE profile = cmsCreate_sRGBProfile();
+    if (!profile) {
+        return FALSE;
+    }
+    cmsUInt32Number length = 0;
+    gboolean saved = cmsSaveProfileToMem(profile, NULL, &length) && length == size &&
+        cmsSaveProfileToMem(profile, expected, &length);
+    cmsCloseProfile(profile);
+    const guint8 *bytes = data;
+    return saved && memcmp(bytes, expected, 24) == 0 &&
+        memcmp(bytes + 36, expected + 36, 48) == 0 &&
+        memcmp(bytes + 100, expected + 100, size - 100) == 0;
 }
 
 /** Checks the original profile device signature before using the RGB adapter. */
@@ -245,6 +270,9 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
     int transfer = 0;
     int primaries = 1;
     gboolean encoded = vips_image_get_typeof(image, "majoris-image-transfer") != 0;
+    gboolean reference_srgb = !encoded && (image->BandFmt == VIPS_FORMAT_UCHAR ||
+        image->BandFmt == VIPS_FORMAT_USHORT) && (image->Bands == 3 || image->Bands == 4) &&
+        vips_image_get_typeof(image, VIPS_META_ICC_NAME) && is_reference_srgb(image);
     ImageHdrIccMatrix matrix = {0};
     gboolean custom_matrix = FALSE;
     int material_channels = 0;
@@ -380,7 +408,7 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
         } else {
             rgb = g_steal_pointer(&neutral);
         }
-    } else if (vips_image_get_typeof(image, VIPS_META_ICC_NAME) &&
+    } else if (!reference_srgb && vips_image_get_typeof(image, VIPS_META_ICC_NAME) &&
                (image->BandFmt == VIPS_FORMAT_FLOAT || image->BandFmt == VIPS_FORMAT_DOUBLE ||
                 image->BandFmt == VIPS_FORMAT_USHORT) &&
                (image->Bands == 3 || image->Bands == 4) && rgb_profile(image)) {
@@ -409,7 +437,7 @@ static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_n
             goto fail;
         }
         VipsImage *input = color ? color : image;
-        if (vips_image_get_typeof(input, VIPS_META_ICC_NAME)) {
+        if (vips_image_get_typeof(input, VIPS_META_ICC_NAME) && !reference_srgb) {
             if (vips_icc_import(input, &pcs, "embedded", TRUE, "pcs", VIPS_PCS_XYZ,
                                 "black_point_compensation", TRUE, NULL)) {
                 goto fail;
@@ -530,7 +558,37 @@ VipsImage *image_codec_to_linear_hlg(VipsImage *image, double peak_nits, double 
 typedef struct {
     int mode;
     int primaries;
+    gboolean custom;
+    ImageHdrIccMatrix matrix;
+    double inverse[3][3];
 } ToneMapContext;
+
+/** Maps in the resolved destination space, returning unclipped working samples. */
+static gboolean tone_map_sample(const ToneMapContext *policy, const double rgb[3],
+                                 double working[3])
+{
+    if (!policy->custom) {
+        return image_codec_tone_map_working_rgb(rgb, policy->primaries, policy->mode, working);
+    }
+    double target[3];
+    double mapped[3];
+    if (!image_codec_hdr_apply_matrix(policy->inverse, rgb, target)) {
+        return FALSE;
+    }
+    const double *weights = policy->matrix.luminance;
+    double luminance = fmax(0, weights[0] * target[0] + weights[1] * target[1] +
+        weights[2] * target[2]);
+    double peak = fmax(target[0], fmax(target[1], target[2]));
+    // Keep destination primaries saturated when the tone curve would put their peak above one.
+    double headroom = image_codec_tone_placement(policy->mode) * (peak - luminance);
+    if (headroom > 1) {
+        for (unsigned channel = 0; channel < 3; channel++) {
+            target[channel] /= headroom;
+        }
+    }
+    return image_codec_tone_map_weighted_rgb(target, weights, policy->mode, mapped) &&
+        image_codec_hdr_apply_matrix(policy->matrix.rgb, mapped, working);
+}
 
 /** Evaluates SDR output on demand using the same bounded kernel as GTK presentation. */
 static int tone_map_generate(VipsRegion *output, void *sequence, void *input,
@@ -551,7 +609,7 @@ static int tone_map_generate(VipsRegion *output, void *sequence, void *input,
         for (int x = 0; x < area.width; x++, src += bands, dst += bands) {
             const double rgb[] = {src[0], src[1], src[2]};
             double working[3];
-            if (!image_codec_tone_map_working_rgb(rgb, policy->primaries, policy->mode, working)) {
+            if (!tone_map_sample(policy, rgb, working)) {
                 vips_error("ImageKit", "%s", "Invalid HDR tone-mapping sample");
                 return -1;
             }
@@ -567,11 +625,11 @@ static int tone_map_generate(VipsRegion *output, void *sequence, void *input,
 }
 
 /** Creates a lazy SDR image without modifying the source or its straight alpha. */
-VipsImage *image_codec_tone_map_for_primaries(VipsImage *image, int mode, int primaries,
-                                             GError **error)
+static VipsImage *tone_map_image(VipsImage *image, int mode, int primaries,
+                                 const ImageHdrIccMatrix *matrix, GError **error)
 {
     if (!image || mode < 0 || mode > 2 ||
-        (primaries != 1 && primaries != 9 && primaries != 12)) {
+        (!matrix && primaries != 1 && primaries != 9 && primaries != 12)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "Invalid tone-mapping input or mode");
         return NULL;
@@ -585,7 +643,7 @@ VipsImage *image_codec_tone_map_for_primaries(VipsImage *image, int mode, int pr
                             "Expected float32 RGB or RGBA working samples");
         return NULL;
     }
-    g_autofree ToneMapContext *policy = g_try_new(ToneMapContext, 1);
+    g_autofree ToneMapContext *policy = g_try_new0(ToneMapContext, 1);
     if (!policy) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
                             "Cannot allocate tone-mapping policy");
@@ -593,6 +651,30 @@ VipsImage *image_codec_tone_map_for_primaries(VipsImage *image, int mode, int pr
     }
     policy->mode = mode;
     policy->primaries = primaries;
+    if (matrix) {
+        double total = 0;
+        for (unsigned channel = 0; channel < 3; channel++) {
+            double weight = matrix->luminance[channel];
+            if (!isfinite(weight) || fabs(weight) > 8) {
+                g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                                    "Invalid destination ICC luminance weights");
+                return NULL;
+            }
+            total += weight;
+        }
+        if (fabs(total - 1) > 0.000001) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                                "Destination ICC luminance weights are not normalized");
+            return NULL;
+        }
+        policy->matrix = *matrix;
+        policy->custom = TRUE;
+        if (!image_codec_hdr_invert_matrix(matrix->rgb, policy->inverse)) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                                "Destination ICC colorants are not invertible");
+            return NULL;
+        }
+    }
     g_autoptr(VipsImage) result = vips_image_new();
     if (vips_image_pipelinev(result, VIPS_DEMAND_STYLE_THINSTRIP, linear, NULL)) {
         goto fail;
@@ -616,6 +698,25 @@ fail:
                 vips_error_buffer());
     vips_error_clear();
     return NULL;
+}
+
+/** Uses the established CICP destination gamut. */
+VipsImage *image_codec_tone_map_for_primaries(VipsImage *image, int mode, int primaries,
+                                             GError **error)
+{
+    return tone_map_image(image, mode, primaries, NULL, error);
+}
+
+/** Uses validated ICC matrix colorants without altering the working pixel contract. */
+VipsImage *image_codec_tone_map_for_matrix(VipsImage *image, int mode,
+                                          const ImageHdrIccMatrix *matrix, GError **error)
+{
+    if (!matrix) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Missing destination ICC colorants");
+        return NULL;
+    }
+    return tone_map_image(image, mode, 0, matrix, error);
 }
 
 /** Preserves the existing sRGB preview and thumbnail tone-mapping contract. */

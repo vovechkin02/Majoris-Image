@@ -49,7 +49,7 @@ namespace ImageKit {
          */
         internal async string run (File? source, string operation, RenderOptions? transform,
                                    Cancellable cancel, int size = 0, DecodeOptions? options = null,
-                                   ExportOptions? encoding = null, bool preload = false,
+                                   EncoderSettings? encoding = null, bool preload = false,
                                    void* protected_source = null,
                                    ExportSelection export_selection = ExportSelection.NONE, File? metadata_source = null) throws Error {
             if (size < 0 || size > 4096) {
@@ -77,7 +77,7 @@ namespace ImageKit {
         /** Executes the configured worker process and classifies its result. */
         private async string execute (File? source, string operation, RenderOptions? transform,
                                       Cancellable cancel, int size, DecodeOptions? options,
-                                      ExportOptions? encoding, void* protected_source,
+                                      EncoderSettings? encoding, void* protected_source,
                                       ExportSelection export_selection, File? metadata_source)
             throws Error {
             int64 started = OperationProfile.begin ();
@@ -122,7 +122,7 @@ namespace ImageKit {
                     request.thumbnail_uri = source.get_uri ();
                     request.thumbnail_mtime = mtime;
                 }
-                request.export_options = encoding ?? new ExportOptions ();
+                request.export_options = encoding != null ? encoding.to_legacy () : new ExportOptions ();
                 request.set_selection_mode (export_selection);
                 FileUtils.set_contents (request_path, request.serialize ());
 
@@ -378,6 +378,59 @@ namespace ImageKit {
             stream.add_bytes (new Bytes (header));
             stream.add_bytes (pixels.bytes);
             return yield ImageSource.from_stream (stream, stop);
+        }
+
+        /** Stages a stable mutable rectangle in bounded MIF2 strips without a full canonical copy. */
+        internal static async ImageSource stage_mutable_pixels (MutablePixelBuffer buffer,
+            PixelRegion region, Cancellable stop) throws Error {
+            if (!region.is_within (buffer.width, buffer.height)) {
+                throw new IOError.INVALID_ARGUMENT ("Export region is outside the mutable raster");
+            }
+            stop.set_error_if_cancelled ();
+            uint64 revision = buffer.revision;
+            FileIOStream storage;
+            var source = ImageSource.own_temporary (File.new_tmp (
+                "majoris-image-pixels-XXXXXX", out storage));
+            try {
+                uint8[] header = { 'M', 'I', 'F', '2', 0, 0, 0, 0, 0, 0, 0, 0 };
+                for (int index = 0; index < 4; index++) {
+                    header[4 + index] = (uint8) ((uint) region.width >> (24 - index * 8));
+                    header[8 + index] = (uint8) ((uint) region.height >> (24 - index * 8));
+                }
+                size_t written;
+                if (!(yield storage.output_stream.write_all_async (header, Priority.DEFAULT, stop,
+                    out written)) || written != header.length) {
+                    throw new IOError.FAILED ("Incomplete mutable export header write");
+                }
+                int strip_height = int.max (1, (512 * 1024) / (region.width * 16));
+                for (int y = 0; y < region.height; y += strip_height) {
+                    stop.set_error_if_cancelled ();
+                    if (buffer.revision != revision) {
+                        throw new IOError.BUSY ("Mutable raster changed during export staging");
+                    }
+                    int rows = int.min (strip_height, region.height - y);
+                    var strip = buffer.snapshot_region (PixelRegion (region.x, region.y + y,
+                        region.width, rows), stop);
+                    if (!(yield storage.output_stream.write_all_async (strip.bytes.get_data (),
+                        Priority.DEFAULT, stop, out written)) || written != strip.bytes.get_size ()) {
+                        throw new IOError.FAILED ("Incomplete mutable export row write");
+                    }
+                }
+                yield storage.close_async (Priority.DEFAULT, stop);
+                stop.set_error_if_cancelled ();
+                if (buffer.revision != revision) {
+                    throw new IOError.BUSY ("Mutable raster changed during export staging");
+                }
+                return source;
+            } finally {
+                if (!storage.is_closed ()) {
+                    try {
+                        yield storage.close_async (Priority.DEFAULT, null);
+                    } catch (Error error) {
+                        debug ("Cannot close mutable export storage: %s", error.message);
+                    }
+                }
+            }
         }
 
         /** Renders transported pixels in the isolated worker, without a source codec. */

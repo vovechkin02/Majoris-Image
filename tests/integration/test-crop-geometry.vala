@@ -82,6 +82,19 @@ private async void verify_precision (DecoderRegistry decoder, EncoderRegistry en
     assert (crop.width == 6 && crop.height == 5);
     var rendered = yield crop.render_pixels ();
     assert (rendered.width == 6 && rendered.height == 5);
+    var part = yield crop.render_region (PixelRegion (1, 2, 3, 2));
+    assert (part.width == 3 && part.height == 2);
+    for (int y = 0; y < part.height; y++) {
+        for (int x = 0; x < part.width; x++) {
+            for (int channel = 0; channel < 4; channel++) {
+                assert (Math.fabs (sample (part, x, y, channel) -
+                    sample (rendered, x + 1, y + 2, channel)) < 0.0002);
+            }
+        }
+    }
+    var imported = yield MutablePixelBuffer.from_crop (crop, PixelFormat.RGBA32F);
+    assert (imported.width == crop.width && imported.height == crop.height && imported.revision == 0);
+    assert (Math.fabs (imported.get_pixel (1, 2).red - sample (rendered, 1, 2, 0)) < 0.0002);
     var preview = yield crop.render_preview (3);
     assert (preview.width == 3 && preview.height <= 3);
     var settings = new ConversionOptions (ImageFormat.TIFF);

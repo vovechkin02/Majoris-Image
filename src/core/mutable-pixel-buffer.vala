@@ -1,6 +1,15 @@
 namespace ImageKit {
     /** A bounded, single-owner mutable raster with canonical samples and packed region access. */
     public sealed class MutablePixelBuffer : Object {
+        /** Maximum packed storage per raster, independent of canonical snapshot size. */
+        private const int64 MAX_STORAGE_BYTES = 256 * 1024 * 1024;
+        /** Maximum dimensions accepted by the existing staged export transport. */
+        private const int MAX_EDGE = 16384;
+        /** Maximum pixel count fitting the existing 1 GiB MIF2 header and payload. */
+        private const int64 MAX_STAGED_PIXELS = 67108863;
+        /** Canonical bytes requested per original-source import strip. */
+        private const int IMPORT_STRIP_BYTES = 32 * 1024 * 1024;
+
         /** Width in pixels. */
         public int width { get; private set; }
         /** Height in pixels. */
@@ -37,15 +46,15 @@ namespace ImageKit {
             if (width <= 0 || height <= 0) {
                 throw new IOError.INVALID_ARGUMENT ("Pixel dimensions must be positive");
             }
-            if (!PixelBuffer.supports_dimensions (width, height)) {
-                throw new ImageError.MEMORY ("Mutable raster exceeds the pixel buffer budget");
-            }
             if (format.bytes_per_pixel () == 0 ||
                 (dynamic_range != ImageDynamicRange.SDR && dynamic_range != ImageDynamicRange.HDR)) {
                 throw new IOError.INVALID_ARGUMENT ("Invalid pixel format or dynamic range");
             }
             if (dynamic_range == ImageDynamicRange.HDR && !format.is_floating_point ()) {
                 throw new ImageError.UNSUPPORTED ("HDR requires floating-point pixel storage");
+            }
+            if (!supports_storage (width, height, format)) {
+                throw new ImageError.MEMORY ("Mutable raster exceeds the packed storage budget");
             }
             this.width = width;
             this.height = height;
@@ -56,25 +65,89 @@ namespace ImageKit {
             storage = new uint8[stride * height];
         }
 
+        /** Checks packed byte and staged geometry limits without allocating a raster. */
+        public static bool supports_storage (int width, int height, PixelFormat format) {
+            int bytes_per_pixel = format.bytes_per_pixel ();
+            if (width <= 0 || height <= 0 || width > MAX_EDGE || height > MAX_EDGE ||
+                bytes_per_pixel == 0) {
+                return false;
+            }
+            int64 pixels = (int64) width * height;
+            return pixels <= MAX_STAGED_PIXELS && pixels * bytes_per_pixel <= MAX_STORAGE_BYTES;
+        }
+
         /** Copies canonical pixels; rejects unrepresentable range/alpha and rounds to the chosen precision. */
         public static MutablePixelBuffer from_pixels (PixelBuffer pixels,
             PixelFormat format, ImageDynamicRange dynamic_range,
             Cancellable? cancel = null) throws Error {
             cancel?.set_error_if_cancelled ();
             var result = new MutablePixelBuffer (pixels.width, pixels.height, format, dynamic_range);
+            result.import_pixels (pixels, 0, 0, 0, pixels.height, cancel);
+            cancel?.set_error_if_cancelled ();
+            return result;
+        }
+
+        /** Imports the original selected image in bounded strips, never from its scaled preview. */
+        public static async MutablePixelBuffer from_document (ImageDocument document,
+            PixelFormat format, Cancellable? cancel = null) throws Error {
+            var crop = new ImageCrop (document, PixelRegion (0, 0, document.width, document.height));
+            return yield from_crop (crop, format, cancel);
+        }
+
+        /** Imports an oriented crop into private packed storage; no partial result is published. */
+        public static async MutablePixelBuffer from_crop (ImageCrop crop, PixelFormat format,
+            Cancellable? cancel = null) throws Error {
+            var stop = cancel ?? new Cancellable ();
+            stop.set_error_if_cancelled ();
+            var result = new MutablePixelBuffer (crop.width, crop.height, format, crop.dynamic_range);
+            int tile_width = int.min (4096, crop.width);
+            int strip_height = int.min (4096, IMPORT_STRIP_BYTES / (tile_width * 16));
+            for (int y = 0; y < crop.height; y += strip_height) {
+                int rows = int.min (strip_height, crop.height - y);
+                for (int x = 0; x < crop.width; x += tile_width) {
+                    stop.set_error_if_cancelled ();
+                    int columns = int.min (tile_width, crop.width - x);
+                    var pixels = yield crop.render_region (PixelRegion (x, y, columns, rows), stop);
+                    yield result.import_strip (pixels, x, y, stop);
+                }
+            }
+            yield crop.document.verify_export_source (stop);
+            stop.set_error_if_cancelled ();
+            return result;
+        }
+
+        /** Copies a decoded strip in short owner-context batches to keep GTK responsive. */
+        private async void import_strip (PixelBuffer pixels, int left, int top, Cancellable stop)
+                                         throws Error {
+            int batch_rows = int.max (1, 32768 / pixels.width);
+            for (int y = 0; y < pixels.height; y += batch_rows) {
+                stop.set_error_if_cancelled ();
+                import_pixels (pixels, left, top, y, int.min (batch_rows, pixels.height - y), stop);
+                var idle = new IdleSource ();
+                idle.set_callback (() => {
+                    import_strip.callback ();
+                    return Source.REMOVE;
+                });
+                idle.attach (MainContext.ref_thread_default ());
+                yield;
+            }
+        }
+
+        /** Copies validated canonical rows into a not-yet-published raster. */
+        private void import_pixels (PixelBuffer pixels, int left, int top, int first_row,
+                                    int row_count, Cancellable? cancel) throws Error {
+            validate_region (PixelRegion (left, top, pixels.width, pixels.height));
             unowned uint8[] source = pixels.bytes.get_data ();
-            for (var y = 0; y < pixels.height; y++) {
+            for (int y = first_row; y < first_row + row_count; y++) {
                 cancel?.set_error_if_cancelled ();
                 for (var x = 0; x < pixels.width; x++) {
                     var color = PixelStorage.read (PixelFormat.RGBA32F, source,
                         y * pixels.stride + x * 16);
-                    result.validate_color (color);
-                    PixelStorage.write (format, result.storage,
-                        y * result.stride + x * result.pixel_bytes, color);
+                    validate_color (color);
+                    PixelStorage.write (format, storage,
+                        (top + y) * stride + (left + x) * pixel_bytes, color);
                 }
             }
-            cancel?.set_error_if_cancelled ();
-            return result;
         }
 
         /** Reads a single pixel in linear sRGB with straight alpha. */
@@ -176,6 +249,9 @@ namespace ImageKit {
                                             throws Error {
             validate_region (region);
             cancel?.set_error_if_cancelled ();
+            if (!PixelBuffer.supports_dimensions (region.width, region.height)) {
+                throw new ImageError.MEMORY ("Region exceeds the canonical snapshot budget");
+            }
             int output_stride = region.width * 16;
             var result = new uint8[output_stride * region.height];
             for (var y = 0; y < region.height; y++) {

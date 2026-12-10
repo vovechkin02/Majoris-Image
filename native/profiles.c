@@ -76,6 +76,21 @@ cmsHPROFILE image_sequence_rec2020_profile(void)
     return profile;
 }
 
+/** Identifies ICC LUT or multi-process-element transforms that supersede matrix colorants. */
+static gboolean has_lut_tags(cmsHPROFILE profile)
+{
+    const cmsTagSignature tags[] = {cmsSigAToB0Tag, cmsSigAToB1Tag, cmsSigAToB2Tag,
+        cmsSigBToA0Tag, cmsSigBToA1Tag, cmsSigBToA2Tag, cmsSigDToB0Tag, cmsSigDToB1Tag,
+        cmsSigDToB2Tag, cmsSigDToB3Tag, cmsSigBToD0Tag, cmsSigBToD1Tag, cmsSigBToD2Tag,
+        cmsSigBToD3Tag};
+    for (unsigned index = 0; index < G_N_ELEMENTS(tags); index++) {
+        if (cmsIsTag(profile, tags[index])) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /** Rejects unrelated or LUT-based ICC profiles before copying normalized RGB codes. */
 bool image_sequence_rec2020_profile_matches(const void *data, size_t size)
 {
@@ -86,13 +101,7 @@ bool image_sequence_rec2020_profile_matches(const void *data, size_t size)
     cmsHPROFILE expected = image_sequence_rec2020_profile();
     bool ok = profile && expected && cmsGetColorSpace(profile) == cmsSigRgbData &&
         cmsGetPCS(profile) == cmsSigXYZData && cmsIsMatrixShaper(profile) &&
-        !cmsIsTag(profile, cmsSigAToB0Tag) && !cmsIsTag(profile, cmsSigAToB1Tag) &&
-        !cmsIsTag(profile, cmsSigAToB2Tag) && !cmsIsTag(profile, cmsSigBToA0Tag) &&
-        !cmsIsTag(profile, cmsSigBToA1Tag) && !cmsIsTag(profile, cmsSigBToA2Tag) &&
-        !cmsIsTag(profile, cmsSigDToB0Tag) && !cmsIsTag(profile, cmsSigDToB1Tag) &&
-        !cmsIsTag(profile, cmsSigDToB2Tag) && !cmsIsTag(profile, cmsSigDToB3Tag) &&
-        !cmsIsTag(profile, cmsSigBToD0Tag) && !cmsIsTag(profile, cmsSigBToD1Tag) &&
-        !cmsIsTag(profile, cmsSigBToD2Tag) && !cmsIsTag(profile, cmsSigBToD3Tag);
+        !has_lut_tags(profile);
     const cmsTagSignature colors[] = {cmsSigRedColorantTag, cmsSigGreenColorantTag,
                                       cmsSigBlueColorantTag, cmsSigMediaWhitePointTag};
     const cmsTagSignature curves[] = {cmsSigRedTRCTag, cmsSigGreenTRCTag, cmsSigBlueTRCTag};
@@ -170,7 +179,11 @@ static cmsHPROFILE make_profile(const char *name)
     if (!strcmp(name, "display-p3")) {
         primaries = (cmsCIExyYTRIPLE){{.68, .32, 1}, {.265, .69, 1}, {.15, .06, 1}};
         cmsHPROFILE srgb = cmsCreate_sRGBProfile();
-        curve = cmsDupToneCurve(cmsReadTag(srgb, cmsSigRedTRCTag));
+        if (!srgb) {
+            return NULL;
+        }
+        const cmsToneCurve *source_curve = cmsReadTag(srgb, cmsSigRedTRCTag);
+        curve = source_curve ? cmsDupToneCurve(source_curve) : NULL;
         cmsCloseProfile(srgb);
     } else if (!strcmp(name, "rec2020-sdr")) {
         cmsHPROFILE result = image_sequence_rec2020_profile();
@@ -201,11 +214,92 @@ static cmsHPROFILE make_profile(const char *name)
     cmsFreeToneCurve(curve);
     if (result) {
         cmsMLU *label = cmsMLUalloc(NULL, 1);
-        cmsMLUsetASCII(label, "en", "US", name);
-        cmsWriteTag(result, cmsSigProfileDescriptionTag, label);
-        cmsMLUfree(label);
+        if (label) {
+            cmsMLUsetASCII(label, "en", "US", name);
+            cmsWriteTag(result, cmsSigProfileDescriptionTag, label);
+            cmsMLUfree(label);
+        }
     }
     return result;
+}
+
+/** Resolves the encoder profile and borrows the source ICC bytes when requested. */
+static cmsHPROFILE resolve_output_profile(VipsImage *linear, const char *name,
+                                         const void **bytes, size_t *size)
+{
+    *bytes = NULL;
+    *size = 0;
+    cmsHPROFILE profile;
+    if (!strcmp(name, "source") && vips_image_get_typeof(linear, "majoris-image-source-icc")) {
+        if (vips_image_get_blob(linear, "majoris-image-source-icc", bytes, size) ||
+            !*bytes || !*size || *size > 4 * 1024 * 1024) {
+            return NULL;
+        }
+        profile = cmsOpenProfileFromMem(*bytes, (cmsUInt32Number)*size);
+    } else {
+        profile = make_profile(name);
+    }
+    if (profile && (cmsGetColorSpace(profile) != cmsSigRgbData ||
+        !cmsIsIntentSupported(profile, INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_OUTPUT))) {
+        cmsCloseProfile(profile);
+        return NULL;
+    }
+    return profile;
+}
+
+/** Uses the same bounded profile and colorants as the subsequent ICC encode. */
+VipsImage *image_codec_tone_map_for_profile(VipsImage *image, int mode,
+                                           const char *profile_name, GError **error)
+{
+    if (!image || !profile_name || mode < 0 || mode > 2) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Invalid destination tone-mapping profile or mode");
+        return NULL;
+    }
+    g_autoptr(VipsImage) linear = image_codec_to_linear(image, error);
+    if (!linear) {
+        return NULL;
+    }
+    if (!strcmp(profile_name, "source") &&
+        !vips_image_get_typeof(linear, "majoris-image-source-icc")) {
+        return image_codec_tone_map(linear, mode, error);
+    }
+    const void *bytes;
+    size_t size;
+    cmsHPROFILE profile = resolve_output_profile(linear, profile_name, &bytes, &size);
+    if (!profile) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Cannot use the requested RGB output profile");
+        return NULL;
+    }
+    // Do not derive a matrix gamut from a LUT profile, even if it has fallback colorants.
+    gboolean matrix_profile = cmsIsMatrixShaper(profile) && cmsGetPCS(profile) == cmsSigXYZData &&
+        !has_lut_tags(profile);
+    g_autofree uint8_t *owned = NULL;
+    if (matrix_profile && !bytes) {
+        cmsUInt32Number length = 0;
+        if (cmsSaveProfileToMem(profile, NULL, &length) && length && length <= 4 * 1024 * 1024) {
+            owned = g_try_malloc(length);
+            if (owned && cmsSaveProfileToMem(profile, owned, &length)) {
+                bytes = owned;
+                size = length;
+            }
+        }
+    }
+    ImageHdrIccMatrix matrix;
+    gboolean valid = matrix_profile && bytes &&
+        image_codec_icc_linear_matrix(bytes, size, false, &matrix);
+    cmsCloseProfile(profile);
+    if (valid) {
+        return image_codec_tone_map_for_matrix(linear, mode, &matrix, error);
+    }
+    if (!matrix_profile && !strcmp(profile_name, "source")) {
+        // Preserve the historical conservative behavior for non-matrix source profiles.
+        return image_codec_tone_map(linear, mode, error);
+    }
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                        "Cannot derive destination ICC colorants for tone mapping");
+    return NULL;
 }
 
 /** Converts one bounded region directly from working linear RGB to encoded RGB. */
@@ -300,21 +394,8 @@ VipsImage *image_codec_convert_profile(VipsImage *linear, const char *profile_na
     cmsHPROFILE profile = NULL;
     void *owned = NULL;
     VipsImage *output = NULL;
-    if (!strcmp(profile_name, "source") &&
-        vips_image_get_typeof(linear, "majoris-image-source-icc")) {
-        if (vips_image_get_blob(linear, "majoris-image-source-icc", &source_profile,
-                                &source_size)) {
-            goto fail;
-        }
-        if (!source_size || source_size > 4 * 1024 * 1024) {
-            goto fail;
-        }
-        profile = cmsOpenProfileFromMem(source_profile, (cmsUInt32Number)source_size);
-    } else {
-        profile = make_profile(profile_name);
-    }
-    if (!profile || cmsGetColorSpace(profile) != cmsSigRgbData ||
-        !cmsIsIntentSupported(profile, INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_OUTPUT)) {
+    profile = resolve_output_profile(linear, profile_name, &source_profile, &source_size);
+    if (!profile) {
         vips_error("ImageKit", "%s", "Cannot use the requested RGB output profile");
         goto fail;
     }

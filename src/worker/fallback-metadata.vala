@@ -344,7 +344,7 @@ namespace ImageKit {
         }
 
         /** Creates a verified metadata-only donor for a native container writer. */
-        internal string? prepare_donor (string output, ExportOptions settings) throws Error {
+        internal string? prepare_donor (string output, EncoderSettings settings) throws Error {
             filter_carrier (settings.format, settings.metadata_mode ());
             if (empty ()) {
                 return null;
@@ -376,7 +376,7 @@ namespace ImageKit {
         }
 
         /** Attaches selected metadata after encoding without replacing color or geometry. */
-        internal void write (string path, ExportOptions settings, string? donor = null,
+        internal void write (string path, EncoderSettings settings, string? donor = null,
                              bool animation = false) throws Error {
             if (animation && settings.format == "webp") {
                 filter_carrier ("webp-animation", settings.metadata_mode ());

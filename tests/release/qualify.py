@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,16 @@ from package_evidence import verify as verify_packages
 from source_release import source_digest
 from verify_image_corpus import verify_manifest
 from verify_raw_fixtures import verify as verify_raw
+
+RASTER_SAMPLES = 3
+RASTER_BENCHMARKS = {
+    "Large mutable raster import and export performance": (
+        "export-24mp", "import-24mp", "region-export",
+    ),
+    "GTK large mutable canvas presentation performance": (
+        "canvas-24mp-visible", "canvas-24mp-dirty",
+    ),
+}
 
 CORE_TESTS = {
     "Source declaration documentation",
@@ -36,6 +47,7 @@ CORE_TESTS = {
     "Shared binary fields and IAS1 staging",
     "Original-resolution crop and geometry fidelity",
     "Mutable pixel storage and snapshots",
+    "Large mutable raster import and export",
     "Release qualification evidence policy",
     "Clean source and package qualification policy",
     "Real-world corpus preflight policy",
@@ -318,6 +330,75 @@ def verify_test_results(
     return len(mandatory)
 
 
+def performance_logs(build: Path) -> tuple[Path, ...]:
+    """Locate only logs belonging to the dedicated fresh performance run."""
+    directory = build / "meson-logs"
+    return tuple(directory / name for name in (
+        "performance-qualification.json", "benchmarklog-performance-qualification.json",
+        "testlog-performance-qualification.json",
+    ))
+
+
+def read_raster_measurements(log: Path) -> dict:
+    """Validate complete positive per-phase timings and Linux RSS high-water marks."""
+    measurements = {}
+    for line in log.read_text(encoding="utf-8").splitlines():
+        record = json.loads(line)
+        name = record["name"].split(" / ")[-1]
+        if name not in RASTER_BENCHMARKS:
+            continue
+        output = record.get("stdout")
+        if not isinstance(output, str):
+            raise ValueError(f"Missing raster benchmark output: {name}")
+        rows = re.findall(
+            r"^Raster-phase ([a-z0-9-]+) elapsed_us=(\d+) peak_rss_kib=(\d+)$",
+            output, re.MULTILINE,
+        )
+        phases = RASTER_BENCHMARKS[name]
+        if tuple(row[0] for row in rows) != phases * RASTER_SAMPLES:
+            raise ValueError(f"Missing, duplicate or unordered raster phases: {name}")
+        peak = 0
+        for index, (phase, elapsed, rss) in enumerate(rows):
+            if index % len(phases) == 0:
+                peak = 0  # Each isolated execution starts a fresh process.
+            elapsed, rss = int(elapsed), int(rss)
+            if elapsed <= 0 or rss <= 0 or rss < peak:
+                raise ValueError(f"Invalid raster measurement: {phase}")
+            measurements.setdefault(phase, []).append({"elapsed_us": elapsed, "peak_rss_kib": rss})
+            peak = rss
+    expected = {phase for phases in RASTER_BENCHMARKS.values() for phase in phases}
+    if measurements.keys() != expected:
+        raise ValueError("Incomplete raster measurements")
+    return measurements
+
+
+def verify_performance_results(build: Path) -> dict:
+    """Execute every registered performance benchmark and bind the fresh log."""
+    selected = {
+        item["name"] for item in load_json(build / "meson-info/intro-benchmarks.json")
+        if any(suite.rsplit(":", 1)[-1] == "performance" for suite in item["suite"])
+    }
+    if not RASTER_BENCHMARKS.keys() <= selected:
+        raise ValueError("Required large-raster benchmarks are not registered")
+    candidates = performance_logs(build)
+    for path in candidates:
+        path.unlink(missing_ok=True)
+    run("meson", "test", "-C", str(build), "--benchmark", "--suite", "performance",
+        "--logbase", "performance-qualification", "--print-errorlogs", timeout=14400)
+    logs = [path for path in candidates if path.is_file()]
+    if len(logs) != 1:
+        raise ValueError("Expected one fresh performance qualification log")
+    results = read_test_results(logs[0])
+    if set(results) != selected or any(result != "OK" for result in results.values()):
+        raise ValueError("Performance qualification omitted or failed benchmarks")
+    return {
+        "log": logs[0].name,
+        "sha256": hashlib.sha256(logs[0].read_bytes()).hexdigest(),
+        "benchmarks": sorted(selected),
+        "raster_measurements": read_raster_measurements(logs[0]),
+    }
+
+
 def verify_abi(build: Path, gtk: bool, without_glycin: bool) -> None:
     """Checks versioned exported-symbol baselines for the selected release mode."""
     scripts = Path(__file__).resolve().parent
@@ -410,8 +491,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.variant == "release":
         run(sys.executable, str(Path(__file__).with_name("installed_consumers.py")), "--gainmap")
-        run("meson", "test", "-C", str(build), "--benchmark", "--suite", "performance")
         try:
+            performance = verify_performance_results(build)
             verify_packages(root, evidence)
             verify_cycle_logs(build / "meson-logs", evidence)
             if source_digest(root) != digest:
@@ -426,6 +507,7 @@ def main(argv: list[str] | None = None) -> int:
             ).hexdigest(),
             "installation_cycles": 2, "cycle_log_sha256": evidence["cycle_log_sha256"],
             "performance_workloads": "executed_not_compared",
+            "performance_evidence": performance,
             "physical_display": "not_measured", "physical_gpu": "not_measured",
             "application_repositories": "not_tested",
         }, indent=2) + "\n", encoding="utf-8")

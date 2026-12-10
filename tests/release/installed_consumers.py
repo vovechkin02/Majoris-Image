@@ -23,6 +23,7 @@ TOOL_TIMEOUT_SECONDS = 60
 GTK_TIMEOUT_SECONDS = 25
 WORKFLOW_TIMEOUT_SECONDS = 180
 CANVAS_TIMEOUT_SECONDS = 60
+LARGE_RASTER_TIMEOUT_SECONDS = 300
 STRESS_PREVIEW_TIMEOUT_SECONDS = 120
 STRESS_SELECTION_COUNT = 96
 STRESS_THUMBNAIL_ROUNDS = 12
@@ -105,6 +106,12 @@ def check_headless(env: dict[str, str]) -> None:
         TESTS / "integration/test-typed-component.vala", "-o", "typed-check",
     )
     run(env, "./typed-check", FIXTURES / "rgb16.png", timeout=WORKFLOW_TIMEOUT_SECONDS)
+    run(
+        env, "valac", "--pkg", CORE_PACKAGE, "-X", "-lm",
+        TESTS / "integration/test-large-mutable-pixels.vala",
+        TESTS / "support/raster-measurement.vala", "-o", "large-raster-check",
+    )
+    run(env, "./large-raster-check", timeout=LARGE_RASTER_TIMEOUT_SECONDS)
     linked = run(env, "ldd", "./headless", capture=True)
     leaked = [
         line for line in linked.splitlines() if re.search(r"libgtk|libgdk-", line)
@@ -193,6 +200,7 @@ def check_canvas(env: dict[str, str]) -> None:
         "-X",
         "-lm",
         TESTS / "integration/test-image-canvas.vala",
+        TESTS / "support/raster-measurement.vala",
         "-o",
         "canvas-check",
     )
@@ -353,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
             check_introspection_and_thumbnail(env)
             print(
                 "Installed headless, Vala GTK, C GtkBuilder, introspection, "
-                "Photos export, canvas and thumbnail consumers passed"
+                "Photos export, large raster, canvas and thumbnail consumers passed"
             )
     except subprocess.CalledProcessError as error:
         if error.output:

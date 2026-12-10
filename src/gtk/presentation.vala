@@ -183,23 +183,7 @@ namespace ImageKit {
             var pixels = yield document.render_preview (worker_tone_map (decision.tone_map,
                 decision.encoding), stop);
             return yield presentation_texture_for_encoding (pixels, decision.encoding, stop,
-                document.tone_mode);
-        }
-
-        /** Renders an original media frame through the same presentation policy as a document. */
-        internal static async Gdk.Texture render_media_texture (MediaFrame? frame, MediaFrameSource? source,
-            int edge, PresentationDecision decision, Cancellable stop) throws Error {
-            var decoder = new DecoderRegistry ();
-            var recipe = new RenderOptions ();
-            MediaFrame preview;
-            var tone_map = worker_tone_map (decision.tone_map, decision.encoding);
-            if (frame != null) {
-                preview = yield decoder.render_media_frame (frame, recipe, edge, tone_map, stop);
-            } else {
-                assert (source != null);
-                preview = yield decoder.render_media_source (source, recipe, edge, tone_map, stop);
-            }
-            return yield presentation_texture_for_encoding (preview.pixels, decision.encoding, stop);
+                document.tone_mapping ());
         }
 
         /** Describes a safe working-space fallback if color texture preparation failed. */

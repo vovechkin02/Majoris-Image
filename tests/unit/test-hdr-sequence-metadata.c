@@ -5,6 +5,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include <png.h>
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
 #include <avif/avif.h>
@@ -33,11 +35,11 @@ static void write_frame_samples(const char *path, int transfer, const char *disp
         cmsHPROFILE profile = image_sequence_rec2020_profile();
         cmsUInt32Number size = 0;
         assert(profile && cmsSaveProfileToMem(profile, NULL, &size));
-        unsigned char *bytes = malloc(size);
+        unsigned char *bytes = g_try_malloc(size);
         assert(bytes && cmsSaveProfileToMem(profile, bytes, &size));
         assert(image_sequence_rec2020_profile_matches(bytes, size));
         png_set_iCCP(png, info, "Rec.2020 SDR", PNG_COMPRESSION_TYPE_BASE, bytes, size);
-        free(bytes);
+        g_free(bytes);
         cmsCloseProfile(profile);
     }
     png_write_info(png, info);
@@ -152,9 +154,9 @@ static void check_sequence(const char *source, const char *stage, const char *ta
     assert(frame.depth == 16 && frame.transfer == (unsigned)transfer && frame.count == 2);
     assert(frame.loops == 3 && frame.duration_us == 75000 && frame.timestamp_us == 50000);
     assert(frame.pixels[0] == 0x7f && frame.pixels[1] == 0xff);
-    free(frame.pixels);
+    g_free(frame.pixels);
     assert(image_sequence_read_apng_composited(target, 1, &frame));
-    free(frame.pixels);
+    g_free(frame.pixels);
     unsigned visited = 0;
     assert(image_codec_visit_apng(target, 0, 2, check_apng_frame_metadata, &visited));
     assert(visited == 2);
@@ -327,7 +329,7 @@ static void check_jxl_sequence(const char *source, const char *stage, const char
     assert(frame.jxl_linear_below >= 0);
     assert(frame.duration_us == 75000 && frame.timestamp_us == 50000);
     assert(frame.pixels[0] == 0x7f && frame.pixels[1] == 0xff);
-    free(frame.pixels);
+    g_free(frame.pixels);
     assert(!unlink(target));
     if (transfer == 16 || transfer == 18) {
         bool relative = transfer == 18;
@@ -338,7 +340,7 @@ static void check_jxl_sequence(const char *source, const char *stage, const char
         assert(frame.jxl_min_nits == 0 && frame.jxl_linear_below == threshold);
         assert(frame.jxl_relative_to_max_display == relative);
         assert(frame.duration_us == 75000 && frame.timestamp_us == 50000);
-        free(frame.pixels);
+        g_free(frame.pixels);
         assert(!unlink(target));
         // The transparent black pixel in this fixture makes a positive minimum invalid.
         assert(!image_sequence_write_jxl_tone(stage, target, 16, transfer, 100,
@@ -417,7 +419,7 @@ static void check_wide_sdr_sequence(const char *source, const char *stage, const
     assert(image_sequence_read_apng(target, 1, &frame));
     assert(frame.transfer == 14 && frame.depth == 16 && frame.duration_us == 75000);
     assert(frame.pixels[0] == 0x7f && frame.pixels[1] == 0xff);
-    free(frame.pixels);
+    g_free(frame.pixels);
     assert(!unlink(target));
     write_frame(source, 13, NULL);
     write_stage(source, source, stage);

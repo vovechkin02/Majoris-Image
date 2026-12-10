@@ -148,13 +148,211 @@ namespace ImageKit {
             }
         }
 
+        /** Resolves the standard directory name without accepting arbitrary path components. */
+        private static string desktop_directory (ThumbnailSize size) throws Error {
+            switch (size) {
+                case ThumbnailSize.NORMAL:
+                    return "normal";
+                case ThumbnailSize.LARGE:
+                    return "large";
+                case ThumbnailSize.EXTRA_LARGE:
+                    return "x-large";
+                case ThumbnailSize.DOUBLE_EXTRA_LARGE:
+                    return "xx-large";
+                default:
+                    throw new IOError.INVALID_ARGUMENT ("Unknown desktop thumbnail size");
+            }
+        }
+
+        /** Resolves the user cache root for standard desktop thumbnails. */
+        private static File desktop_root () {
+            return File.new_for_path (Path.build_filename (Environment.get_user_cache_dir (),
+                "thumbnails"));
+        }
+
+        /** Returns whether source identity is suitable for persistent desktop caching. */
+        private static bool desktop_eligible (ImageSource source, FileInfo info) {
+            var root = desktop_root ();
+            return !source.is_temporary () && !source.file.equal (root) &&
+                !source.file.has_prefix (root) &&
+                info.has_attribute (FileAttribute.ACCESS_CAN_READ) &&
+                info.get_attribute_boolean (FileAttribute.ACCESS_CAN_READ) &&
+                info.has_attribute (FileAttribute.TIME_MODIFIED) &&
+                info.has_attribute (FileAttribute.STANDARD_SIZE) &&
+                source_stamp (source.file, info) != "";
+        }
+
+        /** Queries source identity and checks read access before disclosing cached pixels. */
+        private static async FileInfo desktop_info (ImageSource source, Cancellable stop)
+            throws Error {
+            var info = yield source.file.query_info_async (
+                STAMP_ATTRIBUTES + ",access::can-read", 0, Priority.LOW, stop);
+            if (info.get_file_type () != FileType.REGULAR) {
+                throw new IOError.INVALID_ARGUMENT ("The image source must be a regular file");
+            }
+            if (info.has_attribute (FileAttribute.ACCESS_CAN_READ) &&
+                !info.get_attribute_boolean (FileAttribute.ACCESS_CAN_READ)) {
+                throw new IOError.PERMISSION_DENIED ("Cannot read the thumbnail source");
+            }
+            stop.set_error_if_cancelled ();
+            return info;
+        }
+
+        /** Resolves a URI-derived standard cache filename for one desktop size. */
+        private static File desktop_entry (ImageSource source, string directory) {
+            var key = Checksum.compute_for_string (ChecksumType.MD5, source.file.get_uri ());
+            return desktop_root ().get_child (directory).get_child (key + ".png");
+        }
+
+        /** Rejects obsolete or foreign cache identity, including optional source size and stamp. */
+        private static async Bytes? read_desktop (File saved, int edge, ImageSource source,
+                                                   FileInfo info, Cancellable stop) throws Error {
+            if (!safe_directory (desktop_root ().get_path ()) ||
+                !safe_directory (saved.get_parent ().get_path ())) {
+                return null;
+            }
+            var png = yield read_cache_bytes (saved, stop);
+            if (png == null) {
+                return null;
+            }
+            var stamp = source_stamp (source.file, info);
+            var digest = Checksum.compute_for_string (ChecksumType.SHA256, stamp);
+            if (!matches_desktop (png, edge, source.file.get_uri (),
+                info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED).to_string (),
+                info.get_size ().to_string (), digest)) {
+                return null;
+            }
+            yield check_desktop_source (source, stamp, stop);
+            return png;
+        }
+
+        /** Revalidates source identity and readability immediately before returning pixels. */
+        private static async void check_desktop_source (ImageSource source, string stamp,
+                                                         Cancellable stop) throws Error {
+            var current = yield desktop_info (source, stop);
+            if (!desktop_eligible (source, current) || stamp != source_stamp (source.file, current)) {
+                throw new ImageError.SOURCE_CHANGED ("Image changed during desktop thumbnail access");
+            }
+        }
+
+        /** Looks up a standard cached PNG without creating cache directories or launching a worker. */
+        internal async Bytes? lookup_desktop (ImageSource source, ThumbnailSize size,
+                                              Cancellable? cancel) throws Error {
+            var directory = desktop_directory (size);
+            var stop = cancel ?? new Cancellable ();
+            var info = yield desktop_info (source, stop);
+            if (!desktop_eligible (source, info)) {
+                return null;
+            }
+            return yield read_desktop (desktop_entry (source, directory), (int) size,
+                source, info, stop);
+        }
+
+        /** Reuses a valid desktop PNG or generates and atomically publishes a fresh one. */
+        internal async Bytes get_desktop (ImageSource source, ThumbnailSize size,
+                                          Cancellable? cancel) throws Error {
+            var directory = desktop_directory (size);
+            var stop = cancel ?? new Cancellable ();
+            var info = yield desktop_info (source, stop);
+            if (!desktop_eligible (source, info)) {
+                return yield generate_uncached (source, (int) size, stop);
+            }
+            var saved = desktop_entry (source, directory);
+            var stamp = source_stamp (source.file, info);
+            var cached = yield read_desktop (saved, (int) size, source, info, stop);
+            if (cached != null) {
+                return cached;
+            }
+            var locks = Path.build_filename (Environment.get_user_cache_dir (),
+                "majoris-image", "desktop-thumbnail-locks");
+            var private_root = Path.get_dirname (locks);
+            if (!prepare_directory (desktop_root ().get_path ()) ||
+                !prepare_directory (saved.get_parent ().get_path ()) ||
+                !prepare_directory (private_root) || !prepare_directory (locks)) {
+                var uncached = yield generate_uncached (source, (int) size, stop);
+                yield check_desktop_source (source, stamp, stop);
+                return uncached;
+            }
+            // Separate lock namespace keeps non-PNG files out of standard size directories.
+            var stripe = saved.get_basename ().substring (0, 3);
+            var lock_path = Path.build_filename (locks, directory + "-" + stripe + ".lock");
+            int fd = -1;
+            try {
+                while ((fd = try_lock (lock_path)) == -2) {
+                    stop.set_error_if_cancelled ();
+                    var wait = new TimeoutSource (25);
+                    wait.set_callback (() => {
+                        get_desktop.callback ();
+                        return Source.REMOVE;
+                    });
+                    wait.attach (MainContext.get_thread_default ());
+                    yield;
+                }
+                stop.set_error_if_cancelled ();
+                yield check_desktop_source (source, stamp, stop);
+                if (fd >= 0) {
+                    cached = yield read_desktop (saved, (int) size, source, info, stop);
+                    if (cached != null) {
+                        return cached;
+                    }
+                }
+                var png = yield generate_uncached (source, (int) size, stop);
+                yield check_desktop_source (source, stamp, stop);
+                if (fd >= 0) {
+                    try {
+                        var digest = Checksum.compute_for_string (ChecksumType.SHA256, stamp);
+                        png = stamp_desktop (png, (int) size, source.file.get_uri (),
+                            info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED).to_string (),
+                            info.get_size ().to_string (), digest);
+                        stop.set_error_if_cancelled ();
+                        if (safe_directory (desktop_root ().get_path ()) &&
+                            safe_directory (saved.get_parent ().get_path ())) {
+                            yield publish (saved.get_path (), png, stop);
+                        }
+                    } catch (IOError.CANCELLED error) {
+                        throw error;
+                    } catch (Error error) {
+                        debug ("Desktop thumbnail cache write: %s", error.message);
+                    }
+                }
+                yield check_desktop_source (source, stamp, stop);
+                return png;
+            } finally {
+                if (fd >= 0) {
+                    release_lock (fd);
+                }
+            }
+        }
+
+        /** Creates a private cache directory or checks the existing directory's ownership. */
+        private static bool prepare_directory (string path) {
+            return DirUtils.create_with_parents (path, 0700) == 0 && safe_directory (path);
+        }
+
+        /** Rejects symlinks, foreign owners and non-private cache directories. */
+        [CCode (cname = "image_desktop_cache_directory_safe")]
+        private extern static bool safe_directory (string path);
+
+        /** Verifies standard desktop PNG identity against the queried source. */
+        [CCode (cname = "image_desktop_thumbnail_matches")]
+        private extern static bool matches_desktop (Bytes png, int edge, string uri,
+            string mtime, string source_size, string stamp);
+
+        /** Adds standard identity and a stronger source stamp without changing PNG pixels. */
+        [CCode (cname = "image_desktop_thumbnail_stamp")]
+        private extern static Bytes stamp_desktop (Bytes png, int edge, string uri,
+            string mtime, string source_size, string stamp) throws Error;
+
         /** Reads a thumbnail only when its cached metadata and PNG bytes are valid. */
         private static async Bytes? read_cached (File saved, int edge, Cancellable stop) throws Error {
+            var value = yield read_cache_bytes (saved, stop);
+            return value != null && valid_png (value, edge) ? value : null;
+        }
+
+        /** Reads a bounded cache entry without following its final component. */
+        private static async Bytes? read_cache_bytes (File saved, Cancellable stop) throws Error {
             try {
-                var value = yield WorkerClient.read_output (saved.get_path (), MAX_PNG, stop);
-                if (valid_png (value, edge)) {
-                    return value;
-                }
+                return yield WorkerClient.read_output (saved.get_path (), MAX_PNG, stop);
             } catch (IOError.CANCELLED e) {
                 throw e;
             } catch (Error e) {

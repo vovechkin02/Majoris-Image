@@ -329,9 +329,9 @@ namespace ImageKit {
             options.validate ();
             var hdr = options.output_hdr (source_hdr);
             var items = kind == ImageFormat.HEIF || kind == ImageFormat.AVIF;
-            var profile_allowed = options.profile == "source" ||
-                (hdr ? options.profile == (items ? "rec2020" : "linear-srgb") :
-                    options.profile in sequence_sdr_profiles (true));
+            var profile_allowed = options.color_profile () == EncoderColorProfile.SOURCE ||
+                (hdr ? options.color_profile () == (items ? EncoderColorProfile.REC2020 : EncoderColorProfile.LINEAR_SRGB) :
+                    options.color_profile () in sequence_sdr_profiles (true));
             var advanced = EncoderLayouts.uses_advanced_collection (this, options, hdr);
             var geometry = EncoderLayouts.texture_layout_name (this, options);
             if ((options.measures_hdr_light () && !(items && hdr && is_direct_hdr (options))) ||
@@ -340,7 +340,7 @@ namespace ImageKit {
                 (geometry in new string[] { "mip-chain", "cube-mip-chain", "mip-array",
                     "cube-array-mip-chain" } &&
                     (options.width != 0 || options.height != 0 || options.scale != 1)) ||
-                (options.metadata != "remove-all" && !(items && options.metadata == "compatible")) ||
+                (options.metadata_mode () != ExportMetadataMode.REMOVE_ALL && !(items && options.metadata_mode () == ExportMetadataMode.COMPATIBLE)) ||
                 (!EncoderLayouts.uses_icon_collection_profile (this, options) && options.compression in new string[] {
                     "dib", "mono", "jp2", "indexed1", "indexed4",
                     "indexed8", "rle4", "rle8" }) ||
@@ -380,12 +380,13 @@ namespace ImageKit {
         }
 
         /** Shares the advertised and accepted SDR profile choices for sequences. */
-        private string[] sequence_sdr_profiles (bool pages) {
+        private EncoderColorProfile[] sequence_sdr_profiles (bool pages) {
             if (pages && kind == ImageFormat.TIFF) {
                 return profiles (false);
             }
             return supports_wide_sdr_staging (pages) ?
-                new string[] { "srgb", "rec2020-sdr" } : new string[] { "srgb" };
+                new EncoderColorProfile[] { EncoderColorProfile.SRGB, EncoderColorProfile.REC2020_SDR } :
+                new EncoderColorProfile[] { EncoderColorProfile.SRGB };
         }
 
         /** Identifies the new native sequence writer rather than the legacy strip saver. */
@@ -429,24 +430,27 @@ namespace ImageKit {
             var direct = hdr && is_direct_hdr (options);
             bool profile_allowed;
             if (hdr) {
-                profile_allowed = options.profile == "source" ||
-                    options.profile == (pages && !direct ? "linear-srgb" : "rec2020");
+                profile_allowed = options.color_profile () == EncoderColorProfile.SOURCE ||
+                    options.color_profile () == (pages && !direct ? EncoderColorProfile.LINEAR_SRGB : EncoderColorProfile.REC2020);
             } else {
-                profile_allowed = options.profile == "source" ||
-                    options.profile in sequence_sdr_profiles (pages);
+                profile_allowed = options.color_profile () == EncoderColorProfile.SOURCE ||
+                    options.color_profile () in sequence_sdr_profiles (pages);
             }
             if ((options.measures_hdr_light () && !pages && (kind != ImageFormat.HEIF &&
                 kind != ImageFormat.AVIF && kind != ImageFormat.PNG)) ||
                 (!supports_animation () && !pages) ||
                 (EncoderLayouts.uses_precision_layout (this, options) &&
-                    (!pages || (!hdr && !(options.profile in new string[] { "source", "srgb" })))) ||
+                    (!pages || (!hdr && !(options.color_profile () in new EncoderColorProfile[] { EncoderColorProfile.SOURCE, EncoderColorProfile.SRGB })))) ||
                 (hdr && !pages && !supports_direct_hdr ()) ||
                 (kind == ImageFormat.HEIF && options.lossless) ||
                 (hdr && !pages && !is_direct_hdr (options)) ||
                 !profile_allowed ||
-                (options.metadata != "remove-all" && !(pages && options.retain_page_metadata) &&
-                    !(!pages && supports_animation_metadata () && options.metadata in new string[] {
-                        "compatible", "remove-gps", "remove-identifying" })) ||
+                (options.metadata_mode () != ExportMetadataMode.REMOVE_ALL && !(pages && options.retain_page_metadata) &&
+                    !(!pages && supports_animation_metadata () && options.metadata_mode () in new ExportMetadataMode[] {
+                    ExportMetadataMode.COMPATIBLE,
+                    ExportMetadataMode.REMOVE_GPS,
+                    ExportMetadataMode.REMOVE_IDENTIFYING
+                })) ||
                 (options.retain_hdr_mastering && !((kind == ImageFormat.PNG ||
                     kind == ImageFormat.HEIF || kind == ImageFormat.AVIF || pages) && direct)) ||
                 options.width > MAX_ANIMATION_EDGE || options.height > MAX_ANIMATION_EDGE ||
@@ -481,11 +485,12 @@ namespace ImageKit {
             still.bit_depth = native_pages ? resolved.bit_depth : resolved.bit_depth > 8 ? 16 : 8;
             still.hdr = resolved.hdr;
             still.set_range_mode (resolved.hdr ? ExportRangeMode.HDR : ExportRangeMode.SDR);
-            still.profile = resolved.hdr ? (linear_pages ? "linear-srgb" : "rec2020") : "srgb";
-            if (!resolved.hdr && (settings.profile == "rec2020-sdr" ||
-                (kind == ImageFormat.TIFF && (settings.profile != "source" ||
+            still.set_color_profile (resolved.hdr ? (linear_pages ? EncoderColorProfile.LINEAR_SRGB :
+                EncoderColorProfile.REC2020) : EncoderColorProfile.SRGB);
+            if (!resolved.hdr && (settings.color_profile () == EncoderColorProfile.REC2020_SDR ||
+                (kind == ImageFormat.TIFF && (settings.color_profile () != EncoderColorProfile.SOURCE ||
                     still.retain_page_metadata)))) {
-                still.profile = settings.profile;
+                still.set_color_profile (settings.color_profile ());
             }
             if (pages && EncoderLayouts.uses_named_exr_channels (this, settings)) {
                 still.compression = "grayscale";
@@ -498,8 +503,8 @@ namespace ImageKit {
             // Animation metadata is global; only independent HEIF/AVIF items and native
             // TIFF pages carry descriptive tags in their own staged raster.
             if (!still.retain_page_metadata && !(pages && (kind == ImageFormat.HEIF ||
-                kind == ImageFormat.AVIF) && settings.metadata == "compatible")) {
-                still.metadata = "remove-all";
+                kind == ImageFormat.AVIF) && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE)) {
+                still.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
             }
             // JPEG XL tone metadata is global to the final animation, not its staging PNGs.
             still.jxl_min_nits = 0;
@@ -508,8 +513,8 @@ namespace ImageKit {
             // Timing is carried only by IAS1, never by an individual still request.
             // Static HDR metadata describes the final animation, not a staged frame.
             if ((kind == ImageFormat.PNG || (kind == ImageFormat.AVIF &&
-                !settings.retain_hdr_mastering && settings.mastering_display == "none")) && !pages) {
-                still.mastering_display = "none";
+                !settings.retain_hdr_mastering && settings.mastering_mode () == MasteringDisplay.NONE)) && !pages) {
+                still.set_mastering_mode (MasteringDisplay.NONE);
                 still.mastering_min_nits = 0;
                 still.mastering_max_nits = 0;
                 still.max_cll_nits = 0;
@@ -521,10 +526,10 @@ namespace ImageKit {
                 still.max_cll_nits = still.max_fall_nits = 0;
             }
             still.sequence_loop_count = -1;
-            still.sequence_timing = "exact";
+            still.set_timing_mode (SequenceTiming.EXACT);
             still.sequence_duration_ms = 0;
             if (resolved.hdr && !linear_pages) {
-                still.hdr_representation = representation (settings);
+                still.set_representation_mode (representation (settings));
             }
             if ((kind == ImageFormat.DDS || kind == ImageFormat.KTX ||
                 kind == ImageFormat.KTX2) &&
@@ -565,11 +570,11 @@ namespace ImageKit {
         internal int64 sequence_delay (int64 duration_us, ExportOptions options) throws Error {
             int64 quantum = kind == ImageFormat.GIF ? 10000 : 1000;
             int64 duration_ms;
-            if (options.sequence_timing == "constant") {
+            if (options.timing_mode () == SequenceTiming.CONSTANT) {
                 duration_ms = options.sequence_duration_ms;
             } else if (duration_us <= 0 || duration_us > 16777215000L) {
                 throw new ImageError.EXPORT ("Invalid source frame duration");
-            } else if (options.sequence_timing == "nearest") {
+            } else if (options.timing_mode () == SequenceTiming.NEAREST) {
                 duration_ms = int64.max (1, (duration_us + quantum / 2) / quantum) *
                     (quantum / 1000);
             } else {
@@ -595,35 +600,36 @@ namespace ImageKit {
         }
 
         /** Resolves the requested representation while preserving legacy gain-map defaults. */
-        internal string representation (ExportOptions options) {
-            if (options.hdr_representation != "legacy") {
-                return options.hdr_representation;
+        internal HdrRepresentation representation (ExportOptions options) {
+            if (options.representation_mode () != HdrRepresentation.LEGACY) {
+                return options.representation_mode ();
             }
-            return kind == ImageFormat.PNG ? "pq" : uses_gain_map () ? "gain-map" : "linear";
+            return kind == ImageFormat.PNG ? HdrRepresentation.PQ :
+                uses_gain_map () ? HdrRepresentation.GAIN_MAP : HdrRepresentation.LINEAR;
         }
 
         /** Identifies the JPEG XL forward or backward gain-map authoring modes. */
         internal bool is_jxl_gain_map (ExportOptions options) {
-            return kind == ImageFormat.JPEG_XL && (representation (options) == "gain-map" ||
+            return kind == ImageFormat.JPEG_XL && (representation (options) == HdrRepresentation.GAIN_MAP ||
                 options.uses_extended_gain_map_profile ());
         }
 
         /** Identifies explicitly selected Android-compatible PNG gain-map profiles. */
         internal bool is_png_gain_map (ExportOptions options) {
-            return kind == ImageFormat.PNG && (representation (options) == "gain-map" ||
+            return kind == ImageFormat.PNG && (representation (options) == HdrRepresentation.GAIN_MAP ||
                 options.uses_extended_gain_map_profile ());
         }
 
         /** Identifies integer PQ/HLG instead of linear or gain-map data. */
         internal bool is_direct_hdr (ExportOptions options) {
             var mode = representation (options);
-            return mode == "pq" || mode == "hlg";
+            return mode == HdrRepresentation.PQ || mode == HdrRepresentation.HLG;
         }
 
         /** Returns the transfer-specific permitted absolute channel peak. */
         internal double direct_peak (ExportOptions options) {
             return options.peak_luminance_nits != 0 ? options.peak_luminance_nits :
-                representation (options) == "hlg" ? 1000 : 10000;
+                representation (options) == HdrRepresentation.HLG ? 1000 : 10000;
         }
 
         /** Returns precision choices for the direct HDR representation. */
@@ -713,16 +719,18 @@ namespace ImageKit {
         }
 
         /** Lists the accepted profile requests for the chosen encoded representation. */
-        private string[] profiles (bool hdr) {
+        private EncoderColorProfile[] profiles (bool hdr) {
             if (hdr) {
                 return (uses_gain_map () || kind == ImageFormat.PNG) ?
-                    new string[] { "source", "rec2020" } :
-                    new string[] { "source", "linear-srgb" };
+                    new EncoderColorProfile[] { EncoderColorProfile.SOURCE, EncoderColorProfile.REC2020 } :
+                    new EncoderColorProfile[] { EncoderColorProfile.SOURCE, EncoderColorProfile.LINEAR_SRGB };
             }
             if (kind == ImageFormat.GIF || uses_fixed_profile ()) {
-                return { "source", "srgb" };
+                return { EncoderColorProfile.SOURCE, EncoderColorProfile.SRGB };
             }
-            return { "source", "srgb", "display-p3", "adobe-rgb", "prophoto", "rec2020-sdr" };
+            return { EncoderColorProfile.SOURCE, EncoderColorProfile.SRGB,
+                EncoderColorProfile.DISPLAY_P3, EncoderColorProfile.ADOBE_RGB,
+                EncoderColorProfile.PROPHOTO, EncoderColorProfile.REC2020_SDR };
         }
 
         /** Rejects incompatible range, precision, profile and compression requests. */
@@ -780,14 +788,18 @@ namespace ImageKit {
         /** Validates a specific output mode before encoding or checking installation. */
         private void validate_mode (ExportOptions options, bool hdr) throws Error {
             if (options.has_jxl_tone_mapping () && (!hdr || kind != ImageFormat.JPEG_XL ||
-                is_jxl_gain_map (options) || !(options.metadata in new string[] {
-                    "remove-all", "compatible", "remove-gps", "remove-identifying" }) ||
+                is_jxl_gain_map (options) || !(options.metadata_mode () in new ExportMetadataMode[] {
+                    ExportMetadataMode.REMOVE_ALL,
+                    ExportMetadataMode.COMPATIBLE,
+                    ExportMetadataMode.REMOVE_GPS,
+                    ExportMetadataMode.REMOVE_IDENTIFYING
+                }) ||
                 (options.jxl_min_nits > 0 && (!options.lossless ||
                     (!is_direct_hdr (options) && options.bit_depth != 32))) ||
                 (is_direct_hdr (options) && (options.jxl_min_nits >
-                    (representation (options) == "hlg" ? 1000 : 10000) ||
+                    (representation (options) == HdrRepresentation.HLG ? 1000 : 10000) ||
                     (!options.jxl_relative_to_max_display && options.jxl_linear_below >
-                        (representation (options) == "hlg" ? 1000 : 10000)))))) {
+                        (representation (options) == HdrRepresentation.HLG ? 1000 : 10000)))))) {
                 throw new ImageError.EXPORT ("Native JPEG XL tone metadata requires a compatible HDR output");
             }
             var depths = hdr ? hdr_depths : sdr_depths;
@@ -795,19 +807,23 @@ namespace ImageKit {
             if ((hdr && !supports_hdr ()) || (!hdr && depths.length == 0)) {
                 throw new ImageError.EXPORT (_("The selected format cannot encode this range."));
             }
-            if (!hdr && (options.hdr_representation != "legacy" ||
+            if (!hdr && (options.representation_mode () != HdrRepresentation.LEGACY ||
                 options.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS || options.peak_luminance_nits != 0 ||
-                options.has_hdr_metadata () || options.hdr_gamut_policy != "reject")) {
+                options.has_hdr_metadata () || options.gamut_mode () != HdrGamutMode.REJECT)) {
                 throw new ImageError.EXPORT (_("HDR representation requires HDR output."));
             }
             if (options.retain_hdr_mastering && (!hdr || !is_direct_hdr (options) ||
-                !supports_static_hdr_metadata () || !(options.metadata in new string[] {
-                    "remove-all", "compatible", "remove-gps", "remove-identifying" }))) {
+                !supports_static_hdr_metadata () || !(options.metadata_mode () in new ExportMetadataMode[] {
+                    ExportMetadataMode.REMOVE_ALL,
+                    ExportMetadataMode.COMPATIBLE,
+                    ExportMetadataMode.REMOVE_GPS,
+                    ExportMetadataMode.REMOVE_IDENTIFYING
+                }))) {
                 throw new ImageError.EXPORT ("Mastering retention requires direct HDR PNG, TIFF, HEIF or AVIF");
             }
             if (!options.retain_page_metadata &&
-                (options.metadata == "remove-gps" || options.metadata == "remove-identifying" ||
-                    options.metadata == "compatible") &&
+                (options.metadata_mode () == ExportMetadataMode.REMOVE_GPS || options.metadata_mode () == ExportMetadataMode.REMOVE_IDENTIFYING ||
+                    options.metadata_mode () == ExportMetadataMode.COMPATIBLE) &&
                 !supports_descriptive_metadata (options, hdr)) {
                 throw new ImageError.EXPORT ("Source metadata policy is unavailable for this mode");
             }
@@ -816,16 +832,20 @@ namespace ImageKit {
             }
             if (hdr && is_direct_hdr (options)) {
                 if (!supports_direct_hdr () ||
-                    !(options.profile in new string[] { "source", "rec2020" }) ||
-                    (options.metadata != "remove-all" &&
-                        (!(options.metadata in new string[] { "compatible", "remove-gps", "remove-identifying" }) ||
+                    !(options.color_profile () in new EncoderColorProfile[] { EncoderColorProfile.SOURCE, EncoderColorProfile.REC2020 }) ||
+                    (options.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
+                        (!(options.metadata_mode () in new ExportMetadataMode[] {
+                    ExportMetadataMode.COMPATIBLE,
+                    ExportMetadataMode.REMOVE_GPS,
+                    ExportMetadataMode.REMOVE_IDENTIFYING
+                }) ||
                             !supports_descriptive_metadata (options, hdr))) ||
                     (options.bit_depth != 0 && !(options.bit_depth in direct_depths ())) ||
                     (!(kind in new ImageFormat[] { ImageFormat.PNG, ImageFormat.JPEG_XL,
                         ImageFormat.TIFF }) && options.lossless) ||
                     (options.has_hdr_metadata () && !supports_static_hdr_metadata ()) ||
                     options.reference_white_nits > direct_peak (options) ||
-                    (representation (options) == "hlg" && direct_peak (options) > 1000) ||
+                    (representation (options) == HdrRepresentation.HLG && direct_peak (options) > 1000) ||
                     (!(options.compression in new string[] { "none", "deflate", "lzw" }) &&
                         !(kind == ImageFormat.TIFF && options.compression in
                             new string[] { "packbits", "zstd", "planar", "tiled", "grayscale", "grayscale-alpha" })) ||
@@ -845,20 +865,24 @@ namespace ImageKit {
                 if (options.bit_depth != 0 || options.lossless || options.quality != 90 ||
                     !(options.profile in (options.uses_hlg_gain_map_profile () ?
                         new string[] { "source", "rec2020" } : new string[] { "source", "srgb" })) ||
-                    (options.metadata != "remove-all" &&
-                        (!(options.metadata in new string[] { "compatible", "remove-gps", "remove-identifying" }) ||
+                    (options.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
+                        (!(options.metadata_mode () in new ExportMetadataMode[] {
+                    ExportMetadataMode.COMPATIBLE,
+                    ExportMetadataMode.REMOVE_GPS,
+                    ExportMetadataMode.REMOVE_IDENTIFYING
+                }) ||
                             !supports_descriptive_metadata (options, hdr))) || options.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS ||
                     options.peak_luminance_nits != 0 || options.has_hdr_metadata () ||
-                    options.hdr_gamut_policy != "reject" || options.compression != "deflate") {
+                    options.gamut_mode () != HdrGamutMode.REJECT || options.compression != "deflate") {
                     throw new ImageError.EXPORT ("Invalid gain-map export settings");
                 }
                 return;
             }
-            if (hdr && ((representation (options) == "gain-map") != uses_gain_map () ||
-                (representation (options) == "linear" && kind == ImageFormat.PNG) ||
+            if (hdr && ((representation (options) == HdrRepresentation.GAIN_MAP) != uses_gain_map () ||
+                (representation (options) == HdrRepresentation.LINEAR && kind == ImageFormat.PNG) ||
                 (kind != ImageFormat.OPEN_EXR && options.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS) ||
                 options.peak_luminance_nits != 0 ||
-                options.has_hdr_metadata () || options.hdr_gamut_policy != "reject")) {
+                options.has_hdr_metadata () || options.gamut_mode () != HdrGamutMode.REJECT)) {
                 throw new ImageError.EXPORT (
                     _("Unsupported HDR representation or luminance policy."));
             }
@@ -873,10 +897,10 @@ namespace ImageKit {
                 throw new ImageError.EXPORT (
                     _("Gain-map precision is codec-defined; use zero and disable lossless."));
             }
-            if (!(options.profile in profiles (hdr))) {
+            if (!(options.color_profile () in profiles (hdr))) {
                 throw new ImageError.EXPORT (_("The selected output profile is unavailable."));
             }
-            if (uses_fixed_profile () && options.metadata != "remove-all") {
+            if (uses_fixed_profile () && options.metadata_mode () != ExportMetadataMode.REMOVE_ALL) {
                 throw new ImageError.EXPORT (_("This format requires explicit metadata removal."));
             }
             if (kind == ImageFormat.RADIANCE_HDR && options.lossless) {
@@ -897,10 +921,10 @@ namespace ImageKit {
                 throw new ImageError.EXPORT ("Fidelity conversion cannot request a JPEG coefficient transform");
             }
             if (options.range_mode () == ExportRangeMode.FIDELITY_SDR &&
-                (options.hdr_representation != "legacy" || options.retain_hdr_mastering ||
+                (options.representation_mode () != HdrRepresentation.LEGACY || options.retain_hdr_mastering ||
                     options.has_hdr_metadata () || options.has_jxl_tone_mapping () ||
                     options.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS || options.peak_luminance_nits != 0 ||
-                    options.hdr_gamut_policy != "reject")) {
+                    options.gamut_mode () != HdrGamutMode.REJECT)) {
                 throw new ImageError.EXPORT ("Explicit SDR conversion cannot request HDR output settings");
             }
         }
@@ -928,17 +952,17 @@ namespace ImageKit {
                 ExportRangeMode.HDR : ExportRangeMode.PRESERVE);
             // Prefer float storage where supported, PQ for integer HDR, and a gain map
             // for JPEG. Direct HEIF/AVIF supports continuous alpha unlike their gain maps.
-            if (hdr && settings.hdr_representation == "legacy") {
+            if (hdr && settings.representation_mode () == HdrRepresentation.LEGACY) {
                 if (target.kind in new ImageFormat[] { ImageFormat.PNG, ImageFormat.HEIF,
                     ImageFormat.AVIF } || (target.kind == ImageFormat.JPEG_XL &&
                     ((sequence && !pages) || signaled_hdr))) {
-                    settings.hdr_representation = "pq";
+                    settings.set_representation_mode (HdrRepresentation.PQ);
                 } else if (target.kind == ImageFormat.ULTRA_HDR_JPEG) {
-                    settings.hdr_representation = "gain-map";
+                    settings.set_representation_mode (HdrRepresentation.GAIN_MAP);
                 } else if (settings.retain_hdr_mastering || settings.has_hdr_metadata ()) {
-                    settings.hdr_representation = "pq";
+                    settings.set_representation_mode (HdrRepresentation.PQ);
                 } else {
-                    settings.hdr_representation = "linear";
+                    settings.set_representation_mode (HdrRepresentation.LINEAR);
                 }
             }
             if (hdr && target.kind == ImageFormat.ASTC && settings.compression == "deflate") {
@@ -953,44 +977,47 @@ namespace ImageKit {
                     settings.compression = "rgba";
                 }
             }
-            if (settings.profile == "source") {
+            if (settings.color_profile () == EncoderColorProfile.SOURCE) {
                 if (hdr) {
-                    settings.profile = target.is_direct_hdr (settings) || target.uses_gain_map () ?
-                        "rec2020" : "linear-srgb";
+                    settings.set_color_profile (target.is_direct_hdr (settings) || target.uses_gain_map () ?
+                        EncoderColorProfile.REC2020 : EncoderColorProfile.LINEAR_SRGB);
                     if (target.is_png_gain_map (settings) || target.is_jxl_gain_map (settings)) {
-                        settings.profile = settings.uses_hlg_gain_map_profile () ? "rec2020" : "srgb";
+                        settings.set_color_profile (settings.uses_hlg_gain_map_profile () ?
+                            EncoderColorProfile.REC2020 : EncoderColorProfile.SRGB);
                     }
                 } else if (sequence && target.supports_wide_sdr_staging (pages) &&
                     !EncoderLayouts.uses_precision_layout (target, settings)) {
                     // A collection can contain different profiles. An unknown or wide-gamut
                     // animation uses a common Rec.2020 SDR space rather than clipping to sRGB.
-                    settings.profile = pages || source_profile != "srgb" ? "rec2020-sdr" : "srgb";
+                    settings.set_color_profile (pages || source_profile != "srgb" ?
+                        EncoderColorProfile.REC2020_SDR : EncoderColorProfile.SRGB);
                 } else if (sequence || media || target.uses_fixed_profile () ||
                     target.kind == ImageFormat.GIF || EncoderLayouts.uses_precision_layout (target, settings) ||
                     EncoderLayouts.uses_extended_jpeg (target, settings)) {
-                    settings.profile = "srgb";
+                    settings.set_color_profile (EncoderColorProfile.SRGB);
                 } else {
                     settings.profile = source_hdr && source_profile == "source" ?
                         "rec2020-sdr" : source_profile;
                 }
             }
-            if (settings.metadata == "compatible") {
+            if (settings.metadata_mode () == ExportMetadataMode.COMPATIBLE) {
                 // Keep the descriptive policy separate from the encoder's clean raster.
                 // Global animation tags and independent item tags use separate paths.
                 if (settings.retain_page_metadata || (sequence &&
                     ((!pages && target.supports_animation_metadata ()) ||
                      (pages && (target.kind == ImageFormat.HEIF || target.kind == ImageFormat.AVIF))))) {
-                    settings.metadata = "compatible";
+                    settings.set_metadata_mode (ExportMetadataMode.COMPATIBLE);
                 } else if (!sequence && !media &&
                     target.supports_descriptive_metadata (settings, hdr)) {
-                    settings.metadata = "compatible";
+                    settings.set_metadata_mode (ExportMetadataMode.COMPATIBLE);
                 } else {
                     // Retain the preexisting native preservation path for formats
                     // without a verified descriptive adapter; never borrow other items' tags.
                     var preserves = !sequence && !media && !independent_page &&
                         !target.uses_fixed_profile () && !EncoderLayouts.uses_precision_layout (target, settings) &&
                         !EncoderLayouts.uses_extended_jpeg (target, settings) && target.kind != ImageFormat.GIF && !hdr;
-                    settings.metadata = preserves ? "preserve" : "remove-all";
+                    settings.set_metadata_mode (preserves ? ExportMetadataMode.PRESERVE :
+                        ExportMetadataMode.REMOVE_ALL);
                 }
             }
             // Ordinary JPEG is eight-bit; automatic precision must not select the
@@ -1036,8 +1063,8 @@ namespace ImageKit {
             resolved.hdr = hdr;
             // An explicit HDR-to-SDR conversion must not reuse an HDR source ICC profile.
             if (options.range_mode () != ExportRangeMode.LEGACY && source_hdr && !hdr &&
-                resolved.profile == "source") {
-                resolved.profile = "srgb";
+                resolved.color_profile () == EncoderColorProfile.SOURCE) {
+                resolved.set_color_profile (EncoderColorProfile.SRGB);
             }
             resolved.set_range_mode (ExportRangeMode.LEGACY);
             if (resolved.bit_depth == 0 && !(hdr &&
@@ -1140,7 +1167,7 @@ namespace ImageKit {
             var profile_choices = new Json.Array ();
             if (implemented) {
                 foreach (var profile in profiles (hdr)) {
-                    profile_choices.add_string_element (profile);
+                    profile_choices.add_string_element (profile.token ());
                 }
             }
             mode.set_array_member ("profiles", profile_choices);
@@ -1284,7 +1311,7 @@ namespace ImageKit {
                 animation.set_string_member ("profile", "srgb");
                 var sequence_profiles = new Json.Array ();
                 foreach (var profile in sequence_sdr_profiles (false)) {
-                    sequence_profiles.add_string_element (profile);
+                    sequence_profiles.add_string_element (profile.token ());
                 }
                 animation.set_array_member ("sdr-profiles", sequence_profiles);
                 animation.set_boolean_member ("direct-hdr", supports_direct_hdr ());
@@ -1325,7 +1352,7 @@ namespace ImageKit {
                 multipage.set_boolean_member ("variable-page-size", variable_page_size ());
                 var page_profiles = new Json.Array ();
                 foreach (var profile in sequence_sdr_profiles (true)) {
-                    page_profiles.add_string_element (profile);
+                    page_profiles.add_string_element (profile.token ());
                 }
                 multipage.set_array_member ("sdr-profiles", page_profiles);
                 multipage.set_boolean_member ("sdr-available",

@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #include "advanced-texture.h"
 #include "bptc-tables.h"
 #include "collection-writer.h"
@@ -273,11 +275,11 @@ static const TextureProfile *raw_astc_profile(FILE *file, uint32_t *width, uint3
             fseek(file, 16, SEEK_SET)) {
             return NULL;
         }
-        uint8_t *blocks = malloc(size);
+        uint8_t *blocks = g_try_malloc(size);
         bool hdr = false;
         bool valid = blocks && fread(blocks, 1, size, file) == size &&
             image_texture_astc_has_hdr(*width, *height, header[4], header[5], blocks, size, &hdr);
-        free(blocks);
+        g_free(blocks);
         // Unsignaled LDR raw files keep the established sRGB interpretation.
         return valid ? hdr ? profile : find_profile("ktx", 0x93d0 +
             profile->format - IMAGE_TEXTURE_ASTC_HDR_4X4) : NULL;
@@ -462,7 +464,7 @@ static bool metadata(FILE *file, uint32_t size, bool version2, TextureLayout *la
         if (padded > size - 4) {
             return false;
         }
-        uint8_t *entry = malloc(padded);
+        uint8_t *entry = g_try_malloc(padded);
         if (!entry) {
             return false;
         }
@@ -495,7 +497,7 @@ static bool metadata(FILE *file, uint32_t size, bool version2, TextureLayout *la
             }
             swizzle = true;
         }
-        free(entry);
+        g_free(entry);
         if (!valid) {
             return false;
         }
@@ -1357,11 +1359,11 @@ static bool read_samples(FILE *file, const TextureProfile *profile, uint32_t wid
 {
     if (profile->model == 162) {
         size_t size = (size_t)surface_bytes(profile, width, height);
-        uint8_t *blocks = malloc(size);
+        uint8_t *blocks = g_try_malloc(size);
         bool valid = blocks && fread(blocks, 1, size, file) == size &&
             image_texture_astc_decode_profile(width, height, profile->block_x, profile->block_y,
                 blocks, size, astc_profile(profile->format), pixels);
-        free(blocks);
+        g_free(blocks);
         for (size_t index = 0; valid && index < (size_t)width * height * 4; index++) {
             valid = valid_sample(pixels[index], (unsigned)(index % 4), profile->format);
         }
@@ -1490,7 +1492,7 @@ float *image_advanced_texture_read(const char *path, const char *family, unsigne
     if (valid && offset >= 0) {
         unsigned level = page / (layout.layers * layout.faces);
         uint32_t w = edge(layout.width, level), h = edge(layout.height, level);
-        pixels = malloc((size_t)w * h * 4 * sizeof(float));
+        pixels = g_try_malloc((size_t)w * h * 4 * sizeof(float));
         valid = pixels && !fseek(file, offset, SEEK_SET);
         if (valid && layout.scheme) {
             size_t stored = (size_t)surface_bytes(layout.profile, w, h);
@@ -1502,7 +1504,7 @@ float *image_advanced_texture_read(const char *path, const char *family, unsigne
             if (record) {
                 fclose(record);
             }
-            free(surface);
+            g_free(surface);
         } else if (valid) {
             valid = read_samples(file, layout.profile, w, h, pixels, layout.swap);
         }
@@ -1538,7 +1540,7 @@ float *image_advanced_texture_read(const char *path, const char *family, unsigne
             *count = layout.layers * layout.faces * layout.levels;
             *format = layout.profile->format;
         } else {
-            free(pixels);
+            g_free(pixels);
             pixels = NULL;
         }
     }
@@ -1675,9 +1677,9 @@ static bool write_surface(FILE *file, const TextureProfile *profile, uint32_t wi
     ImageAdvancedTextureFormat format = profile->format;
     if (profile->model == 162) {
         size_t size = (size_t)surface_bytes(profile, width, height);
-        uint8_t *blocks = valid ? malloc(size) : NULL;
+        uint8_t *blocks = valid ? g_try_malloc(size) : NULL;
         bool linear = image_advanced_texture_is_linear_sdr(format);
-        float *rgba = (bands == 3 || linear) && valid ? malloc((size_t)width * height * 16) : NULL;
+        float *rgba = (bands == 3 || linear) && valid ? g_try_malloc((size_t)width * height * 16) : NULL;
         if (rgba) {
             for (size_t pixel = 0; pixel < (size_t)width * height; pixel++) {
                 for (unsigned channel = 0; channel < 3; channel++) {
@@ -1692,8 +1694,8 @@ static bool write_surface(FILE *file, const TextureProfile *profile, uint32_t wi
             image_texture_astc_encode_profile(width, height, profile->block_x, profile->block_y,
                 rgba ? rgba : samples, blocks, size, astc_profile(format)) &&
             fwrite(blocks, 1, size, file) == size;
-        free(rgba);
-        free(blocks);
+        g_free(rgba);
+        g_free(blocks);
     } else if (is_block(profile)) {
         for (uint32_t y = 0; valid && y < height; y += 4) {
             for (uint32_t x = 0; valid && x < width; x += 4) {
@@ -1768,7 +1770,7 @@ static float *reduce_surface(const float *source, uint32_t width, uint32_t heigh
                              unsigned bands, uint32_t next_width, uint32_t next_height,
                              bool srgb)
 {
-    float *output = malloc((size_t)next_width * next_height * bands * sizeof(float));
+    float *output = g_try_malloc((size_t)next_width * next_height * bands * sizeof(float));
     if (!output) {
         return NULL;
     }
@@ -1868,7 +1870,7 @@ bool image_advanced_texture_write_levels(const char *path, const char *family,
             uint32_t next_width = edge(width, 1), next_height = edge(height, 1);
             float *next = reduce_surface(current, width, height, bands, next_width, next_height,
                 image_advanced_texture_is_sdr(format));
-            free(owned);
+            g_free(owned);
             owned = next;
             current = next;
             width = next_width;
@@ -1876,7 +1878,7 @@ bool image_advanced_texture_write_levels(const char *path, const char *family,
             valid = next != NULL;
         }
     }
-    free(owned);
+    g_free(owned);
 #else
     valid = valid && !fseek(file, offsets[0], SEEK_SET) &&
         write_surface(file, profile, width, height, bands, samples);
@@ -2040,18 +2042,18 @@ bool image_advanced_collection_write(const char *source, const char *target, con
         }
         if (valid) {
             size_t size = (size_t)surface_bytes(staged.profile, staged.width, staged.height);
-            float *samples = malloc((size_t)staged.width * staged.height * 16);
+            float *samples = g_try_malloc((size_t)staged.width * staged.height * 16);
             valid = samples && offset >= 0 && (uint64_t)offset + size == length &&
                 !fseek(record, offset, SEEK_SET) &&
                 read_samples(record, staged.profile, staged.width, staged.height, samples, false) &&
                 !fseek(output, offsets[page], SEEK_SET) &&
                 fwrite(data + offset, 1, size, output) == size;
-            free(samples);
+            g_free(samples);
         }
         if (record) {
             fclose(record);
         }
-        free(data);
+        g_free(data);
     }
     valid = valid && image_collection_complete(&input);
     image_collection_close(&input);

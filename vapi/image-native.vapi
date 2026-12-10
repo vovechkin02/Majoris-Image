@@ -6,21 +6,11 @@ namespace ImageNative {
     /** Installs the explicit one-request ICC.2 visualization profile. */
     [CCode (cname = "image_hdr_icc_multiplex_configure", cheader_filename = "hdr-icc-multiplex.h")]
     public bool configure_icc_visualization ([CCode (array_length_type = "size_t")] uint8[] profile);
-    /** Discovers a structural embedded motion range without decoding media tracks. */
-    [CCode (cname = "image_motion_probe", cheader_filename = "motion-photo.h")]
-    public int motion_probe (string path, out int64 offset, out int64 length,
-        out int64 timestamp_us, out int kind);
-    /** Extracts a still-side Apple ContentIdentifier with an explicit status. */
-    [CCode (cname = "image_motion_identifier", cheader_filename = "motion-photo.h")]
-    public string? motion_identifier (string path, out int status);
-    /** Validates framing of an explicitly provided companion. */
-    [CCode (cname = "image_motion_companion_size", cheader_filename = "motion-photo.h")]
-    public int64 motion_companion_size (string path);
     /** Validates the geometry, finite samples and alpha of a transported media frame. */
-    [CCode (cname = "image_media_validate_pixels", cheader_filename = "motion-photo.h")]
+    [CCode (cname = "image_media_validate_pixels", cheader_filename = "pixel-transport-validation.h")]
     public int media_validate_pixels (string path);
     /** Validates file-backed media samples without materializing a second raster. */
-    [CCode (cname = "image_media_validate_staged_pixels", cheader_filename = "motion-photo.h")]
+    [CCode (cname = "image_media_validate_staged_pixels", cheader_filename = "pixel-transport-validation.h")]
     public int media_validate_staged_pixels (string path);
     [CCode (cname = "image_codec_exr_image")]
     public Vips.Image exr_image (string path, int page) throws GLib.Error;
@@ -250,6 +240,10 @@ namespace ImageNative {
     /** Uses the shared, demand-driven SDR tone-mapping pixel kernel. */
     [CCode (cname = "image_codec_tone_map")]
     public Vips.Image tone_map (Vips.Image image, int mode) throws GLib.Error;
+    /** Maps to a known destination gamut while retaining canonical working RGB. */
+    [CCode (cname = "image_codec_tone_map_for_primaries")]
+    public Vips.Image tone_map_for_primaries (Vips.Image image, int mode, int primaries)
+        throws GLib.Error;
     /** Interprets original HLG samples with an explicit reference display. */
     [CCode (cname = "image_codec_to_linear_hlg")]
     public Vips.Image to_linear_hlg (Vips.Image image, double peak_nits, double gamma)

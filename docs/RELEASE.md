@@ -1,7 +1,7 @@
-# Release readiness — Majoris-Image 0.1.9
+# Release readiness — Majoris-Image 0.1.16
 
 ImageKit is a reusable image display, conversion, crop and mutable canvas component. Its existing
-viewing and conversion format inventory, native codecs, ABI 2 and worker
+viewing and conversion format inventory, native codecs, ABI 3 and worker
 protocol compatibility are retained. Specialist legacy authoring interfaces
 are retired or compatibility-only; see [product scope](product-scope.md) and
 [format coverage](format-scope.md).
@@ -41,25 +41,25 @@ test success. The package gate repeats it after reconfiguration, before any
 package build or installed-package changes. The full gate still executes the
 actual RAW and image-corpus tests.
 
-The package gate creates a clean POSIX source tarball from the current source,
+The package gate creates a clean POSIX source tarball and matching ZIP from the current source,
 verifies modes and source identity after extraction, builds all five Debian
 packages without diagnostic or nocheck profiles, and runs both installation
 cycles with the C, Vala, GI, Files, Photos, mutable canvas, typed pixel export,
 HDR gain-map, thumbnail and concurrent consumer checks. All five candidate
 package versions must match the source changelog before installation. It verifies installed payloads against the produced package
-checksum inventories and requires all mandatory native, GTK, security,
+checksum inventories after **each** installation cycle, requires identical package identities between cycles, and requires all mandatory native, GTK, security,
 interoperability and extended tests, ABI comparisons and performance workload
-execution. Source changes invalidate the evidence. The lower-level
+execution. Every registered test in the selected full release suites must execute and pass; a skipped or omitted test is not a pass. Wayland platform tests remain separate target checks. Source changes invalidate the evidence. The lower-level
 `qualify.py --variant full` is useful for developer regression runs but cannot
 qualify a complete release.
 
 The build's `meson-logs` directory contains fresh test logs, `debian-package.log`,
-`installed-cycle-1.log`, `installed-cycle-2.log`, `package-evidence.json` and,
+`installed-cycle-1.log`, `installed-cycle-2.log`, `package-cycle-1.json`, `package-evidence.json` and,
 only after successful software qualification, `release-evidence.json`.
 The latter identifies the source SHA-256, installed package payload inventories,
-package archive hashes, required test count, exact qualification log hash and
+package archive hashes, required test count, exact qualification log hash, both installed-cycle log hashes and
 outstanding qualification categories.
-The exact candidate package files and source tarball are copied into
+The exact candidate package files, source tarball and source ZIP are copied into
 `release-artifacts` as soon as package compilation succeeds, even if later
 qualification fails. Artifact presence alone does not establish qualification;
 require fresh `release-evidence.json`. The protected release CI uploads these
@@ -81,7 +81,8 @@ python3 tests/release/check_release_modes.py /tmp/majoris-image-source.tar.gz
 
 The helper inventories project-owned source directories, documentation,
 fixtures, packaging and build definitions, normalizes archive metadata and
-preserves executable modes in both TAR and ZIP archives. Archive creation
+preserves executable modes in both TAR and ZIP archives. ZIP publication verifies every entry
+against the source tree, including normalized Unix modes, content and unique names. Archive creation
 stages the output before replacing the destination, and rejects source changes
 during packaging. Generated build products, old `.deb` packages,
 Debian staging trees and Python caches are not source inputs. The full source
@@ -94,12 +95,15 @@ a trusted runner. Keep them with the exact tested packages.
 
 ## Current status
 
-Historical reference-package build results are not qualification evidence for
-this revision. The 0.1.9 candidate has passed 108 Python release-policy tests
-and the source declaration-documentation check. The current native/Vala build,
-34-codec matrix, C/Vala/GI installed-consumer runs, matched performance
-workloads, package cycles and actual target qualification have not been run.
-See the [current verification report](verification/verification-0.1.9-production.md).
+Historical reference-package and Codex 0.1.9 build results are not qualification
+for the 0.1.16 revision. The 112 source-policy tests and declaration checker
+have passed locally. The expected ABI 3 symbol lists now include 406 Core and
+139 GTK exports, including the typed component interfaces. Retained names were
+cross-checked against the historical 0.1.9 binaries where available; newer typed
+tone-mapping and desktop-cache declarations require current-build verification. Native/Vala compilation, the expanded conversion matrix,
+installed consumers, ABI 3 comparison, package cycles, matched performance and
+physical target qualification must be repeated against this source. See the
+[current cleanup record](engineering-cleanup.md) and [qualification changes](production-qualification.md).
 
 Known software limitations include unverified generic Glycin ICC fallback,
 colors outside the common Rec.2020 sequence staging gamut, carrier-dependent
@@ -122,8 +126,8 @@ python3 tests/release/publication.py release-build /tmp/imagekit-target \
 ```
 
 The checker verifies the current source fingerprint, matching software and
-target records, the exact mandatory Meson qualification log, the five package
-archive hashes, the complete tested source TAR including modes, and the
+target records, the exact mandatory Meson qualification log, both installation cycle logs, the five package
+archive hashes, the complete tested source TAR and ZIP including modes, and the
 maintainer identity. It reruns the target evidence validator rather than
 accepting a stale success record. It rejects missing or changed artifacts and
 removes a previous output before validating. The final record is generated

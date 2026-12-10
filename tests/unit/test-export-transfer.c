@@ -747,8 +747,10 @@ static void test_preserve_different_group(TransferFixture *fixture, gconstpointe
 {
     (void)data;
     int count = getgroups(0, NULL);
-    g_assert_cmpint(count, >=, 0);
-    g_autofree gid_t *groups = g_new(gid_t, count);
+    if (count < 0) {
+        g_error("Cannot enumerate supplementary groups: %s", g_strerror(errno));
+    }
+    g_autofree gid_t *groups = g_new(gid_t, (gsize)count);
     g_assert_cmpint(getgroups(count, groups), ==, count);
     gid_t group = (gid_t)-1;
     for (int index = 0; index < count; index++) {

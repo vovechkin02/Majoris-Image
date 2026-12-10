@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <gio/gio.h>
@@ -175,12 +176,26 @@ gboolean image_thumbnail_valid(GBytes *bytes, int edge)
     return FALSE;
 }
 
+/** Checks that a cache directory is owned by the current user and is not a symlink. */
+gboolean image_desktop_cache_directory_safe(const char *path)
+{
+    struct stat info;
+    return lstat(path, &info) == 0 && S_ISDIR(info.st_mode) &&
+           info.st_uid == geteuid() && !(info.st_mode & 0077);
+}
+
 /* Lock paths are never replaced or removed, so all callers lock the same inode. */
 /** Acquires a nonblocking thumbnail publication lock. */
 int image_cache_try_lock(const char *path)
 {
     int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) {
+        return -1;
+    }
+    struct stat info;
+    if (fstat(fd, &info) < 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
+        info.st_nlink != 1 || (info.st_mode & 0077)) {
+        close(fd);
         return -1;
     }
     if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
@@ -312,6 +327,94 @@ static void png_text(GByteArray *png, const char *key, const char *value)
     memcpy(text, key, strlen(key) + 1);
     memcpy(text + strlen(key) + 1, value, strlen(value));
     png_chunk(png, "tEXt", text, length);
+}
+
+/** Identifies a desktop cache identity keyword in a bounded PNG text payload. */
+static int identity_key(const guint8 *data, guint32 size)
+{
+    static const char *keys[] = {"Thumb::URI", "Thumb::MTime", "Thumb::Size",
+                                 "Majoris::SourceStamp"};
+    for (gsize i = 0; i < G_N_ELEMENTS(keys); i++) {
+        gsize length = strlen(keys[i]);
+        if (size > length && data[length] == 0 && !memcmp(data, keys[i], length)) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+/** Checks the mandatory standard identity and optional size and stronger local stamp.
+ * Duplicate or compressed identity fields are treated as cache misses. */
+gboolean image_desktop_thumbnail_matches(GBytes *bytes, int edge, const char *uri,
+                                         const char *mtime, const char *source_size,
+                                         const char *stamp)
+{
+    if (!image_thumbnail_valid(bytes, edge)) {
+        return FALSE;
+    }
+    const char *values[] = {uri, mtime, source_size, stamp};
+    gboolean seen[G_N_ELEMENTS(values)] = {FALSE};
+    gsize length;
+    const guint8 *data = g_bytes_get_data(bytes, &length);
+    for (gsize offset = 8; offset < length;) {
+        guint32 size = read_be32(data + offset);
+        const guint8 *type = data + offset + 4;
+        const guint8 *payload = type + 4;
+        gboolean plain = !memcmp(type, "tEXt", 4);
+        if (plain || !memcmp(type, "zTXt", 4) || !memcmp(type, "iTXt", 4)) {
+            int key = identity_key(payload, size);
+            if (key >= 0) {
+                gsize key_size = strlen((const char *)payload) + 1;
+                gsize value_size = strlen(values[key]);
+                if (!plain || seen[key] || size - key_size != value_size ||
+                    memcmp(payload + key_size, values[key], value_size)) {
+                    return FALSE;
+                }
+                seen[key] = TRUE;
+            }
+        }
+        offset += size + 12;
+    }
+    return seen[0] && seen[1];
+}
+
+/** Replaces identity text without decoding or recompressing the thumbnail pixels. */
+GBytes *image_desktop_thumbnail_stamp(GBytes *bytes, int edge, const char *uri,
+                                      const char *mtime, const char *source_size,
+                                      const char *stamp, GError **error)
+{
+    if (!image_thumbnail_valid(bytes, edge) || strlen(uri) > 65500 || !*mtime) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Cannot stamp desktop thumbnail identity");
+        return NULL;
+    }
+    gsize length;
+    const guint8 *data = g_bytes_get_data(bytes, &length);
+    g_autoptr(GByteArray) png = g_byte_array_sized_new(length);
+    g_byte_array_append(png, data, 8);
+    for (gsize offset = 8; offset < length;) {
+        guint32 size = read_be32(data + offset);
+        const guint8 *type = data + offset + 4;
+        gboolean text = !memcmp(type, "tEXt", 4) || !memcmp(type, "zTXt", 4) ||
+                        !memcmp(type, "iTXt", 4);
+        if (!text || identity_key(type + 4, size) < 0) {
+            g_byte_array_append(png, data + offset, size + 12);
+        }
+        if (!memcmp(type, "IHDR", 4)) {
+            png_text(png, "Thumb::URI", uri);
+            png_text(png, "Thumb::MTime", mtime);
+            png_text(png, "Thumb::Size", source_size);
+            png_text(png, "Majoris::SourceStamp", stamp);
+        }
+        offset += size + 12;
+    }
+    g_autoptr(GBytes) result = g_byte_array_free_to_bytes(g_steal_pointer(&png));
+    if (!image_desktop_thumbnail_matches(result, edge, uri, mtime, source_size, stamp)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Invalid stamped desktop thumbnail");
+        return NULL;
+    }
+    return g_steal_pointer(&result);
 }
 
 /** Encodes image sample bytes as a bounded desktop-compatible PNG thumbnail. */

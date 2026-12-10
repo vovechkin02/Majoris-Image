@@ -538,14 +538,13 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
     }
 }
 
-/** Exercises private motion extraction and canonical media-frame rendering and publication. */
+/** Exercises still decoding with trailing motion data and canonical raster publication. */
 private async void verify_media_interop (DecoderRegistry registry, ImageDocument document)
                                          throws Error {
     var directory = File.new_for_path (DirUtils.make_tmp ("imagekit-motion-test-XXXXXX"));
     var jpeg = directory.get_child ("primary.jpg");
     var encoded = directory.get_child ("frame.tiff");
     var motion = directory.get_child ("motion.jpg");
-    var video = directory.get_child ("companion.mp4");
     var encoder = new EncoderRegistry ();
     // This is a structural BMFF fixture, not a playable video. Playback validation is Media's job.
     uint8[] companion = {
@@ -561,9 +560,6 @@ private async void verify_media_interop (DecoderRegistry registry, ImageDocument
         settings.profile = "srgb";
         settings.metadata = "remove-all";
         yield encoder.encode_document (document, jpeg, settings);
-        var primary = new ImageSource (jpeg);
-        assert ((yield MotionPhoto.discover (primary)) == null);
-        assert ((yield MotionPhoto.read_still_identifier (primary)) == null);
         var original = yield jpeg.load_bytes_async (null, null);
         unowned uint8[] jpeg_bytes = original.get_data ();
         string xml = "<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#' " +
@@ -579,80 +575,11 @@ private async void verify_media_interop (DecoderRegistry registry, ImageDocument
         container.append ({ 0xff, 0xd8, 0xff, 0xe1, (uint8) (length >> 8), (uint8) length });
         container.append (packet.data);
         container.append (jpeg_bytes[2:jpeg_bytes.length]);
-        var offset = container.len;
         container.append (companion);
         motion.replace_contents (container.data, null, false, FileCreateFlags.PRIVATE,
             null, null);
-        var photo = yield MotionPhoto.discover (new ImageSource (motion));
-        assert (photo != null && photo.layout == MotionPhotoLayout.GOOGLE_XMP);
-        assert (photo.video_offset == offset && photo.video_length == companion.length);
-        assert (photo.timestamp_us == 42000);
-        MediaClip? clip = yield photo.stage_video ();
-        var clip_file = clip.file;
-        var content = yield clip_file.load_bytes_async (null, null);
-        assert (content.compare (new Bytes (companion)) == 0);
-        var info = yield clip_file.query_info_async (FileAttribute.UNIX_MODE, 0);
-        assert ((info.get_attribute_uint32 (FileAttribute.UNIX_MODE) & 0777) == 0600);
-        clip = null;
-        assert (!clip_file.query_exists ());
-        var canceled = new Cancellable ();
-        canceled.cancel ();
-        try {
-            yield photo.stage_video (canceled);
-            assert_not_reached ();
-        } catch (IOError.CANCELLED error) {
-            // No partial private clip may survive cancellation.
-        }
-        motion.replace_contents (jpeg_bytes, null, false, FileCreateFlags.PRIVATE, null, null);
-        try {
-            yield photo.stage_video ();
-            assert_not_reached ();
-        } catch (ImageError.SOURCE_CHANGED error) {
-            // Captured byte ranges cannot be reused after source replacement.
-        }
-        video.replace_contents (companion, null, false, FileCreateFlags.PRIVATE, null, null);
-        try {
-            yield MotionPhoto.pair (primary, video, "still-id", "other-id");
-            assert_not_reached ();
-        } catch (IOError.INVALID_ARGUMENT error) {
-            // A filename or an unrelated identifier cannot establish pairing.
-        }
-        var paired = yield MotionPhoto.pair (primary, video, "pair-id", "pair-id", 42000);
-        assert (paired.layout == MotionPhotoLayout.PAIRED && paired.video_offset == 0);
-        assert (paired.video_length == companion.length && paired.pair_identifier == "pair-id");
-        // The still-side identifier must be read from the original JPEG, not trusted caller text.
-        uint8[] apple_exif = {
-            0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00,
-            0x00, 0x08, 0x00, 0x01, 0x87, 0x69, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01,
-            0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x92, 0x7c,
-            0x00, 0x07, 0x00, 0x00, 0x00, 0x45, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00,
-            0x00, 0x00, 0x41, 0x70, 0x70, 0x6c, 0x65, 0x20, 0x69, 0x4f, 0x53, 0x00,
-            0x00, 0x01, 0x4d, 0x4d, 0x00, 0x01, 0x00, 0x11, 0x00, 0x02, 0x00, 0x00,
-            0x00, 0x25, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x30, 0x31,
-            0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x2d, 0x38, 0x39, 0x41, 0x42, 0x2d,
-            0x43, 0x44, 0x45, 0x46, 0x2d, 0x30, 0x31, 0x32, 0x33, 0x2d, 0x34, 0x35,
-            0x36, 0x37, 0x38, 0x39, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x00,
-        };
-        var apple = new ByteArray ();
-        var app_length = apple_exif.length + 2;
-        apple.append ({ 0xff, 0xd8, 0xff, 0xe1, (uint8) (app_length >> 8),
-            (uint8) app_length });
-        apple.append (apple_exif);
-        apple.append (jpeg_bytes[2:jpeg_bytes.length]);
-        motion.replace_contents (apple.data, null, false, FileCreateFlags.PRIVATE, null, null);
-        var apple_source = new ImageSource (motion);
-        var apple_identifier = yield MotionPhoto.read_still_identifier (apple_source);
-        assert (apple_identifier == "01234567-89AB-CDEF-0123-456789ABCDEF");
-        try {
-            yield MotionPhoto.pair_live_photo (apple_source, video, "unrelated");
-            assert_not_reached ();
-        } catch (IOError.INVALID_ARGUMENT error) {
-            // The still's independently parsed identifier is authoritative.
-        }
-        var live = yield MotionPhoto.pair_live_photo (apple_source, video,
-            "01234567-89AB-CDEF-0123-456789ABCDEF", 42000);
-        assert (live.layout == MotionPhotoLayout.PAIRED && live.timestamp_us == 42000);
-        assert (live.pair_identifier == apple_identifier);
+        var still = yield registry.open (new ImageSource (motion));
+        assert (still.width == document.width && still.height == document.height);
         // Full-resolution canonical HDR samples survive the render/export handoff.
         float[] samples = { 2.0f, 1.0f, 0.5f, 1.0f, 3.0f, 0.5f, 0.25f, 1.0f };
         var pixels = new uint8[32];
@@ -719,55 +646,10 @@ private async void verify_media_interop (DecoderRegistry registry, ImageDocument
             // Untrusted frame values are rejected by the worker before image processing.
         }
     } finally {
-        foreach (var file in new File[] { jpeg, encoded, motion, video }) {
+        foreach (var file in new File[] { jpeg, encoded, motion }) {
             FileUtils.unlink (file.get_path ());
         }
         DirUtils.remove (directory.get_path ());
-    }
-}
-
-/** Retired authoring APIs must reject every carrier without touching the destination. */
-private async void verify_retired_pairs () throws Error {
-    var encoder = new EncoderRegistry ();
-    var samples = new PixelBuffer (1, 1, new Bytes (new uint8[16]));
-    var profile = new Bytes (new uint8[132]);
-    var directory = DirUtils.make_tmp ("imagekit-retired-pair-XXXXXX");
-    try {
-        foreach (var extension in new string[] { "png", "jxl", "jpg", "heic", "avif" }) {
-            var target = File.new_for_path (Path.build_filename (directory, "pair." + extension));
-            FileUtils.set_contents (target.get_path (), "unchanged");
-            try {
-                for (var operation = 0; operation < 4; operation++) {
-                    try {
-                        switch (operation) {
-                        case 0:
-                            yield encoder.encode_gain_map_pair (samples, samples, target);
-                            break;
-                        case 1:
-                            yield encoder.encode_gain_map_pair_with_primaries (samples, samples, target,
-                                "srgb", "rec2020");
-                            break;
-                        case 2:
-                            yield encoder.encode_gain_map_pair_with_icc (samples, samples, target, profile);
-                            break;
-                        default:
-                            yield encoder.encode_gain_map_pair_with_icc_transfer (samples, samples, target,
-                                "pq", profile);
-                            break;
-                        }
-                        assert_not_reached ();
-                    } catch (ImageError.UNSUPPORTED error) {
-                        string contents;
-                        FileUtils.get_contents (target.get_path (), out contents);
-                        assert (contents == "unchanged");
-                    }
-                }
-            } finally {
-                FileUtils.unlink (target.get_path ());
-            }
-        }
-    } finally {
-        DirUtils.remove (directory);
     }
 }
 
@@ -876,7 +758,6 @@ async void verify_headless_core_api (string directory, string large_path) throws
     assert (rgb8.bit_depth == 8);
     yield verify_direct_rendering (registry, source, document.preview);
     yield verify_media_interop (registry, document);
-    yield verify_retired_pairs ();
     yield verify_png_gain_maps (registry);
     yield verify_source_replacement (registry, source, rgb8.source);
     var pixels = yield document.render_region (0, 0, 1, 1, 1);
@@ -922,7 +803,26 @@ async void verify_headless_core_api (string directory, string large_path) throws
     var compressed_region = yield svgz.render_region (10, 10, 16, 16, 1);
     var original_region = yield svg.render_region (10, 10, 16, 16, 1);
     assert (compressed_region.bytes.compare (original_region.bytes) == 0);
-
+    var vector_converter = new ImageConverter ();
+    var vector_options = new ConversionOptions (ImageFormat.PNG);
+    var vector_directory = File.new_for_path (DirUtils.make_tmp ("majoris-vector-XXXXXX"));
+    var raster_target = vector_directory.get_child ("vector.png");
+    try {
+        foreach (var vector_source in new ImageSource[] { vector, compressed_vector }) {
+            yield vector_converter.convert (vector_source, raster_target, vector_options);
+            var raster = yield registry.open (new ImageSource (raster_target));
+            assert (!raster.vector && !raster.hdr && raster.width == svg.width &&
+                raster.height == svg.height);
+            var pixel = raster.preview.get_pixel (10, 10);
+            var expected = svg.preview.get_pixel (10, 10);
+            assert (Math.fabs (pixel.green - expected.green) < 0.01);
+            assert (Math.fabs (pixel.blue - expected.blue) < 0.01);
+            assert (Math.fabs (pixel.alpha - expected.alpha) < 0.01);
+        }
+    } finally {
+        FileUtils.unlink (raster_target.get_path ());
+        DirUtils.remove (vector_directory.get_path ());
+    }
 
     var multipart = new ImageSource (File.new_for_path (Path.build_filename (directory, "multipart.exr")));
     var exr = yield registry.open (multipart);

@@ -36,6 +36,19 @@ namespace ImageKit {
             }
         }
 
+        /** Reuses or publishes a standard desktop thumbnail for an accessible persistent source.
+         * Cache failures fall back to uncached generation; source errors and cancellation propagate. */
+        public async Bytes get_desktop (ImageSource source, ThumbnailSize size,
+                                        Cancellable? cancel = null) throws Error {
+            return yield service.get_desktop (source, size, cancel);
+        }
+
+        /** Looks up a validated standard desktop thumbnail without generating a new one. */
+        public async Bytes? lookup_desktop (ImageSource source, ThumbnailSize size,
+                                            Cancellable? cancel = null) throws Error {
+            return yield service.lookup_desktop (source, size, cancel);
+        }
+
         /** Generates an uncached PNG for callers that own publication and cache lifetime. */
         public async Bytes generate_uncached (ImageSource source, int edge,
                                                 Cancellable? cancel = null) throws Error {

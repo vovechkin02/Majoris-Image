@@ -5,10 +5,8 @@ core_sources = files(
   'image-error.vala',
   'format-registry.vala',
   'image-source.vala',
-  'interop/media-clip.vala',
   'interop/media-frame.vala',
   'interop/media-frame-source.vala',
-  'interop/motion-photo.vala',
   'decoding/source-sniff-stream.vala',
   'mutable-pixel-buffer.vala',
   'pixel-buffer.vala',
@@ -55,12 +53,16 @@ render_options_vala_args = ['--define=RENDER_OPTIONS_DEFAULT_CHECK']
 core_vala_args = [
   # Worker-only contract methods remain available to the worker and protocol tests.
   '--define=CORE_WORKER_CLIENT',
-  '--shared-library=libmajoris-image.so.2',
+  '--shared-library=libmajoris-image.so.3',
   '--hide-internal',
 ] + render_options_vala_args
 if glycin.found()
   core_dependencies += [glycin]
-  core_sources += files('decoding/glycin-pixels.c', '../../native/glycin-discovery.c')
+  core_sources += files(
+    'decoding/glycin-discovery.vala',
+    'decoding/glycin-pixels.c',
+    '../../native/glycin-discovery.c',
+  )
   core_vala_args += ['--define=HAVE_GLYCIN']
 endif
 core_library = shared_library(
@@ -68,14 +70,14 @@ core_library = shared_library(
   core_sources,
   dependencies: core_dependencies,
   include_directories: include_directories('../..', '../../native', 'execution', 'export'),
-  # The 0.1 product restart retains the additive ABI 2 contract.
+  # ABI 3 is the scope-reduced development interface.
   version: abi_library_version,
-  soversion: '2',
+  soversion: '3',
   install: true,
   vala_args: core_vala_args,
   vala_header: 'majoris-image.h',
   vala_vapi: 'majoris-image-1.vapi',
-  vala_gir: 'ImageKit-2.0.gir',
+  vala_gir: 'ImageKit-3.0.gir',
   install_dir: [
     get_option('libdir'),
     get_option('includedir') / 'majoris-image-1',
@@ -87,8 +89,8 @@ core_gir_dir = meson.current_build_dir()
 if gir_compiler.found()
   core_typelib = custom_target(
     'ImageKit typelib',
-    output: 'ImageKit-2.0.typelib',
-    command: [gir_compiler, '-o', '@OUTPUT@', core_gir_dir / 'ImageKit-2.0.gir'],
+    output: 'ImageKit-3.0.typelib',
+    command: [gir_compiler, '-o', '@OUTPUT@', core_gir_dir / 'ImageKit-3.0.gir'],
     depends: core_library,
     install: true,
     install_dir: get_option('libdir') / 'girepository-1.0',

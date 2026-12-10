@@ -1,6 +1,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #include "collection-writer.h"
 
 #define ICON_COLLECTION_LIMIT (64U * 1024 * 1024)
@@ -131,7 +133,7 @@ bool image_icon_collection_write(CollectionInput *input, const char *target, con
             valid = fwrite(data + offset, 1, length - offset, file) == length - offset;
             position += length - offset;
         }
-        free(data);
+        g_free(data);
     }
     valid = valid && image_collection_complete(input) && !fseek(file, 0, SEEK_SET);
     if (valid && icns) {

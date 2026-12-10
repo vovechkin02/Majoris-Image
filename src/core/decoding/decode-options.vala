@@ -32,6 +32,20 @@ namespace ImageKit {
         /** Internal hint describing HDR state of the source; -1 means unknown. */
         internal int source_hdr { get; set; default = -1; }
 
+        /** Returns the effective typed tone curve, preserving the decode fallback contract. */
+        public ToneMappingMode tone_mapping () {
+            return ToneMappingMode.for_decode (tone_mode);
+        }
+
+        /** Sets a known tone curve without requiring a wire-format string. */
+        public void set_tone_mapping (ToneMappingMode mode) throws ImageError {
+            if (mode != ToneMappingMode.AUTOMATIC && mode != ToneMappingMode.HIGHLIGHTS &&
+                mode != ToneMappingMode.BRIGHT) {
+                throw new ImageError.UNSUPPORTED ("Invalid tone mapping mode");
+            }
+            tone_mode = mode.token ();
+        }
+
         /** Returns a separately mutable options snapshot with identical effective values. */
         public DecodeOptions copy () {
             var copy = new DecodeOptions ();

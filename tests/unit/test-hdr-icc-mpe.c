@@ -3,6 +3,8 @@
 #include <string.h>
 #include <stdlib.h>
 
+#include <glib.h>
+
 #include "hdr-icc-mpe.h"
 #include "hdr-icc-pcs.h"
 
@@ -286,7 +288,7 @@ static void check_custom_pcs(void)
     assert(projected && size == 388);
     assert(image_hdr_icc_mpe_supported(projected + 236, size - 236, true));
     assert(!image_hdr_icc_pcs_requires_projection(projected, size));
-    free(projected);
+    g_free(projected);
     diagonal(profile + 424, identity);
     assert(!image_hdr_icc_pcs_project(profile, sizeof(profile), &size));
 }
@@ -351,7 +353,7 @@ static void check_device_spectral(const uint8_t *profile, size_t size, unsigned 
         (inputs == 3));
     assert(!memcmp(projected + 16, fixture + 16, 4));
     assert(projected_mpe[15] == count + (sparse || inputs == 3 ? 1 : 2));
-    free(projected);
+    g_free(projected);
     // The declared input width must match the actual prefix.
     put32(mpe + 8, ((inputs == 1 ? 4u : 1u) << 16) | outputs);
     assert(!image_hdr_icc_pcs_project(fixture, start + cursor, &projected_size));
@@ -570,7 +572,7 @@ static void check_spectral_pcs(const char *kind, bool matrix, bool resample, uns
                 assert(!memcmp(projected + 288 + 12 * point + 4 * c, expected, 4));
             }
         }
-        free(projected);
+        g_free(projected);
         uint8_t *record = profile + 280 + 56;
         record[19] = columns;
         assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
@@ -604,7 +606,7 @@ static void check_spectral_pcs(const char *kind, bool matrix, bool resample, uns
     if (fluorescence) {
         put_float(expected, .25f * observer[2]);
         assert(!memcmp(projected + 260 + 12 + 4 * 6, expected, 4));
-        free(projected);
+        g_free(projected);
         profile[115] = 4;
         assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
         profile[115] = columns;
@@ -612,7 +614,7 @@ static void check_spectral_pcs(const char *kind, bool matrix, bool resample, uns
         assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
         return;
     }
-    free(projected);
+    g_free(projected);
     if (chain == 2) {
         put32(profile + 280 + 100, 0x00040003);
         assert(!image_hdr_icc_pcs_project(profile, size, &projected_size));
@@ -779,7 +781,7 @@ static void check_environment(void)
     for (unsigned i = 0; i < 18; i++) {
         assert(memcmp(ops + 8 * i, "env ", 4));
     }
-    free(bound);
+    g_free(bound);
 }
 
 /** Runs the bounded MPE checks without requiring a CMM installation. */

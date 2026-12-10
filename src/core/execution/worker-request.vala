@@ -1,4 +1,68 @@
 namespace ImageKit {
+    /** Closed selection kinds understood by the worker protocol. */
+    internal enum ExportSelection {
+        /** Invalid or unknown wire selection. */
+        INVALID,
+        /** Existing none selection. */
+        NONE,
+        /** Existing frame selection. */
+        FRAME,
+        /** Existing page selection. */
+        PAGE,
+        /** Existing animation selection. */
+        ANIMATION,
+        /** Existing sequence selection. */
+        SEQUENCE,
+        /** Existing collection selection. */
+        COLLECTION,
+        /** Existing range selection. */
+        RANGE;
+
+        /** Parses the selection token without silently accepting invalid requests. */
+        internal static ExportSelection from_token (string token) {
+            switch (token) {
+                case "none":
+                    return NONE;
+                case "frame":
+                    return FRAME;
+                case "page":
+                    return PAGE;
+                case "animation":
+                    return ANIMATION;
+                case "sequence":
+                    return SEQUENCE;
+                case "collection":
+                    return COLLECTION;
+                case "range":
+                    return RANGE;
+                default:
+                    return INVALID;
+            }
+        }
+
+        /** Encodes the original selection token for serialization. */
+        internal string token () {
+            switch (this) {
+                case NONE:
+                    return "none";
+                case FRAME:
+                    return "frame";
+                case PAGE:
+                    return "page";
+                case ANIMATION:
+                    return "animation";
+                case SEQUENCE:
+                    return "sequence";
+                case COLLECTION:
+                    return "collection";
+                case RANGE:
+                    return "range";
+                default:
+                    return "";
+            }
+        }
+    }
+
     /** Versioned request sent to the isolated image worker. */
     internal sealed class WorkerRequest : Object {
         /** Wire versions: legacy 1, policies 2, selection 3, animation 4,
@@ -28,9 +92,19 @@ namespace ImageKit {
         /** Requested frame count for sequence decoding; internal worker hint. */
         public int sequence_frames { get; set; }
 
+        /** Returns the typed selection represented by the existing wire property. */
+        internal ExportSelection selection_mode () {
+            return ExportSelection.from_token (export_selection);
+        }
+
+        /** Sets a selection without embedding protocol strings in the caller. */
+        internal void set_selection_mode (ExportSelection mode) {
+            export_selection = mode.token ();
+        }
+
         /** Identifies collections whose HDR policies cannot be ignored by older workers. */
         private bool uses_extended_collection () {
-            return export_selection == "collection" &&
+            return selection_mode () == ExportSelection.COLLECTION &&
                 (export_options.requires_extended_hdr_protocol () ||
                  export_options.retain_hdr_mastering);
         }
@@ -40,8 +114,8 @@ namespace ImageKit {
         public string serialize () {
             var node = Json.gobject_serialize (this);
             var object = node.get_object ();
-            if (export_selection != "none") {
-                object.set_int_member ("version", export_selection == "animation" ? 4 : 3);
+            if (selection_mode () != ExportSelection.NONE) {
+                object.set_int_member ("version", selection_mode () == ExportSelection.ANIMATION ? 4 : 3);
                 object.set_string_member ("export-selection", export_selection);
                 object.get_object_member ("options").set_int_member ("page", options.page);
             } else if (export_options.requires_policy_protocol ()) {
@@ -63,7 +137,7 @@ namespace ImageKit {
                 fields.set_int_member ("version", 3);
                 fields.set_boolean_member ("straighten-crop", transform.straighten_crop);
             }
-            if (export_selection == "sequence") {
+            if (selection_mode () == ExportSelection.SEQUENCE) {
                 object.set_int_member ("version", 7);
             }
             if (export_options.requires_extended_hdr_protocol ()) {
@@ -76,10 +150,10 @@ namespace ImageKit {
                 fields.set_int_member ("max-cll-nits", export_options.max_cll_nits);
                 fields.set_int_member ("max-fall-nits", export_options.max_fall_nits);
             }
-            if (export_selection == "collection") {
+            if (selection_mode () == ExportSelection.COLLECTION) {
                 object.set_int_member ("version", 9);
             }
-            if (export_selection == "range") {
+            if (selection_mode () == ExportSelection.RANGE) {
                 object.set_int_member ("version", 10);
                 object.set_int_member ("sequence-frames", sequence_frames);
             }
@@ -226,11 +300,11 @@ namespace ImageKit {
             } else if (base_version != null || environment != null || visualization != null) {
                 throw new ImageError.DECODE ("Extended color policy requires a versioned envelope");
             }
+            RenderOptions.reject_retired_adjustments (envelope.get_member ("transform"));
             RenderOptions.translate_recipe (envelope.get_member ("transform"), false);
             var request = Json.gobject_deserialize (typeof (WorkerRequest), node) as WorkerRequest;
             if (request == null || request.export_options == null ||
-                !(request.export_selection in new string[] {
-                    "none", "frame", "page", "animation", "sequence", "collection", "range" }) ||
+                request.selection_mode () == ExportSelection.INVALID ||
                 request.transform == null ||
                 request.version != (request.export_options.uses_hlg_gain_map_profile () ? 15 :
                     request.export_options.uses_extended_gain_map_profile () ? 14 :
@@ -238,14 +312,14 @@ namespace ImageKit {
                     request.uses_extended_collection () ? 13 :
                     request.export_options.retain_page_metadata ||
                     request.export_options.retain_hdr_mastering ? 11 :
-                    request.export_selection == "range" ? 10 :
-                    request.export_selection == "collection" ? 9 :
+                    request.selection_mode () == ExportSelection.RANGE ? 10 :
+                    request.selection_mode () == ExportSelection.COLLECTION ? 9 :
                     request.export_options.requires_extended_hdr_protocol () ? 8 :
-                    request.export_selection == "sequence" ? 7 :
+                    request.selection_mode () == ExportSelection.SEQUENCE ? 7 :
                     request.transform.version == 3 ? 6 :
                     request.export_options.requires_hdr_protocol () ? 5 :
-                    request.export_selection == "animation" ? 4 :
-                    request.export_selection != "none" ? 3 :
+                    request.selection_mode () == ExportSelection.ANIMATION ? 4 :
+                    request.selection_mode () != ExportSelection.NONE ? 3 :
                     request.export_options.requires_policy_protocol () ? 2 : 1) ||
                 request.options == null ||
                 request.options.page < 0 || request.options.page > 100000 ||
@@ -257,12 +331,17 @@ namespace ImageKit {
             if (custom_wire == 22) {
                 if (!request.export_options.has_jxl_tone_mapping () ||
                     EncoderFormat.lookup (request.export_options.format).kind != ImageFormat.JPEG_XL ||
-                    !(request.export_selection in new string[] { "none", "frame", "page", "sequence" })) {
+                    !(request.selection_mode () in new ExportSelection[] {
+                    ExportSelection.NONE,
+                    ExportSelection.FRAME,
+                    ExportSelection.PAGE,
+                    ExportSelection.SEQUENCE
+                })) {
                     throw new ImageError.DECODE ("Invalid JPEG XL tone metadata selection");
                 }
                 request.export_options.validate ();
             }
-            if (request.export_selection != "none") {
+            if (request.selection_mode () != ExportSelection.NONE) {
                 var root = node.get_object ();
                 var selection = root.has_member ("export-selection")
                     ? root.get_member ("export-selection") : null;
@@ -278,9 +357,9 @@ namespace ImageKit {
                     throw new ImageError.DECODE ("Missing or invalid selected image index");
                 }
             }
-            if ((request.export_selection == "animation" ||
-                request.export_selection == "sequence" ||
-                request.export_selection == "collection") &&
+            if ((request.selection_mode () == ExportSelection.ANIMATION ||
+                request.selection_mode () == ExportSelection.SEQUENCE ||
+                request.selection_mode () == ExportSelection.COLLECTION) &&
                 (request.options.page != 0 || request.sequence_frames != 0)) {
                 throw new ImageError.DECODE ("Invalid staged animation selection");
             }
@@ -322,14 +401,18 @@ namespace ImageKit {
                 }
             }
             if (request.version == 14 || request.version == 15) {
-                if (!(request.export_selection in new string[] { "none", "frame", "page" }) ||
+                if (!(request.selection_mode () in new ExportSelection[] {
+                    ExportSelection.NONE,
+                    ExportSelection.FRAME,
+                    ExportSelection.PAGE
+                }) ||
                     request.sequence_frames != 0) {
                     throw new ImageError.DECODE ("Invalid gain-map profile selection");
                 }
                 request.export_options.validate ();
             }
             if (request.transform.version == 4) {
-                if (!(request.export_selection in new string[] { "none", "page" }) ||
+                if (!(request.selection_mode () in new ExportSelection[] { ExportSelection.NONE, ExportSelection.PAGE }) ||
                     request.options.page != 0 || request.sequence_frames != 0) {
                     throw new ImageError.DECODE ("HLG reference display requires a still source");
                 }
@@ -347,9 +430,9 @@ namespace ImageKit {
                     }
                 }
                 request.export_options.validate ();
-                if (request.export_selection == "range" || request.export_selection == "animation" ||
-                    (request.export_selection == "collection" && request.version != 13) ||
-                    (request.export_selection == "sequence" &&
+                if (request.selection_mode () == ExportSelection.RANGE || request.selection_mode () == ExportSelection.ANIMATION ||
+                    (request.selection_mode () == ExportSelection.COLLECTION && request.version != 13) ||
+                    (request.selection_mode () == ExportSelection.SEQUENCE &&
                         !request.export_options.retain_page_metadata &&
                         !(request.export_options.retain_hdr_mastering &&
                           EncoderFormat.lookup (request.export_options.format).kind in

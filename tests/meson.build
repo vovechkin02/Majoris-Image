@@ -1,6 +1,12 @@
 if get_option('tests')
   python = find_program('python3')
 
+  test(
+    'Native allocator ownership policy',
+    python,
+    args: [meson.current_source_dir() / 'release/test_native_ownership.py'],
+    suite: 'unit',
+  )
   # Enforce the repository's declaration-documentation contract in all test builds.
   test(
     'Source declaration documentation',

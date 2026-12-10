@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <glib.h>
+
 #include <ktx.h>
 
 #include "collection-writer.h"
@@ -182,7 +184,7 @@ uint8_t *image_basis_read(const char *path, unsigned page, uint32_t *width,
             ktxTexture_GetImageSize(ktxTexture(texture), level) == size &&
             (texture->vkFormat == 37 || texture->vkFormat == 43);
     }
-    uint8_t *pixels = valid ? malloc(size) : NULL;
+    uint8_t *pixels = valid ? g_try_malloc(size) : NULL;
     if (pixels) {
         const uint8_t *source = texture->pData + offset;
         for (uint32_t y = 0; y < h; y++) {
@@ -264,7 +266,7 @@ static bool finish_texture(ktxTexture2 *texture, const BasisLayout *layout, cons
         uint8_t *pixels = image_basis_read(path, pages - 1, &width, &height, &count);
         valid = pixels && count == pages && width == edge(layout->width, layout->levels - 1) &&
             height == edge(layout->height, layout->levels - 1);
-        free(pixels);
+        g_free(pixels);
     }
     if (!valid) {
         remove(path);
@@ -347,8 +349,8 @@ bool image_basis_collection_write(const char *source, const char *target, const 
                     surface % layout.faces, raster.pixels, (size_t)raster.width * raster.height * 4) ==
                     KTX_SUCCESS;
         }
-        free(data);
-        free(raster.pixels);
+        g_free(data);
+        g_free(raster.pixels);
     }
     valid = valid && image_collection_complete(&input) && finish_texture(texture, &layout, target);
     if (texture) {

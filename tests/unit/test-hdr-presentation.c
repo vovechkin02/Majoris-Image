@@ -47,6 +47,33 @@ static void verify_working_curve(void)
     assert(!image_codec_tone_map_rgb(neutral, 1, 3, output));
 }
 
+/** Ensures export gamut mapping preserves colors that are outside SDR sRGB. */
+static void verify_destination_gamut(void)
+{
+    const int primaries[] = {9, 12};
+    const double green[] = {0, 2, 0};
+    for (unsigned index = 0; index < sizeof primaries / sizeof primaries[0]; index++) {
+        int gamut = primaries[index];
+        double input[3];
+        double mapped[3];
+        double actual[3];
+        double expected[3];
+        double srgb[3];
+        assert(image_codec_hdr_convert_primaries(green, gamut, 1, input));
+        assert(image_codec_tone_map_working_rgb(input, gamut, 0, mapped));
+        assert(image_codec_hdr_convert_primaries(mapped, 1, gamut, actual));
+        assert(image_codec_tone_map_rgb(green, gamut, 0, expected));
+        assert(image_codec_tone_map_working_rgb(input, 1, 0, srgb));
+        for (unsigned channel = 0; channel < 3; channel++) {
+            assert(fabs(actual[channel] - expected[channel]) < 1e-6);
+        }
+        assert(mapped[0] < -.01 && srgb[0] >= 0);
+    }
+    double output[3];
+    assert(!image_codec_tone_map_working_rgb(green, 99, 0, output));
+    assert(!image_codec_tone_map_working_rgb(green, 9, 3, output));
+}
+
 /** Checks cancellation at the start of conversion. */
 static bool canceled(void *data)
 {
@@ -239,6 +266,7 @@ static void verify_optimized_compression(void)
 int main(void)
 {
     verify_working_curve();
+    verify_destination_gamut();
     neutral_reference(IMAGE_PRESENTATION_SRGB_TONE_MAPPED, 2, 3.2 / 4.2);
     neutral_reference(IMAGE_PRESENTATION_PQ, 1, .580689);
     neutral_reference(IMAGE_PRESENTATION_PQ, 1000.f / 203, .751827);

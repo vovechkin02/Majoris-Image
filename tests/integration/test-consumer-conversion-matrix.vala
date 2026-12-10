@@ -43,7 +43,8 @@ private float sample (PixelBuffer pixels, int x, int y, int channel) {
 }
 
 /** Checks the selected source region, dynamic range and opaque alpha numerically. */
-private void verify_pixels (ImageDocument document, string id, bool hdr) throws Error {
+private void verify_pixels (ImageDocument document, string id, bool hdr,
+                            double bright = -1) throws Error {
     if (document.width != 64 || document.height != 64 || document.animated ||
         document.page_count != 1 || document.hdr != hdr || document.preview.width != 64 ||
         document.preview.height != 64) {
@@ -54,7 +55,7 @@ private void verify_pixels (ImageDocument document, string id, bool hdr) throws 
     // this crop is black: exporting the preview or resizing the entire image fails.
     foreach (var y in new int[] { 8, 55 }) {
         foreach (var x in new int[] { 8, 24, 40, 55 }) {
-            double expected = x < 32 ? (hdr ? 2.0 : 1.0) : 0.0;
+            double expected = x < 32 ? (bright >= 0 ? bright : hdr ? 2.0 : 1.0) : 0.0;
             // JPEG gain maps are quantized reconstructions, unlike float HDR.
             double tolerance = id == "uhdr" ? 0.65 : hdr ? 0.12 : 0.18;
             for (var channel = 0; channel < 4; channel++) {
@@ -101,6 +102,172 @@ private async void verify_mutable_export (ImageConverter converter, DecoderRegis
     }
 }
 
+/** Reuses a decoded output as an original-resolution input to the PNG encoder. */
+private async void verify_source_conversion (ImageConverter converter, DecoderRegistry decoder,
+                                            ImageDocument source, File directory) throws Error {
+    var destination = directory.get_child ("source-roundtrip.png");
+    var original = yield source.source.file.load_bytes_async (null, null);
+    var settings = new ConversionOptions (ImageFormat.PNG);
+    try {
+        yield converter.convert (source.source, destination, settings);
+        var result = yield decoder.open (new ImageSource (destination));
+        assert (result.width == source.width && result.height == source.height &&
+            result.hdr == source.hdr);
+        foreach (var x in new int[] { 8, 40 }) {
+            for (var channel = 0; channel < 4; channel++) {
+                float expected = sample (source.preview, x, 8, channel);
+                float actual = sample (result.preview, x, 8, channel);
+                assert (actual.is_finite () && Math.fabs (actual - expected) < 0.08);
+            }
+        }
+        assert ((yield source.source.file.load_bytes_async (null, null)).compare (original) == 0);
+    } finally {
+        FileUtils.unlink (destination.get_path ());
+    }
+}
+
+/** Exercises HDR preservation and explicit SDR conversion for all advertised modes. */
+private async void verify_range_modes (ImageConverter converter, DecoderRegistry decoder,
+                                       ImageDocument hdr, OutputFormatInfo output,
+                                       File directory, PixelRegion region,
+                                       bool already_hdr) throws Error {
+    var target = directory.get_child ("range-mode." + output.extension);
+    var settings = new ConversionOptions (output.format);
+    try {
+        if (!already_hdr && (output.capabilities & OutputCapability.HDR) != 0) {
+            stdout.printf ("HDR preservation: %s\n", output.format.to_string ());
+            var plan = converter.plan (hdr, settings);
+            assert (plan.format == output.format && plan.dynamic_range == ImageDynamicRange.HDR);
+            yield converter.convert_crop (hdr, target, settings, region);
+            var reopened = yield decoder.open (new ImageSource (target));
+            verify_pixels (reopened, output.extension, true);
+            yield verify_source_conversion (converter, decoder, reopened, directory);
+        }
+        if ((output.capabilities & OutputCapability.SDR) != 0) {
+            stdout.printf ("HDR to SDR: %s\n", output.format.to_string ());
+            settings.dynamic_range = DynamicRangePolicy.SDR;
+            var plan = converter.plan (hdr, settings);
+            assert (plan.format == output.format && plan.dynamic_range == ImageDynamicRange.SDR);
+            yield converter.convert_crop (hdr, target, settings, region);
+            var reopened = yield decoder.open (new ImageSource (target));
+            // Binary monochrome destinations quantize the mapped bright neutral to white.
+            double expected = output.format in new ImageFormat[] { ImageFormat.PBM,
+                ImageFormat.XBM, ImageFormat.WBMP } ? 1.0 : 3.2 / 4.2;
+            verify_pixels (reopened, output.extension, false, expected);
+        }
+    } finally {
+        FileUtils.unlink (target.get_path ());
+    }
+}
+
+/** Verifies the ordinary SDR alpha policy on the advertised alpha-bearing modes. */
+private async void verify_alpha_mode (ImageConverter converter, DecoderRegistry decoder,
+                                     OutputFormatInfo output, File directory) throws Error {
+    if ((output.capabilities & OutputCapability.SDR_ALPHA) == 0 &&
+        !(output.format in new ImageFormat[] { ImageFormat.BMP, ImageFormat.JPEG_2000 })) {
+        return;
+    }
+    var buffer = new MutablePixelBuffer (64, 64, PixelFormat.RGBA32F, ImageDynamicRange.SDR);
+    buffer.fill_region (PixelRegion (0, 0, 64, 64), PixelColor (0.25f, 0.25f, 0.25f, 0.5f));
+    var settings = new ConversionOptions (output.format);
+    var target = directory.get_child ("alpha-mode." + output.extension);
+    try {
+        stdout.printf ("SDR alpha: %s\n", output.format.to_string ());
+        yield converter.convert_pixels (buffer.snapshot (), buffer.dynamic_range, target, settings);
+        var reopened = yield decoder.open (new ImageSource (target));
+        assert (reopened.has_alpha && !reopened.hdr && reopened.width == 64 && reopened.height == 64);
+        var color = reopened.preview.get_pixel (24, 24);
+        assert (Math.fabs (color.alpha - 0.5) < 0.06);
+        assert (Math.fabs (color.red - 0.25) < 0.12);
+    } finally {
+        FileUtils.unlink (target.get_path ());
+    }
+}
+
+/** Checks that SDR output can preserve wide-gamut colors and full 16-bit precision. */
+private async void verify_color_and_precision (ImageConverter converter, DecoderRegistry decoder,
+                                               File directory) throws Error {
+    var buffer = new MutablePixelBuffer (64, 64, PixelFormat.RGBA32F, ImageDynamicRange.HDR);
+    // Two units of Display P3 green expressed in canonical linear sRGB.
+    buffer.fill_region (PixelRegion (0, 0, 64, 64), PixelColor (-0.44988f, 2.08411f,
+        -0.15731f, 0.5f));
+    var target = directory.get_child ("wide-sdr.png");
+    var options = new ConversionOptions (ImageFormat.PNG);
+    options.dynamic_range = DynamicRangePolicy.SDR;
+    options.sample_depth = SampleDepth.BIT_16;
+    try {
+        foreach (var profile in new ConversionColorSpace[] { ConversionColorSpace.SRGB,
+            ConversionColorSpace.DISPLAY_P3, ConversionColorSpace.REC_2020_SDR }) {
+            options.color_space = profile;
+            yield converter.convert_pixels (buffer.snapshot (), buffer.dynamic_range, target, options);
+            var reopened = yield decoder.open (new ImageSource (target));
+            var pixel = reopened.preview.get_pixel (32, 32);
+            assert (!reopened.hdr && reopened.bit_depth == 16 && reopened.color_managed);
+            assert (Math.fabs (pixel.alpha - 0.5) < 0.001);
+            if (profile == ConversionColorSpace.SRGB) {
+                assert (pixel.red >= -0.005f);
+            } else {
+                assert (pixel.red < -0.04f && pixel.green > 0.5f);
+            }
+        }
+        var precision = new MutablePixelBuffer (64, 64, PixelFormat.RGBA32F);
+        precision.fill_region (PixelRegion (0, 0, 64, 64), PixelColor (0.25f, 0.25f, 0.25f, 0.5f));
+        precision.fill_region (PixelRegion (32, 0, 32, 64), PixelColor (0.2503f, 0.25f, 0.25f, 0.5f));
+        foreach (var format in new ImageFormat[] { ImageFormat.PNG, ImageFormat.TIFF,
+            ImageFormat.JPEG_XL }) {
+            var high = new ConversionOptions (format);
+            high.sample_depth = SampleDepth.BIT_16;
+            high.compression = CompressionPolicy.LOSSLESS;
+            var precision_target = directory.get_child ("precision." +
+                (format == ImageFormat.PNG ? "png" : format == ImageFormat.TIFF ? "tiff" : "jxl"));
+            try {
+                yield converter.convert_pixels (precision.snapshot (), precision.dynamic_range,
+                    precision_target, high);
+                var reopened = yield decoder.open (new ImageSource (precision_target));
+                var left = reopened.preview.get_pixel (16, 32);
+                var right = reopened.preview.get_pixel (48, 32);
+                assert (reopened.bit_depth == 16 && !reopened.hdr);
+                assert (Math.fabs (left.red - 0.25) < 0.001);
+                assert (Math.fabs (right.red - left.red - 0.0003) < 0.00015);
+            } finally {
+                FileUtils.unlink (precision_target.get_path ());
+            }
+        }
+    } finally {
+        FileUtils.unlink (target.get_path ());
+    }
+}
+
+/** Verifies incompatible requests cannot modify an existing destination. */
+private async void verify_rejected_conversion (ImageConverter converter, ImageDocument hdr,
+                                               File directory) throws Error {
+    var target = directory.get_child ("rejected.webp");
+    var original = new Bytes ("keep existing destination".data);
+    FileUtils.set_contents (target.get_path (), "keep existing destination");
+    var options = new ConversionOptions (ImageFormat.WEBP);
+    try {
+        try {
+            yield converter.convert_document (hdr, target, options);
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            // The caller did not authorize losing HDR.
+        }
+        assert ((yield target.load_bytes_async (null, null)).compare (original) == 0);
+        var buffer = new MutablePixelBuffer (64, 64, PixelFormat.RGBA8);
+        buffer.fill_region (PixelRegion (0, 0, 64, 64), PixelColor (0.25f, 0.25f, 0.25f, 0.5f));
+        options = new ConversionOptions (ImageFormat.JPEG);
+        try {
+            yield converter.convert_pixels (buffer.snapshot (), buffer.dynamic_range, target, options);
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            // The caller did not authorize losing transparency.
+        }
+        assert ((yield target.load_bytes_async (null, null)).compare (original) == 0);
+    } finally {
+        FileUtils.unlink (target.get_path ());
+    }
+}
+
 /** Exercises each advertised still encoder through the destination-based consumer API. */
 private async void verify_matrix (bool require_gain_map) throws Error {
     var decoder = new DecoderRegistry ();
@@ -115,6 +282,7 @@ private async void verify_matrix (bool require_gain_map) throws Error {
     var hdr_file = directory.get_child ("matrix-source-hdr.png");
     try {
         yield verify_mutable_export (converter, decoder, directory);
+        yield verify_color_and_precision (converter, decoder, directory);
         var hdr_settings = new ConversionOptions (ImageFormat.PNG);
         var pixels = make_hdr_pixels ();
         yield converter.convert_pixels (pixels, ImageDynamicRange.HDR, hdr_file, hdr_settings);
@@ -122,6 +290,7 @@ private async void verify_matrix (bool require_gain_map) throws Error {
         var hdr = yield decoder.open (hdr_source, decode);
         assert (hdr.width == 128 && hdr.height == 128 && hdr.hdr && hdr.preview.width < 128);
         var hdr_before = yield hdr_file.load_bytes_async (null, null);
+        yield verify_rejected_conversion (converter, hdr, directory);
         var outputs = yield new FormatRegistry ().installed_outputs ();
         assert (outputs.length == 34);
         var completed = 0;
@@ -129,6 +298,14 @@ private async void verify_matrix (bool require_gain_map) throws Error {
             var id = output.format == ImageFormat.ULTRA_HDR_JPEG ? "uhdr" : output.extension;
             var use_hdr = output.format in new ImageFormat[] { ImageFormat.OPEN_EXR,
                 ImageFormat.RADIANCE_HDR, ImageFormat.PFM, ImageFormat.ULTRA_HDR_JPEG };
+            var expected_hdr = output.format in new ImageFormat[] { ImageFormat.PNG,
+                ImageFormat.TIFF, ImageFormat.AVIF, ImageFormat.HEIF, ImageFormat.JPEG_XL,
+                ImageFormat.OPEN_EXR, ImageFormat.ULTRA_HDR_JPEG, ImageFormat.DDS,
+                ImageFormat.RADIANCE_HDR, ImageFormat.PFM, ImageFormat.KTX, ImageFormat.KTX2,
+                ImageFormat.ASTC };
+            if (expected_hdr && (require_gain_map || output.format != ImageFormat.ULTRA_HDR_JPEG)) {
+                assert ((output.capabilities & OutputCapability.HDR) != 0);
+            }
             var required = use_hdr ? OutputCapability.HDR : OutputCapability.SDR;
             var available = (output.capabilities & required) != 0;
             if (id == "uhdr" && !require_gain_map) {
@@ -170,10 +347,13 @@ private async void verify_matrix (bool require_gain_map) throws Error {
                 if (id == "uhdr") {
                     assert ((reopened.capabilities & ImageCapabilities.GAIN_MAP) != 0);
                 }
+                yield verify_source_conversion (converter, decoder, reopened, directory);
                 completed++;
             } finally {
                 FileUtils.unlink (destination.get_path ());
             }
+            yield verify_range_modes (converter, decoder, hdr, output, directory, region, use_hdr);
+            yield verify_alpha_mode (converter, decoder, output, directory);
         }
         assert (completed == (require_gain_map ? 34 : 33));
         var sdr_after = yield source.file.load_bytes_async (null, null);

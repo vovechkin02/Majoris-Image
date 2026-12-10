@@ -18,7 +18,7 @@ Keep declaration-only edits separate from structural changes. Do not rewrite
 locals with a regex or enforce a percentage of `var` declarations.
 
 Apply GoF patterns only where their participant contracts solve an actual
-variation problem. Preserve ABI 2, worker protocol 1, and native GLib/GTK
+variation problem. Preserve ABI 3, worker protocol 1, and native GLib/GTK
 lifecycle and signal facilities. Keep implementation labels at the private
 `DecoderRoute.from_label` boundary instead of adding label comparisons to
 consumers. Do not add an abstraction to pixel, tile, or frame hot loops without
@@ -33,7 +33,8 @@ Keep control-flow bodies multiline and braced in C, C++, and Vala.
 Use American English for new internal names and diagnostics. Keep existing
 external spellings and identifiers, including the version 1 worker keys
 `colour-managed`, `colour-diagnostic`, the `colour-probe` operation, and the
-`colour` metadata key. See [the API contract](docs/api-2.md).
+`colour` metadata key. See [the current API contract](docs/api-0.1.md) and
+[ABI migration](docs/abi3-migration.md).
 
 On Linux, use the formatter versions from the test workflow. The pinned Meson
 formatter is a development tool. Building the project still requires Meson 1.4

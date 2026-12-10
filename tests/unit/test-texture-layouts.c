@@ -5,6 +5,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include "texture-codecs.h"
 
 /** Writes and checks all surfaces of a single cube or mip chain in public page order. */
@@ -40,7 +42,7 @@ static void verify_layout(const char *path, const char *format, bool cube)
             assert(pixels[4 * pixel] == page * 29 && pixels[4 * pixel + 1] == 90 &&
                 pixels[4 * pixel + 2] == 210 && pixels[4 * pixel + 3] == 255);
         }
-        free(pixels);
+        g_free(pixels);
     }
     uint32_t w, h, pages;
     assert(!image_texture_read_page(path, format, count, &w, &h, &pages));
@@ -74,7 +76,7 @@ static void verify_signed(const char *path, const char *family, unsigned channel
     uint8_t *pixels = image_texture_read_page(path, family, 0, &w, &h, &count);
     assert(pixels && w == 7 && h == 5 && count == 1);
     assert(!memcmp(pixels, source, sizeof(source)));
-    free(pixels);
+    g_free(pixels);
     FILE *file = fopen(path, "wb");
     assert(file && image_texture_write_array_header(file, format, 4, 4, 2));
     // Signed endpoints -127 and +127; indices 6 and 7 represent the extremes.
@@ -92,7 +94,7 @@ static void verify_signed(const char *path, const char *family, unsigned channel
     assert(pixels && w == 4 && h == 4 && count == 2);
     assert(pixels[0] == 0 && pixels[4] == 255 && pixels[1] == (channels == 2 ? 219 : 0));
     assert(pixels[5] == (channels == 2 ? 255 : 0));
-    free(pixels);
+    g_free(pixels);
     if (!strcmp(family, "ktx2")) {
         file = fopen(path, "rb");
         uint8_t header[164];

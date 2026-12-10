@@ -5,6 +5,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include <MagickWand/MagickWand.h>
 #include <png.h>
 
@@ -68,12 +70,12 @@ static void stage_images(const char *path, unsigned faces, unsigned levels, unsi
         image.format = PNG_FORMAT_RGBA;
         png_alloc_size_t size = 0;
         assert(png_image_write_to_memory(&image, NULL, &size, 0, samples, 0, NULL));
-        uint8_t *encoded = malloc(size);
+        uint8_t *encoded = g_try_malloc(size);
         assert(encoded && png_image_write_to_memory(&image, encoded, &size, 0, samples, 0, NULL));
         write_number(file, 0);
         write_number(file, size);
         assert(fwrite(encoded, 1, size, file) == size);
-        free(encoded);
+        g_free(encoded);
         png_image_free(&image);
     }
     assert(!fclose(file));
@@ -131,7 +133,7 @@ static void verify_collection(const char *source, const char *target, const char
                 assert(abs((int)pixels[4 * pixel + channel] - color[channel]) <= (int)tolerance);
             }
         }
-        free(pixels);
+        g_free(pixels);
     }
     uint32_t w, h, pages;
     assert(!image_texture_read_page(target, family, count, &w, &h, &pages));
@@ -173,7 +175,7 @@ static void verify_supercompression(const char *source, const char *target,
             assert(blocks && total + size <= sizeof(expected));
             memcpy(expected + total, blocks, size);
             total += size;
-            free(blocks);
+            g_free(blocks);
             if (layers == 1) {
                 assert(image_texture_write(target, format, 9, 5, samples));
             }
@@ -191,7 +193,7 @@ static void verify_supercompression(const char *source, const char *target,
         uint32_t offset = read_number(header + 80);
         assert(offset == 104 + read_number(header + 52));
         size_t encoded_size = read_number(header + 88);
-        uint8_t *encoded = malloc(encoded_size);
+        uint8_t *encoded = g_try_malloc(encoded_size);
         assert(encoded && !fseek(file, offset, SEEK_SET));
         assert(fread(encoded, 1, encoded_size, file) == encoded_size && fgetc(file) == EOF);
         assert(!fclose(file));
@@ -204,7 +206,7 @@ static void verify_supercompression(const char *source, const char *target,
             assert(actual_size == total);
         }
         assert(!memcmp(actual, expected, total));
-        free(encoded);
+        g_free(encoded);
         for (unsigned layer = 0; layer < layers; layer++) {
             uint32_t width, height, count;
             uint8_t color[4];
@@ -217,7 +219,7 @@ static void verify_supercompression(const char *source, const char *target,
                     assert(abs((int)pixels[4 * pixel + channel] - color[channel]) <= 9);
                 }
             }
-            free(pixels);
+            g_free(pixels);
         }
         assert(!truncate(target, (off_t)(offset + encoded_size - 1)));
         uint32_t width, height, count;
@@ -259,7 +261,7 @@ static void verify_basis_collection(const char *source, const char *target,
             }
             assert(pixels[4 * pixel + 3] == 255);
         }
-        free(pixels);
+        g_free(pixels);
     }
     uint32_t width, height, pages;
     assert(!image_basis_read(target, count, &width, &height, &pages));

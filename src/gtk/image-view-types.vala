@@ -1,4 +1,4 @@
-[CCode (gir_namespace = "ImageKitGtk", gir_version = "2.0")]
+[CCode (gir_namespace = "ImageKitGtk", gir_version = "3.0")]
 namespace ImageKit {
     /** Lifecycle states exposed by the GTK image widget. */
     public enum ViewState {

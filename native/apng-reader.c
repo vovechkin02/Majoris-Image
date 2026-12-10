@@ -9,8 +9,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #include <png.h>
 #include <zlib.h>
+
 
 #define APNG_MAX_EDGE 16383u
 #define APNG_MAX_PIXELS 33554432u
@@ -52,7 +55,7 @@ static bool read_chunk(FILE *file, unsigned char type[4], unsigned char **data,
         fread(type, 1, 4, file) != 4) {
         return false;
     }
-    *data = malloc(*size ? *size : 1);
+    *data = g_try_malloc(*size ? *size : 1);
     if (!*data || fread(*data, 1, *size, file) != *size ||
         fread(number, 1, 4, file) != 4) {
         return false;
@@ -156,7 +159,7 @@ static bool decode_rectangle(ApngReader *reader, unsigned depth)
     if (png_get_bit_depth(png, info) != depth || png_get_rowbytes(png, info) != stride) {
         goto done;
     }
-    reader->rectangle = calloc(reader->control.height, stride);
+    reader->rectangle = g_try_malloc0_n(reader->control.height, stride);
     if (!reader->rectangle) {
         goto done;
     }
@@ -333,14 +336,9 @@ static bool convert_rectangle(ApngReader *reader, const ImageSequenceFrame *fram
         length != pixels * 4 * sizeof(float)) {
         return false;
     }
-    // The rectangle and canvas use malloc/free, including the public visitor contract.
-    unsigned char *storage = malloc(length);
-    if (!storage) {
-        return false;
-    }
-    memcpy(storage, converted, length);
-    free(reader->rectangle);
-    reader->rectangle = storage;
+    // libvips returns GLib-owned memory, matching the rectangle ownership contract.
+    g_free(reader->rectangle);
+    reader->rectangle = (unsigned char *)g_steal_pointer(&converted);
     return true;
 }
 
@@ -417,7 +415,7 @@ static bool finish_rectangle(ApngReader *reader, ImageSequenceFrame *frame, bool
     // Only a displayed PREVIOUS frame needs its original rectangle saved. A skipped
     // PREVIOUS frame has no effect on the next canvas and need not be composited.
     if (selected && visitor && control->dispose == 2) {
-        backup = malloc(row_size * control->height);
+        backup = g_try_malloc(row_size * control->height);
         if (!backup) {
             return false;
         }
@@ -445,7 +443,7 @@ static bool finish_rectangle(ApngReader *reader, ImageSequenceFrame *frame, bool
             }
         }
     }
-    free(reader->rectangle);
+    g_free(reader->rectangle);
     reader->rectangle = NULL;
     if (selected && visitor) {
         frame->pixels = reader->canvas;
@@ -460,7 +458,7 @@ static bool finish_rectangle(ApngReader *reader, ImageSequenceFrame *frame, bool
             }
         }
     }
-    free(backup);
+    g_free(backup);
     return ok;
 }
 
@@ -638,7 +636,7 @@ static bool read_range(const char *path, unsigned first, unsigned count,
                 bool poster_ok = decode_rectangle(&reader, frame->depth);
                 fclose(reader.spool);
                 reader.spool = NULL;
-                free(reader.rectangle);
+                g_free(reader.rectangle);
                 reader.rectangle = NULL;
                 if (!poster_ok) {
                     break;
@@ -706,7 +704,7 @@ static bool read_range(const char *path, unsigned first, unsigned count,
                             (!managed && frame->transfer == 13 && descriptive_metadata)) {
                             break;
                         }
-                        reader.canvas = calloc((size_t)frame->width * frame->height,
+                        reader.canvas = g_try_malloc0_n((size_t)frame->width * frame->height,
                                                canvas_pixel_size(frame));
                     }
                     if (!reader.canvas || (!reader.spool && !start_rectangle(&reader)) ||
@@ -721,7 +719,7 @@ static bool read_range(const char *path, unsigned first, unsigned count,
             // An unknown critical chunk may change the interpretation of the samples.
             break;
         }
-        free(data);
+        g_free(data);
         data = NULL;
     }
 done:
@@ -729,13 +727,13 @@ done:
         fclose(reader.spool);
     }
     fclose(file);
-    free(data);
-    free(reader.rectangle);
+    g_free(data);
+    g_free(reader.rectangle);
     g_clear_object(&reader.color_source);
     if (ok && !visitor) {
         frame->pixels = reader.canvas;
     } else {
-        free(reader.canvas);
+        g_free(reader.canvas);
     }
     return ok;
 }

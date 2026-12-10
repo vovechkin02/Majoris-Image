@@ -3,7 +3,7 @@
 The [baseline inventory](verification/test-inventory-2.0.0.md) records the original tests,
 dependencies, fixtures, and assertion gaps. See the
 [qualification report](verification/verification-test-quality.md) for observed results.
-The [v1.6 adoption evidence](verification/verification-gof-vala.md) records current routing,
+The [v1.6 adoption evidence](verification/verification-gof-vala.md) records historical routing,
 ownership, ABI, compiler, and matched performance checks. The unit registration
 `Private decoder routing compatibility` protects exact legacy loader identities
 and preserves worker routing for unknown/custom labels. Existing decoder,
@@ -16,6 +16,13 @@ package and installed checks are in `tests/release/`. Meson suite membership
 is independent of the source directory. Meson display names are sentence case.
 The historical baseline and verification reports use the names from their runs. Shared fixture targets still write to
 `build/tests/`, including the `large.tiff` used by installed qualification.
+
+## Current scope and historical verification
+
+The active API is ABI 3. Retired filmstrip, timeline, media-edit and motion-pair
+workflows are not release requirements for this component. Their historical
+test descriptions are preserved in the companion documentation archive.
+The current Meson registrations and release gate determine mandatory tests.
 
 ## Specialist authoring retirement
 
@@ -72,7 +79,7 @@ preview limit, original-resolution export, invalid geometry, cancellation,
 and changed-source rejection. The GTK integration suite covers typed capture,
 orientation, guide changes, retained frame/page identity and canceled page
 navigation. Existing X11 input coverage also checks start-corner anchoring of
-constrained new selections. Legacy arbitrary-angle tests remain for ABI 2.
+constrained new selections. Low-level arbitrary-angle codec tests remain pending the typed processing migration; the GTK crop control is rectangular only.
 
 Run the existing registered integration suites in a full target build; the
 new source assertions are not evidence of a passing compiled run. See the
@@ -91,9 +98,14 @@ the original 64 × 64 crop. Reopen the output and check format identity,
 geometry, still-image identity, dynamic range, opaque alpha, interior numerical
 pixels, and representative declared precision. Source bytes must remain intact.
 The typed plan and execution both select Ultra HDR automatically for the HDR-only JPEG case. The
-existing detailed alpha, color, metadata, sequence, precision and specialist
-compatibility regressions remain registered; this matrix does not duplicate
-all source/destination combinations or replace real-image qualification.
+matrix now additionally converts each generated output back to PNG using its
+original source, checks every advertised HDR-preserving and HDR-to-SDR still
+mode, tests continuous alpha modes (including the negotiated BMP and JP2
+layouts), and checks 16-bit and wide-gamut output plus failed-publication safety.
+The expected HDR format inventory is checked separately from the catalog.
+Existing detailed metadata, sequence and specialist compatibility regressions
+remain registered. This bounded hub-and-spoke matrix does not exercise every
+ordered source/destination pair or replace real-image qualification.
 
 ```sh
 meson test -C build --print-errorlogs 'Consumer codec conversion matrix'
@@ -495,7 +507,7 @@ python3 tests/release/installed_consumers.py /absolute/build/tests/large.tiff
 
 The fixture argument is required; `delta-pq.apng` must be present in the same
 generated fixture directory. The workflow compiles its C and Vala
-consumers using installed headers and bindings, verifies ABI 2 and the GTK
+consumers using installed headers and bindings, verifies ABI 3 and the GTK
 ready/error state, loads both typelibs, instantiates the widget through
 GtkBuilder, and runs Files, Photos, and thumbnail consumers. Photos renders,
 exports, reopens, and compares dimensions and representative RGBA pixels.
@@ -863,18 +875,6 @@ GI coverage checks the additive crop and recipe properties. No new Meson test
 or benchmark registration is needed. Physical touch and live HDR display
 qualification require an appropriate GTK session and hardware.
 
-### Frame selector completion qualification
-
-The existing `GTK view lifecycle and navigation` integration case now checks
-bounded indexed preview decoding and filmstrip thumbnails, canceled time scans,
-variable-delay WebP timestamps (40/170/250 ms), half-open boundary selection,
-preview repeat/speed preferences, range captures, captured animation export
-following source replacement, and preserved page ranges. The installed GI test
-checks the additive properties and playback API. No new test registrations or
-benchmark workloads are added. The existing lifecycle timeout is 90 seconds
-for the additional representative asynchronous decode and export operations.
-
-
 ### Extended sequence regression coverage
 
 The existing decoder-selection test exercises 16-bit SDR and PQ APNG,
@@ -896,18 +896,6 @@ progress ordering and cancellation after one frame has staged. No new Meson
 registrations or benchmark matrix is added. Use the normal unit, integration,
 security and installed-API qualification suites on Debian with all dependencies.
 Standalone codec validation is recorded separately from integrated execution.
-
-
-### Image/media handoff
-
-The existing native image processing suite includes a representative motion
-container and invalid pixel-transport case. The headless Core integration suite
-exercises JPEG discovery, exact private video bytes, clip lifetime, cancellation,
-source replacement, explicit pair matching, HDR media-frame rendering and export,
-and rejection of invalid alpha and metadata policy. Synthetic ISO BMFF fixtures
-exercise structure only, not video playback. Real video and device-pair
-qualification belong to the media library and consuming application. No new
-Meson test target or benchmark is registered.
 
 
 ### Animation codec expansion (Cycle 3, Priority 4)
@@ -970,30 +958,6 @@ SDR fallback on unsupported sessions. Physical monitor qualification requires
 independent compositor and luminance measurements, as described in
 `docs/hdr-presentation.md`. No new Meson test registration or benchmark is added.
 
-
-### Editing and navigation (Cycle 3, Priority 9)
-
-The existing GTK viewer lifecycle test covers the captured straightening
-preview, original-coordinate media edits from a reduced preview (both memory
-and file-backed), retained HDR samples/timing after source replacement, ordered
-nonconsecutive still export, resumable timing and reusable thumbnail slots.
-The generated 520-frame APNG exercises an index beyond the former 512-frame
-limit without requiring a complete timing scan. Tile coverage adds an
-arbitrary-angle inverse viewport case. Installed GI checks cover the new
-classes and initial selector state. No new registered test executable or
-benchmark is added. Run the full native integration and installed ABI/GI
-suites on Debian 13 before release qualification.
-
-
-### Motion metadata and Live Photo pairing (Cycle 3, Priority 10)
-
-The existing native imaging reference test now checks reordered Extended XMP
-fragments, digest mismatch rejection and bounded Apple MakerNote extraction.
-The existing Core API integration test checks absent identifiers, independent
-still-side identifier matching and pair rejection. Installed GI checks cover the
-new static methods. The standalone native qualification also used independently
-encoded JPEG, AVIF and MP4 fixtures with synthetic metadata arrangements; see the
-Priority 10 verification report. No new test registration is required.
 
 ### Fourth-cycle HDR metadata continuation
 

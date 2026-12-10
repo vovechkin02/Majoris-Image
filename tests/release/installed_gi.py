@@ -8,8 +8,8 @@ import gi
 def check_builder() -> None:
     """Creates a GtkBuilder image widget through installed GObject Introspection."""
     gi.require_version("Gtk", "4.0")
-    gi.require_version("ImageKit", "2.0")
-    gi.require_version("ImageKitGtk", "2.0")
+    gi.require_version("ImageKit", "3.0")
+    gi.require_version("ImageKitGtk", "3.0")
     from gi.repository import Gio, Gtk, ImageKit, ImageKitGtk
 
     Gtk.init()
@@ -30,17 +30,13 @@ def check_builder() -> None:
     assert callable(ImageKit.EncoderRegistry.encode_complete_document_finish)
     assert callable(ImageKitGtk.ImageView.export_still)
     assert callable(ImageKitGtk.ImageView.export_still_finish)
-    assert callable(ImageKitGtk.CropEdit.export_still)
-    assert callable(ImageKitGtk.CropEdit.export_still_finish)
     assert callable(ImageKit.ImageDocument.read_frame_durations)
     assert callable(ImageKit.ImageDocument.read_frame_durations_finish)
     assert callable(ImageKit.ImageDocument.open_preview_index)
     assert callable(ImageKit.EncoderRegistry.encode_document)
-    assert callable(ImageKitGtk.CropEdit.create_recipe)
-    assert callable(ImageKitGtk.MediaEdit.export_still)
-    assert callable(ImageKitGtk.IndexedSelection.export_stills)
-    assert callable(ImageKit.MotionPhoto.read_still_identifier)
-    assert callable(ImageKit.MotionPhoto.pair_live_photo)
+    assert not hasattr(ImageKit, "MotionPhoto")
+    assert not hasattr(ImageKit, "MediaClip")
+    assert not hasattr(ImageKit.EncoderRegistry, "encode_gain_map_pair")
     ImageKitGtk.ImageView.register_type()
     builder = Gtk.Builder.new_from_string(
         "<interface><object class='ImageKitView' id='view'>"
@@ -59,45 +55,19 @@ def check_builder() -> None:
     assert ImageKitGtk.PresentationStatus.EXTERNAL_UNVERIFIED
     assert int(ImageKitGtk.PresentationStatus.HDR_SUBMITTED) == 6
     assert view.props.selected_document is None
-    ImageKitGtk.ImageFrameSelector.register_type()
-    selector_builder = Gtk.Builder.new_from_string(
-        "<interface><object class='ImageKitFrameSelector' id='selector'/></interface>",
-        -1,
-    )
-    selector = selector_builder.get_object("selector")
-    assert isinstance(selector, ImageKitGtk.ImageFrameSelector)
-    assert isinstance(selector.props.image_view, ImageKitGtk.ImageView)
-    assert selector.get_accessible_role() == Gtk.AccessibleRole.GROUP
-    assert selector.props.selected_document is None
-    assert not selector.request_save()
-    assert not selector.request_range_save()
-    assert not selector.props.timeline_ready
-    assert selector.props.total_duration_us == -1
-    assert selector.props.range_first == -1
-    view.configure_playback(2.0, "repeat")
-    assert view.props.playback_rate == 2.0
-    assert view.props.playback_loop == "repeat"
-    assert ImageKitGtk.SequenceSelection
-    assert ImageKitGtk.IndexedSelection
-    assert ImageKitGtk.MediaEdit
-    assert selector.props.indexed_frame_count == 0
-    assert selector.props.indexed_duration_us == 0
-    assert selector.props.selected_index_count == 0
-    assert selector.props.thumbnail_index == -1
-    assert not selector.request_indices_save()
     ImageKitGtk.ImageCropView.register_type()
     crop = Gtk.Builder.new_from_string(
         "<interface><object class='ImageKitCropView' id='crop'/>"
         "</interface>", -1
     ).get_object("crop")
     assert isinstance(crop, ImageKitGtk.ImageCropView)
-    crop.set_guide_mode("center")
-    crop.set_auto_trim(True)
-    assert crop.props.guide_mode == "center" and crop.props.auto_trim
-    recipe = ImageKit.RenderOptions()
-    recipe.props.version = 3
-    recipe.props.straighten_crop = True
-    assert recipe.copy().props.straighten_crop
+    crop.set_guide(ImageKitGtk.CropGuide.CENTER)
+    assert crop.props.crop_guide == ImageKitGtk.CropGuide.CENTER
+    for retired in (
+        "ImageFrameSelector", "CropEdit", "MediaEdit",
+        "IndexedSelection", "SequenceSelection",
+    ):
+        assert not hasattr(ImageKitGtk, retired)
     ImageKitGtk.ImageCanvas.register_type()
     canvas = Gtk.Builder.new_from_string(
         "<interface><object class='ImageKitCanvas' id='canvas'/>"
@@ -111,6 +81,10 @@ def check_builder() -> None:
     assert callable(ImageKit.ImageConverter.convert_pixels_finish)
     assert callable(ImageKitGtk.ImageCropView.capture_crop)
     assert callable(ImageKit.ThumbnailGenerator.generate_desktop)
+    assert callable(ImageKit.ThumbnailGenerator.get_desktop)
+    assert callable(ImageKit.ThumbnailGenerator.get_desktop_finish)
+    assert callable(ImageKit.ThumbnailGenerator.lookup_desktop)
+    assert callable(ImageKit.ThumbnailGenerator.lookup_desktop_finish)
     assert ImageKit.PixelFormat.RGBA8
     assert len(ImageKit.FormatRegistry().output_formats()) == 34
 

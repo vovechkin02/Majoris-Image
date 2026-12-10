@@ -17,19 +17,11 @@ color_code = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 gtk_deps = [core_api, gtk, gee, math]
-gtk_flags = ['--shared-library=libmajoris-image-gtk4.so.2', '--hide-internal']
+gtk_flags = ['--shared-library=libmajoris-image-gtk4.so.3', '--hide-internal']
 gtk_decoder_policy_source = configure_file(
   input: '../core/decoding/decoder-policy.vala',
   output: 'decoder-policy-impl.vala',
   copy: true,
-)
-
-gnome = import('gnome')
-gtk_resources = gnome.compile_resources(
-  'image-gtk-resources',
-  'image-gtk.gresource.xml',
-  source_dir: '.',
-  c_name: 'imagekit_gtk_resources',
 )
 
 # Keep native Wayland dependencies out of valac's package list.
@@ -54,14 +46,6 @@ gtk_library = shared_library(
   'image-canvas.vala',
   'crop-region.vala',
   'image-crop-view.vala',
-  'crop-edit.vala',
-  'media-edit.vala',
-  'image-frame-selector.vala',
-  'frame-filmstrip.vala',
-  'frame-timeline.vala',
-  'sequence-selection.vala',
-  'indexed-selection.vala',
-  gtk_resources,
   gtk_decoder_policy_source,
   'animation-controller.vala',
   'tile-cache.vala',
@@ -72,13 +56,13 @@ gtk_library = shared_library(
   link_whole: gtk_native_library,
   vala_args: gtk_flags,
   include_directories: include_directories('.'),
-  # The 0.1 product restart retains the additive ABI 2 contract.
+  # ABI 3 is the scope-reduced development interface.
   version: abi_library_version,
-  soversion: '2',
+  soversion: '3',
   install: true,
   vala_header: 'majoris-image-gtk4.h',
   vala_vapi: 'majoris-image-gtk4-1.vapi',
-  vala_gir: 'ImageKitGtk-2.0.gir',
+  vala_gir: 'ImageKitGtk-3.0.gir',
   install_dir: [
     get_option('libdir'),
     get_option('includedir') / 'majoris-image-gtk4-1',
@@ -89,13 +73,13 @@ gtk_library = shared_library(
 if gir_compiler.found()
   custom_target(
     'ImageKitGtk typelib',
-    output: 'ImageKitGtk-2.0.typelib',
+    output: 'ImageKitGtk-3.0.typelib',
     command: [
       gir_compiler,
       '--includedir=' + core_gir_dir,
       '-o',
       '@OUTPUT@',
-      meson.current_build_dir() / 'ImageKitGtk-2.0.gir',
+      meson.current_build_dir() / 'ImageKitGtk-3.0.gir',
     ],
     depends: [gtk_library, core_typelib],
     install: true,

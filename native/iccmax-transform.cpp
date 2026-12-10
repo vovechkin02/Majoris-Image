@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+
+#include <glib.h>
 #include <mutex>
 #include <vector>
 
@@ -144,8 +146,8 @@ static bool select_profile(const icUInt8Number *data, size_t size,
         selected = find_tag(data, size, "D2B1");
     }
     size_t bound_size = 0;
-    std::unique_ptr<uint8_t, decltype(&std::free)> bound(
-        image_hdr_icc_mpe_bind_device(selected.data, selected.size, inputs, &bound_size), &std::free);
+    std::unique_ptr<uint8_t, decltype(&g_free)> bound(
+        image_hdr_icc_mpe_bind_device(selected.data, selected.size, inputs, &bound_size), &g_free);
     uint8_t viewing[60] = {};
     bool needs_viewing = needs_standard_observer(bound.get(), bound_size);
     if (needs_viewing && (find_tag(data, size, "svcn").data ||

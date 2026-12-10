@@ -1,4 +1,4 @@
-[CCode (gir_namespace = "ImageKit", gir_version = "2.0")]
+[CCode (gir_namespace = "ImageKit", gir_version = "3.0")]
 namespace ImageKit {
     /** The original file or GVfs URI. The decoder receives a read-only mount. */
     public sealed class ImageSource : Object {
@@ -64,6 +64,11 @@ namespace ImageKit {
         public static async ImageSource from_bytes (Bytes bytes,
             Cancellable? cancel = null) throws Error {
             return yield from_stream (new MemoryInputStream.from_bytes (bytes), cancel);
+        }
+
+        /** Reports whether this source is backed by library-owned temporary storage. */
+        internal bool is_temporary () {
+            return remove_after_use;
         }
 
         /** Rejects files that are unsuitable for safe native decoder access. */

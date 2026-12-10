@@ -14,8 +14,8 @@ namespace ImageKit {
                 throw new ImageError.CODEC_MISSING (
                     "Timed encoding or verification is unavailable");
             }
-            var wide = capability.kind == ImageFormat.WEBP && settings.profile == "rec2020-sdr";
-            if (settings.bit_depth != 8 || (!wide && settings.profile != "srgb") ||
+            var wide = capability.kind == ImageFormat.WEBP && settings.color_profile () == EncoderColorProfile.REC2020_SDR;
+            if (settings.bit_depth != 8 || (!wide && settings.color_profile () != EncoderColorProfile.SRGB) ||
                 settings.range_mode () != ExportRangeMode.SDR || settings.width != 0 || settings.height != 0 ||
                 settings.scale != 1 || settings.get_alpha_policy () != ExportAlphaMode.LEGACY) {
                 throw new ImageError.EXPORT ("Animation frames must already be normalized");

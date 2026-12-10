@@ -28,38 +28,6 @@ namespace ImageKit {
         public double hlg_display_peak_nits { get; set; default = 1000; }
         /** HLG source system gamma; zero derives gamma from the configured peak. */
         public double hlg_system_gamma { get; set; default = 1.2; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double exposure { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double contrast { get; set; default = 1; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double brightness { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double highlights { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double shadows { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double whites { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double blacks { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double saturation { get; set; default = 1; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double vibrance { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double temperature { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double tint { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double clarity { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double sharpness { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double vignette { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public string filter { get; set; default = "original"; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public double filter_intensity { get; set; default = 1; }
         /** Left edge of the normalized crop rectangle in source-relative coordinates. */
         public double crop_x { get; set; }
         /** Top edge of the normalized crop rectangle in source-relative coordinates. */
@@ -68,59 +36,30 @@ namespace ImageKit {
         public double crop_width { get; set; default = 1; }
         /** Crop rectangle height as a fraction of source height; default 1. */
         public double crop_height { get; set; default = 1; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public bool monochrome { get; set; }
-        /** Legacy ABI compatibility field; only the neutral default is supported. */
-        public bool sharpen { get; set; }
         /**
          * Rejects invalid options, unsupported combinations or out-of-range values. Errors
          * propagate to the caller.
          */
         public void validate () throws Error {
             validate_geometry ();
-            if (!has_neutral_adjustments ()) {
-                throw new ImageError.UNSUPPORTED (
-                    _("Photographic adjustments are outside the image control scope."));
-            }
         }
 
-        /** Checks legacy fields without changing their values; non-neutral effects cannot render. */
-        private bool has_neutral_adjustments () {
-            return exposure == 0 && contrast == 1 && brightness == 0 && highlights == 0 &&
-                shadows == 0 && whites == 0 && blacks == 0 && saturation == 1 && vibrance == 0 &&
-                temperature == 0 && tint == 0 && clarity == 0 && sharpness == 0 && vignette == 0 &&
-                (filter == "original" || filter == null) && filter_intensity == 1 &&
-                !monochrome && !sharpen;
-        }
-
-        /** Validates recipe geometry, source interpretation and legacy field ranges. */
+        /** Validates recipe geometry and source interpretation. */
         private void validate_geometry () throws Error {
-            double[] adjustments = { highlights, shadows, whites, blacks, vibrance, temperature,
-                tint, clarity, vignette };
-            foreach (double value in adjustments) {
-                if (!value.is_finite () || value < -1 || value > 1) {
-                    throw new ImageError.INVALID_RECIPE (_("Invalid photographic adjustment."));
-                }
-            }
             if (version < 1 || version > 4 || (straighten_crop && version < 3) ||
                 !hlg_display_peak_nits.is_finite () || hlg_display_peak_nits < 100 ||
                 hlg_display_peak_nits > 10000 || !hlg_system_gamma.is_finite () ||
                 (hlg_system_gamma != 0 && (hlg_system_gamma < 1 || hlg_system_gamma > 2)) ||
                 (hlg_system_gamma == 0 && !valid_automatic_hlg_gamma ()) ||
-                (version < 4 && (hlg_display_peak_nits != 1000 || hlg_system_gamma != 1.2)) ||
-                !saturation.is_finite () || saturation < 0 ||
-                saturation > 3 || !sharpness.is_finite () || sharpness < 0 || sharpness > 2 ||
-                !filter_intensity.is_finite () || filter_intensity < 0 || filter_intensity > 1) {
+                (version < 4 && (hlg_display_peak_nits != 1000 || hlg_system_gamma != 1.2))) {
                 throw new ImageError.INVALID_RECIPE (
                     _("Invalid edit recipe version or adjustment."));
             }
-            if (!exposure.is_finite () || !angle.is_finite () || !contrast.is_finite () ||
-                !brightness.is_finite () ||
+            if (!angle.is_finite () ||
                 !crop_x.is_finite () || !crop_y.is_finite () || !crop_width.is_finite () ||
                     !crop_height.is_finite () ||
                 crop_x < 0 || crop_y < 0 || crop_width <= 0 || crop_height <= 0 ||
                 crop_x + crop_width > 1.000001 || crop_y + crop_height > 1.000001 ||
-                exposure < -10 || exposure > 10 || contrast < 0 || contrast > 4 ||
                 angle < -45 || angle > 45) {
                 throw new ImageError.INVALID_RECIPE ("Invalid edit parameters");
             }
@@ -199,6 +138,49 @@ namespace ImageKit {
             }
         }
 
+        /** Accepts neutral legacy fields only; creative effects cannot enter the image pipeline. */
+        internal static void reject_retired_adjustments (Json.Node? node) throws Error {
+            if (node == null || node.get_node_type () != Json.NodeType.OBJECT) {
+                throw new ImageError.INVALID_RECIPE ("Invalid image geometry");
+            }
+            var fields = node.get_object ();
+            foreach (var name in new string[] { "exposure", "contrast", "brightness", "highlights",
+                "shadows", "whites", "blacks", "saturation", "vibrance", "temperature", "tint",
+                "clarity", "sharpness", "vignette", "filter-intensity" }) {
+                if (!fields.has_member (name)) {
+                    continue;
+                }
+                var value = fields.get_member (name);
+                var neutral = name == "contrast" || name == "saturation" ||
+                    name == "filter-intensity" ? 1.0 : 0.0;
+                if (value.get_node_type () != Json.NodeType.VALUE ||
+                    (value.get_value_type () != typeof (double) &&
+                    value.get_value_type () != typeof (int64)) || value.get_double () != neutral) {
+                    throw new ImageError.UNSUPPORTED ("Photographic adjustments are outside the image control scope");
+                }
+                fields.remove_member (name);
+            }
+            foreach (var name in new string[] { "monochrome", "sharpen" }) {
+                if (!fields.has_member (name)) {
+                    continue;
+                }
+                var value = fields.get_member (name);
+                if (value.get_node_type () != Json.NodeType.VALUE ||
+                    value.get_value_type () != typeof (bool) || value.get_boolean ()) {
+                    throw new ImageError.UNSUPPORTED ("Photographic adjustments are outside the image control scope");
+                }
+                fields.remove_member (name);
+            }
+            if (fields.has_member ("filter")) {
+                var value = fields.get_member ("filter");
+                if (value.get_node_type () != Json.NodeType.NULL && (value.get_node_type () != Json.NodeType.VALUE ||
+                    value.get_value_type () != typeof (string) || value.get_string () != "original")) {
+                    throw new ImageError.UNSUPPORTED ("Photographic filters are outside the image control scope");
+                }
+                fields.remove_member ("filter");
+            }
+        }
+
         /** Encodes the current request, probe or recipe using its versioned JSON schema. */
         public string serialize () {
             var node = Json.gobject_serialize (this);
@@ -219,6 +201,7 @@ namespace ImageKit {
             if (node == null || node.get_node_type () != Json.NodeType.OBJECT) {
                 return (RenderOptions) Json.gobject_from_data (typeof (RenderOptions), data);
             }
+            reject_retired_adjustments (node);
             translate_recipe (node, false);
             var recipe = Json.gobject_deserialize (typeof (RenderOptions), node) as RenderOptions;
             if (recipe == null) {
@@ -241,29 +224,11 @@ namespace ImageKit {
             result.straighten_crop = straighten_crop;
             result.hlg_display_peak_nits = copy_double (hlg_display_peak_nits, 1000);
             result.hlg_system_gamma = copy_double (hlg_system_gamma, 1.2);
-            result.exposure = copy_double (exposure, 0.0);
-            result.contrast = copy_double (contrast, 1.0);
-            result.brightness = copy_double (brightness, 0.0);
-            result.highlights = copy_double (highlights, 0.0);
-            result.shadows = copy_double (shadows, 0.0);
-            result.whites = copy_double (whites, 0.0);
-            result.blacks = copy_double (blacks, 0.0);
-            result.saturation = copy_double (saturation, 1.0);
-            result.vibrance = copy_double (vibrance, 0.0);
-            result.temperature = copy_double (temperature, 0.0);
-            result.tint = copy_double (tint, 0.0);
-            result.clarity = copy_double (clarity, 0.0);
-            result.sharpness = copy_double (sharpness, 0.0);
-            result.vignette = copy_double (vignette, 0.0);
-            result.filter = filter ?? "original";
-            result.filter_intensity = copy_double (filter_intensity, 1.0);
             result.crop_x = copy_double (crop_x, 0.0);
             result.crop_y = copy_double (crop_y, 0.0);
             result.crop_width = copy_double (crop_width, 1.0);
             result.crop_height = copy_double (crop_height, 1.0);
-            result.monochrome = monochrome;
-            result.sharpen = sharpen;
-            // Copying preserves legacy values for inspection; rendering still requires validate().
+            // Keep validated geometry and source interpretation independent of the caller.
             try {
                 result.validate_geometry ();
             } catch (Error error) {
@@ -278,7 +243,7 @@ namespace ImageKit {
             // The comparison runs on a validated copy after crop and sampling are normalized.
             return version == 2 && turns == 0 && !nearest_neighbor && !flip_x && !flip_y &&
                 angle == 0 && !straighten_crop && hlg_display_peak_nits == 1000 &&
-                hlg_system_gamma == 1.2 && filter == "original" && has_neutral_adjustments () &&
+                hlg_system_gamma == 1.2 &&
                 crop_x == 0 && crop_y == 0 && crop_width == 1 && crop_height == 1;
         }
 #endif

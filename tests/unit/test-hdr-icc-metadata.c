@@ -6,6 +6,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include <tiffio.h>
 
 #include "hdr-icc-metadata.h"
@@ -35,7 +37,7 @@ static uint8_t *read_file(const char *path, size_t *size)
     assert(file && !fseek(file, 0, SEEK_END));
     long length = ftell(file);
     assert(length > 0 && length <= 4 * 1024 * 1024 && !fseek(file, 0, SEEK_SET));
-    uint8_t *data = malloc((size_t)length);
+    uint8_t *data = g_try_malloc((size_t)length);
     assert(data && fread(data, 1, (size_t)length, file) == (size_t)length && !fclose(file));
     *size = (size_t)length;
     return data;
@@ -64,7 +66,7 @@ static uint8_t *authored_profile(const uint8_t *source, size_t source_size,
     assert(image_hdr_icc_metadata_encode(mdcv, clli, dictionary, sizeof(dictionary), &length));
     size_t offset = (source_size + 3) & ~(size_t)3;
     *size = (offset + length + 3) & ~(size_t)3;
-    uint8_t *profile = calloc(1, *size);
+    uint8_t *profile = g_try_malloc0_n(1, *size);
     assert(profile);
     memcpy(profile, source, source_size);
     uint8_t *record = meta_entry(profile, *size);
@@ -89,11 +91,11 @@ static void check_dictionary(const uint8_t *source, size_t size)
     uint8_t *profile = authored_profile(source, size, mdcv, NULL, &authored_size);
     assert(image_hdr_icc_metadata_read(profile, authored_size, &parsed));
     assert(parsed.has_mdcv && !parsed.has_clli && !memcmp(parsed.mdcv, mdcv, 24));
-    free(profile);
+    g_free(profile);
     profile = authored_profile(source, size, NULL, clli, &authored_size);
     assert(image_hdr_icc_metadata_read(profile, authored_size, &parsed));
     assert(!parsed.has_mdcv && parsed.has_clli && !memcmp(parsed.clli, clli, 8));
-    free(profile);
+    g_free(profile);
     profile = authored_profile(source, size, mdcv, clli, &authored_size);
     assert(image_hdr_icc_metadata_read(profile, authored_size, &parsed));
     assert(parsed.has_mdcv && parsed.has_clli && !memcmp(parsed.mdcv, mdcv, 24) &&
@@ -114,7 +116,7 @@ static void check_dictionary(const uint8_t *source, size_t size)
     memcpy(tag + 32, saved, 8);
     put32(tag + 24, UINT32_MAX);
     assert(!image_hdr_icc_metadata_read(profile, authored_size, &parsed));
-    free(profile);
+    g_free(profile);
     uint8_t dictionary[256];
     size_t written;
     assert(!image_hdr_icc_metadata_encode(mdcv, clli, dictionary, 48, &written));
@@ -131,7 +133,7 @@ static void stage_page(FILE *file, const char *path)
     uint8_t fields[8] = {0};
     put32(fields + 4, (uint32_t)size);
     assert(fwrite(fields, 1, 8, file) == 8 && fwrite(data, 1, size, file) == size);
-    free(data);
+    g_free(data);
 }
 
 /** Exercises actual TIFF layouts and assembly with distinct page-local ICC metadata. */
@@ -170,7 +172,7 @@ static void check_collection(const uint8_t *source, size_t size, const char *lay
         }
         assert(image_tiff_write_layout(paths[page], 4, 4, 3, 16, pixels, layout,
             profile, (uint32_t)profile_size));
-        free(profile);
+        g_free(profile);
         stage_page(stream, paths[page]);
     }
     assert(!fclose(stream));
@@ -201,7 +203,7 @@ int main(int argc, char **argv)
     check_dictionary(source, size);
     check_collection(source, size, "planar");
     check_collection(source, size, "tiled");
-    free(source);
+    g_free(source);
     puts("Registered ICC HDR dictionary and independent TIFF pages: passed");
     return 0;
 }

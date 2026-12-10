@@ -69,7 +69,7 @@ namespace ImageKit {
             return read_outputs (response);
         }
 
-        /** Projects the validated, locally generated ABI 2 catalog into ordinary typed modes. */
+        /** Projects the validated, locally generated ABI 3 catalog into ordinary typed modes. */
         private static OutputFormatInfo[] read_outputs (string response) throws Error {
             var parser = new Json.Parser ();
             parser.load_from_data (response);

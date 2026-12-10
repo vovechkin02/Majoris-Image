@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #include "gain-map.h"
 #include "hdr-icc-pair.h"
 
@@ -15,7 +17,7 @@ static uint8_t *read_profile(const char *path, size_t *size)
     assert(file && !fseek(file, 0, SEEK_END));
     long length = ftell(file);
     assert(length >= 132 && length <= 1024 * 1024 && !fseek(file, 0, SEEK_SET));
-    uint8_t *bytes = malloc((size_t)length);
+    uint8_t *bytes = g_try_malloc((size_t)length);
     assert(bytes && fread(bytes, 1, (size_t)length, file) == (size_t)length && !fclose(file));
     *size = (size_t)length;
     return bytes;
@@ -65,7 +67,7 @@ static void check_pair(const char *path, int transfer)
     // Reject a duplicate tag signature even when both records share the same valid payload.
     memcpy(bytes + 144, bytes + 132, 12);
     assert(!image_icc_pair_init(&profile, bytes, size, transfer));
-    free(bytes);
+    g_free(bytes);
 }
 
 /** Exercises SDR custom curves and explicitly signaled PQ/HLG profiles. */

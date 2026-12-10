@@ -555,36 +555,9 @@ static void verify_crop_input(Display *display)
     image_kit_image_crop_view_constrain_ratio(crop, 0, &error);
     g_assert_no_error(error);
 
-    // Drag a handle in screen coordinates after a 30-degree live rotation.
-    image_kit_image_view_reset_view(view);
-    image_kit_image_crop_view_set_crop(crop, 20, 30, 80, 60, &error);
-    g_assert_no_error(error);
-    image_kit_image_crop_view_set_straightening(crop, 30, &error);
-    g_assert_no_error(error);
-    image_kit_image_crop_view_set_auto_trim(crop, TRUE, &error);
-    g_assert_no_error(error);
-    zoom = image_kit_image_view_get_zoom(view);
-    double center_x = gtk_widget_get_width(GTK_WIDGET(view)) / 2.0;
-    double center_y = gtk_widget_get_height(GTK_WIDGET(view)) / 2.0;
-    const double cosine = 0.8660254037844386;
-    const double sine = 0.5;
-    move_crop_pointer(&input, widget, center_x + (20 * cosine + 20 * sine) * zoom,
-                      center_y + (20 * sine - 20 * cosine) * zoom);
-    XTestFakeButtonEvent(display, 1, True, CurrentTime);
-    flush_events(&input);
-    move_crop_pointer(&input, widget, center_x + (12 * cosine + 20 * sine) * zoom,
-                      center_y + (12 * sine - 20 * cosine) * zoom);
-    XTestFakeButtonEvent(display, 1, False, CurrentTime);
-    flush_events(&input);
-    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
-    g_assert_cmpint(x, ==, 20);
-    g_assert_cmpint(y, ==, 30);
-    g_assert_cmpint(ABS(width - 72), <=, 1);
-    g_assert_cmpint(height, ==, 60);
     image_kit_image_view_set_texture(view, texture);
     g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
     g_assert_cmpint(width, ==, 160);
-    g_assert_cmpfloat(image_kit_image_crop_view_get_straighten_angle(crop), ==, 0);
     gtk_window_destroy(window);
 }
 

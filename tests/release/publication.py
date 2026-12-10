@@ -5,11 +5,12 @@ import json
 import subprocess
 import tarfile
 import tempfile
+import zipfile
 from pathlib import Path
 
-from package_evidence import PACKAGES, command, maintainer
+from package_evidence import PACKAGES, command, maintainer, verify_cycle_logs
 from qualify import CORE_TESTS, GTK_TESTS, RELEASE_TESTS, read_test_results
-from source_release import ROOT_DIRECTORIES, source_digest, source_files, source_mode
+from source_release import ROOT_DIRECTORIES, source_digest, source_files, source_mode, verify_zip
 from target_qualification import read_json, require, sha256, text, validate
 
 
@@ -63,7 +64,7 @@ def verify_log(log: Path, software: dict) -> None:
     require(software.get("required_tests_passed") == len(mandatory)
             and all(results.get(name) == "OK" for name in mandatory),
             "Mandatory software qualification is incomplete")
-    require(all(result in {"OK", "SKIP"} for result in results.values()),
+    require(all(result == "OK" for result in results.values()),
             "Unexpected unsuccessful software test result")
 
 
@@ -82,12 +83,16 @@ def review(root: Path, artifacts: Path, logs: Path, target: Path, reviewer: str)
                   if path.is_file()]
     require(len(candidates) == 1, "Expected one fresh software qualification log")
     verify_log(candidates[0], software)
+    verify_cycle_logs(logs, software)
     current = validate(root, target)
     require(current == read_json(target / "target-evidence.json"),
             "Target evidence changed; rerun target qualification and review")
     archive = artifacts / "source.tar.gz"
     require(archive.is_file() and not archive.is_symlink(), "Missing tested source archive")
     verify_source_archive(root, archive)
+    source_zip = artifacts / "source.zip"
+    require(source_zip.is_file() and not source_zip.is_symlink(), "Missing tested source ZIP")
+    verify_zip(root, source_zip)
     packages = verify_packages(artifacts, software)
     require(source_digest(root) == digest, "Source changed during publication review")
     return {
@@ -96,7 +101,8 @@ def review(root: Path, artifacts: Path, logs: Path, target: Path, reviewer: str)
         "software_sha256": sha256(software_path),
         "qualification_log_sha256": sha256(candidates[0]),
         "target_sha256": sha256(target / "target-evidence.json"),
-        "source_archive_sha256": sha256(archive), "packages": packages,
+        "source_archive_sha256": sha256(archive),
+        "source_zip_sha256": sha256(source_zip), "packages": packages,
         "publication_performed": False,
     }
 
@@ -123,7 +129,7 @@ def main() -> int:
             staged.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
             staged.replace(output)
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError,
-            subprocess.SubprocessError) as error:
+            subprocess.SubprocessError, zipfile.BadZipFile) as error:
         parser.error(str(error))
     print("Publication evidence recorded; no artifacts were published.")
     return 0

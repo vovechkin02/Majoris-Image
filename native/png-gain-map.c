@@ -8,6 +8,8 @@
 #include <string.h>
 #include <sys/types.h>
 
+#include <glib.h>
+
 #include <png.h>
 #include <zlib.h>
 
@@ -172,9 +174,9 @@ static void read_png(png_structp png, png_bytep destination, png_size_t count)
 /** Releases the heap-owned decode state, including longjmp error paths. */
 static void clear_raster(Raster *raster)
 {
-    free(raster->rows);
-    free(raster->pixels);
-    free(raster->icc);
+    g_free(raster->rows);
+    g_free(raster->pixels);
+    g_free(raster->icc);
     memset(raster, 0, sizeof(*raster));
 }
 
@@ -212,7 +214,7 @@ static bool decode(const uint8_t *bytes, size_t size, Raster *raster, bool map)
     int method;
     if (png_get_iCCP(png, info, &name, &method, &profile, &profile_size)) {
         if (profile_size < 132 || profile_size > PNG_GAIN_MAX_ICC ||
-            !(raster->icc = malloc(profile_size))) {
+            !(raster->icc = g_try_malloc(profile_size))) {
             png_error(png, "Invalid gain-map ICC profile");
         }
         memcpy(raster->icc, profile, profile_size);
@@ -234,8 +236,8 @@ static bool decode(const uint8_t *bytes, size_t size, Raster *raster, bool map)
         (map ? (raster->bands != 1 && raster->bands != 3) :
             (raster->bands != 3 && raster->bands != 4)) ||
         stride != png_get_rowbytes(png, info) ||
-        !(raster->pixels = malloc(stride * raster->height)) ||
-        !(raster->rows = malloc(sizeof(*raster->rows) * raster->height))) {
+        !(raster->pixels = g_try_malloc(stride * raster->height)) ||
+        !(raster->rows = g_try_malloc(sizeof(*raster->rows) * raster->height))) {
         png_error(png, "Invalid gain-map sample layout");
     }
     for (uint32_t y = 0; y < raster->height; y++) {
@@ -528,7 +530,7 @@ static bool reconstruct(const Raster *base, const Carrier *base_carrier, const R
         return false;
     }
     size_t count = (size_t)base->width * base->height * base->bands;
-    float *pixels = malloc(count * sizeof(float));
+    float *pixels = g_try_malloc(count * sizeof(float));
     if (!pixels) {
         image_hdr_icc_transform_free(transform);
         return false;
@@ -537,7 +539,7 @@ static bool reconstruct(const Raster *base, const Carrier *base_carrier, const R
     bool valid = !converted || decode_icc_base(base, transform, pixels);
     image_hdr_icc_transform_free(transform);
     if (!valid) {
-        free(pixels);
+        g_free(pixels);
         return false;
     }
     double headroom = fmax(metadata->base_headroom, metadata->alternate_headroom);
@@ -563,7 +565,7 @@ static bool reconstruct(const Raster *base, const Carrier *base_carrier, const R
             }
             if (!ok || !image_codec_gain_map_apply(&parameters, rgb, gain, headroom, output) ||
                 !to_working(&math_space, output)) {
-                free(pixels);
+                g_free(pixels);
                 return false;
             }
             for (unsigned c = 0; c < 3; c++) {
@@ -605,7 +607,7 @@ int image_png_gain_map_read(const char *path, ImagePngGainMap *result)
         fclose(file);
         return -1;
     }
-    uint8_t *bytes = malloc((size_t)length);
+    uint8_t *bytes = g_try_malloc((size_t)length);
     bool ok = bytes && fread(bytes, 1, (size_t)length, file) == (size_t)length;
     fclose(file);
     Carrier outer, inner;
@@ -630,7 +632,7 @@ int image_png_gain_map_read(const char *path, ImagePngGainMap *result)
     }
     clear_raster(&base);
     clear_raster(&map);
-    free(bytes);
+    g_free(bytes);
     return ok ? 1 : -1;
 }
 
@@ -710,6 +712,7 @@ static bool write_carrier(const char *path, uint32_t width, uint32_t height,
     } else {
         ok = false;
     }
+    // open_memstream returns a POSIX-owned buffer, not a GLib allocation.
     free(map_bytes);
     if (file) {
         ImagePngGainMap reopened = {0};
@@ -734,7 +737,7 @@ bool image_png_gain_map_write(const char *path, uint32_t width, uint32_t height,
         return false;
     }
     size_t count = (size_t)width * height;
-    uint8_t *base = malloc(count * bands * 2), *gain = malloc(count * channels * 2);
+    uint8_t *base = g_try_malloc(count * bands * 2), *gain = g_try_malloc(count * channels * 2);
     bool ok = base && gain;
     double peak = 1;
     for (size_t i = 0; ok && i < count; i++) {
@@ -770,8 +773,8 @@ bool image_png_gain_map_write(const char *path, uint32_t width, uint32_t height,
         metadata, metadata_size);
     ok = ok && write_carrier(path, width, height, bands, channels, base, gain,
         transfer, transfer == 18 ? 9 : 1, metadata, metadata_size, NULL, 0);
-    free(gain);
-    free(base);
+    g_free(gain);
+    g_free(base);
     return ok;
 }
 
@@ -786,8 +789,8 @@ bool image_png_gain_map_write_pair_primaries(const char *path, uint32_t width, u
         return false;
     }
     size_t count = (size_t)width * height;
-    uint8_t *base = malloc(count * bands * 2);
-    uint8_t *gain = malloc(count * 6);
+    uint8_t *base = g_try_malloc(count * bands * 2);
+    uint8_t *gain = g_try_malloc(count * 6);
     bool ok = base && gain;
     double peak = 1;
     for (size_t i = 0; ok && i < count; i++) {
@@ -823,8 +826,8 @@ bool image_png_gain_map_write_pair_primaries(const char *path, uint32_t width, u
         write_carrier(path, width, height, bands, 3, base, gain, transfer,
             primaries ? primaries : transfer == 18 ? 9 : 1, metadata,
             sizeof(metadata), NULL, 0);
-    free(base);
-    free(gain);
+    g_free(base);
+    g_free(gain);
     return ok;
 }
 
@@ -840,7 +843,7 @@ bool image_png_gain_map_write_pair_icc_transfer(const char *path, uint32_t width
         return false;
     }
     size_t count = (size_t)width * height;
-    uint8_t *base = malloc(count * bands * 2), *gain = malloc(count * 6);
+    uint8_t *base = g_try_malloc(count * bands * 2), *gain = g_try_malloc(count * 6);
     bool ok = base && gain;
     double peak = 1;
     for (size_t i = 0; ok && i < count; i++) {
@@ -870,8 +873,8 @@ bool image_png_gain_map_write_pair_icc_transfer(const char *path, uint32_t width
     ok = ok && image_codec_gain_map_pack_pair(fmax(1.0 / 65536, log2(peak)), transfer != 13, metadata) &&
         write_carrier(path, width, height, bands, 3, base, gain, transfer, 2, metadata,
             sizeof(metadata), profile, profile_size);
-    free(gain);
-    free(base);
+    g_free(gain);
+    g_free(base);
     image_icc_pair_clear(&space);
     return ok;
 }
@@ -897,9 +900,9 @@ bool image_png_gain_map_write_pair(const char *path, uint32_t width, uint32_t he
 void image_png_gain_map_clear(ImagePngGainMap *result)
 {
     if (result) {
-        free(result->pixels);
-        free(result->base_icc);
-        free(result->math_icc);
+        g_free(result->pixels);
+        g_free(result->base_icc);
+        g_free(result->math_icc);
         memset(result, 0, sizeof(*result));
     }
 }

@@ -5,6 +5,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include "texture-codecs.h"
 
 /** Appends independently defined constant-color BC blocks, including partial edge blocks. */
@@ -54,7 +56,7 @@ static void verify_layout(const char *path, unsigned mode)
             assert(pixels[index * 4 + 2] == (layer ? 255 : 0));
             assert(pixels[index * 4 + 3] == (mode ? 68 : 255));
         }
-        free(pixels);
+        g_free(pixels);
     }
     assert(!image_texture_read_page(path, "ktx2", 2, &width, &height, &count));
     // Reject descriptors that disagree with the Vulkan format and nonzero level padding.

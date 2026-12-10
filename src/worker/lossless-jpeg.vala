@@ -18,7 +18,8 @@ namespace ImageKit {
             normalized.turns = 0;
             if (normalized.serialize () != new RenderOptions ().serialize () ||
                 options.scale != 1 || options.width != 0 || options.height != 0 ||
-                options.hdr || options.profile != "source" || options.metadata != "preserve") {
+                options.hdr || options.color_profile () != EncoderColorProfile.SOURCE ||
+                options.metadata_mode () != ExportMetadataMode.PRESERVE) {
                 throw new ImageError.UNSUPPORTED (
                     "Lossless JPEG export only supports quarter turns with source profile " +
                     "and metadata preservation"
@@ -45,7 +46,7 @@ namespace ImageKit {
             metadata.try_erase_exif_thumbnail ();
             metadata.try_set_tag_long ("Exif.Photo.PixelXDimension", width);
             metadata.try_set_tag_long ("Exif.Photo.PixelYDimension", height);
-            if (metadata.has_tag ("Xmp.tiff.Orientation")) {
+            if (metadata.try_has_tag ("Xmp.tiff.Orientation")) {
                 metadata.try_set_tag_long ("Xmp.tiff.Orientation", 1);
             }
             if (!metadata.save_file (target)) {

@@ -118,13 +118,13 @@ private void verify_precision () throws Error {
         assert (buffer.revision == 2 && buffer.snapshot ().bytes.compare (before.bytes) == 0);
     }
     try {
-        var invalid = new MutablePixelBuffer (1, 1, PixelFormat.RGBA8, ImageDynamicRange.HDR);
+        new MutablePixelBuffer (1, 1, PixelFormat.RGBA8, ImageDynamicRange.HDR);
         assert_not_reached ();
     } catch (ImageError.UNSUPPORTED error) {
         // Integer storage is explicitly SDR-only.
     }
     try {
-        var invalid = new MutablePixelBuffer (16384, 16384);
+        new MutablePixelBuffer (16384, 16384);
         assert_not_reached ();
     } catch (ImageError.MEMORY error) {
         // Reject beyond the common snapshot budget before allocating.

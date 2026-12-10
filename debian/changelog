@@ -1,3 +1,64 @@
+majoris-image (1:0.1.16) unstable; urgency=medium
+
+  * Require typed component and shared tone-mapping tests during qualification.
+  * Verify exact package payloads after each installation cycle and bind logs.
+  * Exercise shared desktop cache through the installed typed API and GIR.
+  * Strengthen reproducible source archive verification and release evidence.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 17:00:00 +1100
+
+majoris-image (1:0.1.15) unstable; urgency=medium
+
+  * Consolidate internal export policy checks and worker output suffixes.
+  * Correct first-party Vala and native test diagnostic sources.
+  * Separate historical guidance from current architecture and release status.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 16:00:00 +1100
+
+majoris-image (1:0.1.14) unstable; urgency=medium
+
+  * Add typed standard desktop cache lookup and generation APIs.
+  * Validate URI, modification time, optional source size and stronger local stamps.
+  * Reuse bounded PNG validation and atomic cross-process publication.
+  * Extend desktop cache interoperability and source-change qualification.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 14:00:00 +1100
+
+majoris-image (1:0.1.13) unstable; urgency=medium
+
+  * Map HDR to SDR in the negotiated Display P3 or Rec.2020 gamut.
+  * Reject unverified fallback ICC source-preservation requests.
+  * Expand ordinary encoder, source, range, alpha and precision qualification.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 13:05:00 +1100
+
+majoris-image (1:0.1.12) unstable; urgency=medium
+
+  * Centralize typed export policies, color profiles, HDR representation and selection.
+  * Use typed tone mapping from decode through GTK presentation.
+  * Retain existing ABI 3 property types and worker serialization tokens.
+  * Extend protocol round-trip regression coverage.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 18:00:00 +1100
+
+majoris-image (1:0.1.11) unstable; urgency=medium
+
+  * Consolidate project-owned native allocations and consumers on GLib.
+  * Share Vala Glycin loader discovery and retain the ABI 3 C adapters.
+  * Remove redundant APNG staging copies and bound packed texture output.
+  * Add ownership and loader-discovery regression checks.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 17:00:00 +1100
+
+majoris-image (1:0.1.10) unstable; urgency=medium
+
+  * Retire specialist GTK editing and frame-selector interfaces.
+  * Remove motion pairing and independent rendition authoring entry points.
+  * Remove neutral-only photographic properties and reject active legacy effects.
+  * Introduce ABI 3 and migrate installed-consumer checks.
+
+ -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 16:00:00 +1100
+
 majoris-image (1:0.1.9) unstable; urgency=medium
 
   * Qualify typed conversion and mutable canvas through installed public bindings.

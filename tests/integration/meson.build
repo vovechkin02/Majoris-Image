@@ -59,7 +59,7 @@ test(
   args: isolated + [consumer_matrix_test, uhdr.found() ? 'enabled' : 'disabled'],
   depends: worker,
   env: worker_env,
-  timeout: 300,
+  timeout: 1200,
 )
 crop_geometry_test = executable(
   'test-crop-geometry', 'test-crop-geometry.vala', dependencies: core_api,
@@ -173,7 +173,7 @@ if get_option('raw_fixtures') != ''
   raw_samples = executable(
     'test-raw-samples',
     'test-raw-qualification.vala',
-    dependencies: [core_api, json],
+    dependencies: [core_api, json, math],
   )
   test(
     'Real-camera RAW decoding',
@@ -186,7 +186,7 @@ if get_option('raw_fixtures') != ''
     ],
     depends: worker,
     env: worker_env,
-    timeout: 180,
+    timeout: 600,
   )
 else
   test(

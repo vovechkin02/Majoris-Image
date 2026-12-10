@@ -23,7 +23,7 @@ private void compare (PixelBuffer expected, PixelBuffer actual, double tolerance
     }
 }
 
-/** Exercises the Media-to-Photos boundary and a durable original-resolution crop capture. */
+/** Exercises the pixel-to-view boundary and a durable original-resolution crop capture. */
 private async void verify_crop (ImageCropView crop, File directory, File sdr) throws Error {
     var decoder = new DecoderRegistry ();
     var encoder = new EncoderRegistry ();
@@ -39,28 +39,21 @@ private async void verify_crop (ImageCropView crop, File directory, File sdr) th
     }
     var bytes = new uint8[values.length * 4];
     Memory.copy (bytes, values, bytes.length);
-    var media = new MediaFrame (new PixelBuffer (12, 8, new Bytes (bytes)), true, 70000, 40000);
+    var pixels = new PixelBuffer (12, 8, new Bytes (bytes));
     var input = directory.get_child ("media.tiff");
     var output = directory.get_child ("crop.png");
     var view = crop.image_view;
     view.presentation_policy = PresentationPolicy.SDR;
-    yield crop.load_media_frame (media, 3);
-    crop.set_crop (4, 2, 5, 4);
-    var media_edit = crop.capture_media_edit ();
-    assert (media_edit.hdr && media_edit.timestamp_us == 70000 && media_edit.duration_us == 40000);
-    var reference = yield media_edit.render_preview (32);
-    assert (reference.pixels.width == 5 && reference.pixels.height == 4);
-    assert (Math.fabs (sample (reference.pixels, 0, 0, 0) - 1.5) < 0.001);
-    // Capture survives changing the displayed source; the monitor does not determine export range.
-    yield view.load_file (sdr);
-    yield media_edit.export_still (input);
+    var converter = new ImageConverter ();
+    yield converter.convert_pixels (pixels, ImageDynamicRange.HDR, input,
+        new ConversionOptions (ImageFormat.TIFF));
     var options = new DecodeOptions ();
     options.preview_size = 2;
     yield view.load_file (input, options);
     assert (view.hdr_source && view.document.has_alpha && view.document.bit_depth == 32);
-    assert (view.image_width == 5 && view.image_height == 4 && view.document.preview.width == 2);
-    crop.set_crop (1, 1, 3, 2);
-    var edit = crop.capture_edit ();
+    assert (view.image_width == 12 && view.image_height == 8 && view.document.preview.width == 2);
+    crop.set_crop (5, 3, 3, 2);
+    var edit = crop.capture_crop ();
     var expected = yield edit.render_preview (32);
     assert (expected.width == 3 && expected.height == 2);
     assert (Math.fabs (sample (expected, 0, 0, 0) - 1.625) < 0.001);
@@ -69,7 +62,9 @@ private async void verify_crop (ImageCropView crop, File directory, File sdr) th
     assert (plan.hdr_representation == "pq" && plan.bit_depth == 16);
     assert (settings.dynamic_range == "fidelity" && settings.bit_depth == 0);
     view.clear ();
-    yield edit.export_still (output);
+    var png_options = new ConversionOptions (ImageFormat.PNG);
+    yield view.load_file (sdr);
+    yield edit.export_to (output, png_options);
     var result = yield decoder.open (new ImageSource (output));
     assert (result.hdr && result.has_alpha && result.bit_depth == 16);
     compare (expected, result.preview, 0.005);
@@ -78,21 +73,22 @@ private async void verify_crop (ImageCropView crop, File directory, File sdr) th
     var existing = directory.get_child ("existing.webp");
     FileUtils.set_contents (existing.get_path (), "existing destination");
     try {
-        yield edit.export_still (existing);
+        yield edit.export_to (existing, new ConversionOptions (ImageFormat.WEBP));
         assert_not_reached ();
     } catch (ImageError.EXPORT error) {
         string retained;
         FileUtils.get_contents (existing.get_path (), out retained);
         assert (retained == "existing destination");
     }
-    var sdr_settings = ExportOptions.for_destination (existing, true);
-    yield edit.export_still (existing, sdr_settings);
+    var sdr_settings = new ConversionOptions (ImageFormat.WEBP);
+    sdr_settings.dynamic_range = DynamicRangePolicy.SDR;
+    yield edit.export_to (existing, sdr_settings);
     var converted = yield decoder.open (new ImageSource (existing));
     assert (!converted.hdr && converted.has_alpha && converted.width == 3 && converted.height == 2);
     var canceled = new Cancellable ();
     canceled.cancel ();
     try {
-        yield edit.export_still (output, null, canceled);
+        yield edit.export_to (output, png_options, canceled);
         assert_not_reached ();
     } catch (IOError.CANCELLED error) {
         var intact = yield decoder.open (new ImageSource (output));
@@ -100,21 +96,18 @@ private async void verify_crop (ImageCropView crop, File directory, File sdr) th
     }
 }
 
-/** Exercises timing and durable selected-frame export after the host clears the selector. */
-private async void verify_animation (ImageFrameSelector selector, File animation, File directory)
+/** Exercises timing and durable selected-frame export after the host clears the viewer. */
+private async void verify_animation (ImageView view, File animation, File directory)
                                      throws Error {
-    var view = selector.image_view;
     view.presentation_policy = PresentationPolicy.SDR;
     yield view.load_file (animation);
     assert (view.animated && view.document.hdr && view.document.frame_count == 4);
     var timing = yield view.document.read_frame_durations ();
     assert (timing.length == 4 && timing[0] == 40000 && timing[1] == 70000 &&
         timing[2] == 120000 && timing[3] == 200000);
-    yield selector.prepare_timeline ();
-    assert (selector.timeline_ready && selector.total_duration_us == 430000);
-    yield selector.seek_timestamp (40000);
-    assert (view.current_frame == 1 && selector.selected_document.frame == 1);
-    var selected = selector.selected_document;
+    yield view.seek_frame (1);
+    assert (view.current_frame == 1 && view.selected_document.frame == 1);
+    var selected = view.selected_document;
     var decoder = new DecoderRegistry ();
     var still = directory.get_child ("displayed.TIF");
     view.rotate_clockwise ();
@@ -147,10 +140,6 @@ private async void verify_animation (ImageFrameSelector selector, File animation
     for (var index = 0; index < durations.length; index++) {
         assert (durations[index] == timing[index]);
     }
-    selector.set_index_selected (3, true);
-    selector.set_index_selected (1, true);
-    var captured = selector.capture_indices ();
-    assert (captured.count == 2 && captured.get_index (0) == 3 && captured.get_index (1) == 1);
     view.clear ();
     try {
         yield view.export_still (still);
@@ -161,12 +150,13 @@ private async void verify_animation (ImageFrameSelector selector, File animation
     }
     var first = directory.get_child ("frame3.tiff");
     var second = directory.get_child ("frame1.tiff");
-    yield captured.export_stills ({ first, second }, ExportOptions.for_conversion ("tiff"));
+    yield encoder.encode_indexed_sequence (selected, { 3, 1 }, { first, second },
+        ExportOptions.for_conversion ("tiff"));
     var last = yield decoder.open (new ImageSource (first));
     var middle = yield decoder.open (new ImageSource (second));
     assert (last.hdr && middle.hdr && !last.animated && !middle.animated);
     assert (last.has_alpha && middle.has_alpha);
-    var reference = yield captured.document.open_frame (3);
+    var reference = yield selected.open_frame (3);
     compare (reference.preview, last.preview, 0.001);
     compare (selected.preview, middle.preview, 0.001);
 }
@@ -205,10 +195,10 @@ private async void verify_canvas_export (ImageCropView crop, File directory) thr
 }
 
 /** Runs the same consumer workflow using build-tree or installed public bindings. */
-private async void verify (ImageCropView crop, ImageFrameSelector selector, string[] args) throws Error {
+private async void verify (ImageCropView crop, ImageView view, string[] args) throws Error {
     var directory = File.new_for_path (Environment.get_tmp_dir ());
     yield verify_crop (crop, directory, File.new_for_path (args[1]));
-    yield verify_animation (selector, File.new_for_path (args[2]), directory);
+    yield verify_animation (view, File.new_for_path (args[2]), directory);
     yield verify_canvas_export (crop, directory);
 }
 
@@ -221,17 +211,17 @@ int main (string[] args) {
         return 77;
     }
     var crop = new ImageCropView ();
-    var selector = new ImageFrameSelector ();
+    var view = new ImageView ();
     var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
     box.append (crop);
-    box.append (selector);
+    box.append (view);
     var window = new Gtk.Window ();
     window.set_default_size (960, 720);
     window.child = box;
     window.present ();
     var loop = new MainLoop ();
     var status = 0;
-    verify.begin (crop, selector, args, (obj, result) => {
+    verify.begin (crop, view, args, (obj, result) => {
         try {
             verify.end (result);
         } catch (Error error) {

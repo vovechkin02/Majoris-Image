@@ -47,6 +47,19 @@ decoder_policy_test = executable(
 )
 test('Private decoder routing compatibility', decoder_policy_test, suite: 'unit')
 
+glycin_discovery_source = configure_file(
+  input: '../../src/core/decoding/glycin-discovery.vala',
+  output: 'glycin-discovery-impl.vala',
+  copy: true,
+)
+glycin_discovery_test = executable(
+  'test-glycin-discovery',
+  ['test-glycin-discovery.vala', glycin_discovery_source, '../../native/glycin-discovery.c'],
+  dependencies: [gio, gee],
+  include_directories: include_directories('../../native'),
+)
+test('Glycin loader discovery and precedence', glycin_discovery_test, suite: 'unit')
+
 # Compile the production precision policy directly to exercise missing and
 # conflicting worker/animation metadata without depending on installed Glycin.
 source_precision_test_source = configure_file(
@@ -119,7 +132,7 @@ hdr_icc_mpe_test = executable(
   ['test-hdr-icc-mpe.c', '../../native/hdr-icc-device.c',
    '../../native/hdr-icc-mpe.c', '../../native/hdr-icc-pcs.c'],
   include_directories: include_directories('../../native'),
-  dependencies: math,
+  dependencies: [math, gio],
 )
 test('Bounded ICC curve and calculator validation', hdr_icc_mpe_test, suite: 'unit')
 

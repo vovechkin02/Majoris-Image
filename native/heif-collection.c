@@ -8,7 +8,10 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include <glib.h>
+
 #include <libheif/heif.h>
+
 
 #define MAX_COLLECTION_IMAGES 128u
 
@@ -224,8 +227,8 @@ bool image_heif_collection_write_descriptive(CollectionInput *input, const char 
             (!measure_light || measure_item(&raster, depth, transfer, &items[i].metadata)) &&
             encode_item(context, encoder, profile, options,
             &raster, depth, &items[i]);
-        free(data);
-        free(raster.pixels);
+        g_free(data);
+        g_free(raster.pixels);
     }
     ok = ok && image_collection_complete(input) &&
         heif_context_write_to_file(context, target).code == heif_error_Ok;

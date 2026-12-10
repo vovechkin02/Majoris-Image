@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include <png.h>
 #include <stdlib.h>
 #include <string.h>
@@ -88,7 +90,7 @@ static void header(uint8_t *profile, unsigned size, unsigned version)
 /** Constructs an independent PQ table and D50 RGB colorimetric CLUT. */
 static uint8_t *pq_profile(void)
 {
-    uint8_t *profile = calloc(1, PROFILE_BYTES);
+    uint8_t *profile = g_try_malloc0_n(1, PROFILE_BYTES);
     assert(profile);
     header(profile, PROFILE_BYTES, 4);
     entry(profile, 3, "A2B1", 236, LUT_BYTES);
@@ -157,7 +159,7 @@ static void check_hlg_lut(void)
     }
     assert(!image_hdr_icc_transform_configure_hlg(transform, 20000, 1.4));
     image_hdr_icc_transform_free(transform);
-    free(profile);
+    g_free(profile);
 }
 
 /** Exercises a real LUT and ensures the transfer is not applied a second time. */
@@ -190,7 +192,7 @@ static void check_pq_lut(void)
     assert(image_hdr_icc_signaling(profile, PROFILE_BYTES, &primaries, &transfer) == -1);
     memcpy(profile + 168, "A2B0", 4);
     assert(!image_hdr_icc_transform_new(profile, PROFILE_BYTES, 16));
-    free(profile);
+    g_free(profile);
 }
 
 /** Ensures conventional primaries do not bypass an explicitly authored relative HDR LUT. */
@@ -233,7 +235,7 @@ static void check_conventional_lut(void)
     memcpy(profile + 168, "A2B0", 4);
     int primaries, transfer;
     assert(image_hdr_icc_signaling(profile, PROFILE_BYTES, &primaries, &transfer) == -1);
-    free(profile);
+    g_free(profile);
     vips_shutdown();
 }
 
@@ -286,7 +288,7 @@ static void write_lut_carrier(const char *path, const uint8_t *profile, bool bas
     png_write_end(png, info);
     png_destroy_write_struct(&png, &info);
     assert(!fclose(file));
-    free(map);
+    free(map); /* POSIX open_memstream buffer. */
 }
 
 /** Verifies nonlinear base conversion, explicit math-space selection and alpha preservation. */
@@ -331,7 +333,7 @@ static void check_png_lut(void)
     memcpy(profile + 168, "A2B0", 4);
     write_lut_carrier(path, profile, true, false);
     assert(image_png_gain_map_read(path, &result) == -1 && !result.pixels);
-    free(profile);
+    g_free(profile);
     assert(!unlink(path));
 }
 
@@ -342,12 +344,12 @@ static uint8_t *reversible_profile(int transfer, size_t *size)
     const unsigned inverse_bytes = 52 + 12 + 48 + 6 * INVERSE_ENTRIES;
     const unsigned inverse_offset = 248 + LUT_BYTES;
     *size = inverse_offset + inverse_bytes;
-    uint8_t *profile = calloc(1, *size);
+    uint8_t *profile = g_try_malloc0_n(1, *size);
     assert(profile);
     uint8_t *forward = pq_profile();
     memcpy(profile, forward, 180);
     memcpy(profile + 192, forward + 180, PROFILE_BYTES - 180);
-    free(forward);
+    g_free(forward);
     put32(profile, (uint32_t)*size);
     put32(profile + 128, 5);
     entry(profile, 0, "cicp", 192, 12);
@@ -473,7 +475,7 @@ static void check_reversible_lut(void)
         memcpy(bytes + 180, "B2A1", 4);
         bytes[200] = 2;
         assert(!image_icc_pair_init_colorimetric(&profile, bytes, size, transfer));
-        free(bytes);
+        g_free(bytes);
     }
     assert(!unlink(path));
 #ifdef IMAGE_CODEC_JXL_GAIN_MAP
@@ -607,7 +609,7 @@ static void check_jxl_lut(void)
         JxlColorEncodingSetToSRGB(&bundle.color_encoding, JXL_FALSE);
         size_t size, written;
         assert(JxlGainMapGetBundleSize(&bundle, &size));
-        uint8_t *payload = malloc(size);
+        uint8_t *payload = g_try_malloc(size);
         assert(payload && JxlGainMapWriteBundle(&bundle, payload, size, &written) &&
             written == size);
         JxlEncoder *encoder = fixture_encoder(samples, 3, profile, PROFILE_BYTES);
@@ -633,10 +635,10 @@ static void check_jxl_lut(void)
             g_object_unref(image);
         }
         g_byte_array_unref(base);
-        free(payload);
+        g_free(payload);
     }
     g_byte_array_unref(map);
-    free(profile);
+    g_free(profile);
     assert(!unlink(path));
     vips_shutdown();
 }

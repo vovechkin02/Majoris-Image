@@ -1,3 +1,5 @@
+> Historical ABI 2 reference (0.1.9 and earlier). This document is not the current API. See [ABI 3 migration](abi3-migration.md) and [current API](api-0.1.md).
+
 # Majoris Image API 2
 
 The Vala namespace is `ImageKit`, the public C prefix is `image_kit_`,

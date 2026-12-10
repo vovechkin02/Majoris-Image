@@ -52,9 +52,9 @@ class TargetQualificationTests(unittest.TestCase):
             filename = f"{name}-runtime.json"
             app.update(revision="synthetic", binary_sha256="b" * 64,
                        runtime_evidence=filename)
-            libraries = {"libmajoris-image.so.2": "/usr/lib/libmajoris-image.so.2"}
+            libraries = {"libmajoris-image.so.3": "/usr/lib/libmajoris-image.so.3"}
             if name != "media":
-                libraries["libmajoris-image-gtk4.so.2"] = "/usr/lib/libmajoris-image-gtk4.so.2"
+                libraries["libmajoris-image-gtk4.so.3"] = "/usr/lib/libmajoris-image-gtk4.so.3"
             (self.directory / filename).write_text(json.dumps({
                 "application": name, "revision": "synthetic", "pid": 1,
                 "executable": "/usr/bin/synthetic", "binary_sha256": "b" * 64,
@@ -90,8 +90,8 @@ class TargetQualificationTests(unittest.TestCase):
 
     def test_live_library_identity(self) -> None:
         """Match installed paths and reject substituted or simultaneously loaded builds."""
-        link = self.work / "libmajoris-image.so.2"
-        library = self.work / "libmajoris-image.so.2.0.1"
+        link = self.work / "libmajoris-image.so.3"
+        library = self.work / "libmajoris-image.so.3.0.1"
         library.write_bytes(b"synthetic library")
         link.symlink_to(library)
         maps = f"1000-2000 r-xp 00000000 00:01 1 {library}\n"
@@ -117,8 +117,8 @@ class TargetQualificationTests(unittest.TestCase):
         self.complete_record()
         (self.directory / "target-evidence.json").write_text("old evidence")
         with patch("target_qualification.mapped_imagekit_libraries", return_value={
-            "libmajoris-image.so.2": "/usr/lib/libmajoris-image.so.2",
-            "libmajoris-image-gtk4.so.2": "/usr/lib/libmajoris-image-gtk4.so.2",
+            "libmajoris-image.so.3": "/usr/lib/libmajoris-image.so.3",
+            "libmajoris-image-gtk4.so.3": "/usr/lib/libmajoris-image-gtk4.so.3",
         }):
             capture_application(self.root, self.directory, "photos", os.getpid(), "new revision")
         current = read_json(self.record_path)

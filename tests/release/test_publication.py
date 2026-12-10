@@ -20,6 +20,7 @@ from source_release import (
     ROOT_DIRECTORIES,
     ROOT_FILES,
     create_archive,
+    create_zip,
     source_digest,
 )
 from target_qualification import sha256
@@ -54,6 +55,7 @@ class PublicationTests(unittest.TestCase):
             directory.mkdir()
         self.archive = self.artifacts / "source.tar.gz"
         create_archive(self.root, self.archive)
+        create_zip(self.root, self.artifacts / "source.zip")
         self.log = self.logs / "testlog-qualification.json"
         mandatory = CORE_TESTS | GTK_TESTS | RELEASE_TESTS
         self.rows = [{"name": name, "result": "OK", "returncode": 0} for name in sorted(mandatory)]
@@ -66,6 +68,11 @@ class PublicationTests(unittest.TestCase):
         self.software = {"status": "software_qualified", "source_sha256": source_digest(self.root),
                          "required_tests_passed": len(mandatory), "packages": packages,
                          "qualification_log_sha256": sha256(self.log)}
+        self.software["cycle_log_sha256"] = {}
+        for cycle in ("1", "2"):
+            path = self.logs / f"installed-cycle-{cycle}.log"
+            path.write_text(f"Synthetic cycle {cycle}\n")
+            self.software["cycle_log_sha256"][cycle] = sha256(path)
         self.software_path = self.logs / "release-evidence.json"
         self.software_path.write_text(json.dumps(self.software))
         (self.target / "software-evidence.json").write_bytes(self.software_path.read_bytes())
@@ -119,7 +126,7 @@ class PublicationTests(unittest.TestCase):
         """Detect substituted and missing production packages by exact archive hash."""
         with patch("publication.command", side_effect=lambda *args: Path(args[2]).stem):
             self.assertEqual(len(verify_packages(self.artifacts, self.software)), 5)
-            archive = self.artifacts / "libmajoris-image2.deb"
+            archive = self.artifacts / "libmajoris-image3.deb"
             archive.write_text("substituted")
             with self.assertRaisesRegex(ValueError, "changed"):
                 verify_packages(self.artifacts, self.software)

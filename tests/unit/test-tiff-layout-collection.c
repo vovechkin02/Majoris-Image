@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <glib.h>
 #include <tiffio.h>
 #include <unistd.h>
 
@@ -47,7 +49,7 @@ static void stage_page(FILE *staging, const char *path, unsigned page, unsigned 
     bool gray = !strncmp(layout, "grayscale", 9);
     bool alpha = strcmp(layout, "grayscale") != 0;
     size_t bytes = depth / 8;
-    uint8_t *pixels = malloc(width * HEIGHT * 4 * bytes);
+    uint8_t *pixels = g_try_malloc(width * HEIGHT * 4 * bytes);
     assert(pixels);
     for (unsigned y = 0; y < HEIGHT; y++) {
         for (unsigned x = 0; x < width; x++) {
@@ -59,7 +61,7 @@ static void stage_page(FILE *staging, const char *path, unsigned page, unsigned 
     const uint8_t profile_marker[] = {1, 2, 3, 4};
     assert(image_tiff_write_layout(path, width, HEIGHT, 4, depth, pixels, layout,
                                    profile_marker, sizeof(profile_marker)));
-    free(pixels);
+    g_free(pixels);
     FILE *input = fopen(path, "rb");
     assert(input && !fseek(input, 0, SEEK_END));
     long length = ftell(input);
@@ -119,7 +121,7 @@ static void verify_page(TIFF *file, unsigned page, unsigned depth, const char *l
         assert(TIFFGetField(file, TIFFTAG_EXTRASAMPLES, &extra_count, &extra));
         assert(extra_count == 1 && extra[0] == EXTRASAMPLE_UNASSALPHA);
     }
-    uint8_t *buffer = malloc(tiled ? (size_t)TIFFTileSize(file) : (size_t)TIFFScanlineSize(file));
+    uint8_t *buffer = g_try_malloc(tiled ? (size_t)TIFFTileSize(file) : (size_t)TIFFScanlineSize(file));
     assert(buffer);
     if (tiled) {
         for (unsigned y = 0; y < height; y += 64) {
@@ -150,7 +152,7 @@ static void verify_page(TIFF *file, unsigned page, unsigned depth, const char *l
             }
         }
     }
-    free(buffer);
+    g_free(buffer);
 }
 
 /** Exercises the production sequence assembler with two distinct native TIFF pages. */

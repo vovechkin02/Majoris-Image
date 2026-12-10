@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #define MAX_PCS_MAGNITUDE 128.0
 #define MAX_CURVE_ENTRIES 65536u
 #define MAX_CALCULATOR_OPS 256u
@@ -129,14 +131,14 @@ bool image_hdr_icc_environment_configure(const char *specification)
             return false;
         }
     }
-    CalculatorEnvironment *configuration = malloc(sizeof(*configuration));
+    CalculatorEnvironment *configuration = g_try_malloc(sizeof(*configuration));
     if (!configuration) {
         return false;
     }
     *configuration = parsed;
     CalculatorEnvironment *expected = NULL;
     if (!atomic_compare_exchange_strong(&request_environment, &expected, configuration)) {
-        free(configuration);
+        g_free(configuration);
         return false;
     }
     // Configuration is intentionally retained for this single-request process.
@@ -869,7 +871,7 @@ static uint8_t *bind_function(const uint8_t *source, size_t *length)
         return NULL;
     }
     *length = 12 + 8 * count;
-    uint8_t *result = malloc(*length);
+    uint8_t *result = g_try_malloc(*length);
     if (result) {
         memcpy(result, source, 8);
         image_write_be32(result + 8, count);
@@ -895,7 +897,7 @@ static uint8_t *bind_directory(const uint8_t *source, bool calculator, size_t *l
             records[i] = bind_directory(record, true, &sizes[i]);
         } else {
             sizes[i] = extent;
-            records[i] = malloc(extent);
+            records[i] = g_try_malloc(extent);
             if (records[i]) {
                 memcpy(records[i], record, extent);
             }
@@ -908,7 +910,7 @@ static uint8_t *bind_directory(const uint8_t *source, bool calculator, size_t *l
             goto done;
         }
     }
-    result = calloc(1, bytes);
+    result = g_try_malloc0_n(1, bytes);
     if (result) {
         memcpy(result, source, 16);
         size_t cursor = 16 + 8 * count;
@@ -922,7 +924,7 @@ static uint8_t *bind_directory(const uint8_t *source, bool calculator, size_t *l
     }
 done:
     for (unsigned i = 0; i < count; i++) {
-        free(records[i]);
+        g_free(records[i]);
     }
     return result;
 }
@@ -936,7 +938,7 @@ uint8_t *image_hdr_icc_mpe_bind_device(const uint8_t *data, size_t size, unsigne
     }
     uint8_t *result = bind_directory(data, false, length);
     if (result && !image_hdr_icc_mpe_supported_device(result, *length, inputs)) {
-        free(result);
+        g_free(result);
         return NULL;
     }
     return result;

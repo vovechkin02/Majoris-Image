@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <time.h>
 
+#include <glib.h>
+
 #include "hdr-presentation.h"
 
 #define WIDTH 1920u
@@ -79,8 +81,8 @@ static bool run_benchmarks(void)
 {
     const size_t count = (size_t)WIDTH * HEIGHT;
     const size_t size = count * 4 * sizeof(float);
-    float *input = malloc(size);
-    float *output = malloc(size);
+    float *input = g_try_malloc(size);
+    float *output = g_try_malloc(size);
     bool success = input && output;
     if (success) {
         fill_samples(input, count);
@@ -93,12 +95,12 @@ static bool run_benchmarks(void)
             }
         }
     }
-    free(input);
-    free(output);
+    g_free(input);
+    g_free(output);
     return success;
 }
 
-/** Runs the dependency-free presentation workload. */
+/** Runs the standalone presentation workload. */
 int main(void)
 {
     return run_benchmarks() ? EXIT_SUCCESS : EXIT_FAILURE;

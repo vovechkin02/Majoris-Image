@@ -10,8 +10,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include <jxl/decode.h>
 #include <jxl/encode.h>
+
 
 #define JXL_SEQUENCE_MAX_PIXELS 33554432u
 #define JXL_SEQUENCE_MAX_WORK 536870912u
@@ -87,16 +90,16 @@ static bool decode_profile(JxlDecoder *decoder, const JxlBasicInfo *info, ImageS
         !size || size > 4 * 1024 * 1024) {
         return false;
     }
-    unsigned char *profile = malloc(size);
+    unsigned char *profile = g_try_malloc(size);
     if (!profile || JxlDecoderGetColorAsICCProfile(decoder, JXL_COLOR_PROFILE_TARGET_DATA,
         profile, size) != JXL_DEC_SUCCESS) {
-        free(profile);
+        g_free(profile);
         return false;
     }
     if (image_sequence_rec2020_profile_matches(profile, size)) {
         frame->primaries = 9;
         frame->transfer = 14;
-        free(profile);
+        g_free(profile);
         return true;
     }
     // A verified decoder-output RGB ICC can use the existing worker CMM. Do not
@@ -113,7 +116,7 @@ static bool decode_profile(JxlDecoder *decoder, const JxlBasicInfo *info, ImageS
         frame->icc = profile;
         frame->icc_size = size;
     } else {
-        free(profile);
+        g_free(profile);
     }
     return ok;
 }
@@ -236,7 +239,7 @@ static int decode_animation(const char *path, unsigned index, ImageSequenceFrame
                 break;
             }
             if (!pixels) {
-                pixels = malloc(size);
+                pixels = g_try_malloc(size);
             }
             if (!pixels || JxlDecoderSetImageOutBuffer(decoder, &format, pixels, size) !=
                 JXL_DEC_SUCCESS) {
@@ -280,13 +283,13 @@ done:
         munmap(input, length);
     }
     fclose(file);
-    free(pixels);
+    g_free(pixels);
     if (result != 1) {
-        free(frame->pixels);
+        g_free(frame->pixels);
         frame->pixels = NULL;
     }
     if (result != 1 || timing) {
-        free(frame->icc);
+        g_free(frame->icc);
         frame->icc = NULL;
         frame->icc_size = 0;
     }
@@ -335,7 +338,7 @@ JxlSequenceWriter *image_jxl_sequence_create_tone(unsigned width, unsigned heigh
         ((transfer == 16 || transfer == 18) && depth != 16)) {
         return NULL;
     }
-    JxlSequenceWriter *writer = calloc(1, sizeof(*writer));
+    JxlSequenceWriter *writer = g_try_malloc0_n(1, sizeof(*writer));
     if (!writer) {
         return NULL;
     }
@@ -384,10 +387,10 @@ JxlSequenceWriter *image_jxl_sequence_create_tone(unsigned width, unsigned heigh
         cmsUInt32Number size = 0;
         unsigned char *data = NULL;
         bool ok = profile && cmsSaveProfileToMem(profile, NULL, &size) && size > 0 &&
-            size <= 4 * 1024 * 1024 && (data = malloc(size)) != NULL &&
+            size <= 4 * 1024 * 1024 && (data = g_try_malloc(size)) != NULL &&
             cmsSaveProfileToMem(profile, data, &size) &&
             JxlEncoderSetICCProfile(writer->encoder, data, size) == JXL_ENC_SUCCESS;
-        free(data);
+        g_free(data);
         if (profile) {
             cmsCloseProfile(profile);
         }
@@ -488,8 +491,8 @@ bool image_jxl_sequence_finish(JxlSequenceWriter *writer, const char *path, unsi
                 image_codec_jxl_tone_matches(writer->threshold, actual.jxl_linear_below) &&
                 writer->relative == actual.jxl_relative_to_max_display;
         }
-        free(actual.pixels);
-        free(actual.icc);
+        g_free(actual.pixels);
+        g_free(actual.icc);
     }
     return ok;
 }
@@ -501,6 +504,6 @@ void image_jxl_sequence_free(JxlSequenceWriter *writer)
         if (writer->encoder) {
             JxlEncoderDestroy(writer->encoder);
         }
-        free(writer);
+        g_free(writer);
     }
 }

@@ -168,6 +168,26 @@ private async void verify_component (string input_path) throws Error {
         var generator = new ThumbnailGenerator ();
         var thumbnail = yield generator.generate_desktop (source, ThumbnailSize.NORMAL);
         assert (thumbnail.get_size () > 8);
+        // A unique local URI ensures a clean miss, even in a reused test environment.
+        var cache_source_file = File.new_for_path (Path.build_filename (directory, "cache-source.png"));
+        destination.copy (cache_source_file, FileCopyFlags.NONE);
+        try {
+            var cache_source = new ImageSource (cache_source_file);
+            foreach (var size in new ThumbnailSize[] {
+                ThumbnailSize.NORMAL, ThumbnailSize.LARGE,
+                ThumbnailSize.EXTRA_LARGE, ThumbnailSize.DOUBLE_EXTRA_LARGE
+            }) {
+                assert ((yield generator.lookup_desktop (cache_source, size)) == null);
+                var published = yield generator.get_desktop (cache_source, size);
+                var cached = yield generator.lookup_desktop (cache_source, size);
+                assert (cached != null && published.compare (cached) == 0);
+                var second = new ThumbnailGenerator ();
+                var reused = yield second.get_desktop (cache_source, size);
+                assert (published.compare (reused) == 0);
+            }
+        } finally {
+            FileUtils.unlink (cache_source_file.get_path ());
+        }
         var stop = new Cancellable ();
         stop.cancel ();
         try {

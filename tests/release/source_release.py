@@ -113,6 +113,31 @@ def create_zip(root: Path, destination: Path) -> None:
                              compresslevel=9)
 
 
+def verify_zip(root: Path, path: Path) -> None:
+    """Check exact source contents, unique entries and normalized POSIX ZIP modes."""
+    expected = {source.relative_to(root).as_posix(): source for source in source_files(root)}
+    directories = {name + "/" for name in ROOT_DIRECTORIES}
+    seen = set()
+    with zipfile.ZipFile(path) as archive:
+        for entry in archive.infolist():
+            name = entry.filename
+            if name in seen or entry.create_system != 3:
+                raise ValueError(f"Duplicate or non-POSIX ZIP entry: {name}")
+            seen.add(name)
+            mode = entry.external_attr >> 16
+            if entry.is_dir():
+                if name not in directories or mode != (stat.S_IFDIR | 0o755):
+                    raise ValueError(f"Unexpected ZIP directory: {name}")
+                continue
+            source = expected.pop(name, None)
+            if source is None or mode != (stat.S_IFREG | source_mode(root, source)):
+                raise ValueError(f"Unexpected ZIP source entry or mode: {name}")
+            if entry.file_size != source.stat().st_size or archive.read(entry) != source.read_bytes():
+                raise ValueError(f"ZIP source content differs: {name}")
+    if expected or not directories <= seen:
+        raise ValueError("Incomplete source ZIP")
+
+
 def publish_archive(root: Path, destination: Path, digest: str, *, zipped: bool) -> None:
     """Publish a complete archive only if the source identity remains unchanged."""
     check_destination(root, destination, source_files(root))
@@ -120,6 +145,8 @@ def publish_archive(root: Path, destination: Path, digest: str, *, zipped: bool)
         staged = Path(temporary) / "source-archive"
         writer = create_zip if zipped else create_archive
         writer(root, staged)
+        if zipped:
+            verify_zip(root, staged)
         if source_digest(root) != digest:
             raise ValueError("Source changed while creating archive")
         staged.replace(destination)

@@ -108,6 +108,20 @@ VipsImage *image_codec_to_linear(VipsImage *image, GError **error);
 VipsImage *image_codec_tone_map(VipsImage *image, int mode, GError **error);
 
 /**
+ * image_codec_tone_map_for_primaries:
+ * @image: (transfer none): Canonical linear sRGB source.
+ * @mode: Validated luminance-placement policy.
+ * @primaries: Destination CICP primaries (1, 9 or 12).
+ * @error: Receives setup errors; lazy evaluation failures are libvips errors.
+ *
+ * Maps in the destination gamut, then returns canonical working samples for
+ * the existing ICC export transform. Extended working samples are not clipped.
+ * Returns: (transfer full) (nullable): SDR working RGB(A), or NULL on error.
+ */
+VipsImage *image_codec_tone_map_for_primaries(VipsImage *image, int mode, int primaries,
+                                             GError **error);
+
+/**
  * image_codec_to_linear_hlg:
  * @image: Original transfer-coded HLG image.
  * @peak_nits: Reference-display peak luminance.

@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #define MAX_COLLECTION_BYTES 134217728u
 #define MAX_COLLECTION_PAYLOAD 33554432u
 #define MAX_COLLECTION_IMAGES 128u
@@ -37,9 +39,9 @@ unsigned char *image_collection_next(CollectionInput *input, uint32_t *length)
                                  MAX_COLLECTION_BYTES, &bytes, &delay, length)) {
         return NULL;
     }
-    unsigned char *data = malloc(*length);
+    unsigned char *data = g_try_malloc(*length);
     if (!data || fread(data, 1, *length, input->file) != *length) {
-        free(data);
+        g_free(data);
         return NULL;
     }
     input->bytes = bytes;
@@ -136,8 +138,8 @@ static bool write_icons(CollectionInput *input, const char *target, bool icns)
             ok = ok && fwrite(data, 1, length, file) == length;
             offset += length;
         }
-        free(data);
-        free(raster.pixels);
+        g_free(data);
+        g_free(raster.pixels);
     }
     ok = ok && image_collection_complete(input) && !fseek(file, 0, SEEK_SET);
     if (ok && icns) {
@@ -294,8 +296,8 @@ static bool write_textures(CollectionInput *input, const char *target, const cha
                 input->count));
         }
         if (!ok) {
-            free(data);
-            free(raster.pixels);
+            g_free(data);
+            g_free(raster.pixels);
             break;
         }
         // A valid mip header limits the count before these shifts.
@@ -315,9 +317,9 @@ static bool write_textures(CollectionInput *input, const char *target, const cha
                     raster.pixels, codec) :
                 fwrite(raster.pixels, 4, (size_t)expected_width * expected_height, file) ==
                     (size_t)expected_width * expected_height);
-        free(packed);
-        free(data);
-        free(raster.pixels);
+        g_free(packed);
+        g_free(data);
+        g_free(raster.pixels);
     }
     ok = ok && image_collection_complete(input);
     if (zstd && zstd_writer.context) {
@@ -340,7 +342,7 @@ static bool write_textures(CollectionInput *input, const char *target, const cha
         uint32_t expected_height = mip ? height >> (i / surfaces) : height;
         ok = samples && w == (expected_width ? expected_width : 1) &&
             h == (expected_height ? expected_height : 1) && count == input->count;
-        free(samples);
+        g_free(samples);
     }
     return ok;
 }

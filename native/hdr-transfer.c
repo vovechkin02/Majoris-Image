@@ -64,6 +64,20 @@ bool image_codec_tone_map_rgb(const double rgb[3], int primaries, int mode, doub
     return true;
 }
 
+/** Maps canonical linear sRGB in the destination gamut and returns working RGB. */
+bool image_codec_tone_map_working_rgb(const double rgb[3], int primaries, int mode,
+                                     double output[3])
+{
+    if (primaries == 1) {
+        return image_codec_tone_map_rgb(rgb, primaries, mode, output);
+    }
+    double target[3];
+    double mapped[3];
+    return image_codec_hdr_convert_primaries(rgb, 1, primaries, target) &&
+        image_codec_tone_map_rgb(target, primaries, mode, mapped) &&
+        image_codec_hdr_convert_primaries(mapped, primaries, 1, output);
+}
+
 /** Decodes a normalized SDR transfer value without changing its RGB primaries. */
 double image_codec_sdr_transfer_decode(double value, int transfer)
 {

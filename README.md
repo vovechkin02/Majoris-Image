@@ -1,8 +1,8 @@
 # Majoris-Image
 
-**Product version:** 0.1.9 · **Installed API/ABI:** 2 (additive library version 2.8.0)  
+**Product version:** 0.1.16 · **Installed API/ABI:** 3 (library version 3.2.0)  
 **Platform:** Debian 13 (Trixie) / Majoris OS · **License:** GPL-3.0-or-later  
-**Status:** Priority 10 production qualification candidate; build, runtime and target evidence pending.
+**Status:** Production qualification candidate; the Codex-tested 0.1.9 baseline must be requalified after these changes.
 
 Majoris-Image is a reusable GTK4 image component with a headless GLib/GObject
 core. It is intended for Photos, Files, Paintbrush, and other consumers that
@@ -32,21 +32,26 @@ and mutable pixel access. The library is not an editor.
   documents. Source HDR is retained unless SDR conversion is explicitly requested.
 - Color-managed SDR PNG thumbnails for all supported readers, through the
   direct library API and the registered desktop thumbnailer. Files and desktop
-  consumers can use the shared desktop cache through their normal thumbnail
-  infrastructure; the executable no longer populates a duplicate private cache.
+  consumers can reuse the standard desktop cache directly through `get_desktop()`
+  or continue using their normal thumbnail infrastructure. The executable does not
+  populate a duplicate private cache.
 - Immutable canonical float32 linear-sRGB pixels, six mutable packed storage formats,
   validated region operations, dirty notifications, and sandboxed image processing.
 - GTK4 ImageCanvas with original-pixel input, mutable raster presentation, pixel-aligned
   zoom, transparency, optional grid, and incremental visible-region updates.
 - Shared automatic SDR tone-mapping kernel for previews, thumbnails, exports
   and wide-gamut GTK presentation; no display-dependent export decisions.
+  HDR-to-SDR export maps in sRGB, Display P3 or Rec.2020 according to the
+  negotiated destination profile. See [conversion fidelity](docs/conversion-fidelity.md).
 
 **Scope boundary:** No drawing tools, layers, undo stack, filters, creative
 adjustments, mastering, vector/RAW authoring, media playback or animation
 construction in the new API. Mutable pixel storage and the GTK `ImageCanvas`
-are implemented; the host application owns every drawing operation. Existing
-ABI 2 specialist interfaces remain for legacy consumers during migration and
-are not supported entry points for new applications. See the
+are implemented; the host application owns every drawing operation.
+The former selector, timeline, motion-photo pairing, media-edit and legacy
+crop-edit APIs have been retired in ABI 3. Low-level conversion settings remain for ABI 3 compatibility. Closed policy
+choices are interpreted by typed internal accessors; see the
+[typed policy boundary](docs/typed-policy.md). See the
 [scope and retirement contract](docs/product-scope.md).
 
 ## Supported image formats
@@ -58,7 +63,7 @@ SDR, HDR, direct HDR, gain-map, animation and collection capability flags.
 input-only RAW and vector sources. These are installed capabilities, not a
 guarantee that a particular image can be converted without information loss.
 `infer_output()` resolves destination aliases without accessing the file.
-The legacy JSON catalogs remain available to ABI 2 consumers. Desktop
+The low-level JSON catalogs remain available. Desktop
 thumbnail registration uses the same validated reader capability records.
 
 
@@ -191,8 +196,8 @@ meson compile -C build-headless
 dpkg-buildpackage -us -uc -b
 ```
 
-Debian uses epoch `1:0.1.9` so upgrades from the reference 2.0.1 package remain
-monotonic. The source product version is `0.1.9`. The packages include `libmajoris-image2`, `libmajoris-image-gtk4-2`,
+Debian uses epoch `1:0.1.16` so upgrades from the reference 2.0.1 package remain
+monotonic. The source product version is `0.1.16`. The packages include `libmajoris-image3`, `libmajoris-image-gtk4-3`,
 `libmajoris-image-dev`, `majoris-image-worker` and
 `majoris-image-thumbnailer`. The full profile needs a Majoris-provided or compatible Debian 13 backport
 of libuhdr >= 2.0.2, built with HEIF/AVIF support; the Debian package index
@@ -290,8 +295,7 @@ fallback. The captured selection retains the original frame or page. Use
 is limited to 16,384 pixels per edge and 16,777,216 total pixels; larger
 selections should use direct export, subject to codec and worker limits.
 Headless consumers can construct `ImageCrop(document, region)` or use
-`ImageConverter.convert_crop()` without creating a GTK widget. The legacy
-straightening, auto-trim and media-edit APIs remain outside the 0.1 scope.
+`ImageConverter.convert_crop()` without creating a GTK widget. The crop widget no longer exposes straightening, auto-trim or media-edit methods.
 
 ### Manipulate pixels and export
 
@@ -346,13 +350,17 @@ resource and rendering contracts.
 
 ```vala
 var generator = new ImageKit.ThumbnailGenerator ();
-var png = yield generator.generate_desktop (
+var png = yield generator.get_desktop (
     new ImageKit.ImageSource (source_file), ImageKit.ThumbnailSize.LARGE,
     cancellable);
 ```
 
-`png` is immutable `GLib.Bytes`. The desktop cache owner publishes it. For an
-arbitrary-size private application preview, call `generate(source, edge)`.
+`png` is immutable `GLib.Bytes`. `get_desktop()` reuses or publishes a validated
+standard thumbnail; `lookup_desktop()` only looks up an existing valid entry
+and returns null on a cache miss. `generate_desktop()` remains uncached for hosts
+that own cache publication. For an arbitrary-size private application preview,
+call `generate(source, edge)`. See [desktop cache integration](docs/desktop-cache.md)
+for freshness, concurrency and permission contracts.
 The registered command `majoris-image-thumbnailer INPUT OUTPUT EDGE` produces
 an uncached PNG at the caller-provided output path. `ImageView` is used for
 full-size, potentially HDR previews rather than the SDR thumbnail cache.
@@ -374,20 +382,22 @@ full-size, potentially HDR previews rather than the SDR thumbnail cache.
 
 Vala namespace `ImageKit`; C prefix `image_kit_`; pkg-config and VAPI names
 `majoris-image-1`, `majoris-image-gtk4-1`; headers `majoris-image.h` and
-`majoris-image-gtk4.h`. GI namespaces are `ImageKit-2.0` and `ImageKitGtk-2.0`.
+`majoris-image-gtk4.h`. GI namespaces are `ImageKit-3.0` and `ImageKitGtk-3.0`.
 The development package installs headers, VAPI and GIR; runtime packages install
-SONAME 2 libraries and generated typelibs when introspection is enabled.
+SONAME 3 libraries and generated typelibs when introspection is enabled.
 See [0.1 API](docs/api-0.1.md) for new code and the
-[ABI 2 reference](docs/api-2.md) for legacy compatibility only.
+[ABI migration guide](docs/abi3-migration.md) for removed interfaces and rebuild requirements.
 
 ## Architecture and source layout
 
 The Vala worker decodes operation identities once at the command boundary. The
-Vala desktop MIME registration tool shares the validated decoder catalog with
-Core, and retains the reproducible baseline and installed plugin modes. Native
-code remains for codec bindings, bounded binary parsers, pixel kernels and
-security-sensitive Linux file operations. See the [native ownership and
-migration record](docs/native-boundaries.md) for remaining justified boundaries.
+Vala desktop MIME registration shares the validated decoder catalog and the
+Glycin loader discovery implementation with Core, retaining reproducible baseline
+and installed plugin modes. The native Glycin functions remain thin ABI adapters.
+Project-owned native storage uses GLib allocation; the two remaining production
+libc releases belong to external POSIX and libjxl allocators. Native code remains
+for codec bindings, bounded binary parsers, pixel kernels, and security-sensitive
+Linux file operations. See the [native ownership and migration record](docs/native-boundaries.md) for contracts and qualification status.
 
 | Path | Responsibility |
 | --- | --- |
@@ -416,7 +426,7 @@ See [architecture](docs/architecture.md).
 - Per-instance tile caches, preloads, jobs and thumbnails have documented
   resource budgets. Multiple viewers have separate widget state.
 - Cancellation, source freshness and error domains are described in
-  [the API guide](docs/api-2.md); see actual API and tests before relying on
+  [the API guide](docs/api-0.1.md); see actual API and tests before relying on
   a backend-specific guarantee such as remote rollback.
 
 ## Testing and release qualification
@@ -431,8 +441,8 @@ release/installed-consumer checks. Real RAW fixtures use `-Draw_fixtures`.
 For independent installed-consumer verification, see
 [`tests/release/installed_consumers.py`](tests/release/installed_consumers.py).
 For a full source and Debian package qualification, follow [docs/RELEASE.md](docs/RELEASE.md).
-The final publication checker verifies the exact tested source TAR, five package
-archives, mandatory test log and target evidence. It does not publish artifacts.
+The final publication checker verifies the exact tested source TAR and ZIP, five package
+archives, both installation-cycle logs, mandatory test log and target evidence. It does not publish artifacts.
 Follow [docs/TESTING.md](docs/TESTING.md) for supported commands and suite
 registration, including sanitizer, GTK/Wayland and benchmark requirements.
 
@@ -447,8 +457,8 @@ desktop. See the [platform qualification guide](docs/TESTING.md#matched-debian-a
 **Do not interpret included historical verification reports as passing tests
 for a newly reorganized source archive.** Build, ABI baseline comparison,
 GIR/VAPI checks and installed-consumer verification must be repeated against
-this revision. Installed checks now exercise the typed Core API and ImageCanvas
-at normal and HiDPI scales. Actual Paintbrush and stylus tests are required for
+this revision. Installed checks now exercise the typed Core API, all four shared
+desktop thumbnail cache sizes and ImageCanvas at normal and HiDPI scales. Actual Paintbrush and stylus tests are required for
 target qualification, alongside Photos, Files and Media. Formal release still requires an authorized Debian maintainer
 contact and any applicable target-platform qualification.
 
@@ -462,6 +472,7 @@ contact and any applicable target-platform qualification.
 - [Tests and qualification](docs/TESTING.md)
 - [Engineering standards v1.8](docs/engineering-standards-v1.8.md)
 - [Contributing guidelines](CONTRIBUTING.md)
+- [Engineering cleanup and remaining qualification](docs/engineering-cleanup.md)
 - [Historical verification reports](docs/verification/README.md)
 
 Follow the Vala `var` policy, GLib conventions, declaration-level documentation,

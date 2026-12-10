@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #include <lcms2.h>
 
 #include "hdr-icc-matrix.h"
@@ -146,7 +148,7 @@ int image_hdr_icc_profile_lut(const void *data, size_t size)
         if (!resolved) {
             return -1;
         }
-        free(resolved);
+        g_free(resolved);
         return 1;
     }
     ProfileInfo info;
@@ -198,7 +200,7 @@ static bool lut_contract(const uint8_t *bytes, const ProfileInfo *info, int tran
             if (!projected) {
                 return false;
             }
-            free(projected);
+            g_free(projected);
         } else {
             const uint8_t standard_pcs[28] = {0};
             ProfileTag selected = info->colorimetric.data ? info->colorimetric : info->mpe;
@@ -240,7 +242,7 @@ int image_hdr_icc_signaling(const void *data, size_t size, int *primaries, int *
             return -1;
         }
         int status = image_hdr_icc_signaling(resolved, resolved_size, primaries, transfer);
-        free(resolved);
+        g_free(resolved);
         return status;
     }
     if (!inspect_profile(data, size, &info)) {
@@ -327,7 +329,7 @@ ImageHdrIccTransform *image_hdr_icc_transform_new_sdr(const void *data, size_t s
          memcmp(info.colorimetric.data, "mAB ", 4))) {
         return NULL;
     }
-    ImageHdrIccTransform *result = calloc(1, sizeof(*result));
+    ImageHdrIccTransform *result = g_try_malloc0_n(1, sizeof(*result));
     if (!result) {
         return NULL;
     }
@@ -350,7 +352,7 @@ ImageHdrIccTransform *image_hdr_icc_transform_new(const void *data, size_t size,
             return NULL;
         }
         ImageHdrIccTransform *result = image_hdr_icc_transform_new(resolved, resolved_size, transfer);
-        free(resolved);
+        g_free(resolved);
         return result;
     }
     ProfileInfo info;
@@ -361,7 +363,7 @@ ImageHdrIccTransform *image_hdr_icc_transform_new(const void *data, size_t size,
         !lut_contract(data, &info, transfer, &scale)) {
         return NULL;
     }
-    ImageHdrIccTransform *result = calloc(1, sizeof(*result));
+    ImageHdrIccTransform *result = g_try_malloc0_n(1, sizeof(*result));
     if (!result) {
         return NULL;
     }
@@ -374,7 +376,7 @@ ImageHdrIccTransform *image_hdr_icc_transform_new(const void *data, size_t size,
             uint8_t *projected = image_hdr_icc_pcs_project(data, size, &projected_size);
             if (projected) {
                 result->iccmax = image_iccmax_transform_new(projected, projected_size);
-                free(projected);
+                g_free(projected);
             }
         } else {
             result->iccmax = image_iccmax_transform_new(data, size);
@@ -412,7 +414,7 @@ ImageHdrIccTransform *image_hdr_icc_transform_new_material(const void *data, siz
         fabs(white[1] - 1) <= .005 && fabs(white[2] - .8249) <= .005 &&
         xyz_tag(info.luminance, luminance) && luminance[1] >= 100 && luminance[1] <= 10000 &&
         image_hdr_icc_mpe_supported_device(info.mpe.data, info.mpe.size, channels);
-    ImageHdrIccTransform *result = valid ? calloc(1, sizeof(*result)) : NULL;
+    ImageHdrIccTransform *result = valid ? g_try_malloc0_n(1, sizeof(*result)) : NULL;
     if (result) {
         result->iccmax = image_iccmax_transform_new_device(resolved, resolved_size, channels);
         result->device_channels = channels;
@@ -422,7 +424,7 @@ ImageHdrIccTransform *image_hdr_icc_transform_new_material(const void *data, siz
             result = NULL;
         }
     }
-    free(resolved);
+    g_free(resolved);
     if (result) {
         *inputs = channels;
         *reference_nits = luminance[1];
@@ -564,7 +566,7 @@ void image_hdr_icc_transform_free(ImageHdrIccTransform *transform)
             cmsDeleteTransform(transform->lcms);
         }
         image_iccmax_transform_free(transform->iccmax);
-        free(transform);
+        g_free(transform);
     }
 }
 
@@ -587,7 +589,7 @@ static void pair_lut_free(void *context)
         if (lut->reverse) {
             cmsDeleteTransform(lut->reverse);
         }
-        free(lut);
+        g_free(lut);
     }
 }
 
@@ -687,7 +689,7 @@ bool image_icc_pair_init_colorimetric(ImageIccPairProfile *result, const uint8_t
         (transfer != 13 && transfer != 16 && transfer != 18)) {
         return false;
     }
-    PairLut *lut = calloc(1, sizeof(*lut));
+    PairLut *lut = g_try_malloc0_n(1, sizeof(*lut));
     if (!lut) {
         return false;
     }

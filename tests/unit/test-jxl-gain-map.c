@@ -287,7 +287,7 @@ static void check_custom_renditions(void)
                 g_assert_cmpfloat(fabs(other.rgb[row][c] - matrix.rgb[row][c]), <, .0001);
             }
         }
-        free(alternate);
+        free(alternate); /* libjxl default memory manager. */
         g_free(owned);
         JxlDecoder *decoder = JxlDecoderCreate(NULL);
         g_assert_nonnull(decoder);
@@ -416,7 +416,7 @@ static void check_alternate_icc(void)
     size_t compressed_size = 0;
     uint8_t *compressed = make_alternate_icc(&compressed_size, TRUE);
     rewrite_gain_map(path, (const uint8_t *)original, length, compressed, compressed_size);
-    free(compressed);
+    free(compressed); /* libjxl default memory manager. */
     g_autoptr(VipsImage) decoded = image_codec_jxl_gain_map_read(path, &error);
     g_assert_no_error(error);
     g_assert_nonnull(decoded);
@@ -429,7 +429,7 @@ static void check_alternate_icc(void)
     }
     compressed = make_alternate_icc(&compressed_size, FALSE);
     rewrite_gain_map(path, (const uint8_t *)original, length, compressed, compressed_size);
-    free(compressed);
+    free(compressed); /* libjxl default memory manager. */
     g_autoptr(VipsImage) matrix_decoded = image_codec_jxl_gain_map_read(path, &error);
     g_assert_no_error(error);
     g_assert_nonnull(matrix_decoded);

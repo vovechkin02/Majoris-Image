@@ -38,12 +38,6 @@ namespace ImageKit {
         FRAME_TIMING,
         /** The frame-timing-heif worker operation. */
         FRAME_TIMING_HEIF,
-        /** The motion-companion worker operation. */
-        MOTION_COMPANION,
-        /** The motion-identifier worker operation. */
-        MOTION_IDENTIFIER,
-        /** The motion-probe worker operation. */
-        MOTION_PROBE,
         /** The probe worker operation. */
         PROBE,
         /** The render-buffer worker operation. */
@@ -94,12 +88,6 @@ namespace ImageKit {
                     return FRAME_TIMING;
                 case "frame-timing-heif":
                     return FRAME_TIMING_HEIF;
-                case "motion-companion":
-                    return MOTION_COMPANION;
-                case "motion-identifier":
-                    return MOTION_IDENTIFIER;
-                case "motion-probe":
-                    return MOTION_PROBE;
                 case "probe":
                     return PROBE;
                 case "render-buffer":

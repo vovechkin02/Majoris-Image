@@ -28,7 +28,7 @@ presentation_benchmark = executable(
   'benchmark-presentation',
   ['benchmark-presentation.c', '../../src/gtk/hdr-presentation.c', '../../native/hdr-transfer.c'],
   include_directories: include_directories('../../src/gtk', '../../native'),
-  dependencies: math,
+  dependencies: [math, gio],
 )
 benchmark(
   'HDR and wide-gamut presentation conversion',

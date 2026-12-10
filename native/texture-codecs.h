@@ -11,17 +11,17 @@ extern "C" {
 #endif
 /** Removes the outer KTX2 compressor suffix from a bounded exact selector. */
 unsigned image_texture_split_supercompression(const char *selector, char base[64]);
-/** Inflates one exact level boundary, returning only the selected surface. */
+/** Inflates one exact level boundary; release the selected surface with g_free(). */
 uint8_t *image_texture_read_compressed_surface(FILE *file, unsigned scheme, size_t encoded,
     size_t stored, unsigned surfaces, unsigned page);
 /** Applies a lossless outer stream independently to every canonical KTX2 level. */
 bool image_texture_supercompress_file(const char *path, unsigned scheme);
 /** Resolves the payload codec and compressor of an exact supercompressed BC selector. */
 bool image_texture_supercompressed_bc(const char *format, char payload[24], bool *zstd);
-/** Packs one BC surface into owned bytes for the supercompression stream. */
+/** Packs one BC surface into owned bytes; release with g_free(). */
 uint8_t *image_texture_pack_bc_layer(uint32_t width, uint32_t height, const uint8_t *rgba,
                                      const char *format, size_t *size);
-/** Decodes a single supported 2D texture into owned, top-down RGBA8 samples. */
+/** Decodes a supported 2D texture into owned top-down RGBA8; release with g_free(). */
 uint8_t *image_texture_read(const char *path, const char *format, uint32_t *width,
                             uint32_t *height);
 /** Writes verified BC1/BC2/BC3 block payload bytes after the DDS or KTX header. */
@@ -99,7 +99,7 @@ bool image_texture_write_layout_header(FILE *file, const char *format, uint32_t 
 /** Writes an array header for subsequent top-down RGBA8 layer data. */
 bool image_texture_write_array_header(FILE *file, const char *format, uint32_t width,
                                       uint32_t height, uint32_t count);
-/** Reads the selected texture layer and reports the layer count. */
+/** Reads the selected texture layer and reports the count; release samples with g_free(). */
 uint8_t *image_texture_read_page(const char *path, const char *format, unsigned page,
                                  uint32_t *width, uint32_t *height, uint32_t *count);
 #ifdef __cplusplus

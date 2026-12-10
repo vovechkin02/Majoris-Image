@@ -4,8 +4,11 @@
 
 #include <glib/gstdio.h>
 
+#include <glib.h>
+
 #include <lcms2.h>
 #include <libheif/heif.h>
+
 #ifdef IMAGE_CODEC_UHDR_AVAILABLE
 #include <ultrahdr_api.h>
 #endif
@@ -773,11 +776,11 @@ static VipsImage *sequence_raster(ImageSequenceFrame *frame, const char *loader)
         4, frame->working_linear ? VIPS_FORMAT_FLOAT :
             frame->depth == 16 ? VIPS_FORMAT_USHORT : VIPS_FORMAT_UCHAR);
     if (!image) {
-        free(frame->pixels);
-        free(frame->icc);
+        g_free(frame->pixels);
+        g_free(frame->icc);
         return NULL;
     }
-    g_object_set_data_full(G_OBJECT(image), "sequence-pixels", frame->pixels, free);
+    g_object_set_data_full(G_OBJECT(image), "sequence-pixels", frame->pixels, g_free);
     image->Type = frame->working_linear ? VIPS_INTERPRETATION_scRGB :
         frame->depth == 16 ? VIPS_INTERPRETATION_RGB16 : VIPS_INTERPRETATION_sRGB;
     vips_image_set_string(image, "vips-loader", loader);
@@ -793,7 +796,7 @@ static VipsImage *sequence_raster(ImageSequenceFrame *frame, const char *loader)
         vips_image_set_int(image, "majoris-image-primaries",
             frame->primaries ? frame->primaries : frame->transfer == 13 ? 1 : 9);
     }
-    free(frame->icc);
+    g_free(frame->icc);
     frame->icc = NULL;
     frame->icc_size = 0;
     if (frame->transfer == 18 && frame->hlg_peak_nits > 0) {
@@ -906,7 +909,7 @@ static bool visit_apng_frame(const ImageSequenceFrame *frame, unsigned index, vo
     ImageSequenceFrame copy = *frame;
     size_t size = (size_t)frame->width * frame->height * 4 *
         (frame->working_linear ? sizeof(float) : frame->depth / 8);
-    copy.pixels = malloc(size);
+    copy.pixels = g_try_malloc(size);
     if (!copy.pixels) {
         return false;
     }

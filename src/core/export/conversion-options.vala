@@ -22,21 +22,21 @@ namespace ImageKit {
         /** Standard SDR Rec.2020. */
         REC_2020_SDR;
 
-        /** Maps the closed public choice to the existing encoder profile contract. */
-        internal string token () throws ImageError {
+        /** Maps the closed public choice to the internal encoder profile policy. */
+        internal EncoderColorProfile encoder_profile () throws ImageError {
             switch (this) {
                 case SOURCE:
-                    return "source";
+                    return EncoderColorProfile.SOURCE;
                 case SRGB:
-                    return "srgb";
+                    return EncoderColorProfile.SRGB;
                 case DISPLAY_P3:
-                    return "display-p3";
+                    return EncoderColorProfile.DISPLAY_P3;
                 case ADOBE_RGB:
-                    return "adobe-rgb";
+                    return EncoderColorProfile.ADOBE_RGB;
                 case PROPHOTO_RGB:
-                    return "prophoto";
+                    return EncoderColorProfile.PROPHOTO;
                 case REC_2020_SDR:
-                    return "rec2020-sdr";
+                    return EncoderColorProfile.REC2020_SDR;
                 default:
                     throw new ImageError.EXPORT ("Invalid conversion color space");
             }
@@ -174,12 +174,12 @@ namespace ImageKit {
                 case MetadataPolicy.PRESERVE:
                     break;
                 case MetadataPolicy.REMOVE:
-                    settings.metadata = "remove-all";
+                    settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
                     break;
                 default:
                     throw new ImageError.EXPORT ("Invalid metadata policy");
             }
-            settings.profile = color_space.token ();
+            settings.set_color_profile (color_space.encoder_profile ());
             switch (compression) {
                 case CompressionPolicy.AUTOMATIC:
                     break;

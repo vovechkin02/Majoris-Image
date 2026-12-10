@@ -41,12 +41,12 @@ namespace ImageKit {
     internal sealed class ThumbnailRegistration : Object {
         /** Checks the same HEIF plugin requirements as native decoder discovery. */
         private static bool glycin_available (string mime) {
-            if (ImageRegistrationNative.same_mime (mime, "image/avif")) {
+            if (GlycinDiscovery.matches (mime, "image/avif")) {
                 return ImageRegistrationNative.have_decoder (
                     ImageRegistrationNative.CompressionFormat.AV1) != 0;
             }
-            if (ImageRegistrationNative.same_mime (mime, "image/heif") ||
-                ImageRegistrationNative.same_mime (mime, "image/heic")) {
+            if (GlycinDiscovery.matches (mime, "image/heif") ||
+                GlycinDiscovery.matches (mime, "image/heic")) {
                 return ImageRegistrationNative.have_decoder (
                     ImageRegistrationNative.CompressionFormat.HEVC) != 0;
             }
@@ -72,7 +72,7 @@ namespace ImageKit {
                     }
                 }
                 if (mode.includes_glycin ()) {
-                    foreach (var mime in ImageRegistrationNative.discover_glycin ()) {
+                    foreach (var mime in GlycinDiscovery.discover ()) {
                         if (glycin_available (mime) && seen.add (mime)) {
                             result.append (mime).append_c (';');
                         }

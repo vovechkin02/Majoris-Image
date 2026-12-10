@@ -1,6 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 #undef NDEBUG
 #include <assert.h>
+
+#include <glib.h>
 #include <openjpeg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,7 +99,7 @@ static void stage_ico(FILE *file, unsigned edge, unsigned depth)
     unsigned colors = depth == 32 ? 0 : 1U << depth;
     unsigned length = 62 + colors * 4 + (((edge * depth + 31) / 32 +
         (edge + 31) / 32) * 4) * edge;
-    uint8_t *icon = calloc(length, 1);
+    uint8_t *icon = g_try_malloc0_n(length, 1);
     assert(icon);
     icon[2] = 1;
     icon[4] = 1;
@@ -115,7 +117,7 @@ static void stage_ico(FILE *file, unsigned edge, unsigned depth)
     uint8_t record[8] = {0};
     put(record + 4, length, 4, true);
     assert(fwrite(record, 1, 8, file) == 8 && fwrite(icon, 1, length, file) == length);
-    free(icon);
+    g_free(icon);
 }
 
 /** Verifies combined ICO entries and rejects duplicate dimensions. */
@@ -153,7 +155,7 @@ static void verify_gray_profile(void)
 {
     const unsigned curve = 168, luminance = curve + 8204, white = luminance + 20;
     const unsigned length = white + 20;
-    uint8_t *profile = calloc(length, 1);
+    uint8_t *profile = g_try_malloc0_n(length, 1);
     assert(profile);
     put(profile, length, 4, true);
     memcpy(profile + 12, "mntrGRAYXYZ ", 12);
@@ -186,7 +188,7 @@ static void verify_gray_profile(void)
         assert(!image_codec_hdr_gray_profile(profile, length));
         profile[curve + 12] ^= 1;
     }
-    free(profile);
+    g_free(profile);
 }
 
 /** Exercises final native sample, icon and HDR profile contracts. */

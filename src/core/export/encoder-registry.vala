@@ -115,11 +115,11 @@ namespace ImageKit {
             var pixels = ImageSource.own_temporary (File.new_tmp (
                 "majoris-image-export-pixels-XXXXXX", out storage));
             try {
-                decoded = yield GlycinFallback.open (staged, request, stop, original,
+                var document = yield GlycinFallback.open (staged, request, stop, original,
                     120, animation, recipe, false, cursor, storage.output_stream);
-                if (settings.profile == "source") {
+                if (settings.color_profile () == EncoderColorProfile.SOURCE) {
                     var parser = new Json.Parser ();
-                    parser.load_from_data (decoded.metadata.json);
+                    parser.load_from_data (document.metadata.json);
                     var color = parser.get_root ().get_object ()
                         .get_object_member ("colour-probe");
                     if (!color.get_boolean_member_with_default ("header-read", false) &&
@@ -129,6 +129,12 @@ namespace ImageKit {
                     }
                 }
                 yield storage.close_async (Priority.DEFAULT, stop);
+                var buffer_options = new DecodeOptions ();
+                buffer_options.source_hdr = document.hdr ? 1 : 0;
+                var output = yield worker.run (pixels.file, "export-staged", remaining, stop, 0,
+                    buffer_options, settings, false, null, ExportSelection.NONE, staged.file);
+                decoded = document;
+                return output;
             } finally {
                 if (!storage.is_closed ()) {
                     try {
@@ -138,10 +144,6 @@ namespace ImageKit {
                     }
                 }
             }
-            var buffer_options = new DecodeOptions ();
-            buffer_options.source_hdr = decoded.hdr ? 1 : 0;
-            return yield worker.run (pixels.file, "export-staged", remaining, stop, 0,
-                buffer_options, settings, false, null, "none", staged.file);
         }
 #endif
 
@@ -177,44 +179,6 @@ namespace ImageKit {
             yield encode_media_input (input, hdr, destination, settings, recipe, stop, false);
         }
 
-        /** Retired independent rendition authoring; use ordinary HDR image conversion instead. */
-        public async void encode_gain_map_pair (PixelBuffer sdr, PixelBuffer hdr,
-                                               File destination, string base_transfer = "srgb",
-                                               Cancellable? cancel = null) throws Error {
-            if (cancel != null) {
-                cancel.set_error_if_cancelled ();
-            }
-            throw new ImageError.UNSUPPORTED ("Independent HDR rendition authoring was retired; convert an HDR image instead");
-        }
-
-        /** Retired independent rendition authoring; use ordinary HDR image conversion instead. */
-        public async void encode_gain_map_pair_with_primaries (PixelBuffer sdr, PixelBuffer hdr,
-            File destination, string base_transfer, string primaries,
-            Cancellable? cancel = null) throws Error {
-            if (cancel != null) {
-                cancel.set_error_if_cancelled ();
-            }
-            throw new ImageError.UNSUPPORTED ("Independent HDR rendition authoring was retired; convert an HDR image instead");
-        }
-
-        /** Retired independent rendition authoring; use ordinary HDR image conversion instead. */
-        public async void encode_gain_map_pair_with_icc (PixelBuffer sdr, PixelBuffer hdr,
-            File destination, Bytes profile, Cancellable? cancel = null) throws Error {
-            if (cancel != null) {
-                cancel.set_error_if_cancelled ();
-            }
-            throw new ImageError.UNSUPPORTED ("Independent HDR rendition authoring was retired; convert an HDR image instead");
-        }
-
-        /** Retired independent rendition authoring; use ordinary HDR image conversion instead. */
-        public async void encode_gain_map_pair_with_icc_transfer (PixelBuffer sdr, PixelBuffer hdr,
-            File destination, string base_transfer, Bytes profile, Cancellable? cancel = null) throws Error {
-            if (cancel != null) {
-                cancel.set_error_if_cancelled ();
-            }
-            throw new ImageError.UNSUPPORTED ("Independent HDR rendition authoring was retired; convert an HDR image instead");
-        }
-
         /** Encodes a file-backed canonical frame; omitted options infer a fidelity-first format. */
         public async void encode_media_source (MediaFrameSource frame, File destination,
                                                ExportOptions? options = null, RenderOptions? transform = null,
@@ -237,7 +201,7 @@ namespace ImageKit {
                                                             RenderOptions? transform) throws Error {
             settings.validate ();
             var capability = EncoderFormat.lookup (settings.format);
-            if (settings.metadata != "remove-all" || settings.has_sequence_policy () ||
+            if (settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL || settings.has_sequence_policy () ||
                 capability.is_coefficient_export (settings) || settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS) {
                 throw new ImageError.EXPORT (
                     "Media-frame export requires removed metadata and 203-nit reference white");
@@ -259,7 +223,7 @@ namespace ImageKit {
                 output = yield worker.run (input.file, staged ? "export-media-source" :
                     "export-media-frame", recipe, stop, 0,
                     request, settings, false, protected_source);
-                var extension = settings.format == "uhdr" ? "jpg" : settings.format;
+                var extension = settings.output_extension ();
                 var payload = yield ExportTransaction.transfer_output (output + "." + extension, destination,
                     protected_source, ExportTransaction.MAX_EXPORT_BYTES, stop);
                 if (payload != null) {
@@ -286,10 +250,33 @@ namespace ImageKit {
             if (!settings.uses_conversion_policy ()) {
                 throw new ImageError.EXPORT ("A fidelity conversion policy is required");
             }
+            verify_source_color_policy (document, settings);
             return EncoderFormat.lookup (settings.format).plan_conversion (settings,
                 document.hdr, false, false, conversion_profile (document), false, document.has_alpha,
                 !document.animated && document.page_count > 1, document.source_bit_depth,
                 has_signaled_hdr (document));
+        }
+
+        /** Rejects source-color preservation when fallback ICC output cannot be attested. */
+        private static void verify_source_color_policy (ImageDocument document,
+                                                        ExportOptions settings) throws Error {
+            if (settings.color_profile () != EncoderColorProfile.SOURCE ||
+                document.decoder != "Glycin") {
+                return;
+            }
+            var parser = new Json.Parser ();
+            parser.load_from_data (document.metadata.json);
+            var root = parser.get_root ().get_object ();
+            var node = root.get_member ("colour-probe");
+            if (node == null || node.get_node_type () != Json.NodeType.OBJECT) {
+                throw new ImageError.COLOR_PROFILE ("Fallback source color metadata is unavailable");
+            }
+            var color = node.get_object ();
+            if (color.get_boolean_member_with_default ("icc", false) &&
+                !root.get_boolean_member_with_default ("decoder-output-colour-verified", false)) {
+                throw new ImageError.COLOR_PROFILE (
+                    "Fallback ICC output is unverified; choose an explicit output color space");
+            }
         }
 
         /** Identifies explicit HDR transfer signaling independently of measured highlights. */
@@ -502,8 +489,9 @@ namespace ImageKit {
                                                                throws Error {
             if (settings.uses_conversion_policy ()) {
                 settings.validate ();
+                verify_source_color_policy (document, settings);
                 if (pages && document.mime_type == "image/tiff" && !document.animated &&
-                    settings.metadata == "compatible" && !settings.retain_hdr_mastering &&
+                    settings.metadata_mode () == ExportMetadataMode.COMPATIBLE && !settings.retain_hdr_mastering &&
                     EncoderFormat.lookup (settings.format).kind == ImageFormat.TIFF &&
                     !EncoderFormat.lookup (settings.format).is_direct_hdr (settings)) {
                     settings.retain_page_metadata = true;
@@ -515,12 +503,12 @@ namespace ImageKit {
             // Only carriers with known global descriptive metadata may supply animation
             // tags. HEIF/AVIF tracks must not inherit unrelated primary-item metadata.
             if (!pages && capability.supports_animation_metadata () &&
-                settings.metadata != "remove-all" && !(document.mime_type in new string[] {
+                settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL && !(document.mime_type in new string[] {
                     "image/apng", "image/png", "image/gif", "image/webp", "image/jxl" })) {
-                if (settings.metadata != "compatible") {
+                if (settings.metadata_mode () != ExportMetadataMode.COMPATIBLE) {
                     throw new ImageError.EXPORT ("Source has no verified animation metadata scope");
                 }
-                settings.metadata = "remove-all";
+                settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
             }
             return settings;
         }
@@ -657,10 +645,12 @@ namespace ImageKit {
                 normalized.format = capability.id;
                 normalized.bit_depth = resolved.bit_depth;
                 normalized.set_range_mode (resolved.hdr ? ExportRangeMode.HDR : ExportRangeMode.SDR);
-                normalized.profile = resolved.hdr ?
-                    (linear_pages ? "linear-srgb" : "rec2020") :
-                    settings.profile == "source" && capability.kind != ImageFormat.TIFF ? "srgb" : settings.profile;
-                normalized.metadata = settings.metadata;
+                normalized.set_color_profile (resolved.hdr ?
+                    (linear_pages ? EncoderColorProfile.LINEAR_SRGB : EncoderColorProfile.REC2020) :
+                    settings.color_profile () == EncoderColorProfile.SOURCE &&
+                    capability.kind != ImageFormat.TIFF ? EncoderColorProfile.SRGB :
+                    settings.color_profile ());
+                normalized.set_metadata_mode (settings.metadata_mode ());
                 normalized.retain_page_metadata = settings.retain_page_metadata;
                 // TIFF stages are already complete final pages with their own ICC dictionaries.
                 normalized.retain_hdr_mastering = settings.retain_hdr_mastering && !tiff_items;
@@ -671,12 +661,12 @@ namespace ImageKit {
                 normalized.jxl_linear_below = settings.jxl_linear_below;
                 normalized.jxl_relative_to_max_display = settings.jxl_relative_to_max_display;
                 if (resolved.hdr && !linear_pages) {
-                    normalized.hdr_representation = capability.representation (settings);
+                    normalized.set_representation_mode (capability.representation (settings));
                     normalized.reference_white_nits = settings.reference_white_nits;
                     normalized.peak_luminance_nits = settings.peak_luminance_nits;
-                    normalized.hdr_gamut_policy = settings.hdr_gamut_policy;
+                    normalized.set_gamut_mode (settings.gamut_mode ());
                     if (!tiff_items) {
-                        normalized.mastering_display = settings.mastering_display;
+                        normalized.set_mastering_mode (settings.mastering_mode ());
                         normalized.mastering_min_nits = settings.mastering_min_nits;
                         normalized.mastering_max_nits = settings.mastering_max_nits;
                         normalized.max_cll_nits = settings.max_cll_nits;
@@ -685,10 +675,10 @@ namespace ImageKit {
                 }
                 sequence_progress (destination, count, count, "encoding");
                 stop.set_error_if_cancelled ();
-                var selection = collection ? "collection" :
-                    capability.uses_sequence_writer () ? "sequence" : "animation";
+                var selection = collection ? ExportSelection.COLLECTION :
+                    capability.uses_sequence_writer () ? ExportSelection.SEQUENCE : ExportSelection.ANIMATION;
                 var global_metadata = !pages && capability.supports_animation_metadata () &&
-                    normalized.metadata != "remove-all";
+                    normalized.metadata_mode () != ExportMetadataMode.REMOVE_ALL;
                 // Keep the original pinned inode as the primary input. The private IAS1
                 // stream is separately bound; no unpinned original path or extra copy is used.
                 output = yield worker.run (global_metadata ? document.source.file :
@@ -826,11 +816,11 @@ namespace ImageKit {
             parser.load_from_data (yield installed_encoders (stop));
             var root = parser.get_root ().get_object ();
             var format = EncoderFormat.lookup (id);
-            if (settings.metadata != "remove-all" && !settings.retain_page_metadata &&
+            if (settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL && !settings.retain_page_metadata &&
                 !root.get_boolean_member_with_default ("sequence-descriptive-metadata", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for sequence descriptive metadata");
             }
-            if (!pages && id == "webp" && settings.metadata != "remove-all" &&
+            if (!pages && id == "webp" && settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
                 !root.get_boolean_member_with_default ("webp-animation-metadata", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for WebP animation metadata");
             }
@@ -878,7 +868,7 @@ namespace ImageKit {
                     throw new ImageError.CODEC_MISSING ("Update the worker for TIFF page HDR metadata");
                 }
             } else if (!pages && id == "avif" && (settings.retain_hdr_mastering ||
-                settings.mastering_display != "none" || settings.measures_hdr_light ())) {
+                settings.mastering_mode () != MasteringDisplay.NONE || settings.measures_hdr_light ())) {
                 if (!root.get_boolean_member_with_default ("avif-sequence-frame-hdr", false)) {
                     throw new ImageError.CODEC_MISSING ("Update the worker for AVIF frame HDR metadata");
                 }
@@ -985,7 +975,7 @@ namespace ImageKit {
             request.sequence_frames = count;
             request.source_hdr = document.hdr ? 1 : 0;
             var path = yield worker.run (document.source.file, "export-apng-range", recipe,
-                stop, 0, request, settings, false, protected_source, "range");
+                stop, 0, request, settings, false, protected_source, ExportSelection.RANGE);
             try {
                 var parser = new Json.Parser ();
                 parser.load_from_data (yield WorkerClient.read_text (path + ".json", stop));
@@ -1073,7 +1063,7 @@ namespace ImageKit {
                             var input = staged != null ? staged.file : document.source.file;
                             frame_output = yield worker.run (input, "export-sequence-frame", recipe,
                                 stop, 0, request, still, false, protected_source,
-                                document.animated ? "frame" : "page");
+                                document.animated ? ExportSelection.FRAME : ExportSelection.PAGE);
                             probe = ImageProbe.deserialize (yield WorkerClient.read_text (
                                 frame_output, stop));
                         }
@@ -1166,7 +1156,8 @@ namespace ImageKit {
                 }
                 request.page = selected_index;
             }
-            var selection_kind = selection == null ? "none" : selection.animated ? "frame" : "page";
+            var selection_kind = selection == null ? ExportSelection.NONE :
+                selection.animated ? ExportSelection.FRAME : ExportSelection.PAGE;
             if (selection != null) {
                 if (selection.timed_sequence && !selection.animated) {
                     throw new ImageError.UNSUPPORTED ("The decoder exposes only a sequence preview");
@@ -1216,7 +1207,7 @@ namespace ImageKit {
                 if (selection != null) {
                     yield selection.verify_export_source (stop);
                 }
-                var extension = settings.format == "uhdr" ? "jpg" : settings.format;
+                var extension = settings.output_extension ();
                 int64 started = OperationProfile.begin ();
                 try {
                     var payload = yield ExportTransaction.transfer_output (output + "." + extension, destination,

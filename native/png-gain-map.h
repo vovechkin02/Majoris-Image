@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/** Owns reconstructed straight-alpha linear working samples and rendition facts. */
+/** Owns GLib-allocated linear working samples and rendition facts; use the clear function. */
 typedef struct {
     uint32_t width;
     uint32_t height;

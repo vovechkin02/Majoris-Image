@@ -69,7 +69,7 @@ def run(
 def check_headless(env: dict[str, str]) -> None:
     """Builds and exercises a Core-only consumer without pulling in GTK dependencies."""
     for package in (CORE_PACKAGE, GTK_PACKAGE):
-        run(env, "pkg-config", "--atleast-version=2.8.0", package)
+        run(env, "pkg-config", "--atleast-version=3.0.0", package)
     core_libdir = Path(
         run(env, "pkg-config", "--variable=libdir", CORE_PACKAGE, capture=True).strip()
     )
@@ -80,8 +80,8 @@ def check_headless(env: dict[str, str]) -> None:
         env,
         sys.executable,
         RELEASE / "check_abi.py",
-        core_libdir / "libmajoris-image.so.2",
-        gtk_libdir / "libmajoris-image-gtk4.so.2",
+        core_libdir / "libmajoris-image.so.3",
+        gtk_libdir / "libmajoris-image-gtk4.so.3",
     )
     run(
         env,

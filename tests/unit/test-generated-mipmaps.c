@@ -5,6 +5,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include <MagickWand/MagickWand.h>
 
 #include "texture-codecs.h"
@@ -22,18 +24,18 @@ static void verify_mipmaps(const char *path, const char *format)
     uint8_t *base = image_texture_read_page(path, format, 0, &width, &height, &count);
     assert(base && width == 3 && height == 3 && count == 2);
     assert(!memcmp(base, pixels, sizeof(pixels)));
-    free(base);
+    g_free(base);
     uint8_t *small = image_texture_read_page(path, format, 1, &width, &height, &count);
     assert(small && width == 1 && height == 1 && count == 2);
     // Red and blue contribute equally; the transparent green does not contribute.
     assert(small[0] == 188 && small[1] == 0 && small[2] == 188 && small[3] == 170);
-    free(small);
+    g_free(small);
     assert(!image_texture_read_page(path, format, 2, &width, &height, &count));
     assert(image_texture_generate_mipmaps(path, format, 1, 1, pixels));
     base = image_texture_read_page(path, format, 0, &width, &height, &count);
     assert(base && width == 1 && height == 1 && count == 1);
     assert(!memcmp(base, pixels, 4));
-    free(base);
+    g_free(base);
     uint8_t column[7 * 4] = {0};
     for (unsigned index = 0; index < 7; index++) {
         column[4 * index] = 255;
@@ -46,7 +48,7 @@ static void verify_mipmaps(const char *path, const char *format)
         for (unsigned index = 0; index < height; index++) {
             assert(!memcmp(base + index * 4, column, 4));
         }
-        free(base);
+        g_free(base);
     }
     assert(!image_texture_generate_mipmaps(path, format, 0, 7, column));
     assert(!image_texture_generate_mipmaps(path, format, 16384, 16384, column));
@@ -80,13 +82,13 @@ static void verify_compressed(const char *path, const char *family, const char *
                 assert(abs((int)actual[4 * index + channel] - pixels[channel]) <= (data ? 2 : 9));
             }
         }
-        free(actual);
+        g_free(actual);
     }
     assert(!image_texture_read_page(path, family, 3, &width, &height, &count));
     assert(image_texture_generate_mipmaps(path, format, 1, 1, pixels));
     uint8_t *actual = image_texture_read_page(path, family, 0, &width, &height, &count);
     assert(actual && width == 1 && height == 1 && count == 1);
-    free(actual);
+    g_free(actual);
     if (data) {
         // The last level averages normalized channel samples, not sRGB light.
         for (unsigned index = 0; index < 35; index++) {
@@ -95,7 +97,7 @@ static void verify_compressed(const char *path, const char *family, const char *
         assert(image_texture_generate_mipmaps(path, format, 7, 5, pixels));
         actual = image_texture_read_page(path, family, 2, &width, &height, &count);
         assert(actual && abs((int)actual[0] - 131) <= 3);
-        free(actual);
+        g_free(actual);
         pixels[2] = 1;
         assert(!image_texture_generate_mipmaps(path, format, 7, 5, pixels));
         assert(access(path, F_OK) != 0);

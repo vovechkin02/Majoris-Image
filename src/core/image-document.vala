@@ -37,6 +37,10 @@ namespace ImageKit {
                 return options.tone_mode;
             }
         }
+        /** Returns the effective typed tone policy for this document's SDR presentation. */
+        public ToneMappingMode tone_mapping () {
+            return options.tone_mapping ();
+        }
         /** Whether the source is vector-based rather than solely raster pixels. */
         public bool vector { get; private set; }
         /** Whether this opened document supports efficient source-region rendering. */

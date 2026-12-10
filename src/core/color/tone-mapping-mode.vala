@@ -24,6 +24,20 @@ namespace ImageKit {
             }
         }
 
+        /** Encodes the original tone policy token. */
+        public string token () {
+            switch (this) {
+                case AUTOMATIC:
+                    return "automatic";
+                case HIGHLIGHTS:
+                    return "highlights";
+                case BRIGHT:
+                    return "bright";
+                default:
+                    return "";
+            }
+        }
+
         /** Preserves the historical automatic fallback for unrecognized decode preferences. */
         public static ToneMappingMode for_decode (string token) {
             var mode = from_token (token);

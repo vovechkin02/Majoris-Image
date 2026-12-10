@@ -90,7 +90,7 @@ bool image_texture_astc_hdr_encode(uint32_t width, uint32_t height, unsigned blo
                                    size_t size);
 /** Reads a known advanced texture format identifier without decoding its payload. */
 ImageAdvancedTextureFormat image_advanced_texture_format(const char *path, const char *family);
-/** Reads one bounded surface in level, layer, face order as straight RGBA float samples. */
+/** Reads a bounded RGBA float surface in level/layer/face order; release with g_free(). */
 float *image_advanced_texture_read(const char *path, const char *family, unsigned page,
                                   uint32_t *width, uint32_t *height, uint32_t *count,
                                   ImageAdvancedTextureFormat *format);

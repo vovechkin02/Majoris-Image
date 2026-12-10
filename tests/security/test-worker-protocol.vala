@@ -797,6 +797,28 @@ private void verify_retired_pair_envelopes () {
     }
 }
 
+/** Rejects nonneutral retired effects before deserializing the worker recipe. */
+private void verify_retired_adjustment_envelopes () {
+    try {
+        var parser = new Json.Parser ();
+        var request = new WorkerRequest ();
+        parser.load_from_data (request.serialize ());
+        var root = parser.get_root ().get_object ();
+        var transform = root.get_object_member ("transform");
+        transform.set_double_member ("exposure", 0);
+        WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
+        transform.set_double_member ("exposure", 1);
+        try {
+            WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
+            assert_not_reached ();
+        } catch (ImageError.UNSUPPORTED error) {
+            assert (error.message.length > 0);
+        }
+    } catch (Error error) {
+        assert_not_reached ();
+    }
+}
+
 /** Preserves JPEG XL tone metadata without permitting old workers to ignore it. */
 private void verify_jxl_tone_round_trip () {
     try {
@@ -933,6 +955,25 @@ private void verify_layout_compatibility () {
         options.format = "png";
         options.validate ();
         assert (!EncoderLayouts.uses_precision_layout (EncoderFormat.lookup ("png"), options));
+        var tiff = EncoderFormat.lookup ("tiff");
+        options.format = "tiff";
+        options.compression = "grayscale";
+        options.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
+        options.set_color_profile (EncoderColorProfile.SRGB);
+        EncoderLayouts.validate_sample_layout (tiff, options, false);
+        options.set_color_profile (EncoderColorProfile.LINEAR_SRGB);
+        options.hdr_representation = "linear";
+        EncoderLayouts.validate_sample_layout (tiff, options, true);
+        options.hdr_representation = "pq";
+        options.set_color_profile (EncoderColorProfile.REC2020);
+        EncoderLayouts.validate_sample_layout (tiff, options, true);
+        options.set_color_profile (EncoderColorProfile.SRGB);
+        try {
+            EncoderLayouts.validate_sample_layout (tiff, options, true);
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            // An incompatible direct HDR profile must remain rejected.
+        }
     } catch (Error error) {
         assert_not_reached ();
     }
@@ -991,7 +1032,117 @@ private void verify_catalog_capabilities () {
     }
 }
 
+/** Exercises every closed policy token and verifies compatibility with the JSON envelope. */
+private void verify_typed_policy_round_trip () {
+    var suffix_settings = new ExportOptions ();
+    foreach (var format in EncoderFormat.all ()) {
+        suffix_settings.format = format.id;
+        assert (suffix_settings.output_extension () ==
+            (format.id == "uhdr" ? "jpg" : format.id));
+    }
+    suffix_settings.format = "invalid-format";
+    assert (suffix_settings.output_extension () == "invalid-format");
+    var color_profile_settings = new ExportOptions ();
+    foreach (var token in new string[] {
+        "source", "srgb", "display-p3", "adobe-rgb",
+        "prophoto", "rec2020-sdr", "rec2020", "linear-srgb"
+    }) {
+        var mode = EncoderColorProfile.from_token (token);
+        assert (mode != EncoderColorProfile.INVALID && mode.token () == token);
+        color_profile_settings.set_color_profile (mode);
+        assert (color_profile_settings.profile == token);
+        assert (color_profile_settings.color_profile () == mode);
+    }
+    color_profile_settings.profile = "invalid-policy";
+    assert (color_profile_settings.color_profile () == EncoderColorProfile.INVALID);
+    var metadata_mode_settings = new ExportOptions ();
+    foreach (var token in new string[] {
+        "preserve", "remove-all", "remove-gps", "remove-identifying",
+        "compatible"
+    }) {
+        var mode = ExportMetadataMode.from_token (token);
+        assert (mode != ExportMetadataMode.INVALID && mode.token () == token);
+        metadata_mode_settings.set_metadata_mode (mode);
+        assert (metadata_mode_settings.metadata == token);
+        assert (metadata_mode_settings.metadata_mode () == mode);
+    }
+    metadata_mode_settings.metadata = "invalid-policy";
+    assert (metadata_mode_settings.metadata_mode () == ExportMetadataMode.INVALID);
+    var representation_mode_settings = new ExportOptions ();
+    foreach (var token in new string[] {
+        "legacy", "pq", "hlg", "gain-map",
+        "gain-map-hdr-base", "gain-map-rgb", "gain-map-hdr-base-rgb", "gain-map-hlg-base", "gain-map-hlg-base-rgb", "linear"
+    }) {
+        var mode = HdrRepresentation.from_token (token);
+        assert (mode != HdrRepresentation.INVALID && mode.token () == token);
+        representation_mode_settings.set_representation_mode (mode);
+        assert (representation_mode_settings.hdr_representation == token);
+        assert (representation_mode_settings.representation_mode () == mode);
+    }
+    representation_mode_settings.hdr_representation = "invalid-policy";
+    assert (representation_mode_settings.representation_mode () == HdrRepresentation.INVALID);
+    var gamut_mode_settings = new ExportOptions ();
+    foreach (var token in new string[] {
+        "reject", "clip", "compress"
+    }) {
+        var mode = HdrGamutMode.from_token (token);
+        assert (mode != HdrGamutMode.INVALID && mode.token () == token);
+        gamut_mode_settings.set_gamut_mode (mode);
+        assert (gamut_mode_settings.hdr_gamut_policy == token);
+        assert (gamut_mode_settings.gamut_mode () == mode);
+    }
+    gamut_mode_settings.hdr_gamut_policy = "invalid-policy";
+    assert (gamut_mode_settings.gamut_mode () == HdrGamutMode.INVALID);
+    var mastering_mode_settings = new ExportOptions ();
+    foreach (var token in new string[] {
+        "none", "rec2020", "display-p3", "srgb"
+    }) {
+        var mode = MasteringDisplay.from_token (token);
+        assert (mode != MasteringDisplay.INVALID && mode.token () == token);
+        mastering_mode_settings.set_mastering_mode (mode);
+        assert (mastering_mode_settings.mastering_display == token);
+        assert (mastering_mode_settings.mastering_mode () == mode);
+    }
+    mastering_mode_settings.mastering_display = "invalid-policy";
+    assert (mastering_mode_settings.mastering_mode () == MasteringDisplay.INVALID);
+    var timing_mode_settings = new ExportOptions ();
+    foreach (var token in new string[] {
+        "exact", "nearest", "constant"
+    }) {
+        var mode = SequenceTiming.from_token (token);
+        assert (mode != SequenceTiming.INVALID && mode.token () == token);
+        timing_mode_settings.set_timing_mode (mode);
+        assert (timing_mode_settings.sequence_timing == token);
+        assert (timing_mode_settings.timing_mode () == mode);
+    }
+    timing_mode_settings.sequence_timing = "invalid-policy";
+    assert (timing_mode_settings.timing_mode () == SequenceTiming.INVALID);
+    try {
+        var request = new WorkerRequest ();
+        request.set_selection_mode (ExportSelection.FRAME);
+        request.options.page = 2;
+        request.options.set_tone_mapping (ToneMappingMode.BRIGHT);
+        var parsed = WorkerRequest.deserialize (request.serialize ());
+        assert (parsed.selection_mode () == ExportSelection.FRAME);
+        assert (parsed.export_selection == "frame" && parsed.options.page == 2);
+        assert (parsed.options.tone_mapping () == ToneMappingMode.BRIGHT);
+        assert (parsed.options.tone_mode == "bright");
+        parsed.options.tone_mode = "unknown";
+        assert (parsed.options.tone_mapping () == ToneMappingMode.AUTOMATIC);
+        try {
+            parsed.options.set_tone_mapping (ToneMappingMode.INVALID);
+            assert_not_reached ();
+        } catch (ImageError.UNSUPPORTED error) {
+            assert (parsed.options.tone_mode == "unknown");
+        }
+        assert (ExportSelection.from_token ("invalid") == ExportSelection.INVALID);
+    } catch (Error error) {
+        assert_not_reached ();
+    }
+}
+
 int main () {
+    verify_typed_policy_round_trip ();
     verify_format_inventory ();
     verify_layout_compatibility ();
     verify_catalog_capabilities ();
@@ -1014,6 +1165,7 @@ int main () {
     verify_icc_environment_round_trip ();
     verify_icc_visualization_round_trip ();
     verify_retired_pair_envelopes ();
+    verify_retired_adjustment_envelopes ();
     verify_jxl_tone_round_trip ();
     return 0;
 }

@@ -920,6 +920,16 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         var fallback_p3 = yield registry.open (png_p3);
         assert (fallback_p3.decoder == "Glycin" && fallback_p3.bit_depth == 16);
         assert (!fallback_p3.color_managed && fallback_p3.color_diagnostic.contains ("ICC"));
+        var conversion = new ConversionOptions (ImageFormat.PNG);
+        var converter = new ImageConverter ();
+        try {
+            converter.plan (fallback_p3, conversion);
+            assert_not_reached ();
+        } catch (ImageError.COLOR_PROFILE error) {
+            // The fallback decoder cannot attest the source ICC output state.
+        }
+        conversion.color_space = ConversionColorSpace.SRGB;
+        assert (converter.plan (fallback_p3, conversion).format == ImageFormat.PNG);
         for (int channel = 0; channel < 3; channel++) {
             assert (Math.fabs (sample_float_channel (fallback_p3.preview, 0,
                 channel) - reference[channel]) < 0.01);

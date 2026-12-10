@@ -5,6 +5,7 @@
 
 #include <jxl/decode.h>
 #include <jxl/encode.h>
+
 #ifdef IMAGE_CODEC_JXL_GAIN_MAP
 #include <jxl/compressed_icc.h>
 #include <jxl/gain_map.h>
@@ -995,6 +996,7 @@ static gboolean write_profile(VipsImage *image, VipsImage *alternate_image, cons
 done:
 #ifdef IMAGE_CODEC_TEST_FIXTURES
     image_icc_pair_clear(&custom);
+    // JxlICCProfileEncode(NULL, ...) uses the libjxl default C allocator.
     free(compressed_icc);
 #endif
     if (map_encoder) {

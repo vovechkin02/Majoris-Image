@@ -137,30 +137,7 @@ async void check (File fixtures) throws Error {
         FileUtils.unlink (file.get_path ());
     }
 
-    transform.exposure = 1;
-    try {
-        yield encoder.encode (new ImageSource (source), directory.get_child ("invalid.jpg"),
-                              options, transform);
-        assert_not_reached ();
-    } catch (ImageError.UNSUPPORTED error) {
-        // The unsupported edit must be rejected.
-    }
     options.lossless = false;
-    // Ordinary export and preview must reject the same removed creative operation.
-    var rejected = directory.get_child ("removed-effect.jpg");
-    try {
-        yield encoder.encode (new ImageSource (source), rejected, options, transform);
-        assert_not_reached ();
-    } catch (ImageError.UNSUPPORTED error) {
-        assert (!rejected.query_exists ());
-    }
-    try {
-        yield registry.render (new ImageSource (source), transform, 512);
-        assert_not_reached ();
-    } catch (ImageError.UNSUPPORTED error) {
-        // No preview may silently omit an explicitly requested effect.
-    }
-    transform.exposure = 0;
     options.width = 239;
     options.height = 159;
     var odd = directory.get_child ("odd.jpg");

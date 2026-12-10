@@ -156,7 +156,7 @@ static void stage_item(FILE *file, int transfer, bool bright, const uint8_t mast
     write_number(file, 0);
     write_number(file, (uint32_t)length);
     assert(fwrite(data, 1, length, file) == length);
-    free(data);
+    free(data); /* POSIX open_memstream buffer. */
 }
 
 /** Checks actual measured item properties, including omission for black and stale rejection. */

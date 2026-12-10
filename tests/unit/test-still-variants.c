@@ -423,7 +423,7 @@ static void dds_arrays(const char *path)
             for (size_t sample = 0; sample < SIZE; sample++) {
                 assert(abs((int)pixels[sample] - samples[layer][sample]) <= 8);
             }
-            free(pixels);
+            g_free(pixels);
         }
         assert(!image_texture_read_page(path, "dds", 2, &width, &height, &count));
         file = fopen(path, "ab");
@@ -454,7 +454,7 @@ static void ktx_bc_roundtrip(const char *path)
         for (size_t index = 0; index < SIZE; index++) {
             assert(abs((int)pixels[index] - samples[0][index]) <= 8);
         }
-        free(pixels);
+        g_free(pixels);
         FILE *file = fopen(path, "wb");
         assert(file && image_texture_write_array_header(file, formats[mode], WIDTH, HEIGHT, 2));
         assert(image_raster_write_dds_layer(file, WIDTH, HEIGHT, samples[0], formats[mode]));
@@ -475,7 +475,7 @@ static void ktx_bc_roundtrip(const char *path)
             for (size_t index = 0; index < SIZE; index++) {
                 assert(abs((int)pixels[index] - samples[layer][index]) <= 8);
             }
-            free(pixels);
+            g_free(pixels);
         }
         assert(!image_texture_read_page(path, "ktx", 2, &width, &height, &count));
         file = fopen(path, "ab");
@@ -508,7 +508,7 @@ static void ktx2_bc_roundtrip(const char *path)
         for (size_t index = 0; index < SIZE; index++) {
             assert(abs((int)pixels[index] - samples[0][index]) <= 8);
         }
-        free(pixels);
+        g_free(pixels);
         FILE *file = fopen(path, "wb");
         assert(file && image_texture_write_array_header(file, formats[mode], WIDTH, HEIGHT, 2));
         assert(image_raster_write_dds_layer(file, WIDTH, HEIGHT, samples[0], formats[mode]));
@@ -527,7 +527,7 @@ static void ktx2_bc_roundtrip(const char *path)
             for (size_t index = 0; index < SIZE; index++) {
                 assert(abs((int)pixels[index] - samples[layer][index]) <= 8);
             }
-            free(pixels);
+            g_free(pixels);
         }
         assert(!image_texture_read_page(path, "ktx2", 2, &width, &height, &count));
         file = fopen(path, "ab");
@@ -550,7 +550,7 @@ static void texture_roundtrip(const char *path)
     uint8_t *decoded = image_texture_read_page(path, "ktx2", 0, &width, &height, &count);
     assert(decoded && width == 16 && height == 12 && count == 1);
     assert(!memcmp(pixels, decoded, sizeof(pixels)));
-    free(decoded);
+    g_free(decoded);
     FILE *file = fopen(path, "ab");
     assert(file && fputc(0, file) != EOF && !fclose(file));
     assert(!image_texture_read(path, "ktx2", &width, &height));
@@ -577,7 +577,7 @@ static void compressed_array(const char *path)
         uint8_t *pixels = image_texture_read_page(path, "ktx2", page, &width, &height, &count);
         assert(pixels && width == 4 && height == 4 && count == 2);
         assert(!memcmp(pixels, samples + page * 64, 64));
-        free(pixels);
+        g_free(pixels);
     }
     uint32_t width, height, count;
     assert(!image_texture_read_page(path, "ktx2", 2, &width, &height, &count));
@@ -605,7 +605,7 @@ static void write_compressed_array(const char *path)
         uint8_t *pixels = image_texture_read_page(path, "ktx2", page, &width, &height, &count);
         assert(pixels && width == 4 && height == 4 && count == 2);
         assert(!memcmp(pixels, samples[page], 64));
-        free(pixels);
+        g_free(pixels);
     }
     file = fopen(path, "wb");
     assert(file && image_texture_zlib_begin(&writer, file, 4, 4, 2));
@@ -617,7 +617,7 @@ static void write_compressed_array(const char *path)
 static void zstd_roundtrip(const char *path)
 {
     enum { WIDTH = 257, HEIGHT = 129, SIZE = WIDTH * HEIGHT * 4 };
-    uint8_t *samples = malloc(SIZE * 2);
+    uint8_t *samples = g_try_malloc(SIZE * 2);
     assert(samples);
     uint32_t state = 1;
     for (size_t index = 0; index < SIZE * 2; index++) {
@@ -629,7 +629,7 @@ static void zstd_roundtrip(const char *path)
     uint8_t *pixels = image_texture_read_page(path, "ktx2", 0, &width, &height, &count);
     assert(pixels && width == WIDTH && height == HEIGHT && count == 1);
     assert(!memcmp(pixels, samples, SIZE));
-    free(pixels);
+    g_free(pixels);
     FILE *file = fopen(path, "wb");
     ImageTextureZstdWriter writer;
     assert(file && image_texture_zstd_begin(&writer, file, WIDTH, HEIGHT, 2));
@@ -642,7 +642,7 @@ static void zstd_roundtrip(const char *path)
         pixels = image_texture_read_page(path, "ktx2", page, &width, &height, &count);
         assert(pixels && width == WIDTH && height == HEIGHT && count == 2);
         assert(!memcmp(pixels, samples + page * SIZE, SIZE));
-        free(pixels);
+        g_free(pixels);
     }
     assert(!image_texture_read_page(path, "ktx2", 2, &width, &height, &count));
     file = fopen(path, "r+b");
@@ -659,7 +659,7 @@ static void zstd_roundtrip(const char *path)
     assert(file && image_texture_zstd_begin(&writer, file, WIDTH, HEIGHT, 2));
     assert(image_texture_zstd_append(&writer, file, samples, SIZE));
     assert(!image_texture_zstd_finish(&writer, file, true) && !writer.context && !fclose(file));
-    free(samples);
+    g_free(samples);
 }
 
 /** Checks extended-length JP2 extraction and malformed marker rejection. */

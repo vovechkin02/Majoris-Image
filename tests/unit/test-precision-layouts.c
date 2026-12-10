@@ -2,6 +2,8 @@
 #undef NDEBUG
 #include <assert.h>
 #include <math.h>
+
+#include <glib.h>
 #include <openjpeg.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -167,7 +169,7 @@ static void verify_tiff(const char *path, unsigned depth, const char *layout)
         assert(count == 1 && extra[0] == EXTRASAMPLE_UNASSALPHA);
     }
     size_t capacity = (size_t)(tiled ? TIFFTileSize(file) : TIFFScanlineSize(file));
-    void *buffer = malloc(capacity);
+    void *buffer = g_try_malloc(capacity);
     assert(buffer);
     if (tiled) {
         assert(TIFFIsTiled(file));
@@ -201,7 +203,7 @@ static void verify_tiff(const char *path, unsigned depth, const char *layout)
             }
         }
     }
-    free(buffer);
+    g_free(buffer);
     TIFFClose(file);
     assert(!unlink(path));
     if (gray) {

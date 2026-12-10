@@ -63,10 +63,10 @@ static void check_boxes(void)
 static void check_expansion_limit(void)
 {
     const size_t length = 32u * 1024u * 1024u + 1;
-    uint8_t *original = calloc(length, 1);
+    uint8_t *original = g_try_malloc0_n(length, 1);
     assert(original);
     size_t capacity = BrotliEncoderMaxCompressedSize(length);
-    uint8_t *file = malloc(capacity + 24);
+    uint8_t *file = g_try_malloc(capacity + 24);
     assert(file);
     const uint8_t signature[] = {0, 0, 0, 12, 'J', 'X', 'L', ' ', 13, 10, 135, 10};
     memcpy(file, signature, sizeof(signature));
@@ -79,8 +79,8 @@ static void check_expansion_limit(void)
     uint8_t *owned;
     assert(image_codec_jxl_gain_box(file, capacity + 24, &payload, &size, &owned) == -1);
     assert(!owned && !payload && !size);
-    free(file);
-    free(original);
+    g_free(file);
+    g_free(original);
 }
 
 /** Runs standalone gain-box framing and decompression regression checks. */

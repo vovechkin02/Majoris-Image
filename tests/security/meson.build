@@ -85,3 +85,24 @@ test(
   env: worker_env,
   timeout: 40,
 )
+
+desktop_cache_client = executable(
+  'test-desktop-thumbnail-client',
+  'test-desktop-thumbnail-client.vala',
+  dependencies: core_api,
+  vala_args: ['--pkg=posix'],
+)
+test(
+  'Shared desktop thumbnail cache integration',
+  python,
+  suite: 'security',
+  args: isolated + [
+    python.full_path(),
+    files('desktop_cache.py'),
+    desktop_cache_client,
+    fixture_dir / 'rgb16.png',
+  ],
+  depends: [worker, desktop_cache_client],
+  env: worker_env,
+  timeout: 90,
+)

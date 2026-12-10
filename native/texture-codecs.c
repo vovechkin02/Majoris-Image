@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <glib.h>
+
 #include <zlib.h>
 #include <zstd.h>
 
@@ -109,7 +111,7 @@ static bool read_metadata(FILE *file, uint32_t length, bool version2, bool *flip
         if (padded > length - 4) {
             return false;
         }
-        uint8_t *entry = malloc(padded);
+        uint8_t *entry = g_try_malloc(padded);
         if (!entry) {
             return false;
         }
@@ -133,7 +135,7 @@ static bool read_metadata(FILE *file, uint32_t length, bool version2, bool *flip
             valid = size - (size_t)(separator + 1 - entry) == 5 &&
                     !memcmp(separator + 1, "rgba", 5);
         }
-        free(entry);
+        g_free(entry);
         if (!valid) {
             return false;
         }
@@ -164,10 +166,10 @@ static uint8_t *read_zlib_level(FILE *file, size_t compressed_size, size_t layer
                                 uint32_t layers, unsigned page, bool final_level)
 {
     uint8_t input[32768], output[32768];
-    uint8_t *pixels = malloc(layer_size);
+    uint8_t *pixels = g_try_malloc(layer_size);
     z_stream stream = {0};
     if (!pixels || inflateInit(&stream) != Z_OK) {
-        free(pixels);
+        g_free(pixels);
         return NULL;
     }
     size_t remaining = compressed_size;
@@ -209,7 +211,7 @@ static uint8_t *read_zlib_level(FILE *file, size_t compressed_size, size_t layer
         decoded == total_size && (!final_level || fgetc(file) == EOF) && !ferror(file);
     inflateEnd(&stream);
     if (!valid) {
-        free(pixels);
+        g_free(pixels);
         return NULL;
     }
     return pixels;
@@ -220,11 +222,11 @@ static uint8_t *read_zstd_level(FILE *file, size_t compressed_size, size_t layer
                                uint32_t layers, unsigned page, bool final_level)
 {
     uint8_t input[TEXTURE_STREAM_CHUNK_BYTES], output[TEXTURE_STREAM_CHUNK_BYTES];
-    uint8_t *pixels = malloc(layer_size);
+    uint8_t *pixels = g_try_malloc(layer_size);
     ZSTD_DCtx *context = ZSTD_createDCtx();
     if (!pixels || !context || ZSTD_isError(ZSTD_DCtx_setParameter(
             context, ZSTD_d_windowLogMax, TEXTURE_ZSTD_WINDOW_LOG))) {
-        free(pixels);
+        g_free(pixels);
         ZSTD_freeDCtx(context);
         return NULL;
     }
@@ -266,7 +268,7 @@ static uint8_t *read_zstd_level(FILE *file, size_t compressed_size, size_t layer
         decoded == total_size && (!final_level || fgetc(file) == EOF) && !ferror(file);
     ZSTD_freeDCtx(context);
     if (!valid) {
-        free(pixels);
+        g_free(pixels);
         return NULL;
     }
     return pixels;
@@ -484,11 +486,11 @@ static uint8_t *read_surface(FILE *file, long offset, uint32_t width, uint32_t h
                              uint32_t bc_format, bool flip)
 {
     size_t size = pixel_bytes(width, height);
-    uint8_t *pixels = size ? malloc(size) : NULL;
+    uint8_t *pixels = size ? g_try_malloc(size) : NULL;
     if (!pixels || fseek(file, offset, SEEK_SET) ||
         !(bc_format ? read_bc_layer(file, width, height, bc_format, pixels) :
           fread(pixels, 1, size, file) == size)) {
-        free(pixels);
+        g_free(pixels);
         return NULL;
     }
     flip_layer(pixels, width, height, flip);
@@ -650,7 +652,7 @@ static uint8_t *read_ktx_layout(FILE *file, bool version2, uint32_t *width,
             if (record) {
                 fclose(record);
             }
-            free(surface);
+            g_free(surface);
         }
     } else {
         pixels = read_surface(file, selected_offset, surface_width, surface_height, bc_format, flip);
@@ -732,15 +734,15 @@ static uint8_t *read_ktx(FILE *file, bool version2, uint32_t *width, uint32_t *h
                 read_zlib_level(file, encoded_size, stored, layers, page, true);
             if (pixels && bc_format) {
                 FILE *blocks = fmemopen(pixels, stored, "rb");
-                uint8_t *rgba = malloc(size);
+                uint8_t *rgba = g_try_malloc(size);
                 bool valid = blocks && rgba && read_bc_layer(blocks, *width, *height,
                     bc_format, rgba);
                 if (blocks) {
                     fclose(blocks);
                 }
-                free(pixels);
+                g_free(pixels);
                 if (!valid) {
-                    free(rgba);
+                    g_free(rgba);
                     return NULL;
                 }
                 pixels = rgba;
@@ -783,9 +785,9 @@ static uint8_t *read_ktx(FILE *file, bool version2, uint32_t *width, uint32_t *h
             fseek(file, start + (long)(stored * page), SEEK_SET)) {
             return NULL;
         }
-        uint8_t *pixels = malloc(size);
+        uint8_t *pixels = g_try_malloc(size);
         if (!pixels || !read_bc_layer(file, *width, *height, bc_format, pixels)) {
-            free(pixels);
+            g_free(pixels);
             return NULL;
         }
         flip_layer(pixels, *width, *height, flip);
@@ -795,7 +797,7 @@ static uint8_t *read_ktx(FILE *file, bool version2, uint32_t *width, uint32_t *h
     if (fseek(file, (long)(size * page), SEEK_CUR)) {
         return NULL;
     }
-    uint8_t *pixels = malloc(size);
+    uint8_t *pixels = g_try_malloc(size);
     if (!pixels) {
         return NULL;
     }
@@ -803,14 +805,14 @@ static uint8_t *read_ktx(FILE *file, bool version2, uint32_t *width, uint32_t *h
     for (uint32_t row = 0; row < *height; row++) {
         uint32_t target = flip ? *height - 1 - row : row;
         if (fread(pixels + target * stride, 1, stride, file) != stride) {
-            free(pixels);
+            g_free(pixels);
             return NULL;
         }
     }
     long end = ftell(file);
     if (end < 0 || fseek(file, 0, SEEK_END) ||
         ftell(file) != end + (long)(size * (layers - page - 1))) {
-        free(pixels);
+        g_free(pixels);
         return NULL;
     }
     *count = layers;
@@ -1106,15 +1108,15 @@ static uint8_t *read_astc(FILE *file, uint32_t *width, uint32_t *height)
     }
     size_t length = (size_t)((*width + header[4] - 1) / header[4]) *
                     ((*height + header[5] - 1) / header[5]) * 16;
-    uint8_t *blocks = malloc(length);
-    uint8_t *pixels = malloc(size);
+    uint8_t *blocks = g_try_malloc(length);
+    uint8_t *pixels = g_try_malloc(size);
     bool valid = blocks && pixels && fread(blocks, 1, length, file) == length &&
                  fgetc(file) == EOF && !ferror(file) &&
                  image_texture_astc_decode(*width, *height, header[4], header[5],
                                            blocks, length, pixels);
-    free(blocks);
+    g_free(blocks);
     if (!valid) {
-        free(pixels);
+        g_free(pixels);
         return NULL;
     }
     return pixels;
@@ -1128,11 +1130,11 @@ static bool write_astc(FILE *file, uint32_t width, uint32_t height, const uint8_
     write_le(header + 10, height, 3);
     header[13] = 1;
     size_t length = (size_t)((width + 3) / 4) * ((height + 3) / 4) * 16;
-    uint8_t *blocks = malloc(length);
+    uint8_t *blocks = g_try_malloc(length);
     bool success = blocks && image_texture_astc_encode(width, height, pixels, blocks, length) &&
                    fwrite(header, 1, sizeof(header), file) == sizeof(header) &&
                    fwrite(blocks, 1, length, file) == length;
-    free(blocks);
+    g_free(blocks);
     return success;
 }
 
@@ -1416,20 +1418,26 @@ uint8_t *image_texture_pack_bc_layer(uint32_t width, uint32_t height, const uint
     if (!expected || !rgba || !size) {
         return NULL;
     }
-    char *bytes = NULL;
     *size = 0;
-    FILE *stream = open_memstream(&bytes, size);
+    // fmemopen reserves one byte for its terminating NUL, outside the payload.
+    uint8_t *bytes = g_try_malloc(expected + 1);
+    if (!bytes) {
+        return NULL;
+    }
+    FILE *stream = fmemopen(bytes, expected + 1, "wb");
     if (!stream) {
+        g_free(bytes);
         return NULL;
     }
     bool valid = image_texture_write_bc_layer(stream, width, height, rgba, format);
-    valid = fclose(stream) == 0 && valid && *size == expected;
+    long written = ftell(stream);
+    valid = fclose(stream) == 0 && valid && written >= 0 && (size_t)written == expected;
     if (!valid) {
-        free(bytes);
-        *size = 0;
+        g_free(bytes);
         return NULL;
     }
-    return (uint8_t *)bytes;
+    *size = expected;
+    return bytes;
 }
 
 /** Expands supported BC blocks into sixteen RGBA visualization samples. */
@@ -1579,7 +1587,7 @@ static uint8_t *read_dds_layout(FILE *file, unsigned page, uint32_t *width,
         size_t size = pixel_bytes(surface_width, surface_height);
         for (size_t index = 3; index < size; index += 4) {
             if (pixels[index] != 255) {
-                free(pixels);
+                g_free(pixels);
                 return NULL;
             }
         }
@@ -1626,16 +1634,16 @@ static uint8_t *read_dds_array(FILE *file, unsigned page, uint32_t *width,
         fseek(file, (long)(148 + stored * page), SEEK_SET)) {
         return NULL;
     }
-    uint8_t *pixels = malloc(size);
+    uint8_t *pixels = g_try_malloc(size);
     if (!pixels || !(compressed ? read_bc_layer(file, *width, *height, format, pixels) :
         fread(pixels, 1, size, file) == size)) {
-        free(pixels);
+        g_free(pixels);
         return NULL;
     }
     if (format == 72 && alpha == 3) {
         for (size_t index = 3; index < size; index += 4) {
             if (pixels[index] != 255) {
-                free(pixels);
+                g_free(pixels);
                 return NULL;
             }
         }
@@ -1861,7 +1869,7 @@ static uint8_t *reduce_mip(const uint8_t *source, uint32_t width, uint32_t heigh
                            uint32_t next_width, uint32_t next_height,
                            const double linear[256], bool data)
 {
-    uint8_t *output = malloc(pixel_bytes(next_width, next_height));
+    uint8_t *output = g_try_malloc(pixel_bytes(next_width, next_height));
     if (!output) {
         return NULL;
     }
@@ -1942,7 +1950,7 @@ bool image_texture_generate_mipmaps(const char *path, const char *format, uint32
         if (success && level + 1 < levels) {
             uint32_t next_width = mip_edge(width, 1), next_height = mip_edge(height, 1);
             uint8_t *next = reduce_mip(current, width, height, next_width, next_height, linear, data);
-            free(owned);
+            g_free(owned);
             owned = next;
             current = next;
             width = next_width;
@@ -1950,7 +1958,7 @@ bool image_texture_generate_mipmaps(const char *path, const char *format, uint32
             success = next != NULL;
         }
     }
-    free(owned);
+    g_free(owned);
     if (fclose(file)) {
         success = false;
     }
@@ -1986,7 +1994,7 @@ static bool write_supercompressed_bc(FILE *file, const char *payload, bool zstd,
             valid = image_texture_zlib_finish(&writer, file, valid);
         }
     }
-    free(blocks);
+    g_free(blocks);
     return valid;
 }
 
@@ -2116,7 +2124,7 @@ bool image_texture_supercompress_file(const char *path, unsigned scheme)
     }
     valid = valid && !fseek(source, 0, SEEK_END) && ftell(source) == (long)previous_end;
     size_t path_length = strlen(path);
-    char *temporary = valid && path_length < 4096 ? malloc(path_length + 12) : NULL;
+    char *temporary = valid && path_length < 4096 ? g_try_malloc(path_length + 12) : NULL;
     FILE *target = NULL;
     bool created = false;
     if (temporary) {
@@ -2171,7 +2179,7 @@ bool image_texture_supercompress_file(const char *path, unsigned scheme)
         if (!valid && created) {
             unlink(temporary);
         }
-        free(temporary);
+        g_free(temporary);
     }
     return valid;
 }

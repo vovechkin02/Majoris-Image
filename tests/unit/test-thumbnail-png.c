@@ -4,6 +4,12 @@
 #include <zlib.h>
 
 gboolean image_thumbnail_valid(GBytes *bytes, int edge);
+gboolean image_desktop_thumbnail_matches(GBytes *bytes, int edge, const char *uri,
+                                         const char *mtime, const char *source_size,
+                                         const char *stamp);
+GBytes *image_desktop_thumbnail_stamp(GBytes *bytes, int edge, const char *uri,
+                                      const char *mtime, const char *source_size,
+                                      const char *stamp, GError **error);
 
 static const guint8 signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
 static const guint8 rgba[] = {0, 255, 0, 17, 128, 51, 204, 255, 0};
@@ -118,6 +124,36 @@ static void test_invalid_thumbnail_rejection(gconstpointer mode)
     g_assert_false(image_thumbnail_valid(bytes, 2));
 }
 
+/** Checks external standard entries, stamped identity and pixel preservation. */
+static void test_desktop_identity(void)
+{
+    g_autoptr(GBytes) external = create_png_fixture("valid");
+    g_assert_true(image_desktop_thumbnail_matches(external, 128, "file:///fixture.png",
+                                                  "1234567", "99", "stamp"));
+    g_assert_false(image_desktop_thumbnail_matches(external, 128, "file:///wrong.png",
+                                                   "1234567", "99", "stamp"));
+    g_assert_false(image_desktop_thumbnail_matches(external, 128, "file:///fixture.png",
+                                                   "1234568", "99", "stamp"));
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GBytes) stamped = image_desktop_thumbnail_stamp(external, 128,
+        "file:///new.png", "1234568", "99", "stamp", &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(stamped);
+    g_assert_true(image_desktop_thumbnail_matches(stamped, 128, "file:///new.png",
+                                                  "1234568", "99", "stamp"));
+    g_assert_false(image_desktop_thumbnail_matches(stamped, 128, "file:///new.png",
+                                                   "1234568", "98", "stamp"));
+    g_assert_false(image_desktop_thumbnail_matches(stamped, 128, "file:///new.png",
+                                                   "1234568", "99", "changed"));
+    gsize length;
+    const void *data = g_bytes_get_data(stamped, &length);
+    VipsImage *image = NULL;
+    g_assert_cmpint(vips_pngload_buffer((void *)data, length, &image, NULL), ==, 0);
+    g_autofree void *pixels = vips_image_write_to_memory(image, &length);
+    g_assert_cmpmem(pixels, length, rgba + 1, sizeof rgba - 1);
+    g_object_unref(image);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -138,6 +174,7 @@ int main(int argc, char **argv)
         g_autofree char *name = g_strdup_printf("/thumbnail/png/rejects/%s", bad[i]);
         g_test_add_data_func(name, bad[i], test_invalid_thumbnail_rejection);
     }
+    g_test_add_func("/thumbnail/desktop/identity", test_desktop_identity);
     int status = g_test_run();
     vips_shutdown();
     return status;

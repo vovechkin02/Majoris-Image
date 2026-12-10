@@ -67,6 +67,40 @@ static void verify_worker_mapping(void)
     g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
 }
 
+/** Verifies that the lazy worker preserves extended canonical samples for wide output. */
+static void verify_wide_worker_mapping(void)
+{
+    const double green[] = {0, 2, 0};
+    double working[3];
+    g_assert_true(image_codec_hdr_convert_primaries(green, 9, 1, working));
+    const float samples[] = {(float)working[0], (float)working[1], (float)working[2], .5f};
+    g_autoptr(VipsImage) source = vips_image_new_from_memory_copy(samples,
+        sizeof(samples), 1, 1, 4, VIPS_FORMAT_FLOAT);
+    g_assert_nonnull(source);
+    source->Type = VIPS_INTERPRETATION_scRGB;
+    vips_image_set_int(source, "majoris-image-working-linear", 1);
+    vips_image_set_int(source, "majoris-image-hdr", 1);
+    g_autoptr(GError) error = NULL;
+    g_autoptr(VipsImage) output = image_codec_tone_map_for_primaries(source, 0, 9, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(output);
+    g_autofree double *pixel = NULL;
+    int count = 0;
+    g_assert_cmpint(vips_getpoint(output, &pixel, &count, 0, 0, NULL), ==, 0);
+    g_assert_cmpint(count, ==, 4);
+    g_assert_cmpfloat(pixel[0], <, -.01);
+    g_assert_cmpfloat(pixel[3], ==, .5);
+    double actual[3];
+    double expected[3];
+    g_assert_true(image_codec_hdr_convert_primaries(pixel, 1, 9, actual));
+    g_assert_true(image_codec_tone_map_rgb(green, 9, 0, expected));
+    for (unsigned channel = 0; channel < 3; channel++) {
+        g_assert_cmpfloat_with_epsilon(actual[channel], expected[channel], 1e-6);
+    }
+    g_assert_null(image_codec_tone_map_for_primaries(source, 0, 99, &error));
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+}
+
 /** Registers the shared-kernel integration test with GLib and libvips. */
 int main(int argc, char **argv)
 {
@@ -75,6 +109,7 @@ int main(int argc, char **argv)
     }
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/color/tone-map/worker", verify_worker_mapping);
+    g_test_add_func("/color/tone-map/wide-worker", verify_wide_worker_mapping);
     int status = g_test_run();
     vips_shutdown();
     return status;

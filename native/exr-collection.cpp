@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+
+#include <glib.h>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -48,8 +50,8 @@ struct StagedParts {
     bool append(const std::string &target)
     {
         uint32_t length = 0;
-        std::unique_ptr<unsigned char, decltype(&free)> data(
-            image_collection_next(&input, &length), free);
+        std::unique_ptr<unsigned char, decltype(&g_free)> data(
+            image_collection_next(&input, &length), g_free);
         if (!data) {
             return false;
         }

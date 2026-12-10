@@ -10,9 +10,9 @@ namespace ImageKit {
         private int tag_count;
 
         /** Reads source metadata independently of the fallback pixel decoder. */
-        internal static FallbackMetadata read (string path, string policy) throws Error {
+        internal static FallbackMetadata read (string path, ExportMetadataMode policy) throws Error {
             var result = new FallbackMetadata ();
-            if (policy == "remove-all") {
+            if (policy == ExportMetadataMode.REMOVE_ALL) {
                 return result;
             }
             var source = new GExiv2.Metadata ();
@@ -23,7 +23,7 @@ namespace ImageKit {
             } catch (Error error) {
                 // Some supported raster sources have no GExiv2 reader. The compatible
                 // policy permits omission of unreadable descriptive metadata, not color.
-                if (policy == "compatible") {
+                if (policy == ExportMetadataMode.COMPATIBLE) {
                     return result;
                 }
                 throw new ImageError.EXPORT ("Fallback metadata: %s", error.message);
@@ -40,9 +40,9 @@ namespace ImageKit {
 
         /** Reads only descriptive tags from the selected TIFF directory, never the first page. */
         internal static FallbackMetadata read_tiff_page (string path, int page,
-                                                         string policy) throws Error {
+                                                         ExportMetadataMode policy) throws Error {
             var result = new FallbackMetadata ();
-            if (policy in new string[] { "remove-all", "remove-identifying" }) {
+            if (policy in new ExportMetadataMode[] { ExportMetadataMode.REMOVE_ALL, ExportMetadataMode.REMOVE_IDENTIFYING }) {
                 return result;
             }
             var parser = new Json.Parser ();
@@ -67,13 +67,13 @@ namespace ImageKit {
 
         /** Reads only the selected native HEIF item through a metadata-only surrogate. */
         internal static FallbackMetadata read_heif_item (string source, int page, string output,
-                                                         string policy) throws Error {
+                                                         ExportMetadataMode policy) throws Error {
             var path = output + ".source-tags.png";
             try {
                 ImageNative.heif_metadata_surrogate (source, page, path);
                 return read (path, policy);
             } catch (Error error) {
-                if (policy == "compatible") {
+                if (policy == ExportMetadataMode.COMPATIBLE) {
                     return new FallbackMetadata ();
                 }
                 throw error;
@@ -84,7 +84,7 @@ namespace ImageKit {
 
         /** Reads standard JPEG XL boxes independently of installed metadata reader support. */
         internal static FallbackMetadata read_jxl (string source, string output,
-                                                   string policy) throws Error {
+                                                   ExportMetadataMode policy) throws Error {
             var path = output + ".source-tags.png";
             try {
                 ImageNative.jxl_metadata_surrogate (source, path);
@@ -98,7 +98,7 @@ namespace ImageKit {
 
         /** Selects a bounded global animation reader without borrowing item-local tags. */
         internal static FallbackMetadata read_animation (string source, string output,
-                                                         string policy) throws Error {
+                                                         ExportMetadataMode policy) throws Error {
             var input = File.new_for_path (source).read ();
             var prefix = input.read_bytes (12);
             input.close ();
@@ -113,7 +113,7 @@ namespace ImageKit {
                 ImageNative.webp_animation_metadata_surrogate (source, path);
                 return read (path, policy);
             } catch (Error error) {
-                if (policy == "compatible") {
+                if (policy == ExportMetadataMode.COMPATIBLE) {
                     return new FallbackMetadata ();
                 }
                 throw error;
@@ -196,7 +196,7 @@ namespace ImageKit {
         }
 
         /** Rejects unknown retention requests instead of silently discarding metadata. */
-        private void collect (GExiv2.Metadata source, string[] names, string policy) throws Error {
+        private void collect (GExiv2.Metadata source, string[] names, ExportMetadataMode policy) throws Error {
             foreach (var tag in names) {
                 if (++tag_count > MAX_TAGS) {
                     throw new ImageError.EXPORT ("Original metadata has too many tags");
@@ -205,14 +205,14 @@ namespace ImageKit {
                     continue;
                 }
                 var gps = tag.has_prefix ("Exif.GPSInfo.") || tag.has_prefix ("Xmp.exif.GPS");
-                if (policy == "remove-identifying" && !technical (tag)) {
+                if (policy == ExportMetadataMode.REMOVE_IDENTIFYING && !technical (tag)) {
                     continue;
                 }
-                if (gps && policy == "remove-gps") {
+                if (gps && policy == ExportMetadataMode.REMOVE_GPS) {
                     continue;
                 }
                 if (!technical (tag) && !descriptive (tag) && !gps) {
-                    if (policy == "compatible") {
+                    if (policy == ExportMetadataMode.COMPATIBLE) {
                         continue;
                     }
                     throw new ImageError.EXPORT ("Cannot safely retain metadata tag %s", tag);
@@ -223,7 +223,7 @@ namespace ImageKit {
                 if (tag.has_prefix ("Exif.")) {
                     var value = source.try_get_tag_string (tag);
                     if (value == null) {
-                        if (policy == "compatible") {
+                        if (policy == ExportMetadataMode.COMPATIBLE) {
                             continue;
                         }
                         throw new ImageError.EXPORT ("Cannot read metadata tag %s", tag);
@@ -233,7 +233,7 @@ namespace ImageKit {
                     values = source.try_get_tag_multiple (tag);
                 }
                 if (values == null || values.length == 0) {
-                    if (policy == "compatible") {
+                    if (policy == ExportMetadataMode.COMPATIBLE) {
                         continue;
                     }
                     throw new ImageError.EXPORT ("Cannot read metadata tag %s", tag);
@@ -251,7 +251,7 @@ namespace ImageKit {
         }
 
         /** Limits the donor to metadata families actually supported by the destination. */
-        private void filter_carrier (string format, string policy) throws Error {
+        private void filter_carrier (string format, ExportMetadataMode policy) throws Error {
             if (!(format in new string[] { "jxl", "heif", "avif", "uhdr", "webp-animation" })) {
                 return;
             }
@@ -259,7 +259,7 @@ namespace ImageKit {
             var omitted = new GLib.List<string> ();
             foreach (var tag in tags.get_members ()) {
                 if (tag.has_prefix ("Iptc.") || (format == "uhdr" && !tag.has_prefix ("Exif."))) {
-                    if (policy != "compatible") {
+                    if (policy != ExportMetadataMode.COMPATIBLE) {
                         throw new ImageError.EXPORT ("Destination cannot retain metadata tag %s", tag);
                     }
                     omitted.append (tag);
@@ -271,7 +271,7 @@ namespace ImageKit {
         }
 
         /** Serializes and verifies only the selected tags on a freshly encoded file. */
-        private void write_tags (string path, string policy) throws Error {
+        private void write_tags (string path, ExportMetadataMode policy) throws Error {
             var target = new GExiv2.Metadata ();
             if (!target.open_path (path)) {
                 throw new ImageError.EXPORT ("Cannot open output metadata");
@@ -300,7 +300,7 @@ namespace ImageKit {
 
         /** Creates a verified metadata-only donor for a native container writer. */
         internal string? prepare_donor (string output, ExportOptions settings) throws Error {
-            filter_carrier (settings.format, settings.metadata);
+            filter_carrier (settings.format, settings.metadata_mode ());
             if (empty ()) {
                 return null;
             }
@@ -308,7 +308,7 @@ namespace ImageKit {
             Vips.Image blank;
             ImageProcessor.check (Vips.black (out blank, 1, 1, null));
             ImageProcessor.check (blank.write_to_file (path, null));
-            write_tags (path, settings.metadata);
+            write_tags (path, settings.metadata_mode ());
             var metadata = new GExiv2.Metadata ();
             if (!metadata.open_path (path)) {
                 throw new ImageError.EXPORT ("Cannot verify metadata donor geometry");
@@ -334,17 +334,17 @@ namespace ImageKit {
         internal void write (string path, ExportOptions settings, string? donor = null,
                              bool animation = false) throws Error {
             if (animation && settings.format == "webp") {
-                filter_carrier ("webp-animation", settings.metadata);
+                filter_carrier ("webp-animation", settings.metadata_mode ());
             }
-            if (settings.metadata == "remove-all") {
+            if (settings.metadata_mode () == ExportMetadataMode.REMOVE_ALL) {
                 return;
             }
             if (empty ()) {
                 if (animation && settings.format == "webp") {
-                    verify_webp_animation (path, settings.metadata);
-                } else if (settings.metadata != "compatible" && settings.format in new string[] {
+                    verify_webp_animation (path, settings.metadata_mode ());
+                } else if (settings.metadata_mode () != ExportMetadataMode.COMPATIBLE && settings.format in new string[] {
                     "jpeg", "tiff", "webp", "png" }) {
-                    verify (path, settings.metadata);
+                    verify (path, settings.metadata_mode ());
                 }
                 return;
             }
@@ -359,7 +359,7 @@ namespace ImageKit {
                         var surrogate = path + ".verified-tags.png";
                         try {
                             ImageNative.heif_metadata_surrogate (path, 0, surrogate);
-                            verify (surrogate, settings.metadata);
+                            verify (surrogate, settings.metadata_mode ());
                         } finally {
                             FileUtils.unlink (surrogate);
                         }
@@ -375,15 +375,15 @@ namespace ImageKit {
                         // PNG readers expose the same tag families as the donor. JPEG XL
                         // framing preserves exact donor bytes even without an Exiv2 reader.
                         if (animation && settings.format == "webp") {
-                            verify_webp_animation (path, settings.metadata);
+                            verify_webp_animation (path, settings.metadata_mode ());
                         } else if (settings.format == "png") {
-                            verify (path, settings.metadata);
+                            verify (path, settings.metadata_mode ());
                         }
                     }
                     return;
                 }
                 var before = ImageNative.metadata_color_identity (path);
-                write_tags (path, settings.metadata);
+                write_tags (path, settings.metadata_mode ());
                 if (before != ImageNative.metadata_color_identity (path)) {
                     throw new ImageError.EXPORT ("Metadata edit changed output color or geometry");
                 }
@@ -393,7 +393,7 @@ namespace ImageKit {
         }
 
         /** Verifies the actual WebP container's global tags through a private PNG surrogate. */
-        private void verify_webp_animation (string path, string policy) throws Error {
+        private void verify_webp_animation (string path, ExportMetadataMode policy) throws Error {
             var surrogate = path + ".verified-tags.png";
             try {
                 ImageNative.webp_animation_metadata_surrogate (path, surrogate);
@@ -404,8 +404,8 @@ namespace ImageKit {
         }
 
         /** Rejects unexpected nonstructural tags after a privacy-filtered metadata write. */
-        private void verify_privacy (string[] names, string policy) throws Error {
-            if (!(policy in new string[] { "remove-gps", "remove-identifying", "compatible" })) {
+        private void verify_privacy (string[] names, ExportMetadataMode policy) throws Error {
+            if (!(policy in new ExportMetadataMode[] { ExportMetadataMode.REMOVE_GPS, ExportMetadataMode.REMOVE_IDENTIFYING, ExportMetadataMode.COMPATIBLE })) {
                 return;
             }
             foreach (var tag in names) {
@@ -416,7 +416,7 @@ namespace ImageKit {
         }
 
         /** Checks every retained tag against the reopened output, including multi-valued tags. */
-        private void verify (string path, string policy) throws Error {
+        private void verify (string path, ExportMetadataMode policy) throws Error {
             var result = new GExiv2.Metadata ();
             if (!result.open_path (path)) {
                 throw new ImageError.EXPORT ("Cannot reopen output metadata");

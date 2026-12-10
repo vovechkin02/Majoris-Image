@@ -1,4 +1,4 @@
-[CCode (gir_namespace = "ImageKitGtk", gir_version = "2.0")]
+[CCode (gir_namespace = "ImageKitGtk", gir_version = "3.0")]
 namespace ImageKit {
     /** Optional visual crop grid; guides never change output pixels. */
     public enum CropGuide {
@@ -40,38 +40,14 @@ namespace ImageKit {
         public double aspect_ratio { get; private set; }
         /** Whether the selected composition guides appear inside the output rectangle. */
         public bool show_guides { get; set; default = true; }
-        /** Composition guides: thirds, quarters, golden-ratio, or center. */
-        public string guide_mode {
-            get;
-            [CCode (cname = "image_kit_image_crop_view_set_guide_mode_property")]
-            private set;
-            default = "thirds";
-        }
         /** Strongly typed composition guide; visibility is controlled by show_guides. */
         public CropGuide crop_guide {
             get {
                 return selected_guide;
             }
         }
-        /** Automatically trim empty rotation corners while retaining the selected ratio. */
-        public bool auto_trim {
-            get;
-            [CCode (cname = "image_kit_image_crop_view_set_auto_trim_property")]
-            private set;
-        }
         /** Route touch to viewer pan/pinch rather than crop handles when enabled. */
         public bool touch_navigation { get; set; }
-        /** Post-crop straightening angle in degrees, applied by the render/export recipe. */
-        public double straighten_angle { get; private set; }
-
-        /** Whether a validated media preview is being prepared. */
-        public bool loading_media { get; private set; }
-        private MediaFrame? media_frame;
-        private MediaFrameSource? media_source;
-        private uint media_generation;
-        private uint media_revision;
-        private Cancellable? media_work;
-
         private CropGuide selected_guide = CropGuide.THIRDS;
         private ImageDocument? observed_document;
         private CropRegion selection;
@@ -137,7 +113,6 @@ namespace ImageKit {
                 queue_draw ();
             });
             notify["has-focus"].connect (() => queue_draw ());
-            unmap.connect (cancel_media_load);
             update_property (Gtk.AccessibleProperty.LABEL, _("Crop image"), -1);
             update_property (Gtk.AccessibleProperty.DESCRIPTION,
                 _("No image available for cropping"), -1);
@@ -196,7 +171,6 @@ namespace ImageKit {
                     throw new IOError.INVALID_ARGUMENT ("Crop does not match the selected ratio");
                 }
             }
-            require_trim_geometry (requested, straighten_angle, auto_trim);
             dragging = false;
             image_view.pause ();
             publish_crop (requested);
@@ -220,10 +194,6 @@ namespace ImageKit {
             if (!ratio.is_finite () || ratio < 0 || (ratio != 0 &&
                 (ratio < 1.0 / int.MAX || ratio > int.MAX))) {
                 throw new IOError.INVALID_ARGUMENT ("Invalid crop aspect ratio");
-            }
-            if (has_selection) {
-                require_trim_geometry (unorient (orient (selection).fit (ratio)),
-                    straighten_angle, auto_trim);
             }
             dragging = false;
             aspect_ratio = ratio;
@@ -250,53 +220,16 @@ namespace ImageKit {
             }
         }
 
-        /** Sets a live straightening angle without modifying the source. */
-        public void set_straightening (double angle) throws Error {
-            if (!angle.is_finite () || angle < -45 || angle > 45) {
-                throw new IOError.INVALID_ARGUMENT ("Straightening must be between -45 and 45");
-            }
-            // Avoid numerical noise that cannot produce a meaningful visual change.
-            if (Math.fabs (angle) < 0.000001) {
-                angle = 0;
-            }
-            if (has_selection) {
-                require_trim_geometry (selection, angle, auto_trim);
-            }
-            if (straighten_angle != angle) {
-                dragging = false;
-                image_view.pause ();
-                straighten_angle = angle;
-                notify_crop ();
-            }
-        }
-
-        /** Enables safe centered trimming after straightening without changing source edges. */
-        public void set_auto_trim (bool enabled) throws Error {
-            if (has_selection) {
-                require_trim_geometry (selection, straighten_angle, enabled);
-            }
-            if (auto_trim != enabled) {
-                dragging = false;
-                auto_trim = enabled;
-                notify_crop ();
-            }
-        }
-
         /** Selects a supported composition grid without string-based configuration. */
         public void set_guide (CropGuide guide) throws Error {
-            string token;
             switch (guide) {
                 case CropGuide.THIRDS:
-                    token = "thirds";
                     break;
                 case CropGuide.QUARTERS:
-                    token = "quarters";
                     break;
                 case CropGuide.GOLDEN_RATIO:
-                    token = "golden-ratio";
                     break;
                 case CropGuide.CENTER:
-                    token = "center";
                     break;
                 default:
                     throw new IOError.INVALID_ARGUMENT ("Unknown crop guide mode");
@@ -304,162 +237,27 @@ namespace ImageKit {
             if (selected_guide != guide) {
                 freeze_notify ();
                 selected_guide = guide;
-                guide_mode = token;
                 notify_property ("crop-guide");
                 thaw_notify ();
                 queue_draw ();
             }
         }
 
-        /** Translates the legacy guide token at the ABI boundary. */
-        public void set_guide_mode (string mode) throws Error {
-            switch (mode) {
-                case "thirds":
-                    set_guide (CropGuide.THIRDS);
-                    break;
-                case "quarters":
-                    set_guide (CropGuide.QUARTERS);
-                    break;
-                case "golden-ratio":
-                    set_guide (CropGuide.GOLDEN_RATIO);
-                    break;
-                case "center":
-                    set_guide (CropGuide.CENTER);
-                    break;
-                default:
-                    throw new IOError.INVALID_ARGUMENT ("Unknown crop guide mode");
-            }
-        }
-
-        /** Rejects rectangles too small to trim safely at the current angle. */
-        private void require_trim_geometry (CropRegion region, double angle, bool enabled)
-                                            throws Error {
-            if (!enabled) {
-                return;
-            }
-            var oriented = orient (region);
-            int width, height;
-            RenderOptions.straightened_size (oriented.width, oriented.height, angle,
-                out width, out height);
-        }
-
-        /** Returns exact final dimensions when auto-trim is active, or no rotation is applied. */
+        /** Returns exact dimensions after the selected orthogonal orientation. */
         public bool get_output_size (out int width, out int height) throws Error {
             width = height = 0;
-            if (!has_selection || (!auto_trim && straighten_angle != 0)) {
+            if (!has_selection) {
                 return false;
             }
             var region = orient (selection);
-            RenderOptions.straightened_size (region.width, region.height, straighten_angle,
-                out width, out height);
+            width = region.width;
+            height = region.height;
             return true;
-        }
-
-        /** Loads a decoded frame for non-destructive cropping in original pixel coordinates. */
-        public async void load_media_frame (MediaFrame frame, int preview_edge = 4096,
-                                             Cancellable? cancel = null) throws Error {
-            yield load_media (frame, null, preview_edge, cancel);
-        }
-
-        /** Loads a file-backed frame while retaining original dimensions and source ownership. */
-        public async void load_media_source (MediaFrameSource source, int preview_edge = 4096,
-                                              Cancellable? cancel = null) throws Error {
-            yield load_media (null, source, preview_edge, cancel);
-        }
-
-        /** Cancels the pending media preview without clearing an already displayed image. */
-        public void cancel_media_load () {
-            media_work?.cancel ();
-        }
-
-        /** Prepares validated presentation pixels before atomically changing the edit source. */
-        private async void load_media (MediaFrame? frame, MediaFrameSource? source,
-            int edge, Cancellable? cancel) throws Error {
-            if (disposed) {
-                throw new IOError.CLOSED ("Crop surface is disposed");
-            }
-            if (edge < 1 || edge > 4096 || ((frame != null) == (source != null))) {
-                throw new IOError.INVALID_ARGUMENT ("Invalid media crop input");
-            }
-            cancel?.set_error_if_cancelled ();
-            media_work?.cancel ();
-            var revision = ++media_revision;
-            var generation = image_view.get_document_generation ();
-            var stop = new Cancellable ();
-            media_work = stop;
-            ulong handler = cancel != null ? cancel.connect (() => stop.cancel ()) : 0;
-            loading_media = true;
-            image_view.pause ();
-            try {
-                var width = frame != null ? frame.pixels.width : source.width;
-                var height = frame != null ? frame.pixels.height : source.height;
-                var hdr = frame != null ? frame.hdr : source.hdr;
-                PresentationDecision decision;
-                Gdk.Texture prepared;
-                while (true) {
-                    decision = Presentation.inspect (image_view, image_view.presentation_policy, hdr);
-                    var requested = decision;
-                    try {
-                        prepared = yield Presentation.render_media_texture (frame, source, edge, decision, stop);
-                    } catch (Error error) {
-                        if (decision.encoding == PresentationEncoding.WORKING || stop.is_cancelled ()) {
-                            throw error;
-                        }
-                        decision = Presentation.failed (image_view.presentation_policy, hdr);
-                        prepared = yield Presentation.render_media_texture (frame, source, edge, decision, stop);
-                    }
-                    stop.set_error_if_cancelled ();
-                    if (disposed || revision != media_revision ||
-                        generation != image_view.get_document_generation ()) {
-                        throw new IOError.CANCELLED ("Media edit load was superseded");
-                    }
-                    var latest = Presentation.inspect (image_view, image_view.presentation_policy, hdr);
-                    if (requested.same_pixels (latest)) {
-                        decision = decision.same_pixels (latest) ? latest :
-                            Presentation.failed (image_view.presentation_policy, hdr);
-                        break;
-                    }
-                }
-                // The publication itself advances the viewer generation. Its synchronous
-                // observers clear the previous source; they must not cancel this operation.
-                media_work = null;
-                var published = image_view.set_media_preview (prepared, width, height, hdr,
-                    frame, source, edge, decision);
-                if (disposed || revision != media_revision || !image_view.is_current (published)) {
-                    throw new IOError.CANCELLED ("Media edit publication was superseded");
-                }
-                media_frame = frame;
-                media_source = source;
-                media_generation = published;
-            } finally {
-                if (handler != 0) {
-                    cancel.disconnect (handler);
-                }
-                if (revision == media_revision) {
-                    media_work = null;
-                    loading_media = false;
-                }
-            }
-        }
-
-        /** Captures the original media transport and recipe independently of the view. */
-        public MediaEdit capture_media_edit (RenderOptions? base_recipe = null) throws Error {
-            if (disposed || loading_media || !has_selection ||
-                image_view.state != ViewState.READY ||
-                media_generation != image_view.get_document_generation () ||
-                (media_frame == null && media_source == null)) {
-                throw new IOError.INVALID_ARGUMENT ("No exportable media edit is ready");
-            }
-            return new MediaEdit (media_frame, media_source, create_recipe (base_recipe));
         }
 
         /** Captures the displayed original rectangle and orthogonal orientation. */
         public ImageCrop capture_crop () throws Error {
             var document = selected_crop_document ();
-            if (straighten_angle != 0) {
-                throw new ImageError.UNSUPPORTED (
-                    "Rectangular crop does not support arbitrary straightening");
-            }
             int rotation;
             bool flip_x, flip_y;
             image_view.crop_orientation (out rotation, out flip_x, out flip_y);
@@ -467,16 +265,11 @@ namespace ImageKit {
                 flip_x, flip_y);
         }
 
-        /** Captures the displayed frame/page and an independent legacy editing recipe together. */
-        public CropEdit capture_edit (RenderOptions? base_recipe = null) throws Error {
-            return new CropEdit (selected_crop_document (), create_recipe (base_recipe));
-        }
-
         /** Pauses playback and validates that the displayed selection has original pixels. */
         private ImageDocument selected_crop_document () throws Error {
             image_view.pause ();
             var document = image_view.selected_document;
-            if (disposed || loading_media || !has_selection || image_view.state != ViewState.READY ||
+            if (disposed || !has_selection || image_view.state != ViewState.READY ||
                 document == null ||
                 document.width != source_width || document.height != source_height ||
                 (document.timed_sequence && !document.animated) ||
@@ -487,44 +280,10 @@ namespace ImageKit {
             return document;
         }
 
-        /**
-         * Returns an independent recipe with crop and orientation replacing those in base_recipe.
-         * Source interpretation and sampling settings are preserved. No pixels are decoded here.
-         */
-        public RenderOptions create_recipe (RenderOptions? base_recipe = null) throws Error {
-            if (!has_selection) {
-                throw new IOError.INVALID_ARGUMENT ("No image is available for cropping");
-            }
-            if (base_recipe != null) {
-                base_recipe.validate ();
-            }
-            var result = base_recipe != null ? base_recipe.copy () : new RenderOptions ();
-            int rotation;
-            bool flip_x, flip_y;
-            image_view.crop_orientation (out rotation, out flip_x, out flip_y);
-            result.turns = rotation;
-            result.flip_x = flip_x;
-            result.flip_y = flip_y;
-            result.angle = straighten_angle;
-            result.straighten_crop = auto_trim && straighten_angle != 0;
-            if (result.straighten_crop) {
-                require_trim_geometry (selection, straighten_angle, true);
-                result.version = int.max (result.version, 3);
-            }
-            result.crop_x = (double) selection.x / source_width;
-            result.crop_y = (double) selection.y / source_height;
-            result.crop_width = (double) selection.width / source_width;
-            result.crop_height = (double) selection.height / source_height;
-            result.validate ();
-            return result;
-        }
-
         /** Restores the full image and orientation, then requests cancellation. */
         public void cancel_edit () {
             dragging = false;
             aspect_ratio = 0;
-            straighten_angle = 0;
-            auto_trim = false;
             image_view.reset_view ();
             reset_crop ();
             notify_crop ();
@@ -557,7 +316,6 @@ namespace ImageKit {
             if (image_view.state == ViewState.LOADING && document != null &&
                 document == observed_document && has_selection) {
                 // Page navigation retains the previous image until the request succeeds.
-                media_work?.cancel ();
                 queue_draw ();
                 return;
             }
@@ -575,11 +333,6 @@ namespace ImageKit {
                 (document == null && observed_generation != generation);
             observed_document = document;
             observed_generation = generation;
-            if (source_changed) {
-                media_work?.cancel ();
-                media_frame = null;
-                media_source = null;
-            }
             var width = image_view.image_width;
             var height = image_view.image_height;
             if (width < 1 || height < 1 || image_view.state != ViewState.READY) {
@@ -587,7 +340,6 @@ namespace ImageKit {
                 source_width = source_height = 0;
                 selection = CropRegion (0, 0, 0, 0);
                 has_selection = false;
-                straighten_angle = 0;
                 if (had_selection) {
                     notify_crop ();
                 }
@@ -597,17 +349,11 @@ namespace ImageKit {
                 source_height = height;
                 var full = CropRegion (0, 0, width, height);
                 selection = unorient (orient (full).fit (aspect_ratio));
-                straighten_angle = 0;
                 has_selection = true;
                 notify_crop ();
             } else if (orientation_changed) {
                 if (quarter_turn_changed && aspect_ratio != 0) {
                     selection = unorient (orient (selection).fit (aspect_ratio));
-                }
-                try {
-                    require_trim_geometry (selection, straighten_angle, auto_trim);
-                } catch (Error error) {
-                    straighten_angle = 0;
                 }
                 notify_crop ();
             }
@@ -617,12 +363,6 @@ namespace ImageKit {
         /** Publishes changed whole-pixel geometry and schedules only the crop overlay. */
         private void publish_crop (CropRegion requested) {
             if (requested.valid (source_width, source_height) && !selection.equals (requested)) {
-                try {
-                    require_trim_geometry (requested, straighten_angle, auto_trim);
-                } catch (Error error) {
-                    // Dragging cannot shrink a valid automatic crop to an unusable rectangle.
-                    return;
-                }
                 selection = requested;
                 notify_crop ();
             }
@@ -637,26 +377,6 @@ namespace ImageKit {
             update_property (Gtk.AccessibleProperty.DESCRIPTION, description, -1);
             queue_draw ();
             crop_changed ();
-        }
-
-        /** Applies the live angle to a logical-coordinate displacement, or its inverse. */
-        private void rotate_offset (ref double x, ref double y, bool inverse = false) {
-            var radians = straighten_angle * Math.PI / 180 * (inverse ? -1 : 1);
-            var cosine = Math.cos (radians);
-            var sine = Math.sin (radians);
-            var rotated_x = x * cosine - y * sine;
-            y = x * sine + y * cosine;
-            x = rotated_x;
-        }
-
-        /** Rotates the snapshot about the current image center, not the crop center. */
-        private void rotate_snapshot (Gtk.Snapshot snapshot, double x, double y) {
-            Graphene.Point pivot = {};
-            pivot.init ((float) x, (float) y);
-            snapshot.translate (pivot);
-            snapshot.rotate ((float) straighten_angle);
-            pivot.init ((float) (-x), (float) (-y));
-            snapshot.translate (pivot);
         }
 
         /** Selects a nearby edge, preferring the closest when handles overlap. */
@@ -693,7 +413,7 @@ namespace ImageKit {
             // Inverse map the displayed pointer into the orthogonal source rectangle.
             var px = x - origin_x - width * scale / 2;
             var py = y - origin_y - height * scale / 2;
-            rotate_offset (ref px, ref py, true);
+
             px = px / scale + width / 2.0;
             py = py / scale + height / 2.0;
             var radius = (touch_input ? TOUCH_HIT_RADIUS : HANDLE_HIT_RADIUS) / scale;
@@ -727,7 +447,7 @@ namespace ImageKit {
             double origin_x, origin_y, scale;
             int width, height;
             image_view.crop_viewport (out origin_x, out origin_y, out scale, out width, out height);
-            rotate_offset (ref dx, ref dy, true);
+
             dx /= drag_scale;
             dy /= drag_scale;
             CropRegion region;
@@ -877,7 +597,7 @@ namespace ImageKit {
             }
         }
 
-        /** Draws live rotated pixels, source handles, and the axis-aligned output crop. */
+        /** Draws the image, rectangular crop overlay, guides and handles. */
         protected override void snapshot (Gtk.Snapshot snapshot) {
             if (disposed) {
                 return;
@@ -894,15 +614,7 @@ namespace ImageKit {
             var y = origin_y + region.y * scale;
             var w = region.width * scale;
             var h = region.height * scale;
-            var pivot_x = origin_x + width * scale / 2;
-            var pivot_y = origin_y + height * scale / 2;
-            snapshot.save ();
-            if (straighten_angle != 0) {
-                rotate_snapshot (snapshot, pivot_x, pivot_y);
-                image_view.snapshot_crop_image (snapshot, straighten_angle);
-            } else {
-                snapshot_child (image_view, snapshot);
-            }
+            snapshot_child (image_view, snapshot);
             // Neutral light/dark overlay colors ensure contrast over arbitrary image content.
             Gdk.RGBA shade = { 0, 0, 0, 0.55f };
             Gdk.RGBA white = { 1, 1, 1, 1 };
@@ -912,49 +624,7 @@ namespace ImageKit {
                 origin_y + height * scale - y - h);
             fill (snapshot, shade, origin_x, y, x - origin_x, h);
             fill (snapshot, shade, x + w, y, origin_x + width * scale - x - w, h);
-            snapshot.restore ();
-            if (straighten_angle != 0) {
-                var center_x = x + w / 2 - pivot_x;
-                var center_y = y + h / 2 - pivot_y;
-                rotate_offset (ref center_x, ref center_y);
-                center_x += pivot_x;
-                center_y += pivot_y;
-                var radians = Math.fabs (straighten_angle) * Math.PI / 180;
-                var output_w = w * Math.cos (radians) + h * Math.sin (radians);
-                var output_h = h * Math.cos (radians) + w * Math.sin (radians);
-                if (auto_trim) {
-                    try {
-                        int trimmed_w, trimmed_h;
-                        RenderOptions.straightened_size (region.width, region.height,
-                            straighten_angle, out trimmed_w, out trimmed_h);
-                        output_w = trimmed_w * scale;
-                        output_h = trimmed_h * scale;
-                    } catch (Error error) {
-                        // Invalid trim geometry cannot be exported; omit the misleading guide.
-                        return;
-                    }
-                }
-                var left = center_x - output_w / 2;
-                var top = center_y - output_h / 2;
-                if (auto_trim) {
-                    // The extra shading distinguishes the safe output from its source crop.
-                    fill (snapshot, shade, 0, 0, get_width (), top);
-                    fill (snapshot, shade, 0, top + output_h, get_width (),
-                        get_height () - top - output_h);
-                    fill (snapshot, shade, 0, top, left, output_h);
-                    fill (snapshot, shade, left + output_w, top,
-                        get_width () - left - output_w, output_h);
-                }
-                outline (snapshot, white, left, top, output_w, output_h);
-                draw_guides (snapshot, guide, left, top, output_w, output_h);
-            }
-            snapshot.save ();
-            if (straighten_angle != 0) {
-                rotate_snapshot (snapshot, pivot_x, pivot_y);
-            } else {
-                draw_guides (snapshot, guide, x, y, w, h);
-            }
-            // Keep source handles editable in the rotated source coordinate space.
+            draw_guides (snapshot, guide, x, y, w, h);
             outline (snapshot, white, x, y, w, h);
             var handle_size = touch_input ? TOUCH_HANDLE_SIZE : HANDLE_SIZE;
             for (var row = 0; row < 3; row++) {
@@ -968,7 +638,6 @@ namespace ImageKit {
                     fill (snapshot, white, left, top, handle_size, handle_size);
                 }
             }
-            snapshot.restore ();
             if ((get_state_flags () & Gtk.StateFlags.FOCUSED) != 0) {
                 snapshot.render_focus (get_style_context (), 0, 0, get_width (), get_height ());
             }
@@ -978,9 +647,6 @@ namespace ImageKit {
         protected override void dispose () {
             if (!disposed) {
                 disposed = true;
-                media_work?.cancel ();
-                media_frame = null;
-                media_source = null;
                 observed_document = null;
                 dragging = false;
                 image_view.disconnect (transform_handler);

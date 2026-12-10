@@ -49,7 +49,7 @@ bool image_sequence_write_apng_retaining_mastering(const char *source, const cha
                                                     int transfer, const char *compression,
                                                     int cll, int fall);
 
-/** Holds a decoded full-canvas sequence frame and its validated timeline metadata. */
+/** Holds a decoded full-canvas sequence frame; release owned pixels and ICC with g_free(). Visitor frames are borrowed. */
 typedef struct {
     unsigned width;
     unsigned height;

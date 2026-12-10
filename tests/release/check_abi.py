@@ -1,4 +1,4 @@
-"""Check ABI 2 SONAMEs, dependencies and the approved symbol baseline."""
+"""Check ABI 3 SONAMEs, dependencies and the approved symbol baseline."""
 
 import argparse
 import re
@@ -40,8 +40,20 @@ def check(
         raise SystemExit(f"Empty ABI baseline: {baseline}")
     if missing := expected - actual:
         raise SystemExit(
-            f"{library}: missing ABI 2 exports: {', '.join(sorted(missing))}"
+            f"{library}: missing ABI 3 exports: {', '.join(sorted(missing))}"
         )
+    retired_prefixes = (
+        "image_kit_encoder_registry_encode_gain_map_pair",
+        "image_kit_motion_photo_", "image_kit_media_clip_",
+        "image_kit_crop_edit_", "image_kit_media_edit_",
+        "image_kit_image_frame_selector_", "image_kit_frame_selector_",
+        "image_kit_indexed_selection_", "image_kit_sequence_selection_",
+        "image_kit_image_crop_view_set_straightening",
+        "image_kit_image_crop_view_capture_edit",
+        "image_kit_image_crop_view_capture_media_edit",
+    )
+    if unexpected := {name for name in actual if name.startswith(retired_prefixes)}:
+        raise SystemExit(f"{library}: retired exports present: {', '.join(sorted(unexpected))}")
     needed = set(re.findall(r"\(NEEDED\).*\[(.*?)\]", dynamic))
     print(f"{soname}: verified {len(expected)} baseline exports")
     return needed
@@ -55,9 +67,9 @@ def main() -> int:
     parser.add_argument("--without-glycin", action="store_true")
     args = parser.parse_args()
     tests = Path(__file__).resolve().parent
-    core_soname = "libmajoris-image.so.2"
+    core_soname = "libmajoris-image.so.3"
     optional = GLYCIN_ONLY if args.without_glycin else frozenset()
-    dependencies = check(args.core, core_soname, tests / "abi2-core.symbols", optional)
+    dependencies = check(args.core, core_soname, tests / "abi3-core.symbols", optional)
     if args.without_glycin and any(
         name.startswith("libglycin") for name in dependencies
     ):
@@ -66,10 +78,10 @@ def main() -> int:
         raise SystemExit("GTK or GDK leaked into the headless library")
     if args.gtk:
         needed = check(
-            args.gtk, "libmajoris-image-gtk4.so.2", tests / "abi2-gtk.symbols"
+            args.gtk, "libmajoris-image-gtk4.so.3", tests / "abi3-gtk.symbols"
         )
         if core_soname not in needed:
-            raise SystemExit("The GTK4 library does not link ABI 2 of the core")
+            raise SystemExit("The GTK4 library does not link ABI 3 of the core")
     return 0
 
 

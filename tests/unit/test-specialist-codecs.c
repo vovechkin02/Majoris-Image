@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#include <glib.h>
 #include <tiffio.h>
 
 #include "bridge.h"
@@ -65,7 +67,7 @@ static void verify_basis(const char *path, const char *selector)
     for (unsigned index = 0; index < WIDTH * HEIGHT * 4; index++) {
         assert(abs((int)decoded[index] - samples[index]) <= 32);
     }
-    free(decoded);
+    g_free(decoded);
     assert(!image_basis_read(path, 1, &width, &height, &count));
     assert(!unlink(path));
 }

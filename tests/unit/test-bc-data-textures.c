@@ -5,6 +5,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include "texture-codecs.h"
 
 /** Generates exact endpoint samples with partial edge blocks and distinct layers. */
@@ -29,7 +31,7 @@ static void verify_container(const char *path, const char *format, const char *f
     uint8_t *actual = image_texture_read_page(path, family, 0, &width, &height, &count);
     assert(actual && width == 7 && height == 5 && count == 1);
     assert(!memcmp(source, actual, sizeof(source)));
-    free(actual);
+    g_free(actual);
     assert(!image_texture_read_page(path, family, 1, &width, &height, &count));
     if (!strcmp(family, "dds")) {
         assert(image_texture_is_dds_array(path));
@@ -46,7 +48,7 @@ static void verify_container(const char *path, const char *format, const char *f
         actual = image_texture_read_page(path, family, layer, &width, &height, &count);
         assert(actual && width == 7 && height == 5 && count == 2);
         assert(!memcmp(source, actual, sizeof(source)));
-        free(actual);
+        g_free(actual);
     }
     assert(!image_texture_read_page(path, family, 2, &width, &height, &count));
     file = fopen(path, "rb");
@@ -96,7 +98,7 @@ static void verify_blocks(const char *path, unsigned channels)
     assert(pixels[0] == 0 && pixels[4] == 255);
     assert(pixels[1] == (channels == 2 ? 180 : 0));
     assert(pixels[5] == (channels == 2 ? 200 : 0));
-    free(pixels);
+    g_free(pixels);
 }
 
 /** Runs the six unsigned data-texture profiles and independent block tests. */

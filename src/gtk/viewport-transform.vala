@@ -1,14 +1,22 @@
 namespace ImageKit {
     /** Shared quarter-turn, mirror and scale transform for snapshots and pixel hit testing. */
     internal struct ViewportTransform {
-        private double center_x;
-        private double center_y;
-        private double offset_x;
-        private double offset_y;
-        private double scale;
-        private int turns;
-        private bool flipped_x;
-        private bool flipped_y;
+        /** Horizontal viewport center in logical units. */
+        public double center_x;
+        /** Vertical viewport center in logical units. */
+        public double center_y;
+        /** Horizontal image offset before orientation. */
+        public double offset_x;
+        /** Vertical image offset before orientation. */
+        public double offset_y;
+        /** Image-to-logical-unit scale. */
+        public double scale;
+        /** Number of clockwise quarter turns. */
+        public int turns;
+        /** Whether the source is mirrored horizontally. */
+        public bool flipped_x;
+        /** Whether the source is mirrored vertically. */
+        public bool flipped_y;
 
         /** Captures a valid image viewport in GTK logical units. */
         public ViewportTransform (double center_x, double center_y, double offset_x,

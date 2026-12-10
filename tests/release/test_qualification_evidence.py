@@ -8,8 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from installed_consumers import check_canvas
-from qualify import (CORE_TESTS, GTK_TESTS, qualification_logs, read_test_results,
-                     verify_release_inputs)
+from qualify import (CORE_TESTS, GTK_TESTS, RELEASE_TESTS, qualification_logs,
+                     read_test_results, verify_release_inputs, verify_test_results)
 
 
 class QualificationEvidenceTests(unittest.TestCase):
@@ -142,12 +142,49 @@ class QualificationEvidenceTests(unittest.TestCase):
             scales = {call[0]["GDK_SCALE"] for call in calls if executable in call}
             self.assertEqual(scales, {"1", "2"})
 
+    def test_release_requires_all_selected_results(self) -> None:
+        """Reject an omitted or skipped newly registered release test."""
+        build = Path(self.directory.name) / "build"
+        log_dir = build / "meson-logs"
+        log_dir.mkdir(parents=True)
+        info = build / "meson-info"
+        info.mkdir()
+        mandatory = CORE_TESTS | GTK_TESTS | RELEASE_TESTS
+        names = mandatory | {"New regression"}
+        (info / "intro-tests.json").write_text(json.dumps([
+            {"name": name, "suite": ["majoris-image:integration"]}
+            for name in sorted(names)
+        ]))
+        rows = [{"name": name, "result": "OK", "returncode": 0}
+                for name in sorted(names)]
+        log = log_dir / "testlog-qualification.json"
+
+        def run_tests(*_args: str, **_kwargs: object) -> None:
+            """Simulate a fresh Meson run without claiming actual test results."""
+            self.assertFalse(log.exists())
+            log.write_text("\n".join(json.dumps(row) for row in rows))
+
+        parser = argparse.ArgumentParser()
+        with patch("qualify.run", side_effect=run_tests):
+            self.assertEqual(
+                verify_test_results(build, True, True, 1, parser), len(mandatory)
+            )
+            new_row = next(row for row in rows if row["name"] == "New regression")
+            rows.remove(new_row)
+            with self.assertRaises(SystemExit):
+                verify_test_results(build, True, True, 1, parser)
+            rows.append(dict(new_row, result="SKIP", returncode=77))
+            with self.assertRaises(SystemExit):
+                verify_test_results(build, True, True, 1, parser)
+
     def test_recent_regressions_are_mandatory(self) -> None:
         """Prevent omission of the recent product-scope correctness regressions."""
         self.assertTrue({
             "HDR and wide-gamut presentation references", "Descriptive metadata carrier integrity",
             "Original-resolution crop and geometry fidelity", "Bounded APNG container timing",
             "Mutable pixel storage and snapshots",
+            "Typed image conversion and thumbnail component",
+            "Shared worker SDR tone mapping",
             "Release qualification evidence policy",
             "Actual application and physical display evidence policy",
         } <= CORE_TESTS)

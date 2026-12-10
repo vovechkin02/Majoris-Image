@@ -14,6 +14,36 @@ async string compute_fixture_sha256 (File file) throws Error {
     return hash.get_string ();
 }
 
+/** Verifies original-resolution conversion of a developed camera RAW crop. */
+private async void verify_raw_conversion (DecoderRegistry registry, ImageDocument document)
+                                          throws Error {
+    var region = PixelRegion (document.width / 2, document.height / 2, 32, 32);
+    var crop = new ImageCrop (document, region);
+    var reference = yield crop.render_pixels ();
+    var directory = File.new_for_path (DirUtils.make_tmp ("majoris-raw-convert-XXXXXX"));
+    var target = directory.get_child ("raw.png");
+    var options = new ConversionOptions (ImageFormat.PNG);
+    options.sample_depth = SampleDepth.BIT_16;
+    options.color_space = ConversionColorSpace.SRGB;
+    options.dynamic_range = DynamicRangePolicy.SDR;
+    try {
+        yield new ImageConverter ().convert_crop (document, target, options, region);
+        var reopened = yield registry.open (new ImageSource (target));
+        assert (!reopened.hdr && reopened.width == 32 && reopened.height == 32 &&
+            reopened.bit_depth == 16);
+        // The RGB values may require gamut conversion; exact geometry, finite samples
+        // and opaque alpha are required independently of the camera's color profile.
+        var actual = reopened.preview.get_pixel (16, 16);
+        var expected = reference.get_pixel (16, 16);
+        assert (actual.red.is_finite () && actual.green.is_finite () && actual.blue.is_finite ());
+        assert (Math.fabs (actual.alpha - expected.alpha) < 0.001);
+    } finally {
+        FileUtils.unlink (target.get_path ());
+        DirUtils.remove (directory.get_path ());
+    }
+}
+
+/** Qualifies checksum-pinned camera sources and original-resolution conversion. */
 async void verify_raw_manifest_samples (string directory, string manifest) throws Error {
     string contents;
     FileUtils.get_contents (manifest, out contents);
@@ -76,6 +106,7 @@ async void verify_raw_manifest_samples (string directory, string manifest) throw
         assert (rgb.source_bit_depth == probe.source_bit_depth && rgb.pixel_buffer_bit_depth == 32);
         assert (rgb.width == int.parse (fields[3]) && rgb.height == int.parse (fields[4]));
         assert (rgb.preview.bytes.get_size () == rgb.preview.stride * rgb.preview.height);
+        yield verify_raw_conversion (registry, rgb);
         options.camera_white_balance = false;
         options.raw_quality = 0;
         var neutral = yield registry.open (source, options);

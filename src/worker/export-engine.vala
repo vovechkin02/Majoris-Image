@@ -23,7 +23,11 @@ namespace ImageKit {
                 throw new ImageError.EXPORT ("Texture layouts and named channels require collection export");
             }
             var settings = capability.resolve (options, source_hdr);
-            if (settings.metadata in new string[] { "remove-gps", "remove-identifying", "compatible" } ||
+            if (settings.metadata_mode () in new ExportMetadataMode[] {
+                    ExportMetadataMode.REMOVE_GPS,
+                    ExportMetadataMode.REMOVE_IDENTIFYING,
+                    ExportMetadataMode.COMPATIBLE
+                } ||
                 settings.retain_page_metadata ||
                 settings.retain_hdr_mastering != (mastering_source != null || mastering_frame != null)) {
                 throw new ImageError.EXPORT ("Source metadata policy requires the metadata adapter");
@@ -59,8 +63,12 @@ namespace ImageKit {
                     image = straight;
                 }
             }
+            var output_profile = capability.kind == ImageFormat.GIF || capability.uses_fixed_profile () ||
+                EncoderLayouts.uses_precision_layout (capability, settings) ||
+                EncoderLayouts.uses_extended_jpeg (capability, settings) ?
+                EncoderColorProfile.SRGB : settings.color_profile ();
             if (!settings.hdr && source_hdr) {
-                image = ToneMapper.map (image, ToneMappingMode.for_decode (settings.tone_mode));
+                image = ToneMapper.map_for_export (image, settings.tone_mapping (), output_profile);
             }
             // Opaque formats with no interoperable alpha default to a black composite.
             if ((capability.uses_fixed_profile () || EncoderLayouts.uses_precision_layout (capability, settings) ||
@@ -75,7 +83,7 @@ namespace ImageKit {
             // Privacy policy is independent of the color profile. Remove opaque
             // source blobs before encoding; filtered metadata is reattached below.
             foreach (var field in image.fields ()) {
-                if (settings.metadata == "remove-all" &&
+                if (settings.metadata_mode () == ExportMetadataMode.REMOVE_ALL &&
                     (field.has_prefix ("exif-") || field.has_prefix ("xmp-") ||
                     field == "exif-data" || field == "xmp-data" || field == "iptc-data" ||
                     field.has_prefix ("tiff-") || field.has_prefix ("png-comment-") ||
@@ -103,7 +111,7 @@ namespace ImageKit {
                     try {
                         if (settings.has_jxl_tone_mapping ()) {
                             ImageNative.direct_jxl_write_tone (image, target, settings.bit_depth,
-                                capability.representation (settings) == "hlg" ? 18 : 16,
+                                capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
                                 settings.quality, settings.lossless, settings.hdr_gamut_policy,
                                 settings.jxl_min_nits, settings.jxl_linear_below,
@@ -113,7 +121,7 @@ namespace ImageKit {
                         if (mastering_frame != null) {
                             ImageNative.direct_hdr_write_retaining_frame_mastering (image, target,
                                 capability.id, settings.bit_depth,
-                                capability.representation (settings) == "hlg" ? 18 : 16,
+                                capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
                                 settings.quality, tiff_compression_selector (settings.compression, true),
                                 settings.lossless, settings.hdr_gamut_policy, mastering_frame,
@@ -123,7 +131,7 @@ namespace ImageKit {
                         if (mastering_source != null && mastering_page >= 0) {
                             ImageNative.direct_hdr_write_retaining_item_mastering (image, target,
                                 capability.id, settings.bit_depth,
-                                capability.representation (settings) == "hlg" ? 18 : 16,
+                                capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
                                 settings.quality, tiff_compression_selector (settings.compression, true),
                                 settings.lossless, settings.hdr_gamut_policy, mastering_source,
@@ -133,7 +141,7 @@ namespace ImageKit {
                         if (mastering_source != null) {
                             ImageNative.direct_hdr_write_retaining_mastering (image, target,
                                 capability.id, settings.bit_depth,
-                                capability.representation (settings) == "hlg" ? 18 : 16,
+                                capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
                                 settings.quality, tiff_compression_selector (settings.compression, true),
                                 settings.lossless, settings.hdr_gamut_policy, mastering_source,
@@ -142,7 +150,7 @@ namespace ImageKit {
                         }
                         ImageNative.direct_hdr_write_policy (image, target, capability.id,
                             settings.bit_depth,
-                            capability.representation (settings) == "hlg" ? 18 : 16,
+                            capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                             settings.reference_white_nits, capability.direct_peak (settings),
                             settings.quality, tiff_compression_selector (settings.compression, true),
                             settings.lossless,
@@ -162,20 +170,22 @@ namespace ImageKit {
                 if (capability.is_png_gain_map (settings)) {
                     var mode = capability.representation (settings);
                     int transfer = settings.uses_hlg_gain_map_profile () ? 18 :
-                        mode == "gain-map-hdr-base" || mode == "gain-map-hdr-base-rgb" ? 16 : 13;
+                        mode == HdrRepresentation.GAIN_MAP_HDR_BASE || mode == HdrRepresentation.GAIN_MAP_HDR_BASE_RGB ? 16 : 13;
                     ImageNative.png_gain_map_write (image, target, transfer,
-                        mode.has_suffix ("-rgb") ? 3 : 1);
+                        (mode == HdrRepresentation.GAIN_MAP_RGB ||
+                            mode == HdrRepresentation.GAIN_MAP_HDR_BASE_RGB ||
+                            mode == HdrRepresentation.GAIN_MAP_HLG_BASE_RGB) ? 3 : 1);
                     return;
                 }
                 if (capability.is_jxl_gain_map (settings)) {
                     var mode = capability.representation (settings);
                     if (settings.uses_hlg_gain_map_profile ()) {
                         ImageNative.jxl_gain_map_write_hlg (image, target,
-                            mode == "gain-map-hlg-base-rgb");
+                            mode == HdrRepresentation.GAIN_MAP_HLG_BASE_RGB);
                     } else {
                         ImageNative.jxl_gain_map_write_profile (image, target,
-                            mode == "gain-map-hdr-base" || mode == "gain-map-hdr-base-rgb",
-                            mode == "gain-map-rgb" || mode == "gain-map-hdr-base-rgb");
+                            mode == HdrRepresentation.GAIN_MAP_HDR_BASE || mode == HdrRepresentation.GAIN_MAP_HDR_BASE_RGB,
+                            mode == HdrRepresentation.GAIN_MAP_RGB || mode == HdrRepresentation.GAIN_MAP_HDR_BASE_RGB);
                     }
                     return;
                 }
@@ -219,9 +229,7 @@ namespace ImageKit {
                 throw new ImageError.EXPORT (_("This encoder has no verified HDR output path."));
             }
             var heif = capability.kind == ImageFormat.AVIF || capability.kind == ImageFormat.HEIF;
-            var profile = capability.kind == ImageFormat.GIF || capability.uses_fixed_profile () ||
-                EncoderLayouts.uses_precision_layout (capability, settings) || EncoderLayouts.uses_extended_jpeg (capability, settings)
-                ? "srgb" : settings.profile;
+            var profile = output_profile.token ();
             var encoded = ImageNative.convert_profile (image, profile,
                 settings.bit_depth > 8 ? 16 : 8);
             // These describe the internal working image, not encoded pixels.

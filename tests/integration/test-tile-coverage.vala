@@ -295,7 +295,8 @@ private async void verify_tile_cache_coverage_and_cancellation (string path, str
     }
     assert (pq_tiles[0].texture != null);
     var pq_preview = yield hdr.render_preview (false);
-    var pq_texture = yield presentation_texture_for_pixels (pq_preview, true, new Cancellable ());
+    var pq_texture = yield presentation_texture_for_encoding (pq_preview, PresentationEncoding.PQ,
+        new Cancellable ());
     bool sdr, extended_range;
     assert (describe_texture (pq_texture, out sdr, out extended_range).contains ("PQ"));
     assert (extended_range && !sdr);
@@ -333,7 +334,7 @@ private async void verify_tile_cache_coverage_and_cancellation (string path, str
     var wide_pixels = yield hdr.render_preview (Presentation.worker_tone_map (wide.tone_map,
         wide.encoding));
     var wide_base = yield presentation_texture_for_encoding (wide_pixels, wide.encoding,
-        new Cancellable (), hdr.tone_mode);
+        new Cancellable (), hdr.tone_mapping ());
     var wide_base_download = new Gdk.TextureDownloader (wide_base);
     var wide_tile_download = new Gdk.TextureDownloader (wide_tiles[0].texture);
     wide_base_download.set_format (Gdk.MemoryFormat.R32G32B32A32_FLOAT);

@@ -15,19 +15,18 @@ namespace ImageKit {
     private extern static async Bytes prepare_presentation (Bytes bytes, int encoding, int tone,
         Cancellable stop) throws Error;
 
-    /** Wraps an ImageKit pixel buffer for SDR previews and filmstrips. */
+    /** Wraps an ImageKit pixel buffer for working-space previews. */
     internal static Gdk.Texture texture_for_pixels (PixelBuffer buffer) {
         return create_texture (buffer.bytes, buffer.width, buffer.height, buffer.stride);
     }
 
     /** Builds the selected color texture without relabeling unconverted samples. */
     internal static async Gdk.Texture presentation_texture_for_encoding (PixelBuffer buffer,
-        PresentationEncoding encoding, Cancellable stop, string tone_mode = "automatic") throws Error {
+        PresentationEncoding encoding, Cancellable stop, ToneMappingMode tone = ToneMappingMode.AUTOMATIC) throws Error {
         stop.set_error_if_cancelled ();
         if (encoding == PresentationEncoding.WORKING) {
             return texture_for_pixels (buffer);
         }
-        var tone = ToneMappingMode.for_decode (tone_mode);
         var bytes = yield prepare_presentation (buffer.bytes, (int) encoding, (int) tone, stop);
         stop.set_error_if_cancelled ();
         var texture = create_presentation_texture (bytes, buffer.width, buffer.height, buffer.stride,
@@ -36,12 +35,5 @@ namespace ImageKit {
             throw new ImageError.INVALID_RESPONSE ("Invalid color presentation texture");
         }
         return texture;
-    }
-
-    /** Retains the internal PQ/SDR convenience used by existing consumers and tests. */
-    internal static async Gdk.Texture presentation_texture_for_pixels (PixelBuffer buffer,
-        bool hdr_texture, Cancellable stop) throws Error {
-        return yield presentation_texture_for_encoding (buffer, hdr_texture ? PresentationEncoding.PQ :
-            PresentationEncoding.WORKING, stop);
     }
 }

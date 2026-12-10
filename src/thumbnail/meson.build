@@ -8,7 +8,12 @@ thumbnailer = executable(
 )
 thumbnail_type_sources = []
 thumbnail_fs = import('fs')
-foreach name : ['decoding/decoder-catalog.vala', 'decoding/decoder-types.vala', 'image-error.vala']
+foreach name : [
+  'decoding/decoder-catalog.vala',
+  'decoding/decoder-types.vala',
+  'decoding/glycin-discovery.vala',
+  'image-error.vala',
+]
   thumbnail_type_sources += configure_file(
     input: '../core' / name,
     output: thumbnail_fs.name(name),
@@ -19,7 +24,6 @@ thumbnail_mime_generator = executable(
   'majoris-image-thumbnail-types',
   'mime-registration.vala',
   thumbnail_type_sources,
-  '../../native/glycin-discovery.c',
   dependencies: [gio, gee, json],
   link_with: native_bridge,
   include_directories: include_directories('../../native'),

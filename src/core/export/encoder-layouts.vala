@@ -391,22 +391,25 @@ namespace ImageKit {
         /** Validates explicit channel, component and storage layouts before range checks. */
         internal static void validate_sample_layout (EncoderFormat format, ExportOptions options,
                                                         bool hdr) throws Error {
+            var profile = options.color_profile ();
+            var metadata = options.metadata_mode ();
+            var alpha = options.get_alpha_policy ();
             if (uses_named_exr_channels (format, options)) {
                 named_exr_channel_count (format, options);
                 if (!hdr || !options.lossless || options.bit_depth != 32 ||
-                    options.metadata != "remove-all" || options.get_alpha_policy () != ExportAlphaMode.LEGACY ||
+                    metadata != ExportMetadataMode.REMOVE_ALL || alpha != ExportAlphaMode.LEGACY ||
                     options.width != 0 || options.height != 0 || options.scale != 1 ||
-                    options.profile != "linear-srgb" || format.is_direct_hdr (options) ||
+                    profile != EncoderColorProfile.LINEAR_SRGB || format.is_direct_hdr (options) ||
                     options.retain_page_metadata || options.retain_hdr_mastering ||
                     options.has_hdr_metadata () || options.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS ||
-                    options.peak_luminance_nits != 0 || options.hdr_gamut_policy != "reject") {
+                    options.peak_luminance_nits != 0 || options.gamut_mode () != HdrGamutMode.REJECT) {
                     throw new ImageError.EXPORT ("Named EXR channels require unchanged linear FLOAT planes");
                 }
             }
             if (format.kind == ImageFormat.OPEN_EXR && options.compression == "source-channels" &&
-                (!hdr || !options.lossless || options.profile != "source" ||
-                    options.bit_depth != 0 || options.metadata != "remove-all" ||
-                    options.get_alpha_policy () != ExportAlphaMode.LEGACY || options.width != 0 || options.height != 0 ||
+                (!hdr || !options.lossless || profile != EncoderColorProfile.SOURCE ||
+                    options.bit_depth != 0 || metadata != ExportMetadataMode.REMOVE_ALL ||
+                    alpha != ExportAlphaMode.LEGACY || options.width != 0 || options.height != 0 ||
                     options.scale != 1 || options.retain_page_metadata || options.retain_hdr_mastering ||
                     options.has_hdr_metadata () || options.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS)) {
                 throw new ImageError.EXPORT ("Source-channel EXR requires unchanged source samples and geometry");
@@ -415,8 +418,8 @@ namespace ImageKit {
                 (options.width != 0 || options.height != 0 || options.scale != 1)) {
                 throw new ImageError.EXPORT ("Source-window EXR output requires unchanged geometry");
             }
-            if (uses_extended_jpeg (format, options) && (hdr || options.metadata != "remove-all" ||
-                !(options.profile in new string[] { "source", "srgb" }) ||
+            if (uses_extended_jpeg (format, options) && (hdr || metadata != ExportMetadataMode.REMOVE_ALL ||
+                (profile != EncoderColorProfile.SOURCE && profile != EncoderColorProfile.SRGB) ||
                 (options.compression == "predictive" && !options.lossless) ||
                 (options.lossless && options.bit_depth == 0))) {
                 throw new ImageError.EXPORT ("Extended JPEG requires explicit SDR sample and privacy policy");
@@ -424,14 +427,14 @@ namespace ImageKit {
             if (format.kind == ImageFormat.JPEG && !options.lossless && options.bit_depth == 16) {
                 throw new ImageError.EXPORT ("16-bit JPEG requires predictive lossless coding");
             }
-            var linear_tiff_layout = hdr && format.kind == ImageFormat.TIFF &&
-                !format.is_direct_hdr (options) && uses_precision_layout (format, options);
-            var direct_tiff_layout = hdr && format.kind == ImageFormat.TIFF && format.is_direct_hdr (options) &&
-                uses_precision_layout (format, options);
-            if (uses_precision_layout (format, options) && ((hdr && !linear_tiff_layout && !direct_tiff_layout) ||
-                options.metadata != "remove-all" || !(options.profile in (direct_tiff_layout ?
-                    new string[] { "source", "rec2020" } : linear_tiff_layout ?
-                    new string[] { "source", "linear-srgb" } : new string[] { "source", "srgb" })) ||
+            var explicit_precision = uses_precision_layout (format, options);
+            var hdr_tiff_layout = hdr && format.kind == ImageFormat.TIFF && explicit_precision;
+            var required_profile = hdr_tiff_layout ?
+                (format.is_direct_hdr (options) ? EncoderColorProfile.REC2020 :
+                    EncoderColorProfile.LINEAR_SRGB) : EncoderColorProfile.SRGB;
+            if (explicit_precision && ((hdr && !hdr_tiff_layout) ||
+                metadata != ExportMetadataMode.REMOVE_ALL ||
+                (profile != EncoderColorProfile.SOURCE && profile != required_profile) ||
                 (format.kind != ImageFormat.TIFF && !options.lossless &&
                     precision_layout (format, options) in new string[] { "rgba", "grayscale-alpha" }) ||
                 (format.kind == ImageFormat.JPEG_2000_CODESTREAM && options.compression in

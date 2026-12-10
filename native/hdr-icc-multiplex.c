@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #include "hdr-icc-mpe.h"
 #include "hdr-icc-pcs.h"
 
@@ -275,7 +277,7 @@ static uint8_t *routing_matrix(Profile source, Profile target, size_t *length)
         return NULL;
     }
     *length = 12 + 4 * target.channels * (source.channels + 1);
-    uint8_t *matrix = calloc(1, *length);
+    uint8_t *matrix = g_try_malloc0_n(1, *length);
     if (!matrix) {
         return NULL;
     }
@@ -339,7 +341,7 @@ static uint8_t *build_mpe(const Tag records[MAX_MPE_ELEMENTS], unsigned count,
         }
         bytes += padded;
     }
-    uint8_t *result = calloc(1, bytes);
+    uint8_t *result = g_try_malloc0_n(1, bytes);
     if (!result) {
         return NULL;
     }
@@ -403,7 +405,7 @@ static uint8_t *build_profile(Profile source, Profile target, Tag mpe, bool spec
         }
         bytes += padded;
     }
-    uint8_t *result = calloc(1, bytes);
+    uint8_t *result = g_try_malloc0_n(1, bytes);
     if (!result) {
         return NULL;
     }
@@ -472,28 +474,28 @@ uint8_t *image_hdr_icc_multiplex_compose(const void *source, size_t source_size,
     }
     size_t mpe_size = 0;
     uint8_t *mpe = ok ? build_mpe(records, count, inputs, channels, &mpe_size) : NULL;
-    free(matrix);
+    g_free(matrix);
     if (!mpe) {
         return NULL;
     }
     // Validate direct colorimetric programs here; spectral-only terminal elements
     // are validated after conversion to the existing bounded XYZ contract.
     if (!spectral && !image_hdr_icc_mpe_supported_device(mpe, mpe_size, inputs)) {
-        free(mpe);
+        g_free(mpe);
         return NULL;
     }
     size_t size;
     uint8_t *profile = build_profile(input, output, (Tag){mpe, mpe_size}, spectral, &size);
-    free(mpe);
+    g_free(mpe);
     if (!profile) {
         return NULL;
     }
     if (image_hdr_icc_pcs_requires_projection(profile, size)) {
         uint8_t *projected = image_hdr_icc_pcs_project(profile, size, &size);
-        free(profile);
+        g_free(profile);
         profile = projected;
     } else if (spectral) {
-        free(profile);
+        g_free(profile);
         profile = NULL;
     }
     if (profile) {
@@ -514,7 +516,7 @@ bool image_hdr_icc_multiplex_configure(const uint8_t *profile, size_t size)
         (!find_tag(inspected, "M2B1").data && !find_tag(inspected, "M2S1").data)) {
         return false;
     }
-    Visualization *config = malloc(sizeof(*config) + size);
+    Visualization *config = g_try_malloc(sizeof(*config) + size);
     if (!config) {
         return false;
     }
@@ -522,7 +524,7 @@ bool image_hdr_icc_multiplex_configure(const uint8_t *profile, size_t size)
     memcpy(config->data, profile, size);
     Visualization *expected = NULL;
     if (!atomic_compare_exchange_strong(&request_visualization, &expected, config)) {
-        free(config);
+        g_free(config);
         return false;
     }
     return true;

@@ -109,6 +109,336 @@ namespace ImageKit {
         }
     }
 
+    /** Closed internal profile choices. */
+    internal enum EncoderColorProfile {
+        /** Invalid external token; never a valid processing choice. */
+        INVALID,
+        /** Existing source policy. */
+        SOURCE,
+        /** Existing srgb policy. */
+        SRGB,
+        /** Existing display-p3 policy. */
+        DISPLAY_P3,
+        /** Existing adobe-rgb policy. */
+        ADOBE_RGB,
+        /** Existing prophoto policy. */
+        PROPHOTO,
+        /** Existing rec2020-sdr policy. */
+        REC2020_SDR,
+        /** Existing rec2020 policy. */
+        REC2020,
+        /** Existing linear-srgb policy. */
+        LINEAR_SRGB;
+
+        /** Parses a legacy token at the compatibility boundary. */
+        internal static EncoderColorProfile from_token (string token) {
+            switch (token) {
+                case "source":
+                    return SOURCE;
+                case "srgb":
+                    return SRGB;
+                case "display-p3":
+                    return DISPLAY_P3;
+                case "adobe-rgb":
+                    return ADOBE_RGB;
+                case "prophoto":
+                    return PROPHOTO;
+                case "rec2020-sdr":
+                    return REC2020_SDR;
+                case "rec2020":
+                    return REC2020;
+                case "linear-srgb":
+                    return LINEAR_SRGB;
+                default:
+                    return INVALID;
+            }
+        }
+
+        /** Encodes a validated choice using the original wire token. */
+        internal string token () {
+            switch (this) {
+                case SOURCE:
+                    return "source";
+                case SRGB:
+                    return "srgb";
+                case DISPLAY_P3:
+                    return "display-p3";
+                case ADOBE_RGB:
+                    return "adobe-rgb";
+                case PROPHOTO:
+                    return "prophoto";
+                case REC2020_SDR:
+                    return "rec2020-sdr";
+                case REC2020:
+                    return "rec2020";
+                case LINEAR_SRGB:
+                    return "linear-srgb";
+                default:
+                    return "";
+            }
+        }
+    }
+
+    /** Closed internal metadata choices. */
+    internal enum ExportMetadataMode {
+        /** Invalid external token; never a valid processing choice. */
+        INVALID,
+        /** Existing preserve policy. */
+        PRESERVE,
+        /** Existing remove-all policy. */
+        REMOVE_ALL,
+        /** Existing remove-gps policy. */
+        REMOVE_GPS,
+        /** Existing remove-identifying policy. */
+        REMOVE_IDENTIFYING,
+        /** Existing compatible policy. */
+        COMPATIBLE;
+
+        /** Parses a legacy token at the compatibility boundary. */
+        internal static ExportMetadataMode from_token (string token) {
+            switch (token) {
+                case "preserve":
+                    return PRESERVE;
+                case "remove-all":
+                    return REMOVE_ALL;
+                case "remove-gps":
+                    return REMOVE_GPS;
+                case "remove-identifying":
+                    return REMOVE_IDENTIFYING;
+                case "compatible":
+                    return COMPATIBLE;
+                default:
+                    return INVALID;
+            }
+        }
+
+        /** Encodes a validated choice using the original wire token. */
+        internal string token () {
+            switch (this) {
+                case PRESERVE:
+                    return "preserve";
+                case REMOVE_ALL:
+                    return "remove-all";
+                case REMOVE_GPS:
+                    return "remove-gps";
+                case REMOVE_IDENTIFYING:
+                    return "remove-identifying";
+                case COMPATIBLE:
+                    return "compatible";
+                default:
+                    return "";
+            }
+        }
+    }
+
+    /** Closed internal hdr representation choices. */
+    internal enum HdrRepresentation {
+        /** Invalid external token; never a valid processing choice. */
+        INVALID,
+        /** Existing legacy policy. */
+        LEGACY,
+        /** Existing pq policy. */
+        PQ,
+        /** Existing hlg policy. */
+        HLG,
+        /** Existing gain-map policy. */
+        GAIN_MAP,
+        /** Existing gain-map-hdr-base policy. */
+        GAIN_MAP_HDR_BASE,
+        /** Existing gain-map-rgb policy. */
+        GAIN_MAP_RGB,
+        /** Existing gain-map-hdr-base-rgb policy. */
+        GAIN_MAP_HDR_BASE_RGB,
+        /** Existing gain-map-hlg-base policy. */
+        GAIN_MAP_HLG_BASE,
+        /** Existing gain-map-hlg-base-rgb policy. */
+        GAIN_MAP_HLG_BASE_RGB,
+        /** Existing linear policy. */
+        LINEAR;
+
+        /** Parses a legacy token at the compatibility boundary. */
+        internal static HdrRepresentation from_token (string token) {
+            switch (token) {
+                case "legacy":
+                    return LEGACY;
+                case "pq":
+                    return PQ;
+                case "hlg":
+                    return HLG;
+                case "gain-map":
+                    return GAIN_MAP;
+                case "gain-map-hdr-base":
+                    return GAIN_MAP_HDR_BASE;
+                case "gain-map-rgb":
+                    return GAIN_MAP_RGB;
+                case "gain-map-hdr-base-rgb":
+                    return GAIN_MAP_HDR_BASE_RGB;
+                case "gain-map-hlg-base":
+                    return GAIN_MAP_HLG_BASE;
+                case "gain-map-hlg-base-rgb":
+                    return GAIN_MAP_HLG_BASE_RGB;
+                case "linear":
+                    return LINEAR;
+                default:
+                    return INVALID;
+            }
+        }
+
+        /** Encodes a validated choice using the original wire token. */
+        internal string token () {
+            switch (this) {
+                case LEGACY:
+                    return "legacy";
+                case PQ:
+                    return "pq";
+                case HLG:
+                    return "hlg";
+                case GAIN_MAP:
+                    return "gain-map";
+                case GAIN_MAP_HDR_BASE:
+                    return "gain-map-hdr-base";
+                case GAIN_MAP_RGB:
+                    return "gain-map-rgb";
+                case GAIN_MAP_HDR_BASE_RGB:
+                    return "gain-map-hdr-base-rgb";
+                case GAIN_MAP_HLG_BASE:
+                    return "gain-map-hlg-base";
+                case GAIN_MAP_HLG_BASE_RGB:
+                    return "gain-map-hlg-base-rgb";
+                case LINEAR:
+                    return "linear";
+                default:
+                    return "";
+            }
+        }
+    }
+
+    /** Closed internal hdr gamut policy choices. */
+    internal enum HdrGamutMode {
+        /** Invalid external token; never a valid processing choice. */
+        INVALID,
+        /** Existing reject policy. */
+        REJECT,
+        /** Existing clip policy. */
+        CLIP,
+        /** Existing compress policy. */
+        COMPRESS;
+
+        /** Parses a legacy token at the compatibility boundary. */
+        internal static HdrGamutMode from_token (string token) {
+            switch (token) {
+                case "reject":
+                    return REJECT;
+                case "clip":
+                    return CLIP;
+                case "compress":
+                    return COMPRESS;
+                default:
+                    return INVALID;
+            }
+        }
+
+        /** Encodes a validated choice using the original wire token. */
+        internal string token () {
+            switch (this) {
+                case REJECT:
+                    return "reject";
+                case CLIP:
+                    return "clip";
+                case COMPRESS:
+                    return "compress";
+                default:
+                    return "";
+            }
+        }
+    }
+
+    /** Closed internal mastering display choices. */
+    internal enum MasteringDisplay {
+        /** Invalid external token; never a valid processing choice. */
+        INVALID,
+        /** Existing none policy. */
+        NONE,
+        /** Existing rec2020 policy. */
+        REC2020,
+        /** Existing display-p3 policy. */
+        DISPLAY_P3,
+        /** Existing srgb policy. */
+        SRGB;
+
+        /** Parses a legacy token at the compatibility boundary. */
+        internal static MasteringDisplay from_token (string token) {
+            switch (token) {
+                case "none":
+                    return NONE;
+                case "rec2020":
+                    return REC2020;
+                case "display-p3":
+                    return DISPLAY_P3;
+                case "srgb":
+                    return SRGB;
+                default:
+                    return INVALID;
+            }
+        }
+
+        /** Encodes a validated choice using the original wire token. */
+        internal string token () {
+            switch (this) {
+                case NONE:
+                    return "none";
+                case REC2020:
+                    return "rec2020";
+                case DISPLAY_P3:
+                    return "display-p3";
+                case SRGB:
+                    return "srgb";
+                default:
+                    return "";
+            }
+        }
+    }
+
+    /** Closed internal sequence timing choices. */
+    internal enum SequenceTiming {
+        /** Invalid external token; never a valid processing choice. */
+        INVALID,
+        /** Existing exact policy. */
+        EXACT,
+        /** Existing nearest policy. */
+        NEAREST,
+        /** Existing constant policy. */
+        CONSTANT;
+
+        /** Parses a legacy token at the compatibility boundary. */
+        internal static SequenceTiming from_token (string token) {
+            switch (token) {
+                case "exact":
+                    return EXACT;
+                case "nearest":
+                    return NEAREST;
+                case "constant":
+                    return CONSTANT;
+                default:
+                    return INVALID;
+            }
+        }
+
+        /** Encodes a validated choice using the original wire token. */
+        internal string token () {
+            switch (this) {
+                case EXACT:
+                    return "exact";
+                case NEAREST:
+                    return "nearest";
+                case CONSTANT:
+                    return "constant";
+                default:
+                    return "";
+            }
+        }
+    }
+
     /** Validated target-format, quality, color and metadata settings for export. */
     public class ExportOptions : Object {
         /** Requested output format identifier or filename extension. */
@@ -182,7 +512,7 @@ namespace ImageKit {
         /** Positive constant frame duration in milliseconds; zero for nonconstant timing. */
         public int sequence_duration_ms { get; set; }
         /**
-         * Creates ordinary image-conversion settings without changing the ABI 2 defaults.
+         * Creates ordinary image-conversion settings without changing the ABI 3 defaults.
          * Preserves source range and continuous alpha, selects source-aware precision, and
          * retains descriptive metadata on compatible paths. Set fidelity-sdr to explicitly
          * permit tone mapping, or composite with a chosen background for opaque formats.
@@ -196,7 +526,7 @@ namespace ImageKit {
             settings.set_range_mode (ExportRangeMode.FIDELITY);
             settings.bit_depth = 0;
             settings.set_alpha_policy (ExportAlphaMode.PRESERVE);
-            settings.metadata = "compatible";
+            settings.set_metadata_mode (ExportMetadataMode.COMPATIBLE);
             settings.lossless = settings.format in new string[] { "png", "apng", "tiff", "tif",
                 "webp", "jxl", "jp2", "j2k", "exr", "pfm" };
             return settings;
@@ -231,6 +561,71 @@ namespace ImageKit {
             background_green = green;
             background_blue = blue;
             set_alpha_policy (ExportAlphaMode.COMPOSITE);
+        }
+
+        /** Interprets the compatibility profile property as a closed policy. */
+        internal EncoderColorProfile color_profile () {
+            return EncoderColorProfile.from_token (profile);
+        }
+
+        /** Assigns the typed profile choice through the existing wire property. */
+        internal void set_color_profile (EncoderColorProfile mode) {
+            profile = mode.token ();
+        }
+
+        /** Interprets the compatibility metadata property as a closed policy. */
+        internal ExportMetadataMode metadata_mode () {
+            return ExportMetadataMode.from_token (metadata);
+        }
+
+        /** Assigns the typed metadata choice through the existing wire property. */
+        internal void set_metadata_mode (ExportMetadataMode mode) {
+            metadata = mode.token ();
+        }
+
+        /** Interprets the compatibility hdr_representation property as a closed policy. */
+        internal HdrRepresentation representation_mode () {
+            return HdrRepresentation.from_token (hdr_representation);
+        }
+
+        /** Assigns the typed hdr_representation choice through the existing wire property. */
+        internal void set_representation_mode (HdrRepresentation mode) {
+            hdr_representation = mode.token ();
+        }
+
+        /** Interprets the compatibility hdr_gamut_policy property as a closed policy. */
+        internal HdrGamutMode gamut_mode () {
+            return HdrGamutMode.from_token (hdr_gamut_policy);
+        }
+
+        /** Assigns the typed hdr_gamut_policy choice through the existing wire property. */
+        internal void set_gamut_mode (HdrGamutMode mode) {
+            hdr_gamut_policy = mode.token ();
+        }
+
+        /** Interprets the compatibility mastering_display property as a closed policy. */
+        internal MasteringDisplay mastering_mode () {
+            return MasteringDisplay.from_token (mastering_display);
+        }
+
+        /** Assigns the typed mastering_display choice through the existing wire property. */
+        internal void set_mastering_mode (MasteringDisplay mode) {
+            mastering_display = mode.token ();
+        }
+
+        /** Interprets the compatibility sequence_timing property as a closed policy. */
+        internal SequenceTiming timing_mode () {
+            return SequenceTiming.from_token (sequence_timing);
+        }
+
+        /** Assigns the typed sequence_timing choice through the existing wire property. */
+        internal void set_timing_mode (SequenceTiming mode) {
+            sequence_timing = mode.token ();
+        }
+
+        /** Returns the validated export tone policy without applying decode fallback. */
+        internal ToneMappingMode tone_mapping () {
+            return ToneMappingMode.from_token (tone_mode);
         }
 
         /** Interprets the legacy range property at the internal policy boundary. */
@@ -310,27 +705,24 @@ namespace ImageKit {
                 throw new ImageError.EXPORT (_("Invalid export options."));
             }
             if (range_mode () == ExportRangeMode.INVALID ||
-                get_alpha_policy () == ExportAlphaMode.INVALID || ToneMappingMode.from_token (tone_mode) == ToneMappingMode.INVALID ||
-                !(metadata in new string[] {
-                    "preserve", "remove-all", "remove-gps", "remove-identifying", "compatible"
-                }) || !valid_background (background_red) ||
+                get_alpha_policy () == ExportAlphaMode.INVALID ||
+                tone_mapping () == ToneMappingMode.INVALID ||
+                metadata_mode () == ExportMetadataMode.INVALID || !valid_background (background_red) ||
                 !valid_background (background_green) || !valid_background (background_blue)) {
                 throw new ImageError.EXPORT (_("Invalid export policy."));
             }
-            if (!(hdr_representation in new string[] { "legacy", "pq", "hlg", "gain-map",
-                "gain-map-hdr-base", "gain-map-rgb", "gain-map-hdr-base-rgb",
-                "gain-map-hlg-base", "gain-map-hlg-base-rgb", "linear" }) ||
+            if (representation_mode () == HdrRepresentation.INVALID ||
                 !reference_white_nits.is_finite () ||
                 reference_white_nits < 1 || reference_white_nits > 10000 ||
                 !peak_luminance_nits.is_finite () || peak_luminance_nits < 0 ||
                 peak_luminance_nits > 10000) {
                 throw new ImageError.EXPORT (_("Invalid HDR representation or luminance."));
             }
-            if (retain_page_metadata && (metadata == "remove-all" ||
+            if (retain_page_metadata && (metadata_mode () == ExportMetadataMode.REMOVE_ALL ||
                 !(format.down () in new string[] { "tif", "tiff" })) ||
                 retain_hdr_mastering && (!(format.down () in new string[] {
                     "png", "heif", "heic", "avif", "tiff", "tif" }) ||
-                    mastering_display != "none" || retain_page_metadata)) {
+                    mastering_mode () != MasteringDisplay.NONE || retain_page_metadata)) {
                 throw new ImageError.EXPORT ("Incompatible source metadata retention policy");
             }
             if (!jxl_min_nits.is_finite () || jxl_min_nits < 0 || jxl_min_nits > 10000 ||
@@ -367,7 +759,7 @@ namespace ImageKit {
 
         /** Identifies static HDR metadata explicitly supplied by the caller. */
         internal bool has_hdr_metadata () {
-            return mastering_display != "none" || mastering_min_nits != 0 ||
+            return mastering_mode () != MasteringDisplay.NONE || mastering_min_nits != 0 ||
                 mastering_max_nits != 0 || max_cll_nits != 0 || max_fall_nits != 0;
         }
 
@@ -378,11 +770,11 @@ namespace ImageKit {
 
         /** Validates metadata ranges and the explicit automatic measurement policy. */
         private void validate_hdr_metadata () throws Error {
-            if (!(hdr_gamut_policy in new string[] { "reject", "clip", "compress" }) ||
-                !(mastering_display in new string[] { "none", "rec2020", "display-p3", "srgb" }) ||
+            if (gamut_mode () == HdrGamutMode.INVALID ||
+                mastering_mode () == MasteringDisplay.INVALID ||
                 !mastering_min_nits.is_finite () || !mastering_max_nits.is_finite () ||
                 mastering_min_nits < 0 || mastering_max_nits > 10000 ||
-                (mastering_display == "none" ? mastering_min_nits != 0 || mastering_max_nits != 0 :
+                (mastering_mode () == MasteringDisplay.NONE ? mastering_min_nits != 0 || mastering_max_nits != 0 :
                     mastering_max_nits < 1 || mastering_min_nits >= mastering_max_nits ||
                     (mastering_min_nits > 0 && mastering_min_nits < 0.0001)) ||
                 (!measures_hdr_light () && (max_cll_nits < 0 || max_cll_nits > 10000 ||
@@ -394,25 +786,25 @@ namespace ImageKit {
 
         /** Marks the new direct HDR modes and policies that require wire version 8. */
         internal bool requires_extended_hdr_protocol () {
-            return hdr_gamut_policy != "reject" || has_hdr_metadata () ||
-                (hdr_representation == "hlg" && peak_luminance_nits != 0 &&
+            return gamut_mode () != HdrGamutMode.REJECT || has_hdr_metadata () ||
+                (representation_mode () == HdrRepresentation.HLG && peak_luminance_nits != 0 &&
                     peak_luminance_nits != 1000) ||
-                ((hdr_representation == "pq" || hdr_representation == "hlg") &&
+                ((representation_mode () == HdrRepresentation.PQ || representation_mode () == HdrRepresentation.HLG) &&
                     (format.down () in new string[] { "jxl", "tif", "tiff" }));
         }
 
         /** Distinguishes explicit sequence-only options from the still-export defaults. */
         internal bool has_sequence_policy () {
-            return sequence_loop_count != -1 || sequence_timing != "exact" ||
+            return sequence_loop_count != -1 || timing_mode () != SequenceTiming.EXACT ||
                 sequence_duration_ms != 0;
         }
 
         /** Rejects incoherent timing and repeat overrides before staging any pixels. */
         internal void validate_sequence_policy () throws Error {
             if (sequence_loop_count < -1 || sequence_loop_count > 65535 ||
-                !(sequence_timing in new string[] { "exact", "nearest", "constant" }) ||
+                timing_mode () == SequenceTiming.INVALID ||
                 sequence_duration_ms < 0 || sequence_duration_ms > 16777215 ||
-                ((sequence_timing == "constant") != (sequence_duration_ms > 0))) {
+                ((timing_mode () == SequenceTiming.CONSTANT) != (sequence_duration_ms > 0))) {
                 throw new ImageError.EXPORT ("Invalid sequence timing or loop policy");
             }
         }
@@ -420,25 +812,35 @@ namespace ImageKit {
         /** Marks policies that an older worker would silently ignore or misinterpret. */
         internal bool requires_policy_protocol () {
             return range_mode () != ExportRangeMode.LEGACY || get_alpha_policy () != ExportAlphaMode.LEGACY || bit_depth == 0 ||
-                profile == "linear-srgb" || profile == "rec2020" || profile == "rec2020-sdr" ||
-                metadata == "compatible";
+                color_profile () == EncoderColorProfile.LINEAR_SRGB ||
+                color_profile () == EncoderColorProfile.REC2020 ||
+                color_profile () == EncoderColorProfile.REC2020_SDR ||
+                metadata_mode () == ExportMetadataMode.COMPATIBLE;
         }
 
         /** Identifies HLG-base gain maps that require worker protocol 15. */
         internal bool uses_hlg_gain_map_profile () {
-            return hdr_representation == "gain-map-hlg-base" ||
-                hdr_representation == "gain-map-hlg-base-rgb";
+            return representation_mode () == HdrRepresentation.GAIN_MAP_HLG_BASE ||
+                representation_mode () == HdrRepresentation.GAIN_MAP_HLG_BASE_RGB;
         }
 
         /** Identifies JPEG XL gain-map profiles that require worker protocol 14 or newer. */
         internal bool uses_extended_gain_map_profile () {
-            return hdr_representation in new string[] { "gain-map-hdr-base", "gain-map-rgb",
-                "gain-map-hdr-base-rgb" } || uses_hlg_gain_map_profile ();
+            return representation_mode () in new HdrRepresentation[] {
+                    HdrRepresentation.GAIN_MAP_HDR_BASE,
+                    HdrRepresentation.GAIN_MAP_RGB,
+                    HdrRepresentation.GAIN_MAP_HDR_BASE_RGB
+                } || uses_hlg_gain_map_profile ();
+        }
+
+        /** Returns the existing worker output suffix, including the Ultra HDR JPEG carrier. */
+        internal string output_extension () {
+            return format == "uhdr" ? "jpg" : format;
         }
 
         /** Requires a worker that understands representation and luminance settings. */
         internal bool requires_hdr_protocol () {
-            return requires_extended_hdr_protocol () || hdr_representation != "legacy" ||
+            return requires_extended_hdr_protocol () || representation_mode () != HdrRepresentation.LEGACY ||
                 reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS ||
                 peak_luminance_nits != 0 || (format == "png" &&
                 (range_mode () == ExportRangeMode.PRESERVE || output_hdr (false)));

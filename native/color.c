@@ -526,6 +526,12 @@ VipsImage *image_codec_to_linear_hlg(VipsImage *image, double peak_nits, double 
     return to_linear(image, TRUE, peak_nits, gamma, error);
 }
 
+/** Holds the immutable destination gamut and tone policy for lazy evaluation. */
+typedef struct {
+    int mode;
+    int primaries;
+} ToneMapContext;
+
 /** Evaluates SDR output on demand using the same bounded kernel as GTK presentation. */
 static int tone_map_generate(VipsRegion *output, void *sequence, void *input,
                              void *context, gboolean *stop)
@@ -533,7 +539,7 @@ static int tone_map_generate(VipsRegion *output, void *sequence, void *input,
     (void)input;
     (void)stop;
     VipsRegion *source = sequence;
-    const int mode = GPOINTER_TO_INT(context);
+    const ToneMapContext *policy = context;
     VipsRect area = output->valid;
     if (vips_region_prepare(source, &area)) {
         return -1;
@@ -544,13 +550,13 @@ static int tone_map_generate(VipsRegion *output, void *sequence, void *input,
         float *dst = (float *)VIPS_REGION_ADDR(output, area.left, y);
         for (int x = 0; x < area.width; x++, src += bands, dst += bands) {
             const double rgb[] = {src[0], src[1], src[2]};
-            double mapped[3];
-            if (!image_codec_tone_map_rgb(rgb, 1, mode, mapped)) {
+            double working[3];
+            if (!image_codec_tone_map_working_rgb(rgb, policy->primaries, policy->mode, working)) {
                 vips_error("ImageKit", "%s", "Invalid HDR tone-mapping sample");
                 return -1;
             }
             for (int channel = 0; channel < 3; channel++) {
-                dst[channel] = (float)mapped[channel];
+                dst[channel] = (float)working[channel];
             }
             if (bands == 4) {
                 dst[3] = src[3];
@@ -561,9 +567,11 @@ static int tone_map_generate(VipsRegion *output, void *sequence, void *input,
 }
 
 /** Creates a lazy SDR image without modifying the source or its straight alpha. */
-VipsImage *image_codec_tone_map(VipsImage *image, int mode, GError **error)
+VipsImage *image_codec_tone_map_for_primaries(VipsImage *image, int mode, int primaries,
+                                             GError **error)
 {
-    if (!image || mode < 0 || mode > 2) {
+    if (!image || mode < 0 || mode > 2 ||
+        (primaries != 1 && primaries != 9 && primaries != 12)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "Invalid tone-mapping input or mode");
         return NULL;
@@ -577,6 +585,14 @@ VipsImage *image_codec_tone_map(VipsImage *image, int mode, GError **error)
                             "Expected float32 RGB or RGBA working samples");
         return NULL;
     }
+    g_autofree ToneMapContext *policy = g_try_new(ToneMapContext, 1);
+    if (!policy) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                            "Cannot allocate tone-mapping policy");
+        return NULL;
+    }
+    policy->mode = mode;
+    policy->primaries = primaries;
     g_autoptr(VipsImage) result = vips_image_new();
     if (vips_image_pipelinev(result, VIPS_DEMAND_STYLE_THINSTRIP, linear, NULL)) {
         goto fail;
@@ -587,8 +603,11 @@ VipsImage *image_codec_tone_map(VipsImage *image, int mode, GError **error)
     vips_image_set_int(result, "majoris-image-working-linear", 1);
     vips_image_set_int(result, "majoris-image-tone-mapped", 1);
     vips_image_set_int(result, "majoris-image-hdr", 0);
+    ToneMapContext *context = policy;
+    g_object_set_data_full(G_OBJECT(result), "imagekit-tone-map-policy",
+                           g_steal_pointer(&policy), g_free);
     if (vips_image_generate(result, vips_start_one, tone_map_generate, vips_stop_one,
-                            linear, GINT_TO_POINTER(mode))) {
+                            linear, context)) {
         goto fail;
     }
     return g_steal_pointer(&result);
@@ -597,4 +616,10 @@ fail:
                 vips_error_buffer());
     vips_error_clear();
     return NULL;
+}
+
+/** Preserves the existing sRGB preview and thumbnail tone-mapping contract. */
+VipsImage *image_codec_tone_map(VipsImage *image, int mode, GError **error)
+{
+    return image_codec_tone_map_for_primaries(image, mode, 1, error);
 }

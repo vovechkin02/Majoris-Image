@@ -11,7 +11,7 @@
 #include "bridge.h"
 #include "hdr-transfer.h"
 #include "hdr-metadata.h"
-#include "motion-photo.h"
+#include "pixel-transport-validation.h"
 #include "sequence-writer.h"
 
 static VipsImage *constant_image(float value, gboolean alpha)
@@ -1121,132 +1121,15 @@ static void gainmap_pair_roundtrip(gconstpointer data)
 
 #endif
 
-/** Appends an explicit bounded JPEG APP1 metadata segment. */
-static void append_motion_app1(GByteArray *bytes, const guint8 *payload, size_t size)
-{
-    g_assert_cmpuint(size, <=, 65533);
-    const guint8 header[] = {0xff, 0xe1, (guint8)((size + 2) >> 8), (guint8)(size + 2)};
-    g_byte_array_append(bytes, header, sizeof(header));
-    g_byte_array_append(bytes, payload, size);
-}
-
-/** Appends one Extended XMP fragment with an explicit offset and declared total. */
-static void append_motion_extension(GByteArray *bytes, const char *guid, const guint8 *xml,
-                                    guint32 total, guint32 offset, guint32 size)
-{
-    const char signature[] = "http://ns.adobe.com/xmp/extension/";
-    g_autoptr(GByteArray) packet = g_byte_array_new();
-    guint32 fields[] = {GUINT32_TO_BE(total), GUINT32_TO_BE(offset)};
-    g_byte_array_append(packet, (const guint8 *)signature, sizeof(signature));
-    g_byte_array_append(packet, (const guint8 *)guid, 32);
-    g_byte_array_append(packet, (const guint8 *)fields, sizeof(fields));
-    g_byte_array_append(packet, xml + offset, size);
-    append_motion_app1(bytes, packet->data, packet->len);
-}
-
-/** Checks metadata-driven range discovery without needing any video decoder. */
-static void motion_container_reference(void)
+/** Verifies finite samples, alpha and both private pixel transport identities. */
+static void pixel_transport_validation(void)
 {
     g_autoptr(GError) error = NULL;
-    g_autofree char *directory = g_dir_make_tmp("majoris-image-motion-XXXXXX", &error);
+    g_autofree char *directory = g_dir_make_tmp("majoris-image-pixels-XXXXXX", &error);
     g_assert_no_error(error);
-    g_autofree char *path = g_build_filename(directory, "motion.jpg", NULL);
-    const unsigned char video[] = {
-        0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0,
-        0, 0, 0, 9, 'm', 'o', 'o', 'v', 0,
-        0, 0, 0, 9, 'm', 'd', 'a', 't', 0
-    };
-    // Minimal marker fixture tests the inspector, not JPEG or video decoding.
-    const char xmp[] = "http://ns.adobe.com/xap/1.0/\0"
-        "<r:RDF xmlns:r='http://www.w3.org/1999/02/22-rdf-syntax-ns#' "
-        "xmlns:g='http://ns.google.com/photos/1.0/camera/' "
-        "xmlns:c='http://ns.google.com/photos/1.0/container/' "
-        "xmlns:i='http://ns.google.com/photos/1.0/container/item/'>"
-        "<r:Description g:MotionPhoto='1' g:MotionPhotoPresentationTimestampUs='42000'>"
-        "<c:Directory><r:Seq><r:li><c:Item i:Mime='image/jpeg' i:Semantic='Primary'/>"
-        "</r:li><r:li><c:Item i:Mime='video/mp4' i:Semantic='MotionPhoto' i:Length='34'/>"
-        "</r:li></r:Seq></c:Directory></r:Description></r:RDF>";
-    size_t segment_size = sizeof(xmp) + 1;
-    const unsigned char header[] = {0xff, 0xd8, 0xff, 0xe1,
-        (unsigned char)(segment_size >> 8), (unsigned char)segment_size};
-    const unsigned char scan[] = {0xff, 0xda, 0, 2, 0xff, 0xd9};
+    g_assert_nonnull(directory);
+    g_autofree char *path = g_build_filename(directory, "pixels", NULL);
     g_autoptr(GByteArray) bytes = g_byte_array_new();
-    g_byte_array_append(bytes, header, sizeof(header));
-    g_byte_array_append(bytes, (const guint8 *)xmp, sizeof(xmp) - 1);
-    g_byte_array_append(bytes, scan, sizeof(scan));
-    size_t expected_offset = bytes->len;
-    g_byte_array_append(bytes, video, sizeof(video));
-    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
-    g_assert_no_error(error);
-    int64_t offset, length, timestamp;
-    int kind;
-    g_assert_cmpint(image_motion_probe(path, &offset, &length, &timestamp, &kind), ==, 1);
-    g_assert_cmpint(offset, ==, expected_offset);
-    g_assert_cmpint(length, ==, sizeof(video));
-    g_assert_cmpint(timestamp, ==, 42000);
-    g_assert_cmpint(kind, ==, 1);
-    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len - 1, &error));
-    g_assert_no_error(error);
-    g_assert_cmpint(image_motion_probe(path, &offset, &length, &timestamp, &kind), ==, -1);
-    g_assert_true(g_file_set_contents(path, (const char *)video, sizeof(video), &error));
-    g_assert_no_error(error);
-    g_assert_cmpint(image_motion_companion_size(path), ==, sizeof(video));
-    g_assert_cmpint(image_motion_probe(path, &offset, &length, &timestamp, &kind), ==, 0);
-    // The extension can precede the standard XMP packet and arrive out of order.
-    const char standard[] = "http://ns.adobe.com/xap/1.0/";
-    const guint8 *xml = (const guint8 *)xmp + sizeof(standard);
-    guint32 xml_length = sizeof(xmp) - 1 - sizeof(standard);
-    g_autofree char *digest = g_compute_checksum_for_data(G_CHECKSUM_MD5, xml, xml_length);
-    g_autofree char *guid = g_ascii_strup(digest, -1);
-    g_autofree char *link = g_strdup_printf("<r:RDF "
-        "xmlns:r='http://www.w3.org/1999/02/22-rdf-syntax-ns#' "
-        "xmlns:n='http://ns.adobe.com/xmp/note/'><r:Description n:HasExtendedXMP='%s'/>"
-        "</r:RDF>", guid);
-    g_autoptr(GByteArray) linked = g_byte_array_new();
-    g_byte_array_append(linked, (const guint8 *)standard, sizeof(standard));
-    g_byte_array_append(linked, (const guint8 *)link, strlen(link));
-    const guint8 soi[] = {0xff, 0xd8};
-    g_byte_array_set_size(bytes, 0);
-    g_byte_array_append(bytes, soi, sizeof(soi));
-    append_motion_extension(bytes, guid, xml, xml_length, 20, xml_length - 20);
-    append_motion_app1(bytes, linked->data, linked->len);
-    append_motion_extension(bytes, guid, xml, xml_length, 0, 20);
-    g_byte_array_append(bytes, scan, sizeof(scan));
-    expected_offset = bytes->len;
-    g_byte_array_append(bytes, video, sizeof(video));
-    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
-    g_assert_no_error(error);
-    g_assert_cmpint(image_motion_probe(path, &offset, &length, &timestamp, &kind), ==, 1);
-    g_assert_cmpint(offset, ==, expected_offset);
-    g_assert_cmpint(timestamp, ==, 42000);
-    // Break the reconstructed digest, without changing the marker's framing.
-    bytes->data[2 + 4 + sizeof("http://ns.adobe.com/xmp/extension/") + 40] ^= 1;
-    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
-    g_assert_no_error(error);
-    g_assert_cmpint(image_motion_probe(path, &offset, &length, &timestamp, &kind), ==, -1);
-    const guint8 exif[] = {
-        0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00,
-        0x00, 0x08, 0x00, 0x01, 0x87, 0x69, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01,
-        0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x92, 0x7c,
-        0x00, 0x07, 0x00, 0x00, 0x00, 0x45, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00,
-        0x00, 0x00, 0x41, 0x70, 0x70, 0x6c, 0x65, 0x20, 0x69, 0x4f, 0x53, 0x00,
-        0x00, 0x01, 0x4d, 0x4d, 0x00, 0x01, 0x00, 0x11, 0x00, 0x02, 0x00, 0x00,
-        0x00, 0x25, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x30, 0x31,
-        0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x2d, 0x38, 0x39, 0x41, 0x42, 0x2d,
-        0x43, 0x44, 0x45, 0x46, 0x2d, 0x30, 0x31, 0x32, 0x33, 0x2d, 0x34, 0x35,
-        0x36, 0x37, 0x38, 0x39, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x00,
-    };
-    g_byte_array_set_size(bytes, 0);
-    g_byte_array_append(bytes, soi, sizeof(soi));
-    append_motion_app1(bytes, exif, sizeof(exif));
-    g_byte_array_append(bytes, scan, sizeof(scan));
-    g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
-    g_assert_no_error(error);
-    int status;
-    g_autofree char *identifier = image_motion_identifier(path, &status);
-    g_assert_cmpint(status, ==, 1);
-    g_assert_cmpstr(identifier, ==, "01234567-89AB-CDEF-0123-456789ABCDEF");
-    g_byte_array_set_size(bytes, 0);
     const unsigned char pixel_header[] = {'M', 'I', 'F', '1', 0, 0, 0, 1, 0, 0, 0, 1};
     float pixel[] = {2.0f, -0.1f, 0.5f, 1.0f};
     g_byte_array_append(bytes, pixel_header, sizeof(pixel_header));
@@ -1277,7 +1160,7 @@ int main(int argc, char **argv)
     vips_cache_set_max(0);
     vips_concurrency_set(2);
     g_test_add_func("/imaging/linear-alpha", linear_reference);
-    g_test_add_func("/imaging/motion-container-reference", motion_container_reference);
+    g_test_add_func("/imaging/pixel-transport-validation", pixel_transport_validation);
     g_test_add_func("/imaging/pq-reference-white", pq_reference);
     g_test_add_func("/imaging/hdr-transfer-encoding", hdr_transfer_reference);
     g_test_add_func("/imaging/direct-hdr-roundtrip", direct_hdr_roundtrip);

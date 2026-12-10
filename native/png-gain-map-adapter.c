@@ -26,7 +26,7 @@ VipsImage *image_codec_png_gain_map_read(const char *path, GError **error)
             "Cannot allocate decoded PNG gain-map raster");
         return NULL;
     }
-    g_object_set_data_full(G_OBJECT(image), "png-gain-map-pixels", result.pixels, free);
+    g_object_set_data_full(G_OBJECT(image), "png-gain-map-pixels", result.pixels, g_free);
     result.pixels = NULL;
     image->Type = VIPS_INTERPRETATION_scRGB;
     vips_image_set_int(image, "majoris-image-working-linear", 1);

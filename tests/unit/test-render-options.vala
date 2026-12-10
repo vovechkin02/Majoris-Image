@@ -1,6 +1,6 @@
 using ImageKit;
 
-/** Creates a nondefault recipe exercising every legacy and active property. */
+/** Creates a nondefault recipe exercising the active geometry properties. */
 private RenderOptions adjusted_recipe () {
     var recipe = new RenderOptions ();
     recipe.version = 4;
@@ -12,32 +12,14 @@ private RenderOptions adjusted_recipe () {
     recipe.flip_x = true;
     recipe.flip_y = true;
     recipe.angle = -45;
-    recipe.exposure = 10;
-    recipe.contrast = 4;
-    recipe.brightness = -0.125;
-    recipe.highlights = 1;
-    recipe.shadows = -1;
-    recipe.whites = 0.24;
-    recipe.blacks = -0.17;
-    recipe.saturation = 3;
-    recipe.vibrance = -0.23;
-    recipe.temperature = 0.47;
-    recipe.tint = -0.31;
-    recipe.clarity = 0.12;
-    recipe.sharpness = 2;
-    recipe.vignette = -0.21;
-    recipe.filter = "warm";
-    recipe.filter_intensity = 0.25;
     recipe.crop_x = 0.25;
     recipe.crop_y = 0.125;
     recipe.crop_width = 0.75;
     recipe.crop_height = 0.875;
-    recipe.monochrome = true;
-    recipe.sharpen = true;
     return recipe;
 }
 
-/** Exercises the GLib property inventory, including compatibility-only fields. */
+/** Exercises the GLib property inventory, for active image geometry. */
 private void check_properties () {
     var original = adjusted_recipe ();
     var defaults = new RenderOptions ();
@@ -70,41 +52,32 @@ private void check_properties () {
         assert (copy.serialize () == expected);
         assert (expected.contains ("nearest-neighbour"));
     }
-    copy.filter = "";
     copy.crop_x = 0;
-    assert (original.filter == "warm");
     assert (original.crop_x == 0.25);
 }
 
 /** Checks that each removed photographic effect is rejected rather than silently discarded. */
 private void check_scope_rejection () {
-    var legacy = adjusted_recipe ();
     var defaults = new RenderOptions ();
     foreach (var name in new string[] { "exposure", "contrast", "brightness", "highlights",
         "shadows", "whites", "blacks", "saturation", "vibrance", "temperature", "tint",
         "clarity", "sharpness", "vignette", "filter", "filter-intensity", "monochrome", "sharpen" }) {
-        var property = ((ObjectClass) typeof (RenderOptions).class_ref ()).find_property (name);
-        var value = Value (property.value_type);
-        legacy.get_property (name, ref value);
-        var recipe = new RenderOptions ();
-        recipe.set_property (name, value);
-        assert (recipe.copy ().serialize () == recipe.serialize ());
+        var value = name == "filter" ? "\"warm\"" :
+            (name == "monochrome" || name == "sharpen" ? "true" : "0.5");
         try {
-            recipe.validate ();
+            RenderOptions.deserialize ("{\"version\":2,\"%s\":%s}".printf (name, value));
             assert_not_reached ();
         } catch (ImageError.UNSUPPORTED failure) {
-            // The compatibility property remains readable but cannot alter pixels.
-        } catch (Error failure) {
-            error ("Unexpected scope validation failure: %s", failure.message);
-        }
-        try {
-            RenderOptions.deserialize (recipe.serialize ());
-            assert_not_reached ();
-        } catch (ImageError.UNSUPPORTED failure) {
-            // Saved legacy effects must fail explicitly as well.
+            assert (failure.message.length > 0);
         } catch (Error failure) {
             error ("Unexpected recipe parsing failure: %s", failure.message);
         }
+    }
+    try {
+        var neutral = RenderOptions.deserialize ("{\"version\":2,\"exposure\":0,\"contrast\":1,\"filter\":\"original\"}");
+        assert (neutral.is_default ());
+    } catch (Error failure) {
+        error ("Neutral legacy recipe failed: %s", failure.message);
     }
     try {
         var recipe = RenderOptions.deserialize (defaults.serialize ());
@@ -128,15 +101,11 @@ private void check_legacy_defaults () {
     }
     var defaults = new RenderOptions ();
     var candidate = new RenderOptions ();
-    candidate.exposure = -0.0;
     candidate.crop_x = -0.0;
     candidate.angle = -1e-90;
-    candidate.filter = null;
     var copy = candidate.copy ();
-    assert (Math.copysign (1.0, copy.exposure) == 1.0);
     assert (Math.copysign (1.0, copy.crop_x) == 1.0);
     assert (copy.angle == 0);
-    assert (copy.filter == "original");
     assert (copy.is_default ());
     assert (copy.serialize () == defaults.serialize ());
     candidate.angle = double.NAN;
@@ -150,12 +119,8 @@ private void check_legacy_defaults () {
     }
     candidate.angle = -1e-89;
     candidate.crop_width = 1;
-    candidate.contrast = -0.0;
-    candidate.filter = "";
     copy = candidate.copy ();
     assert (copy.angle == candidate.angle);
-    assert (copy.filter == "");
-    assert (Math.copysign (1.0, copy.contrast) == -1.0);
     assert (!copy.is_default ());
 }
 
@@ -163,8 +128,7 @@ private void check_normalized_preview () {
     var edits = new RenderOptions () {
         crop_x = 0.25,
         crop_width = 0.75,
-        nearest_neighbor = true,
-        exposure = -0.0
+        nearest_neighbor = true
     };
     var default_json = new RenderOptions ().serialize ();
     foreach (int version in new int[] {1, 2}) {

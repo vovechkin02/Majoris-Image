@@ -19,9 +19,9 @@ private void verify_tokens () {
     assert (WorkerOperation.parse ("export-ultra-pair") == WorkerOperation.EXPORT_ULTRA_PAIR);
     assert (WorkerOperation.parse ("frame-timing") == WorkerOperation.FRAME_TIMING);
     assert (WorkerOperation.parse ("frame-timing-heif") == WorkerOperation.FRAME_TIMING_HEIF);
-    assert (WorkerOperation.parse ("motion-companion") == WorkerOperation.MOTION_COMPANION);
-    assert (WorkerOperation.parse ("motion-identifier") == WorkerOperation.MOTION_IDENTIFIER);
-    assert (WorkerOperation.parse ("motion-probe") == WorkerOperation.MOTION_PROBE);
+    assert (WorkerOperation.parse ("motion-companion") == WorkerOperation.UNKNOWN);
+    assert (WorkerOperation.parse ("motion-identifier") == WorkerOperation.UNKNOWN);
+    assert (WorkerOperation.parse ("motion-probe") == WorkerOperation.UNKNOWN);
     assert (WorkerOperation.parse ("probe") == WorkerOperation.PROBE);
     assert (WorkerOperation.parse ("render-buffer") == WorkerOperation.RENDER_BUFFER);
     assert (WorkerOperation.parse ("render-media-frame") == WorkerOperation.RENDER_MEDIA_FRAME);
@@ -53,9 +53,6 @@ private void verify_policies () {
     assert (WorkerOperation.EXPORT_ULTRA_PAIR.is_export () == true);
     assert (WorkerOperation.FRAME_TIMING.is_export () == false);
     assert (WorkerOperation.FRAME_TIMING_HEIF.is_export () == false);
-    assert (WorkerOperation.MOTION_COMPANION.is_export () == false);
-    assert (WorkerOperation.MOTION_IDENTIFIER.is_export () == false);
-    assert (WorkerOperation.MOTION_PROBE.is_export () == false);
     assert (WorkerOperation.PROBE.is_export () == false);
     assert (WorkerOperation.RENDER_BUFFER.is_export () == false);
     assert (WorkerOperation.RENDER_MEDIA_FRAME.is_export () == false);

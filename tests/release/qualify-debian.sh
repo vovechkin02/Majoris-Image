@@ -22,7 +22,8 @@ if Path(info["directories"]["source"]).resolve() != root.resolve():
 PYTHON
 mkdir -p "$build/meson-logs"
 evidence="$build/meson-logs/package-evidence.json"
-rm -f "$evidence" "$build/meson-logs/release-evidence.json" \
+first_cycle="$build/meson-logs/package-cycle-1.json"
+rm -f "$first_cycle" "$evidence" "$build/meson-logs/release-evidence.json" \
     "$build/meson-logs/debian-package.log" "$build/meson-logs/installed-cycle-1.log" \
     "$build/meson-logs/installed-cycle-2.log" \
     "$build/meson-logs/qualification.json" "$build/meson-logs/testlog-qualification.json" \
@@ -37,6 +38,7 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/source"
 digest=$(python3 tests/release/source_release.py --archive "$work/source.tar.gz")
 python3 tests/release/check_release_modes.py "$work/source.tar.gz"
+[ "$(python3 tests/release/source_release.py --zip "$work/source.zip")" = "$digest" ]
 tar -xzf "$work/source.tar.gz" -C "$work/source"
 [ "$(python3 tests/release/source_release.py --source "$work/source")" = "$digest" ]
 (
@@ -48,7 +50,7 @@ tar -xzf "$work/source.tar.gz" -C "$work/source"
     cat "$build/meson-logs/debian-package.log" >&2
     exit 1
 }
-set -- "$work"/libmajoris-image2_*.deb "$work"/libmajoris-image-gtk4-2_*.deb \
+set -- "$work"/libmajoris-image3_*.deb "$work"/libmajoris-image-gtk4-3_*.deb \
     "$work"/libmajoris-image-dev_*.deb "$work"/majoris-image-worker_*.deb \
     "$work"/majoris-image-thumbnailer_*.deb
 [ "$#" -eq 5 ]
@@ -63,11 +65,11 @@ done
 # Keep exact candidate packages even if a later test fails. Only fresh release
 # evidence establishes qualification; artifact presence does not.
 mkdir "$build/release-artifacts"
-cp "$work/source.tar.gz" "$@" "$build/release-artifacts/"
+cp "$work/source.tar.gz" "$work/source.zip" "$@" "$build/release-artifacts/"
 meson compile -C "$build"
 for cycle in 1 2; do
-    sudo apt-get remove -y libmajoris-image-dev libmajoris-image-gtk4-2 \
-        majoris-image-thumbnailer libmajoris-image2 majoris-image-worker
+    sudo apt-get remove -y libmajoris-image-dev libmajoris-image-gtk4-3 \
+        majoris-image-thumbnailer libmajoris-image3 majoris-image-worker
     test ! -e /usr/libexec/majoris-image-worker
     sudo apt-get install -y "$@"
     (
@@ -77,6 +79,11 @@ for cycle in 1 2; do
         cat "$build/meson-logs/installed-cycle-$cycle.log" >&2
         exit 1
     }
+    if [ "$cycle" -eq 1 ]; then
+        python3 tests/release/package_evidence.py "$first_cycle" "$digest" "$@" --cycle 1
+    else
+        python3 tests/release/package_evidence.py "$evidence" "$digest" "$@" \
+            --cycle 2 --first-cycle "$first_cycle"
+    fi
 done
-python3 tests/release/package_evidence.py "$evidence" "$digest" "$@"
 python3 tests/release/qualify.py "$build" --installed --package-evidence "$evidence"

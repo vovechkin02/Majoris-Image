@@ -1,4 +1,4 @@
-[CCode (gir_namespace = "ImageKitGtk", gir_version = "2.0")]
+[CCode (gir_namespace = "ImageKitGtk", gir_version = "3.0")]
 namespace ImageKit {
     /** Reusable GTK4 image widget for loading, presentation, navigation and gestures. */
     [CCode (cname = "ImageKitView")]
@@ -133,10 +133,6 @@ namespace ImageKit {
         private uint presentation_generation;
         private Cancellable presentation_work = new Cancellable ();
         private bool presentation_pending;
-        private bool media_preview;
-        private MediaFrame? preview_media_frame;
-        private MediaFrameSource? preview_media_source;
-        private int preview_media_edge;
         private PresentationDecision pending_decision;
         private ListModel? monitors;
         private ulong monitors_changed;
@@ -345,10 +341,6 @@ namespace ImageKit {
         /** Invalidates cached drawing state and schedules a new widget snapshot. */
         private uint invalidate () {
             generation++;
-            media_preview = false;
-            preview_media_frame = null;
-            preview_media_source = null;
-            preview_media_edge = 0;
             cancel_presentation ();
             frame_source = null;
             sdr_fallback = null;
@@ -427,33 +419,6 @@ namespace ImageKit {
             if (is_current (request)) {
                 update_transform ();
             }
-        }
-
-        /** Displays prepared media pixels while retaining the original immutable transport. */
-        internal uint set_media_preview (Gdk.Texture prepared, int width, int height,
-            bool source_hdr, MediaFrame? frame, MediaFrameSource? source, int edge,
-            PresentationDecision decision) {
-            var request = clear_request ();
-            if (!is_current (request)) {
-                return request;
-            }
-            freeze_notify ();
-            texture = prepared;
-            media_preview = true;
-            preview_media_frame = frame;
-            preview_media_source = source;
-            preview_media_edge = edge;
-            image_width = width;
-            image_height = height;
-            page_count = 1;
-            hdr_source = source_hdr;
-            publish_presentation (decision);
-            state = ViewState.READY;
-            thaw_notify ();
-            if (is_current (request)) {
-                update_transform ();
-            }
-            return request;
         }
 
         /** Displays an opened document using the legacy fire-and-forget entry point. */
@@ -604,7 +569,7 @@ namespace ImageKit {
 
         /** Retains a bounded SDR still preview to avoid a blank frame on downgrade. */
         private void remember_sdr_fallback (PresentationDecision decision) {
-            if (!animated && (media_preview || document != null) && hdr_source &&
+            if (!animated && document != null && hdr_source &&
                 decision.tone_map && texture != null &&
                 (int64) texture.get_width () * texture.get_height () * 16 <= 32 * 1024 * 1024) {
                 sdr_fallback = texture;
@@ -631,14 +596,14 @@ namespace ImageKit {
             if (disposed) {
                 return;
             }
-            if (source == null && !media_preview) {
+            if (source == null) {
                 if (texture != null) {
                     bool external_hdr;
                     publish_presentation (Presentation.external (texture, out external_hdr));
                 }
                 return;
             }
-            var hdr = source != null ? source.hdr : hdr_source;
+            var hdr = source.hdr;
             var decision = Presentation.inspect (this, presentation_policy, hdr);
             if (presentation_pending && pending_decision.same_pixels (decision)) {
                 // A duplicate monitor/feedback notification does not restart conversion.
@@ -668,26 +633,23 @@ namespace ImageKit {
             queue_draw ();
             crop_pixels_changed ();
             animation.hold_for_presentation ();
-            refresh_presentation.begin (source, preview_media_frame, preview_media_source,
-                preview_media_edge, hdr, decision, presentation_generation, presentation_work);
+            refresh_presentation.begin (source, hdr, decision, presentation_generation,
+                presentation_work);
         }
 
         /** Rebuilds presentation decisions after output capability changes. */
-        private async void refresh_presentation (ImageDocument? source, MediaFrame? media_frame,
-            MediaFrameSource? media_source, int edge, bool hdr, PresentationDecision decision,
+        private async void refresh_presentation (ImageDocument source, bool hdr, PresentationDecision decision,
             uint request, Cancellable stop) {
             try {
                 Gdk.Texture prepared;
                 try {
-                    prepared = yield render_source_texture (source, media_frame, media_source,
-                        edge, decision, stop);
+                    prepared = yield Presentation.render_texture (source, decision, stop);
                 } catch (Error error) {
                     if (decision.encoding == PresentationEncoding.WORKING || stop.is_cancelled ()) {
                         throw error;
                     }
                     decision = Presentation.failed (presentation_policy, hdr);
-                    prepared = yield render_source_texture (source, media_frame, media_source,
-                        edge, decision, stop);
+                    prepared = yield Presentation.render_texture (source, decision, stop);
                 }
                 if (disposed || stop.is_cancelled () || request != presentation_generation) {
                     return;
@@ -726,16 +688,6 @@ namespace ImageKit {
                     animation.resume_after_presentation ();
                 }
             }
-        }
-
-        /** Prepares the retained source without changing crop geometry or the selected frame. */
-        private async Gdk.Texture render_source_texture (ImageDocument? source, MediaFrame? media_frame,
-            MediaFrameSource? media_source, int edge, PresentationDecision decision,
-            Cancellable stop) throws Error {
-            if (source != null) {
-                return yield Presentation.render_texture (source, decision, stop);
-            }
-            return yield Presentation.render_media_texture (media_frame, media_source, edge, decision, stop);
         }
 
         /** Checks whether document animation has frames and supported playback timing. */
@@ -1193,11 +1145,6 @@ namespace ImageKit {
             return true;
         }
 
-        /** Draws the shared tile renderer under the crop surface's outer rotation. */
-        internal void snapshot_crop_image (Gtk.Snapshot snapshot, double angle) {
-            snapshot_image (snapshot, angle);
-        }
-
         /** Computes display zoom after the selected fitting policy is applied. */
         private double effective_zoom () {
             if (texture == null || image_width < 1 || image_height < 1) {
@@ -1402,13 +1349,8 @@ namespace ImageKit {
             return rect.init ((float) x, (float) y, (float) width, (float) height);
         }
 
-        /** Draws the visible texture and tiles using the current GTK snapshot. */
+        /** Draws the visible texture and tiles using the current orthogonal orientation. */
         protected override void snapshot (Gtk.Snapshot snapshot) {
-            snapshot_image (snapshot, 0);
-        }
-
-        /** Draws preview and tiles in source coordinates, planning for the outer rotation. */
-        private void snapshot_image (Gtk.Snapshot snapshot, double angle) {
             if (!can_draw_texture ()) {
                 return;
             }
@@ -1432,7 +1374,7 @@ namespace ImageKit {
             }
 
             var viewport = TileBounds.from_view (get_width (), get_height (), center_x, center_y,
-                offset_x, offset_y, scale, turns, flipped_x, flipped_y, angle);
+                offset_x, offset_y, scale, turns, flipped_x, flipped_y, 0);
             var visible = tiles.visible (viewport, pixel_zoom);
             var ready = false;
             foreach (var tile in visible) {

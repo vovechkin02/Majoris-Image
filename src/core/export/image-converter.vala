@@ -100,7 +100,7 @@ namespace ImageKit {
             }
             var settings = options.to_encoder_options ();
             // There is no source metadata to copy. Required output color signaling remains.
-            settings.metadata = "remove-all";
+            settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
             yield new EncoderRegistry ().encode_pixels (pixels,
                 dynamic_range == ImageDynamicRange.HDR, destination, settings, null, cancel);
         }

@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include <tiffio.h>
 
 #include "hdr-icc-device.h"
@@ -196,7 +198,7 @@ static void check_composition(void)
         double bias = encoding == 0 ? 32.0 / 255 : encoding == 1 ? 8192.0 / 65535 :
             encoding == 4 ? 0 : .125;
         assert(fabs(read_float(route + 12 + 4 * 19) - bias) < 1e-6);
-        free(profile);
+        g_free(profile);
     }
     fixtures(&source, &target, 3);
     put32(source.data + 44, 4);
@@ -224,7 +226,7 @@ static void check_composition(void)
     memset(target.data, 0, target.size);
     uint8_t *linked = image_hdr_icc_multiplex_resolve(source.data, source.size, &size);
     assert(linked);
-    free(linked);
+    g_free(linked);
 #ifdef IMAGE_TEST_MCS_CMM
     ImageHdrIccTransform *transform = image_hdr_icc_transform_new(source.data, source.size, 16);
     assert(transform);
@@ -343,8 +345,8 @@ static void check_material_devices(void)
         size_t bound_size;
         uint8_t *bound = image_hdr_icc_mpe_bind_device(mpe, length, inputs, &bound_size);
         assert(bound && image_hdr_icc_mpe_supported_device(bound, bound_size, inputs));
-        free(bound);
-        free(profile);
+        g_free(bound);
+        g_free(profile);
         put32(find(source.data, "A2M0") + 8, 0x00030004);
         assert(!image_hdr_icc_multiplex_compose(source.data, source.size,
             target.data, target.size, &size));
@@ -559,7 +561,7 @@ static void check_multiink_devices(void)
         uint8_t *mpe = find(profile, "D2B1");
         assert(mpe && image_hdr_icc_mpe_supported_device(mpe, size - (size_t)(mpe - profile),
             channels));
-        free(profile);
+        g_free(profile);
         char path[] = "/tmp/image-multiink-tiff-XXXXXX";
         int fd = mkstemp(path);
         assert(fd >= 0 && !close(fd));

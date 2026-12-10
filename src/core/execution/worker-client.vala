@@ -51,7 +51,7 @@ namespace ImageKit {
                                    Cancellable cancel, int size = 0, DecodeOptions? options = null,
                                    ExportOptions? encoding = null, bool preload = false,
                                    void* protected_source = null,
-                                   string export_selection = "none", File? metadata_source = null) throws Error {
+                                   ExportSelection export_selection = ExportSelection.NONE, File? metadata_source = null) throws Error {
             if (size < 0 || size > 4096) {
                 throw new IOError.INVALID_ARGUMENT ("Image output edge must be at most 4096 pixels");
             }
@@ -78,7 +78,7 @@ namespace ImageKit {
         private async string execute (File? source, string operation, RenderOptions? transform,
                                       Cancellable cancel, int size, DecodeOptions? options,
                                       ExportOptions? encoding, void* protected_source,
-                                      string export_selection, File? metadata_source)
+                                      ExportSelection export_selection, File? metadata_source)
             throws Error {
             int64 started = OperationProfile.begin ();
             var job = DirUtils.make_tmp ("majoris-image-XXXXXX");
@@ -123,7 +123,7 @@ namespace ImageKit {
                     request.thumbnail_mtime = mtime;
                 }
                 request.export_options = encoding ?? new ExportOptions ();
-                request.export_selection = export_selection;
+                request.set_selection_mode (export_selection);
                 FileUtils.set_contents (request_path, request.serialize ());
 
                 string[] argv = { "bwrap", "--unshare-all", "--die-with-parent", "--new-session",

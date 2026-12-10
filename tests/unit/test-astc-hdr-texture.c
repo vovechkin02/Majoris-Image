@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include "advanced-texture.h"
 
 /** Checks both explicit LDR transfer profiles in their standardized containers. */
@@ -26,7 +28,7 @@ static void verify_ldr(const char *path, const char *family, ImageAdvancedTextur
     for (unsigned index = 0; index < 13 * 15 * 4; index++) {
         assert(fabsf(decoded[index] - (index % 4 == 3 ? .75f : expected)) < .025f);
     }
-    free(decoded);
+    g_free(decoded);
     assert(!unlink(path));
 }
 
@@ -55,7 +57,7 @@ int main(void)
         for (unsigned index = 0; index < 13 * 15 * 4; index++) {
             assert(fabsf(decoded[index] - pixels[index]) < 0.1f);
         }
-        free(decoded);
+        g_free(decoded);
         FILE *file = fopen(path, "rb");
         assert(file && !fseek(file, 0, SEEK_END));
         long size = ftell(file);
@@ -84,7 +86,7 @@ int main(void)
         for (unsigned sample = 0; sample < 13 * 15 * 4; sample++) {
             assert(fabsf(decoded[sample] - pixels[sample]) < .1f);
         }
-        free(decoded);
+        g_free(decoded);
         assert(!unlink(path));
     }
     pixels[0] = -1;

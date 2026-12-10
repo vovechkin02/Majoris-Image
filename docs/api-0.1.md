@@ -1,9 +1,8 @@
 # Majoris-Image 0.1 public API
 
 The Vala namespace is `ImageKit`, including the GTK widgets. Core remains
-headless and exposes GI `ImageKit-2.0`; GTK exposes `ImageKitGtk-2.0`. The
-installed versioned package names and SONAME 2 remain compatible with the
-reference. This is an additive, unqualified development API, not a new ABI.
+headless and exposes GI `ImageKit-3.0`; GTK exposes `ImageKitGtk-3.0`. The
+installed pkg-config and VAPI names are unchanged, but SONAME 3 is an intentional incompatible migration. Rebuild consumers; see [migration](abi3-migration.md).
 
 ## Typed conversion
 
@@ -82,8 +81,7 @@ drags move, resize or create a selection; touch navigation remains explicit.
 selected original frame or page together with an immutable `ImageCrop`.
 It includes quarter-turn rotation and display-axis mirrors, not pan, zoom,
 monitor tone mapping, arbitrary straightening or application editing effects.
-Nonzero legacy straightening is rejected explicitly. External presentation
-textures and video/media previews are not exportable image documents. A failed
+Legacy crop-widget straightening and media-preview editing have been removed. External presentation textures are not exportable image documents. A failed
 or canceled page load retains the previous crop; successful page/source
 replacement resets the rectangle to the full image fitted to the active ratio.
 
@@ -118,9 +116,12 @@ arbitrary requested size. Invalid sizes fail. PNG bytes are immutable and
 source changes are checked using available source stamps before returning.
 
 The desktop command and direct API use the same `ThumbnailService` worker
-and fallback implementation. The shared standard cache is owned by the host
-thumbnail infrastructure. No new cache service is introduced. Existing
-private cache generation remains for arbitrary application previews. `ImageView`
+and fallback implementation. `get_desktop(source, size, cancel)` additionally
+reuses or publishes standard desktop cache entries; `lookup_desktop()` returns
+nullable `Bytes` without generating on a miss. Hosts that own the cache may
+continue using the uncached routes. See [desktop cache integration](desktop-cache.md).
+No new cache service is introduced. Existing private cache generation remains
+for arbitrary application previews. `ImageView`
 serves full-resolution previews and native HDR rather than SDR thumbnails.
 
 ## Mutable pixel storage (Priority 7)
@@ -238,7 +239,7 @@ still require target qualification.
 
 ## Compatibility and verification
 
-For legacy signatures and installed contract details, see [ABI 2](api-2.md).
+For the incompatible transition and removed entry points, see [ABI 3 migration](abi3-migration.md). The [ABI 2 reference](api-2.md) is historical.
 New APIs deliberately translate only at the existing encoder/worker boundary;
 legacy strings and enum wire values retain their behavior. The current archive
 requires compilation, tests and installed API/ABI comparison in the target

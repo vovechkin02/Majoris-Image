@@ -348,7 +348,7 @@ namespace ImageKit {
                     throw new ImageError.INVALID_RESPONSE ("Region decoder exceeded the tile allocation");
                 }
                 var prepared = yield presentation_texture_for_encoding (pixels, encoding, stop,
-                    source.tone_mode);
+                    source.tone_mapping ());
                 if (!stop.is_cancelled () && generation == request_generation &&
                     tiles[tile.key] == tile) {
                     tile.texture = prepared;

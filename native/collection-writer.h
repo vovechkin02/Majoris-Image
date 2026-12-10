@@ -18,7 +18,7 @@ typedef struct {
     uint64_t bytes;
 } CollectionInput;
 
-/** Holds a normalized, big-endian RGBA raster. */
+/** Holds a normalized, big-endian RGBA raster; release pixels with g_free(). */
 typedef struct {
     uint32_t width, height;
     unsigned depth;
@@ -27,7 +27,7 @@ typedef struct {
 
 /** Opens a bounded, untimed staged collection. */
 bool image_collection_open(CollectionInput *input, const char *path);
-/** Reads the next owned encoded image payload, checking stream framing. */
+/** Reads the next encoded image payload, checking framing; release with g_free(). */
 unsigned char *image_collection_next(CollectionInput *input, uint32_t *length);
 /** Checks that the declared payloads consume the complete staged stream. */
 bool image_collection_complete(CollectionInput *input);

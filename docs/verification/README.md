@@ -20,12 +20,12 @@ historical context. Extract it separately when reviewing older cross-references;
 do not add it back to the production source before qualifying that source.
 Generated build logs and package binaries remain separate from source inputs.
 
-Current implementation verification:
+Historical implementation verification:
 [0.1.5 rectangular crop consolidation](verification-0.1.5-rectangular-crop.md).
 See also [0.1.6 mutable pixel storage](verification-0.1.6-mutable-pixels.md).
 See also [0.1.7 ImageCanvas](verification-0.1.7-image-canvas.md).
 See also [0.1.8 native consolidation](verification-0.1.8-native-consolidation.md).
-Current candidate: [0.1.9 production qualification](verification-0.1.9-production.md).
+Historical candidate: [0.1.9 production qualification](verification-0.1.9-production.md).
 Reference production integration evidence: [Priority 5](verification-final-priority5-production-integration.md).
 
 ## Archived-only files

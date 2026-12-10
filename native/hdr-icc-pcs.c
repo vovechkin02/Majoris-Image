@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib.h>
+
 #include "hdr-icc-mpe.h"
 
 #define MAX_PROFILE_SIZE (16u * 1024u * 1024u)
@@ -555,7 +557,7 @@ static uint8_t *project_element(Tag input, const double weights[3][MAX_SPECTRAL_
         return NULL;
     }
     *length = header + 12 * points;
-    uint8_t *result = calloc(1, *length);
+    uint8_t *result = g_try_malloc0_n(1, *length);
     if (!result) {
         return NULL;
     }
@@ -569,13 +571,13 @@ static uint8_t *project_element(Tag input, const double weights[3][MAX_SPECTRAL_
                 size_t index = matrix && p < 3 ? 3 * j + p : p * n + j;
                 double sample = f32(element + header + 4 * index);
                 if (!isfinite(sample) || fabs(sample) > 128) {
-                    free(result);
+                    g_free(result);
                     return NULL;
                 }
                 value += sample * weights[c][j];
             }
             if (!isfinite(value) || fabs(value) > 128) {
-                free(result);
+                g_free(result);
                 return NULL;
             }
             size_t index = matrix && p < 3 ? 3 * c + p : 3 * p + c;
@@ -600,7 +602,7 @@ static uint8_t *append_spectral_projection(const SpectralChain *chain, unsigned 
             return NULL;
         }
     }
-    uint8_t *result = calloc(1, bytes);
+    uint8_t *result = g_try_malloc0_n(1, bytes);
     if (!result) {
         return NULL;
     }
@@ -625,7 +627,7 @@ static uint8_t *append_spectral_projection(const SpectralChain *chain, unsigned 
         }
     }
     if (!image_hdr_icc_mpe_supported_device(result, bytes, chain->inputs)) {
-        free(result);
+        g_free(result);
         return NULL;
     }
     *length = bytes;
@@ -665,13 +667,13 @@ static uint8_t *spectral_mpe(Tag input, unsigned inputs, unsigned n,
     for (unsigned i = 0; i < first; i++) {
         bytes += (chain.element[i].size + 3) & ~(size_t)3;
         if (bytes > MAX_PROFILE_SIZE - 236) {
-            free(projected);
+            g_free(projected);
             return NULL;
         }
     }
-    uint8_t *result = calloc(1, bytes);
+    uint8_t *result = g_try_malloc0_n(1, bytes);
     if (!result) {
-        free(projected);
+        g_free(projected);
         return NULL;
     }
     memcpy(result, "mpet\0\0\0\0\0\3\0\3", 12);
@@ -684,11 +686,11 @@ static uint8_t *spectral_mpe(Tag input, unsigned inputs, unsigned n,
         memcpy(result + cursor, record.data, record.size);
         cursor += (record.size + 3) & ~(size_t)3;
     }
-    free(projected);
+    g_free(projected);
     *length = bytes;
     // Validate the complete projected program, including calculator resource bounds.
     if (!image_hdr_icc_mpe_supported(result, bytes, true)) {
-        free(result);
+        g_free(result);
         return NULL;
     }
     return result;
@@ -798,7 +800,7 @@ static uint8_t *project_sparse_lut(Tag tag, unsigned equivalent,
         }
     }
     *length = 28 + 12 * points;
-    uint8_t *result = calloc(1, *length);
+    uint8_t *result = g_try_malloc0_n(1, *length);
     if (!result) {
         return NULL;
     }
@@ -812,7 +814,7 @@ static uint8_t *project_sparse_lut(Tag tag, unsigned equivalent,
         size_t extent = project_sparse_matrix(tag.data + cursor, tag.size - cursor, encoding,
             equivalent, projection, xyz);
         if (!extent) {
-            free(result);
+            g_free(result);
             return NULL;
         }
         cursor += extent;
@@ -821,7 +823,7 @@ static uint8_t *project_sparse_lut(Tag tag, unsigned equivalent,
         }
     }
     if (cursor != tag.size) {
-        free(result);
+        g_free(result);
         return NULL;
     }
     return result;
@@ -872,13 +874,13 @@ static uint8_t *sparse_mpe(Tag input, unsigned inputs, unsigned equivalent,
     uint8_t *projected = project_sparse_lut(records[count - 1], equivalent, projection,
         &projected_size);
     if (!projected || channels != equivalent || projected_size > MAX_PROFILE_SIZE - 236 - bytes) {
-        free(projected);
+        g_free(projected);
         return NULL;
     }
     bytes += projected_size;
-    uint8_t *result = calloc(1, bytes);
+    uint8_t *result = g_try_malloc0_n(1, bytes);
     if (!result) {
-        free(projected);
+        g_free(projected);
         return NULL;
     }
     memcpy(result, "mpet", 4);
@@ -892,10 +894,10 @@ static uint8_t *sparse_mpe(Tag input, unsigned inputs, unsigned equivalent,
         memcpy(result + cursor, records[i].data, records[i].size);
         cursor += (records[i].size + 3) & ~(size_t)3;
     }
-    free(projected);
+    g_free(projected);
     *length = bytes;
     if (!image_hdr_icc_mpe_supported_device(result, bytes, inputs)) {
-        free(result);
+        g_free(result);
         return NULL;
     }
     return result;
@@ -927,7 +929,7 @@ static uint8_t *colorimetric_mpe(Tag input, unsigned inputs, const double matrix
             return NULL;
         }
     }
-    uint8_t *result = calloc(1, bytes);
+    uint8_t *result = g_try_malloc0_n(1, bytes);
     if (!result) {
         return NULL;
     }
@@ -1005,14 +1007,14 @@ uint8_t *image_hdr_icc_pcs_project(const uint8_t *profile, size_t size, size_t *
     }
     if (!mpe || length > MAX_PROFILE_SIZE - 236 ||
         !image_hdr_icc_mpe_supported_device(mpe, length, inputs)) {
-        free(mpe);
+        g_free(mpe);
         return NULL;
     }
     size_t header_size = rgb ? 236 : 212;
     *result_size = header_size + length;
-    uint8_t *result = calloc(1, *result_size);
+    uint8_t *result = g_try_malloc0_n(1, *result_size);
     if (!result) {
-        free(mpe);
+        g_free(mpe);
         return NULL;
     }
     memcpy(result, profile, 128);
@@ -1042,6 +1044,6 @@ uint8_t *image_hdr_icc_pcs_project(const uint8_t *profile, size_t size, size_t *
         memcpy(result + cursor, payloads[i], lengths[i]);
         cursor += lengths[i];
     }
-    free(mpe);
+    g_free(mpe);
     return result;
 }

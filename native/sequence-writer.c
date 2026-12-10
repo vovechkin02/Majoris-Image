@@ -19,9 +19,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include <png.h>
 #include <tiffio.h>
 #include <zlib.h>
+
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
 #include <avif/avif.h>
 #endif
@@ -204,13 +207,13 @@ static bool decode_png(const unsigned char *data, size_t size, unsigned depth,
     }
     if (setjmp(png_jmpbuf(png))) {
         png_destroy_read_struct(&png, &info, NULL);
-        free(raster->pixels);
+        g_free(raster->pixels);
         raster->pixels = NULL;
         return false;
     }
     PngInput input = {.data = data, .size = size};
     size_t row_size = read_png_geometry(png, info, &input, depth, transfer, raster, total, limit);
-    raster->pixels = malloc(row_size * raster->height);
+    raster->pixels = g_try_malloc(row_size * raster->height);
     if (!raster->pixels) {
         png_error(png, "Sequence raster allocation failed");
     }
@@ -220,7 +223,7 @@ static bool decode_png(const unsigned char *data, size_t size, unsigned depth,
     png_read_end(png, info);
     png_destroy_read_struct(&png, &info, NULL);
     if (input.position != input.size) {
-        free(raster->pixels);
+        g_free(raster->pixels);
         raster->pixels = NULL;
         return false;
     }
@@ -375,7 +378,7 @@ static bool write_apng_png(FILE *output, FILE *record, size_t length,
     if (!check_record_transfer(record, length, transfer)) {
         return false;
     }
-    ApngRowState *state = calloc(1, sizeof(*state));
+    ApngRowState *state = g_try_malloc0_n(1, sizeof(*state));
     png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
     png_infop info = png ? png_create_info_struct(png) : NULL;
     volatile bool ok = false;
@@ -395,7 +398,7 @@ static bool write_apng_png(FILE *output, FILE *record, size_t length,
     if (*width != state->raster.width || *height != state->raster.height) {
         goto done;
     }
-    state->row = malloc(row_size);
+    state->row = g_try_malloc(row_size);
     if (!state->row || deflateInit(&state->compressor, level) != Z_OK) {
         goto done;
     }
@@ -411,8 +414,8 @@ done:
         if (state->deflating) {
             deflateEnd(&state->compressor);
         }
-        free(state->row);
-        free(state);
+        g_free(state->row);
+        g_free(state);
     }
     if (png) {
         png_destroy_read_struct(&png, &info, NULL);
@@ -710,7 +713,7 @@ static bool tiff_page(TIFF *output, FILE *source, size_t length,
         ok = TIFFSetField(output, TIFFTAG_TILEWIDTH, tile_edge) &&
             TIFFSetField(output, TIFFTAG_TILELENGTH, tile_edge) &&
             TIFFTileSize64(input) == tile_size && TIFFTileSize64(output) == tile_size;
-        row = ok ? malloc(tile_size) : NULL;
+        row = ok ? g_try_malloc(tile_size) : NULL;
         ok = row != NULL;
         for (uint32_t y = 0; y < height && ok; y += tile_edge) {
             for (uint32_t x = 0; x < width && ok; x += tile_edge) {
@@ -723,7 +726,7 @@ static bool tiff_page(TIFF *output, FILE *source, size_t length,
         size_t row_size = (size_t)width * (samples / planes) * (depth / 8);
         ok = TIFFSetField(output, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(output, 0)) &&
             TIFFScanlineSize64(input) == row_size && TIFFScanlineSize64(output) == row_size;
-        row = ok ? malloc(row_size) : NULL;
+        row = ok ? g_try_malloc(row_size) : NULL;
         ok = row != NULL;
         for (unsigned plane = 0; plane < planes && ok; plane++) {
             for (uint32_t y = 0; y < height && ok; y++) {
@@ -738,7 +741,7 @@ static bool tiff_page(TIFF *output, FILE *source, size_t length,
         *page_height = height;
     }
 done:
-    free(row);
+    g_free(row);
     TIFFClose(input);
     return ok;
 }
@@ -943,7 +946,7 @@ static bool measure_apng(FILE *input, unsigned count, int transfer,
                                      MAX_INCREMENTAL_BYTES, &bytes, &delay, &length)) {
             return false;
         }
-        unsigned char *record = malloc(length);
+        unsigned char *record = g_try_malloc(length);
         Raster raster = {0};
         uint64_t pixels = 0;
         ImageHdrPngMetadata frame = {0};
@@ -951,8 +954,8 @@ static bool measure_apng(FILE *input, unsigned count, int transfer,
             decode_png(record, length, 16, transfer, &raster, &pixels, MAX_PIXELS) &&
             (total_pixels += pixels) <= MAX_INCREMENTAL_PIXELS &&
             measure_frame(&raster, 16, transfer, &frame);
-        free(record);
-        free(raster.pixels);
+        g_free(record);
+        g_free(raster.pixels);
         if (!ok) {
             return false;
         }
@@ -1097,7 +1100,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
                         transfer, retain_mastering);
             }
 #endif
-            unsigned char *bytes = malloc(length);
+            unsigned char *bytes = g_try_malloc(length);
             ok = ok && bytes && fread(bytes, 1, length, input) == length;
             if (ok) {
 #if defined(IMAGE_CODEC_AVIF_SEQUENCE) || defined(IMAGE_CODEC_JXL_SEQUENCE) || \
@@ -1145,12 +1148,12 @@ static bool write_sequence(const char *source, const char *target, const char *f
                     ok = false;
 #endif
                 }
-                free(raster.pixels);
+                g_free(raster.pixels);
 #else
                 ok = false;
 #endif
             }
-            free(bytes);
+            g_free(bytes);
         }
         if (ok && (apng || tiff)) {
             // Flush and check the actual output length between frames/pages.
@@ -1492,7 +1495,7 @@ bool image_sequence_read_apng(const char *path, unsigned index, ImageSequenceFra
             if (current == index) {
                 frame->timestamp_us = timestamp;
                 frame->duration_us = duration;
-                frame->pixels = malloc(raw_size + 1);
+                frame->pixels = g_try_malloc(raw_size + 1);
                 if (!frame->pixels || inflateInit(&stream) != Z_OK) {
                     break;
                 }
@@ -1553,7 +1556,7 @@ done:
     }
     fclose(file);
     if (!ok) {
-        free(frame->pixels);
+        g_free(frame->pixels);
         frame->pixels = NULL;
     }
     return ok;

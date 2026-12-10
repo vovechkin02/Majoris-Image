@@ -74,21 +74,11 @@ namespace ImageKit {
         internal static bool eligible (Error error) {
             return error is ImageError.CODEC_MISSING || error is ImageError.UNSUPPORTED;
         }
-#if HAVE_GLYCIN
-        /** Obtains MIME types supported by the installed Glycin loader. */
-        [CCode (cname = "image_discover_glycin_loaders", cheader_filename = "glycin-discovery.h",
-                array_length = false, array_null_terminated = true)]
-        private extern static string[] discover ();
-
-        /** Compares MIME types using the native Glycin/GLib compatibility rules. */
-        [CCode (cname = "image_mime_matches", cheader_filename = "glycin-discovery.h")]
-        private extern static bool same_mime (string a, string b);
-#endif
 
         /** Lists the Glycin loader formats available in this build. */
         internal static string[] installed () {
 #if HAVE_GLYCIN
-            return discover ();
+            return GlycinDiscovery.discover ();
 #else
             return {};
 #endif
@@ -116,7 +106,7 @@ namespace ImageKit {
         /** Tests whether a Glycin loader can read a given MIME type. */
         private static bool has_loader (string mime, string[] loaders) {
             foreach (var loader in loaders) {
-                if (same_mime (mime, loader)) {
+                if (GlycinDiscovery.matches (mime, loader)) {
                     return true;
                 }
             }

@@ -7,6 +7,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <glib.h>
+
 #include "advanced-texture.h"
 #include "bptc-reference.h"
 #include "texture-codecs.h"
@@ -55,7 +57,7 @@ static void verify_generated(const char *path, const char *family, ImageAdvanced
             &count, &actual);
         assert(samples && count == 3 && width == (7U >> level) && height == (5U >> level));
         assert(actual == format && fabsf(samples[0] - color) < 0.1f && samples[3] == 1);
-        free(samples);
+        g_free(samples);
     }
     assert(!unlink(path));
 }
@@ -106,7 +108,7 @@ static void verify_profile(const char *path, const char *family, ImageAdvancedTe
             profile == IMAGE_TEXTURE_BC7_SRGB ? 0.04f : 0.20f;
         assert(fabsf(decoded[sample] - samples[sample]) <= tolerance);
     }
-    free(decoded);
+    g_free(decoded);
     assert(!image_advanced_texture_read(path, family, 1, &width, &height, &count, &actual));
     if (compressed) {
         file = fopen(path, "r+b");
@@ -216,7 +218,7 @@ static void verify_layout(const char *path, const char *family)
             assert(decoded[pixel * 4] == (float)page + 1 && decoded[pixel * 4 + 1] == -0.25f &&
                 decoded[pixel * 4 + 2] == 2 && decoded[pixel * 4 + 3] == 0.5f);
         }
-        free(decoded);
+        g_free(decoded);
     }
     assert(!unlink(path));
 }
@@ -310,7 +312,7 @@ static void verify_bptc_modes(const char *path)
                 }
             }
             assert(hash == bptc_reference[reference++]);
-            free(pixels);
+            g_free(pixels);
         }
     }
     assert(reference == 36 && !unlink(path));
@@ -412,7 +414,7 @@ static void verify_collection(const char *source, const char *target, const char
                 0 : image_advanced_texture_is_sdr(format) ? 0.008f : 0.20f;
             assert(fabsf(pixels[index] - expected[index % 4]) <= tolerance);
         }
-        free(pixels);
+        g_free(pixels);
     }
     uint32_t w, h, n;
     ImageAdvancedTextureFormat actual;
@@ -454,7 +456,7 @@ static void verify_legacy_supercompression(const char *path)
                     assert(pixels[index * 4 + 1] == 0 && pixels[index * 4 + 2] == 0 &&
                         pixels[index * 4 + 3] == 255);
                 }
-                free(pixels);
+                g_free(pixels);
             }
         }
     }
@@ -491,7 +493,7 @@ static void verify_balanced(const char *path, const char *family,
             double difference = (double)decoded[index] - pixels[index];
             errors[choice] += difference * difference;
         }
-        free(decoded);
+        g_free(decoded);
     }
     assert(errors[1] <= errors[0] + 1e-8);
     assert(errors[1] < errors[0]);
@@ -548,7 +550,7 @@ static void verify_big_endian(const char *path, ImageAdvancedTextureFormat profi
         &actual);
     assert(decoded && width == 2 && height == 2 && count == 1 && actual == profile);
     assert(!memcmp(decoded, pixels, sizeof(pixels)));
-    free(decoded);
+    g_free(decoded);
     assert(!unlink(path));
 }
 
@@ -581,7 +583,7 @@ static void verify_linear_bc7(const char *path, const char *family)
         assert(fabsf(pixels[1] - 0.050876f) < 0.008f);
         assert(fabsf(pixels[2] - 0.522522f) < 0.008f);
         assert(fabsf(pixels[3] - 0.5f) < 0.008f);
-        free(pixels);
+        g_free(pixels);
     }
     assert(!unlink(path));
 }
@@ -642,7 +644,7 @@ static void verify_external_metadata(const char *path)
     float *decoded = image_advanced_texture_read(path, "ktx", 0, &width, &height, &count, &actual);
     float expected[] = {1.0f, 0.125f, 0.25f, 0.5f, 0.5f, 0.25f, 0.125f, 0.5f};
     assert(decoded && !memcmp(decoded, expected, sizeof(expected)));
-    free(decoded);
+    g_free(decoded);
     // Reject malformed swizzle rather than silently interpreting channels.
     file = fopen(path, "r+b");
     assert(file && !fseek(file, position + 4 + 11, SEEK_SET) && fputc('x', file) != EOF &&
@@ -657,14 +659,14 @@ static void verify_external_metadata(const char *path)
         decoded = image_advanced_texture_read(path, family, 0, &width, &height, &count, &actual);
         float associated[] = {0.25f, 0.5f, 1, 0.5f, 0.5f, 0.25f, 2, 0.5f};
         assert(decoded && !memcmp(decoded, associated, sizeof(associated)));
-        free(decoded);
+        g_free(decoded);
     }
     // KTX2 uncompressed zero-level-count convention stores the base image.
     file = fopen(path, "r+b");
     assert(file && !fseek(file, 40, SEEK_SET) && fputc(0, file) != EOF && !fclose(file));
     decoded = image_advanced_texture_read(path, "ktx2", 0, &width, &height, &count, &actual);
     assert(decoded && count == 1);
-    free(decoded);
+    g_free(decoded);
     assert(!unlink(path));
 }
 

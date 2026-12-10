@@ -8,7 +8,7 @@ from unittest.mock import patch
 import tarfile
 import zipfile
 
-from package_evidence import PACKAGES, verify
+from package_evidence import PACKAGES, combine_cycles, cycle_log_hash, verify, verify_cycle_logs
 from source_release import (
     EXECUTABLES,
     ROOT_DIRECTORIES,
@@ -17,6 +17,7 @@ from source_release import (
     create_zip,
     source_digest,
     source_files,
+    verify_zip,
 )
 
 
@@ -43,7 +44,7 @@ class SourceReleaseTests(unittest.TestCase):
     def test_clean_reproducible_archive(self) -> None:
         """Exclude historical builds and caches, preserving source bytes and modes."""
         baseline = source_digest(self.root)
-        for name in ("build-old/test.log", "tests/__pycache__/test.pyc", "debian/tmp/output", "debian/libmajoris-image2/usr/lib/output"):
+        for name in ("build-old/test.log", "tests/__pycache__/test.pyc", "debian/tmp/output", "debian/libmajoris-image3/usr/lib/output"):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("generated", encoding="utf-8")
@@ -67,12 +68,26 @@ class SourceReleaseTests(unittest.TestCase):
         create_zip(self.root, first)
         create_zip(self.root, second)
         self.assertEqual(first.read_bytes(), second.read_bytes())
+        verify_zip(self.root, first)
         with zipfile.ZipFile(first) as archive:
             self.assertIsNone(archive.testzip())
             self.assertEqual(archive.read("src/codec.c"), self.input.read_bytes())
             self.assertEqual(archive.getinfo("debian/rules").external_attr >> 16 & 0o777, 0o755)
             self.assertEqual(archive.getinfo("src/codec.c").external_attr >> 16 & 0o777, 0o644)
             self.assertEqual(archive.getinfo("src/").external_attr >> 16 & 0o777, 0o755)
+
+    def test_zip_verification_rejects_changed_source(self) -> None:
+        """Reject source changes and source modes that differ from the archive."""
+        path = self.work / "source.zip"
+        create_zip(self.root, path)
+        verify_zip(self.root, path)
+        self.input.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "mode"):
+            verify_zip(self.root, path)
+        self.input.chmod(0o644)
+        self.input.write_text("changed\n")
+        with self.assertRaisesRegex(ValueError, "content"):
+            verify_zip(self.root, path)
 
     def test_source_and_mode_changes(self) -> None:
         """Bind the source identity to runtime source, test inputs and executable modes."""
@@ -91,12 +106,39 @@ class SourceReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             source_files(self.root)
 
+    def test_two_cycle_identity_and_logs(self) -> None:
+        """Bind both successful installation records to identical inputs and logs."""
+        first_log = self.work / "installed-cycle-1.log"
+        second_log = self.work / "installed-cycle-2.log"
+        first_log.write_text("Synthetic first cycle\n")
+        second_log.write_text("Synthetic second cycle\n")
+        packages = {name: {"archive_sha256": "a" * 64} for name in PACKAGES}
+        first = {"source_sha256": source_digest(self.root), "packages": packages,
+                 "cycle": 1, "log_sha256": cycle_log_hash(first_log)}
+        second = dict(first, cycle=2, log_sha256=cycle_log_hash(second_log))
+        evidence = combine_cycles(first, second)
+        self.assertEqual(evidence["installation_cycles"], 2)
+        verify_cycle_logs(self.work, evidence)
+        with self.assertRaisesRegex(ValueError, "ordered"):
+            combine_cycles(second, first)
+        with self.assertRaisesRegex(ValueError, "packages"):
+            combine_cycles(first, dict(second, packages={}))
+        with self.assertRaisesRegex(ValueError, "source_sha256"):
+            combine_cycles(first, dict(second, source_sha256="b" * 64))
+        second_log.write_text("changed\n")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            verify_cycle_logs(self.work, evidence)
+        second_log.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            verify_cycle_logs(self.work, evidence)
+
     def test_package_evidence(self) -> None:
         """Require both installation cycles and all exact installed package identities."""
         identity = {"version": "2.0.1", "architecture": "amd64", "payload_inventory_sha256": "b" * 64}
         evidence = {
             "source_sha256": source_digest(self.root),
             "status": "installed_consumers_passed", "installation_cycles": 2,
+            "cycle_log_sha256": {"1": "c" * 64, "2": "d" * 64},
             "packages": {name: dict(identity, archive_sha256="a" * 64) for name in PACKAGES},
         }
         with patch("package_evidence.installed_identity", return_value=identity):

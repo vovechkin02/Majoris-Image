@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include <glib.h>
 #include <glib/gstdio.h>
 
 #include "advanced-texture.h"
@@ -265,7 +266,7 @@ static VipsImage *read_advanced_texture(const char *path, const char *format, in
             memory = vips_image_new_from_memory_copy(samples, (size_t)width * height * bands *
                 sizeof(float), width, height, bands, VIPS_FORMAT_FLOAT);
         }
-        free(samples);
+        g_free(samples);
         if (memory && !vips_copy(memory, &output, "interpretation",
             sdr ? VIPS_INTERPRETATION_sRGB : VIPS_INTERPRETATION_scRGB, NULL)) {
             vips_image_set_string(output, "vips-loader", "raster-native");
@@ -355,7 +356,7 @@ static VipsImage *read_texture(const char *path, const char *format, int page, G
     if (pixels) {
         g_autoptr(VipsImage) memory = vips_image_new_from_memory_copy(pixels,
             (size_t)width * height * 4, width, height, 4, VIPS_FORMAT_UCHAR);
-        free(pixels);
+        g_free(pixels);
         if (memory && !vips_copy(memory, &output, "interpretation", VIPS_INTERPRETATION_sRGB,
                                  NULL)) {
             vips_image_set_string(output, "vips-loader", "raster-native");

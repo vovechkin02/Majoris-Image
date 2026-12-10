@@ -1,4 +1,4 @@
-"""Run a fail-closed ABI 2 qualification for a configured Meson build."""
+"""Run a fail-closed ABI 3 qualification for a configured Meson build."""
 
 import argparse
 import hashlib
@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from package_evidence import maintainer
+from package_evidence import maintainer, verify_cycle_logs
 from package_evidence import verify as verify_packages
 from source_release import source_digest
 from verify_image_corpus import verify_manifest
@@ -16,6 +16,8 @@ from verify_raw_fixtures import verify as verify_raw
 
 CORE_TESTS = {
     "Source declaration documentation",
+    "Native allocator ownership policy",
+    "Glycin loader discovery and precedence",
     "Actual application and physical display evidence policy",
     "Final publication evidence policy",
     "Performance baseline acceptance policy",
@@ -27,6 +29,8 @@ CORE_TESTS = {
     "Glycin source precision reconciliation",
     "HDR display and ISO gain-map references",
     "HDR and wide-gamut presentation references",
+    "Shared worker SDR tone mapping",
+    "Typed image conversion and thumbnail component",
     "Descriptive metadata carrier integrity",
     "Bounded APNG container timing",
     "Shared binary fields and IAS1 staging",
@@ -90,6 +94,7 @@ CORE_TESTS = {
     "Decoder selection and composited APNG frames",
     "Desktop thumbnail registration and output",
     "Cross-process thumbnail publication",
+    "Shared desktop thumbnail cache integration",
     "Worker timeout, cancellation, crash and response validation",
     "Native parser fuzz smoke",
     "Worker protocol round trips and validation",
@@ -145,7 +150,7 @@ def verify_profile(
     elif variant == "release":
         if not installed:
             parser.error(
-                "release qualification requires --installed and installed ABI 2 packages"
+                "release qualification requires --installed and installed ABI 3 packages"
             )
         expected.update(
             extended_tests=True,
@@ -291,6 +296,17 @@ def verify_test_results(
         results = read_test_results(logs[0])
     except (OSError, ValueError) as error:
         parser.error(f"Invalid qualification evidence: {error}")
+    if release:
+        # Every registered test in the selected release suites must execute.
+        selected = {
+            name
+            for name, test in tests.items()
+            if any(suite.rsplit(":", 1)[-1] in suites for suite in test["suite"])
+        }
+        if missing := selected - results.keys():
+            parser.error("Release tests not executed: " + ", ".join(sorted(missing)))
+        if failed := {name: result for name, result in results.items() if result != "OK"}:
+            parser.error(f"Unsuccessful release test results: {failed}")
     failed = {
         name: results.get(name, "NOT EXECUTED")
         for name in mandatory
@@ -305,9 +321,9 @@ def verify_test_results(
 def verify_abi(build: Path, gtk: bool, without_glycin: bool) -> None:
     """Checks versioned exported-symbol baselines for the selected release mode."""
     scripts = Path(__file__).resolve().parent
-    libraries = [build / "src/core/libmajoris-image.so.2"]
+    libraries = [build / "src/core/libmajoris-image.so.3"]
     if gtk:
-        libraries.append(build / "src/gtk/libmajoris-image-gtk4.so.2")
+        libraries.append(build / "src/gtk/libmajoris-image-gtk4.so.3")
     abi_options = ["--without-glycin"] if without_glycin else []
     run(
         sys.executable,
@@ -364,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             evidence = json.loads(args.package_evidence.read_text(encoding="utf-8"))
             verify_packages(root, evidence)
+            verify_cycle_logs(build / "meson-logs", evidence)
             configured = json.loads((info / "meson-info.json").read_text(encoding="utf-8"))
             if Path(configured["directories"]["source"]).resolve() != root:
                 raise ValueError("Meson build is configured for a different source tree")
@@ -396,6 +413,7 @@ def main(argv: list[str] | None = None) -> int:
         run("meson", "test", "-C", str(build), "--benchmark", "--suite", "performance")
         try:
             verify_packages(root, evidence)
+            verify_cycle_logs(build / "meson-logs", evidence)
             if source_digest(root) != digest:
                 raise ValueError("Source changed during release qualification")
         except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -406,7 +424,8 @@ def main(argv: list[str] | None = None) -> int:
             "qualification_log_sha256": hashlib.sha256(
                 next(path for path in qualification_logs(build) if path.is_file()).read_bytes()
             ).hexdigest(),
-            "installation_cycles": 2, "performance_workloads": "executed_not_compared",
+            "installation_cycles": 2, "cycle_log_sha256": evidence["cycle_log_sha256"],
+            "performance_workloads": "executed_not_compared",
             "physical_display": "not_measured", "physical_gpu": "not_measured",
             "application_repositories": "not_tested",
         }, indent=2) + "\n", encoding="utf-8")

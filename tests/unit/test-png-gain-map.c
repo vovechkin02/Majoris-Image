@@ -58,7 +58,7 @@ static void write_fixture(const char *path, bool invalid)
     png_write_end(png, info);
     png_destroy_write_struct(&png, &info);
     assert(!fclose(file));
-    free(map);
+    free(map); /* POSIX open_memstream buffer. */
 }
 
 /** Checks an independently generated custom RGB profile and its authored HDR endpoint. */

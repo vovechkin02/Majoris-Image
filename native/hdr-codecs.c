@@ -431,7 +431,7 @@ VipsImage *image_codec_material_tiff_read(const char *path, int page, GError **e
     VipsImage *linear = NULL;
     if (image) {
         image->Type = VIPS_INTERPRETATION_MULTIBAND;
-        g_object_set_data_full(G_OBJECT(image), "material-tiff-pixels", raster.pixels, free);
+        g_object_set_data_full(G_OBJECT(image), "material-tiff-pixels", raster.pixels, g_free);
         raster.pixels = NULL;
         vips_image_set_blob_copy(image, VIPS_META_ICC_NAME, raster.profile, raster.profile_size);
         vips_image_set_string(image, "vips-loader", "tiff-material-native");

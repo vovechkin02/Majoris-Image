@@ -538,15 +538,16 @@ namespace ImageKit {
                     probe.depth = (int) precision;
                 }
             }
-            int pages = 1;
-            if (!probe.animated && image.type_of ("n-pages") != Type.INVALID &&
-                image.get_int ("n-pages", out pages) == 0) {
-                probe.pages = int.max (1, pages);
-            }
             unowned string loader = "";
             if (image.type_of ("vips-loader") != Type.INVALID &&
                 image.get_string ("vips-loader", out loader) == 0) {
                 probe.loader = loader;
+            }
+            // libvips reports JPEG 2000 resolution levels as pages of one image.
+            int pages = 1;
+            if (!probe.animated && !probe.loader.has_prefix ("jp2kload") &&
+                image.type_of ("n-pages") != Type.INVALID && image.get_int ("n-pages", out pages) == 0) {
+                probe.pages = int.max (1, pages);
             }
             if (probe.loader.contains ("magick")) {
                 probe.color_managed = false;

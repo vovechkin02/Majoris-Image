@@ -18,10 +18,12 @@ namespace ImageKit {
         public bool hdr_texture;
         public PresentationEncoding encoding;
 
+#if !TILE_COVERAGE_TEST
         /** Determines whether the same prepared texture can be reused. */
         public bool same_pixels (PresentationDecision other) {
             return tone_map == other.tone_map && encoding == other.encoding;
         }
+#endif
         public unowned string diagnostic;
     }
 

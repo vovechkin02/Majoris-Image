@@ -284,7 +284,7 @@ namespace ImageKit {
                     loader.set_sandbox_selector (Gly.SandboxSelector.BWRAP);
                     image = yield loader.load_async (job);
                 }
-                if (!same_mime (mime, image.get_mime_type ()) &&
+                if (!GlycinDiscovery.matches (mime, image.get_mime_type ()) &&
                     !(animation != null && mime == "image/apng" && image.get_mime_type () == "image/png")) {
                     throw new ImageError.INVALID_RESPONSE ("Glycin loader MIME does not match the source signature");
                 }

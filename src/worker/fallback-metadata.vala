@@ -29,7 +29,16 @@ namespace ImageKit {
                 throw new ImageError.EXPORT ("Fallback metadata: %s", error.message);
             }
             try {
-                result.collect (source, source.get_exif_tags (), policy);
+                var exif = source.get_exif_tags ();
+                if (policy == ExportMetadataMode.COMPATIBLE && exif.length > MAX_TAGS) {
+                    // Some RAW MakerNotes expand into thousands of vendor fields.
+                    // Read only supported EXIF keys directly within the same budget.
+                    result.collect_known_exif (source, TECHNICAL_TAGS, policy);
+                    result.collect_known_exif (source, DESCRIPTIVE_TAGS, policy);
+                    result.collect_known_exif (source, GPS_EXIF_TAGS, policy);
+                } else {
+                    result.collect (source, exif, policy);
+                }
                 result.collect (source, source.get_xmp_tags (), policy);
                 result.collect (source, source.get_iptc_tags (), policy);
                 return result;
@@ -127,17 +136,20 @@ namespace ImageKit {
             return tags.get_size () == 0;
         }
 
+        /** Lists transferable technical EXIF tags. */
+        private const string[] TECHNICAL_TAGS = {
+            "Exif.Photo.ExposureTime", "Exif.Photo.FNumber", "Exif.Photo.ExposureProgram",
+            "Exif.Photo.ISOSpeedRatings", "Exif.Photo.PhotographicSensitivity",
+            "Exif.Photo.ExposureBiasValue", "Exif.Photo.FocalLength",
+            "Exif.Photo.FocalLengthIn35mmFilm", "Exif.Photo.MeteringMode",
+            "Exif.Photo.Flash", "Exif.Photo.WhiteBalance", "Exif.Photo.ExposureMode",
+            "Exif.Photo.ApertureValue", "Exif.Photo.ShutterSpeedValue",
+            "Exif.Photo.MaxApertureValue", "Exif.Photo.SceneCaptureType"
+        };
+
         /** Identifies capture settings that do not describe the output pixel layout. */
         private static bool technical (string tag) {
-            return tag in new string[] {
-                "Exif.Photo.ExposureTime", "Exif.Photo.FNumber", "Exif.Photo.ExposureProgram",
-                "Exif.Photo.ISOSpeedRatings", "Exif.Photo.PhotographicSensitivity",
-                "Exif.Photo.ExposureBiasValue", "Exif.Photo.FocalLength",
-                "Exif.Photo.FocalLengthIn35mmFilm", "Exif.Photo.MeteringMode",
-                "Exif.Photo.Flash", "Exif.Photo.WhiteBalance", "Exif.Photo.ExposureMode",
-                "Exif.Photo.ApertureValue", "Exif.Photo.ShutterSpeedValue",
-                "Exif.Photo.MaxApertureValue", "Exif.Photo.SceneCaptureType"
-            };
+            return tag in TECHNICAL_TAGS;
         }
 
         /** Lists metadata regenerated or deliberately omitted for transformed pixels. */
@@ -167,32 +179,62 @@ namespace ImageKit {
             };
         }
 
+        /** Lists transferable descriptive metadata tags. */
+        private const string[] DESCRIPTIVE_TAGS = {
+            "Exif.Image.Make", "Exif.Image.Model", "Exif.Image.Artist",
+            "Exif.Image.Copyright", "Exif.Image.ImageDescription", "Exif.Image.DateTime",
+            "Exif.Image.Software", "Exif.Photo.DateTimeOriginal", "Exif.Photo.DateTimeDigitized",
+            "Exif.Photo.OffsetTime", "Exif.Photo.OffsetTimeOriginal",
+            "Exif.Photo.OffsetTimeDigitized",
+            "Exif.Photo.SubSecTime", "Exif.Photo.SubSecTimeOriginal",
+            "Exif.Photo.SubSecTimeDigitized",
+            "Exif.Photo.LensMake", "Exif.Photo.LensModel", "Exif.Photo.UserComment",
+            "Xmp.dc.title", "Xmp.dc.description", "Xmp.dc.creator", "Xmp.dc.rights",
+            "Xmp.dc.subject", "Xmp.xmp.CreateDate", "Xmp.xmp.Rating",
+            "Xmp.xmp.ModifyDate", "Xmp.xmp.MetadataDate", "Xmp.dc.language",
+            "Exif.Image.DocumentName", "Exif.Image.PageName", "Exif.Image.HostComputer",
+            "Iptc.Application2.DateCreated", "Iptc.Application2.TimeCreated",
+            "Iptc.Application2.Caption", "Iptc.Application2.Byline",
+            "Iptc.Application2.Copyright", "Iptc.Application2.Keywords",
+            "Iptc.Application2.ObjectName", "Iptc.Application2.Headline",
+            "Iptc.Application2.Credit", "Iptc.Application2.Source", "Iptc.Application2.Writer",
+            "Iptc.Application2.City", "Iptc.Application2.ProvinceState",
+            "Iptc.Application2.CountryName", "Iptc.Application2.CountryCode",
+            "Xmp.photoshop.Headline", "Xmp.photoshop.Credit", "Xmp.photoshop.Source",
+            "Xmp.photoshop.DateCreated", "Xmp.photoshop.City", "Xmp.photoshop.State",
+            "Xmp.photoshop.Country", "Xmp.xmp.Label"
+        };
+
         /** Lists descriptive tags whose values can be transferred and verified independently. */
         private static bool descriptive (string tag) {
-            return tag in new string[] {
-                "Exif.Image.Make", "Exif.Image.Model", "Exif.Image.Artist",
-                "Exif.Image.Copyright", "Exif.Image.ImageDescription", "Exif.Image.DateTime",
-                "Exif.Image.Software", "Exif.Photo.DateTimeOriginal", "Exif.Photo.DateTimeDigitized",
-                "Exif.Photo.OffsetTime", "Exif.Photo.OffsetTimeOriginal",
-                "Exif.Photo.OffsetTimeDigitized",
-                "Exif.Photo.SubSecTime", "Exif.Photo.SubSecTimeOriginal",
-                "Exif.Photo.SubSecTimeDigitized",
-                "Exif.Photo.LensMake", "Exif.Photo.LensModel", "Exif.Photo.UserComment",
-                "Xmp.dc.title", "Xmp.dc.description", "Xmp.dc.creator", "Xmp.dc.rights",
-                "Xmp.dc.subject", "Xmp.xmp.CreateDate", "Xmp.xmp.Rating",
-                "Xmp.xmp.ModifyDate", "Xmp.xmp.MetadataDate", "Xmp.dc.language",
-                "Exif.Image.DocumentName", "Exif.Image.PageName", "Exif.Image.HostComputer",
-                "Iptc.Application2.DateCreated", "Iptc.Application2.TimeCreated",
-                "Iptc.Application2.Caption", "Iptc.Application2.Byline",
-                "Iptc.Application2.Copyright", "Iptc.Application2.Keywords",
-                "Iptc.Application2.ObjectName", "Iptc.Application2.Headline",
-                "Iptc.Application2.Credit", "Iptc.Application2.Source", "Iptc.Application2.Writer",
-                "Iptc.Application2.City", "Iptc.Application2.ProvinceState",
-                "Iptc.Application2.CountryName", "Iptc.Application2.CountryCode",
-                "Xmp.photoshop.Headline", "Xmp.photoshop.Credit", "Xmp.photoshop.Source",
-                "Xmp.photoshop.DateCreated", "Xmp.photoshop.City", "Xmp.photoshop.State",
-                "Xmp.photoshop.Country", "Xmp.xmp.Label"
-            };
+            return tag in DESCRIPTIVE_TAGS;
+        }
+
+        /** Lists standard EXIF GPS fields supported by compatible retention. */
+        private const string[] GPS_EXIF_TAGS = {
+            "Exif.GPSInfo.GPSVersionID", "Exif.GPSInfo.GPSLatitudeRef", "Exif.GPSInfo.GPSLatitude",
+            "Exif.GPSInfo.GPSLongitudeRef", "Exif.GPSInfo.GPSLongitude", "Exif.GPSInfo.GPSAltitudeRef",
+            "Exif.GPSInfo.GPSAltitude", "Exif.GPSInfo.GPSTimeStamp", "Exif.GPSInfo.GPSSatellites",
+            "Exif.GPSInfo.GPSStatus", "Exif.GPSInfo.GPSMeasureMode", "Exif.GPSInfo.GPSDOP",
+            "Exif.GPSInfo.GPSSpeedRef", "Exif.GPSInfo.GPSSpeed", "Exif.GPSInfo.GPSTrackRef",
+            "Exif.GPSInfo.GPSTrack", "Exif.GPSInfo.GPSImgDirectionRef", "Exif.GPSInfo.GPSImgDirection",
+            "Exif.GPSInfo.GPSMapDatum", "Exif.GPSInfo.GPSDestLatitudeRef",
+            "Exif.GPSInfo.GPSDestLatitude", "Exif.GPSInfo.GPSDestLongitudeRef",
+            "Exif.GPSInfo.GPSDestLongitude", "Exif.GPSInfo.GPSDestBearingRef",
+            "Exif.GPSInfo.GPSDestBearing", "Exif.GPSInfo.GPSDestDistanceRef",
+            "Exif.GPSInfo.GPSDestDistance", "Exif.GPSInfo.GPSProcessingMethod",
+            "Exif.GPSInfo.GPSAreaInformation", "Exif.GPSInfo.GPSDateStamp",
+            "Exif.GPSInfo.GPSDifferential", "Exif.GPSInfo.GPSHPositioningError"
+        };
+
+        /** Reads present EXIF allowlist entries without traversing vendor tags. */
+        private void collect_known_exif (GExiv2.Metadata source, string[] names,
+                                         ExportMetadataMode policy) throws Error {
+            foreach (var tag in names) {
+                if (tag.has_prefix ("Exif.") && source.try_has_tag (tag)) {
+                    collect (source, { tag }, policy);
+                }
+            }
         }
 
         /** Rejects unknown retention requests instead of silently discarding metadata. */
@@ -222,7 +264,10 @@ namespace ImageKit {
                 string[] values;
                 if (tag.has_prefix ("Exif.")) {
                     var value = source.try_get_tag_string (tag);
-                    if (value == null) {
+                    // Exiv2 reports unsupported UserComment encodings with a diagnostic
+                    // prefix. The diagnostic is not a transferable comment.
+                    if (value == null || (tag == "Exif.Photo.UserComment" &&
+                        value.has_prefix ("charset=InvalidCharsetId"))) {
                         if (policy == ExportMetadataMode.COMPATIBLE) {
                             continue;
                         }

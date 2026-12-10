@@ -17,7 +17,7 @@ color_code = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 gtk_deps = [core_api, gtk, gee, math]
-gtk_flags = ['--shared-library=libmajoris-image-gtk4.so.3', '--hide-internal']
+gtk_flags = ['--shared-library=libmajoris-image-gtk4.so.3', '--hide-internal', '--define=GTK_DECODER_POLICY']
 gtk_decoder_policy_source = configure_file(
   input: '../core/decoding/decoder-policy.vala',
   output: 'decoder-policy-impl.vala',

@@ -16,6 +16,21 @@ typedef struct {
     GtkWindow *window;
 } Input;
 
+/* XTest needs X11 handles. GTK deprecates this backend without a replacement. */
+G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+/** Returns the X11 window used by XTest input fixtures. */
+static Window test_xid(GdkSurface *surface)
+{
+    return gdk_x11_surface_get_xid(surface);
+}
+
+/** Returns the X11 display used by XTest input fixtures. */
+static Display *test_xdisplay(GdkDisplay *display)
+{
+    return gdk_x11_display_get_xdisplay(display);
+}
+G_GNUC_END_IGNORE_DEPRECATIONS
+
 static GdkTexture *create_gradient_texture(GdkColorState *state)
 {
     enum { edge = 160 };
@@ -125,7 +140,7 @@ static void move_pointer(Input *input, GtkWidget *view)
     Window unused;
     int x;
     int y;
-    g_assert_true(XTranslateCoordinates(input->display, gdk_x11_surface_get_xid(surface),
+    g_assert_true(XTranslateCoordinates(input->display, test_xid(surface),
                                         DefaultRootWindow(input->display), 0, 0, &x, &y, &unused));
     // The GTK transform is logical; XTest targets the root window in device pixels.
     int scale = gdk_surface_get_scale_factor(surface);
@@ -362,7 +377,7 @@ static void verify_input_routing_and_zoom(Display *display)
     g_signal_connect(keys, "key-pressed", G_CALLBACK(observe_propagated_key), &propagated);
     gtk_widget_add_controller(content, keys);
     g_assert_true(gtk_widget_grab_focus(GTK_WIDGET(files)));
-    XSetInputFocus(display, gdk_x11_surface_get_xid(surface), RevertToParent, CurrentTime);
+    XSetInputFocus(display, test_xid(surface), RevertToParent, CurrentTime);
     flush_events(&input);
     g_assert_true(gtk_widget_has_focus(GTK_WIDGET(files)));
     press_key(&input, XK_equal, FALSE);
@@ -421,7 +436,7 @@ static void move_crop_pointer(Input *input, GtkWidget *crop, double x, double y)
     Window unused;
     int root_x;
     int root_y;
-    g_assert_true(XTranslateCoordinates(input->display, gdk_x11_surface_get_xid(surface),
+    g_assert_true(XTranslateCoordinates(input->display, test_xid(surface),
                                        DefaultRootWindow(input->display), 0, 0,
                                        &root_x, &root_y, &unused));
     int scale = gdk_surface_get_scale_factor(surface);
@@ -513,7 +528,7 @@ static void verify_crop_input(Display *display)
     g_assert_cmpint(height, ==, 60);
     int previous_width = width;
     g_assert_true(gtk_widget_grab_focus(widget));
-    XSetInputFocus(display, gdk_x11_surface_get_xid(gtk_native_get_surface(GTK_NATIVE(window))),
+    XSetInputFocus(display, test_xid(gtk_native_get_surface(GTK_NATIVE(window))),
                    RevertToParent, CurrentTime);
     flush_events(&input);
     press_key(&input, XK_Right, FALSE);
@@ -676,7 +691,7 @@ int main(void)
     if (!gtk_init_check() || !GDK_IS_X11_DISPLAY(gdk_display_get_default())) {
         return 77;
     }
-    Display *display = gdk_x11_display_get_xdisplay(gdk_display_get_default());
+    Display *display = test_xdisplay(gdk_display_get_default());
     int event;
     int error;
     int major;

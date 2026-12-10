@@ -639,7 +639,7 @@ namespace ImageKit {
                 }
             }
             if ((get_state_flags () & Gtk.StateFlags.FOCUSED) != 0) {
-                snapshot.render_focus (get_style_context (), 0, 0, get_width (), get_height ());
+                outline (snapshot, get_color (), 0, 0, get_width (), get_height ());
             }
         }
 

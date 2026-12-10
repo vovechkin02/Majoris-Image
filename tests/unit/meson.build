@@ -54,9 +54,9 @@ glycin_discovery_source = configure_file(
 )
 glycin_discovery_test = executable(
   'test-glycin-discovery',
-  ['test-glycin-discovery.vala', glycin_discovery_source, '../../native/glycin-discovery.c'],
+  ['test-glycin-discovery.vala', glycin_discovery_source],
   dependencies: [gio, gee],
-  include_directories: include_directories('../../native'),
+  vala_args: ['--define=GLYCIN_DISCOVERY_TEST'],
 )
 test('Glycin loader discovery and precedence', glycin_discovery_test, suite: 'unit')
 

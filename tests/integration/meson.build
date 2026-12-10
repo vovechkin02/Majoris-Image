@@ -246,7 +246,7 @@ if get_option('gtk')
   tile_test = executable(
     'test-tile-coverage',
     ['test-tile-coverage.vala', tile_source, tile_texture_source, tile_policy_source, viewport_source],
-    vala_args: ['--define=PRESENTATION_POLICY_ONLY'],
+    vala_args: ['--define=PRESENTATION_POLICY_ONLY', '--define=TILE_COVERAGE_TEST'],
     dependencies: [gtk_api, gee, math],
     include_directories: include_directories('../../src/gtk'),
   )

@@ -323,7 +323,7 @@ gboolean image_codec_attach_descriptive_metadata(const char *donor, const char *
     g_autofree char *temporary = g_strconcat(target, ".metadata", NULL);
     gboolean ok = FALSE;
     if (!strcmp(format, "png")) {
-        ok = image_metadata_png_copy(donor, target, temporary);
+        ok = image_metadata_png_item_copy(donor, target, temporary);
     } else if (!strcmp(format, "png-item")) {
         // Canonicalize the verified JPEG donor into an uncompressed EXIF/XMP PNG
         // envelope. The collection writer accepts only this private subset.

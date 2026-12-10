@@ -40,6 +40,7 @@ namespace ImageKit {
             }
         }
 
+#if !WORKER_PROCESS
         /** Encodes the original selection token for serialization. */
         internal string token () {
             switch (this) {
@@ -61,6 +62,7 @@ namespace ImageKit {
                     return "";
             }
         }
+#endif
     }
 
     /** Versioned request sent to the isolated image worker. */
@@ -97,10 +99,12 @@ namespace ImageKit {
             return ExportSelection.from_token (export_selection);
         }
 
+#if !WORKER_PROCESS
         /** Sets a selection without embedding protocol strings in the caller. */
         internal void set_selection_mode (ExportSelection mode) {
             export_selection = mode.token ();
         }
+#endif
 
         /** Identifies collections whose HDR policies cannot be ignored by older workers. */
         private bool uses_extended_collection () {
@@ -300,8 +304,11 @@ namespace ImageKit {
             } else if (base_version != null || environment != null || visualization != null) {
                 throw new ImageError.DECODE ("Extended color policy requires a versioned envelope");
             }
-            RenderOptions.reject_retired_adjustments (envelope.get_member ("transform"));
-            RenderOptions.translate_recipe (envelope.get_member ("transform"), false);
+            if (envelope.has_member ("transform")) {
+                var recipe = envelope.get_member ("transform");
+                RenderOptions.reject_retired_adjustments (recipe);
+                RenderOptions.translate_recipe (recipe, false);
+            }
             var request = Json.gobject_deserialize (typeof (WorkerRequest), node) as WorkerRequest;
             if (request == null || request.export_options == null ||
                 request.selection_mode () == ExportSelection.INVALID ||

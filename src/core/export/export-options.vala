@@ -338,6 +338,7 @@ namespace ImageKit {
             }
         }
 
+#if !WORKER_PROCESS
         /** Encodes a validated choice using the original wire token. */
         internal string token () {
             switch (this) {
@@ -351,6 +352,7 @@ namespace ImageKit {
                     return "";
             }
         }
+#endif
     }
 
     /** Closed internal mastering display choices. */
@@ -598,10 +600,12 @@ namespace ImageKit {
             return HdrGamutMode.from_token (hdr_gamut_policy);
         }
 
+#if !WORKER_PROCESS
         /** Assigns the typed hdr_gamut_policy choice through the existing wire property. */
         internal void set_gamut_mode (HdrGamutMode mode) {
             hdr_gamut_policy = mode.token ();
         }
+#endif
 
         /** Interprets the compatibility mastering_display property as a closed policy. */
         internal MasteringDisplay mastering_mode () {
@@ -793,11 +797,13 @@ namespace ImageKit {
                     (format.down () in new string[] { "jxl", "tif", "tiff" }));
         }
 
+#if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Distinguishes explicit sequence-only options from the still-export defaults. */
         internal bool has_sequence_policy () {
             return sequence_loop_count != -1 || timing_mode () != SequenceTiming.EXACT ||
                 sequence_duration_ms != 0;
         }
+#endif
 
         /** Rejects incoherent timing and repeat overrides before staging any pixels. */
         internal void validate_sequence_policy () throws Error {

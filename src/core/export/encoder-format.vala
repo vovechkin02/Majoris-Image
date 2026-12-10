@@ -309,17 +309,22 @@ namespace ImageKit {
                 ImageFormat.DDS, ImageFormat.KTX, ImageFormat.KTX2 };
         }
 
+#if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Identifies collections that use the new untimed worker operation. */
         internal bool uses_collection_writer () {
             return supports_multipage () && kind != ImageFormat.TIFF;
         }
+#endif
 
+#if !WORKER_PROCESS
         /** Identifies collections whose file format permits independently sized images. */
         internal bool variable_page_size () {
             return kind in new ImageFormat[] { ImageFormat.TIFF, ImageFormat.ICO,
                 ImageFormat.ICNS, ImageFormat.HEIF, ImageFormat.AVIF };
         }
+#endif
 
+#if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Validates untimed collection policies before staging any selected images. */
         internal void validate_collection (ExportOptions options, bool source_hdr) throws Error {
             if (kind == ImageFormat.TIFF) {
@@ -366,6 +371,7 @@ namespace ImageKit {
             }
             resolve (options, source_hdr);
         }
+#endif
 
         /** Identifies native containers with a verified wide-gamut SDR staging contract. */
         internal bool supports_wide_sdr_sequence () {
@@ -389,11 +395,13 @@ namespace ImageKit {
                 new EncoderColorProfile[] { EncoderColorProfile.SRGB };
         }
 
+#if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Identifies the new native sequence writer rather than the legacy strip saver. */
         internal bool uses_sequence_writer () {
             return kind == ImageFormat.PNG || kind == ImageFormat.AVIF ||
                 kind == ImageFormat.TIFF || kind == ImageFormat.JPEG_XL || kind == ImageFormat.HEIF;
         }
+#endif
 
         /** True only for writers that release each raster before accepting the next. */
         internal bool supports_incremental_output () {
@@ -421,6 +429,7 @@ namespace ImageKit {
             return supports_incremental_output () ? MAX_INCREMENTAL_BYTES : MAX_ANIMATION_BYTES;
         }
 
+#if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Validates a resolved sequence mode against the source range and format contract. */
         internal void validate_animation (ExportOptions options, bool source_hdr = false)
                                           throws Error {
@@ -467,12 +476,14 @@ namespace ImageKit {
             // Resolve the actual range now; preserve must not hide incompatible precision.
             resolve (options, source_hdr);
         }
+#endif
 
         /** Identifies animation carriers with verified container-wide descriptive insertion. */
         internal bool supports_animation_metadata () {
             return kind == ImageFormat.PNG || kind == ImageFormat.JPEG_XL || kind == ImageFormat.WEBP;
         }
 
+#if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Normalizes one staged image while leaving timing in the container transaction. */
         internal ExportOptions sequence_still_settings (ExportOptions settings,
                                                          ExportOptions resolved, bool pages) {
@@ -544,6 +555,7 @@ namespace ImageKit {
             }
             return still;
         }
+#endif
 
         /** Rejects durations that cannot be represented exactly in the selected container. */
         internal void validate_delay (int64 duration_ms) throws Error {
@@ -1079,6 +1091,7 @@ namespace ImageKit {
             return resolved;
         }
 
+#if !WORKER_PROCESS
         /** Describes codec-specific controls used by a given output mode. */
         private Json.Object describe_mode (bool hdr, bool available) {
             var mode = new Json.Object ();
@@ -1178,7 +1191,9 @@ namespace ImageKit {
                 selectable_depths[selectable_depths.length - 1] : 0);
             return mode;
         }
+#endif
 
+#if !WORKER_PROCESS
         /** Builds a public catalog entry from verified installation flags. */
         internal Json.Object describe (bool sdr_available, bool hdr_available,
                                        bool animation_available, bool direct_available,
@@ -1377,6 +1392,7 @@ namespace ImageKit {
             entry.set_boolean_member ("lossless-jpeg-transform", kind == ImageFormat.JPEG);
             return entry;
         }
+#endif
 
 #if WORKER_PROCESS
         /** Maps gain-map families to the native JPEG, HEIF and AVIF container identifiers. */

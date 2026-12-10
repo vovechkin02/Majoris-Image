@@ -106,6 +106,7 @@ namespace ImageKit {
                                                      ExportOptions settings, RenderOptions recipe,
                                                      Cancellable stop, Error original,
                                                      out ImageDocument decoded) throws Error {
+            decoded = null;
             request.preview_size = 0;
             recipe.validate ();
             var remaining = recipe.copy ();

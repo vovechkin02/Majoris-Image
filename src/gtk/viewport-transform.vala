@@ -54,6 +54,7 @@ namespace ImageKit {
             image_y = ((flipped_y ? -y : y) - offset_y) / scale;
         }
 
+#if !TILE_COVERAGE_TEST
         /** Projects original image pixel edges into GTK logical coordinates. */
         public void to_widget (double image_x, double image_y, out double widget_x,
                                out double widget_y) {
@@ -73,5 +74,6 @@ namespace ImageKit {
             widget_x = x + center_x;
             widget_y = y + center_y;
         }
+#endif
     }
 }

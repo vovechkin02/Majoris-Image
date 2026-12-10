@@ -104,6 +104,7 @@ namespace ImageKit {
                 options.compression in new string[] { "signed-rgb", "signed-gray", "ycbcr422", "ycbcr420" };
         }
 
+#if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Identifies icon collections whose staging payload already contains the encoded icon. */
         internal static bool uses_icon_collection_profile (EncoderFormat format, ExportOptions options) {
             return (format.kind == ImageFormat.ICO && options.compression in new string[] { "dib",
@@ -111,7 +112,9 @@ namespace ImageKit {
                 (format.kind == ImageFormat.ICNS && options.compression in new string[] { "mono", "jp2",
                     "indexed4", "indexed8" });
         }
+#endif
 
+#if CORE_WORKER_CLIENT
         /** Gates the added sample and collection representations on the matching worker. */
         internal static bool needs_final_layouts (EncoderFormat format, ExportOptions options, bool pages = false) {
             return uses_portable_samples (format, options) || uses_jp2_components (format, options) ||
@@ -120,6 +123,7 @@ namespace ImageKit {
                 (format.kind == ImageFormat.TIFF && format.is_direct_hdr (options) &&
                     options.compression in new string[] { "grayscale", "grayscale-alpha" });
         }
+#endif
 
         /** Identifies explicit TIFF and JPEG 2000 sample layouts. */
         internal static bool uses_precision_layout (EncoderFormat format, ExportOptions options) {
@@ -199,12 +203,15 @@ namespace ImageKit {
             return names.length;
         }
 
+#if CORE_WORKER_CLIENT
         /** Identifies profiles requiring the channel authoring and linear BC7 generation. */
         internal static bool needs_parity_closure (EncoderFormat format, ExportOptions options) {
             return uses_named_exr_channels (format, options) ||
                 (supports_advanced_textures (format) && texture_compression (format, options) == "bc7-linear");
         }
+#endif
 
+#if CORE_WORKER_CLIENT
         /** Identifies selectors added by the advanced profile and EXR layout continuation. */
         internal static bool needs_advanced_profiles (EncoderFormat format, ExportOptions options) {
             return (uses_astc_profile (format, options) && (format.kind == ImageFormat.ASTC ||
@@ -214,6 +221,7 @@ namespace ImageKit {
                 (format.kind == ImageFormat.OPEN_EXR &&
                 options.compression in new string[] { "source-channels", "tiled-mipmaps", "tiled-ripmaps" });
         }
+#endif
 
         /** Identifies the three containers that carry explicit advanced texture representations. */
         internal static bool supports_advanced_textures (EncoderFormat format) {
@@ -248,24 +256,29 @@ namespace ImageKit {
                 new string[] { "basis-etc1s", "basis-uastc", "basis-uastc-zstd" };
         }
 
+#if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Identifies normalized advanced texture surfaces carried in an untimed collection. */
         internal static bool uses_advanced_collection (EncoderFormat format, ExportOptions options, bool hdr) {
             return supports_advanced_textures (format) && (hdr || uses_astc_profile (format, options) ||
                 texture_compression (format, options) in new string[] { "bc7-mode6", "bc7-balanced", "bc7-linear" });
         }
+#endif
 
+#if !CORE_WORKER_CLIENT
         /** Builds the exact private collection mode from the chosen geometry and codec. */
         internal static string advanced_collection_id (EncoderFormat format, ExportOptions options) {
             var layout = texture_layout_name (format, options);
             return "advanced-" + format.id + "-" + (layout == "" ? "array" : layout) + "-" +
                 texture_compression (format, options) + texture_outer_compression (format, options);
         }
+#endif
 
         /** Identifies explicit collection-only GPU texture layouts. */
         internal static bool is_texture_layout (EncoderFormat format, ExportOptions options) {
             return texture_layout_name (format, options) != "";
         }
 
+#if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Resolves an exact KTX2 block plus lossless supercompression option. */
         internal static string supercompressed_block (EncoderFormat format, ExportOptions options) {
             if (format.kind != ImageFormat.KTX2) {
@@ -279,6 +292,7 @@ namespace ImageKit {
             }
             return "";
         }
+#endif
 
         /** Returns the block codec independently of the selected texture geometry. */
         internal static string texture_compression (EncoderFormat format, ExportOptions options) {
@@ -290,11 +304,13 @@ namespace ImageKit {
             return token == layout ? "none" : token.substring (layout.length + 1);
         }
 
+#if CORE_WORKER_CLIENT
         /** Identifies layout modes that require a worker with the expanded writer. */
         internal static bool is_extended_texture_layout (EncoderFormat format, ExportOptions options) {
             return is_texture_layout (format, options) &&
                 !(options.compression in new string[] { "cubemap", "mip-chain" });
         }
+#endif
 
         /** Distinguishes explicit sample encoding from the existing JPEG coefficient path. */
         internal static bool uses_extended_jpeg (EncoderFormat format, ExportOptions options) {
@@ -302,6 +318,7 @@ namespace ImageKit {
                 (!options.lossless && options.bit_depth == 12));
         }
 
+#if CORE_WORKER_CLIENT
         /** Identifies selectors requiring the specialist codec implementation generation. */
         internal static bool needs_specialist_layouts (EncoderFormat format, ExportOptions options) {
             return uses_extended_jpeg (format, options) || uses_basis (format, options) ||
@@ -313,6 +330,7 @@ namespace ImageKit {
                 (texture_layout_name (format, options) in new string[] { "mip-array", "cube-array-mip-chain" } &&
                     !uses_advanced_collection (format, options, options.output_hdr (false)));
         }
+#endif
 
         /** Returns meaningful compression choices; other codecs ignore the legacy field. */
         internal static string[] compression_options (EncoderFormat format) {

@@ -45,6 +45,9 @@ static bool matte_composite(MagickWand *wand)
 /** Sets the merged RGB/alpha contract without retaining original editable layers. */
 bool image_raster_configure_adobe(MagickWand *wand, bool alpha)
 {
+    ImageType content_type = alpha ? MagickIdentifyImageType(wand) : UndefinedType;
+    bool grayscale = content_type == BilevelType || content_type == GrayscaleType ||
+        content_type == GrayscaleAlphaType;
     if (MagickSetImageType(wand, alpha ? TrueColorAlphaType : TrueColorType) == MagickFalse ||
         MagickSetOption(wand, "psd:write-layers", alpha ? "true" : "false") == MagickFalse) {
         return false;
@@ -52,13 +55,14 @@ bool image_raster_configure_adobe(MagickWand *wand, bool alpha)
     if (!alpha) {
         return true;
     }
-    // Preserve the original straight samples in one generated layer. The first
-    // image is the white-matted merged preview required by Photoshop readers.
+    // Preserve straight samples in one generated layer. The PSD coder removes
+    // the merged white matte only in RGB mode; grayscale composites stay straight.
     MagickWand *layer = CloneMagickWand(wand);
     if (!layer) {
         return false;
     }
-    bool success = matte_composite(wand) && MagickAddImage(wand, layer) != MagickFalse &&
+    bool success = (grayscale || matte_composite(wand)) &&
+        MagickAddImage(wand, layer) != MagickFalse &&
         MagickSetIteratorIndex(wand, 0) != MagickFalse;
     DestroyMagickWand(layer);
     return success;

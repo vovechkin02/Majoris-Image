@@ -53,7 +53,7 @@ tar -xzf "$work/source.tar.gz" -C "$work/source"
     cat "$build/meson-logs/debian-package.log" >&2
     exit 1
 }
-set -- "$work"/libmajoris-image3_*.deb "$work"/libmajoris-image-gtk4-3_*.deb \
+set -- "$work"/libmajoris-image4_*.deb "$work"/libmajoris-image-gtk4-4_*.deb \
     "$work"/libmajoris-image-dev_*.deb "$work"/majoris-image-worker_*.deb \
     "$work"/majoris-image-thumbnailer_*.deb
 [ "$#" -eq 5 ]
@@ -71,8 +71,8 @@ mkdir "$build/release-artifacts"
 cp "$work/source.tar.gz" "$work/source.zip" "$@" "$build/release-artifacts/"
 meson compile -C "$build"
 for cycle in 1 2; do
-    sudo apt-get remove -y libmajoris-image-dev libmajoris-image-gtk4-3 \
-        majoris-image-thumbnailer libmajoris-image3 majoris-image-worker
+    sudo apt-get remove -y libmajoris-image-dev libmajoris-image-gtk4-4 \
+        majoris-image-thumbnailer libmajoris-image4 majoris-image-worker
     test ! -e /usr/libexec/majoris-image-worker
     sudo apt-get install -y "$@"
     (

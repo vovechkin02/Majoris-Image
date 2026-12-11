@@ -320,8 +320,10 @@ namespace ImageKit {
                 ImageProcessor.check (encoded.write_to_file (target, "strip", true, null));
                 return;
             } else if (capability.kind == ImageFormat.PNG) {
+                var uncompressed = settings.compression == "none";
                 ImageProcessor.check (encoded.write_to_file (target, "compression",
-                    settings.compression == "none" ? 0 : 6, null));
+                    uncompressed ? 0 : 6, "filter",
+                    uncompressed ? Vips.PngFilter.NONE : Vips.PngFilter.ALL, null));
             } else if (capability.kind == ImageFormat.TIFF) {
                 ImageProcessor.check (encoded.write_to_file (target, "compression",
                     tiff_compression_selector (settings.compression, false),

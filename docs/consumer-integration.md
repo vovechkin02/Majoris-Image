@@ -1,14 +1,14 @@
 # Integrating Majoris-Image
 
-Use the matching ABI 3 runtime libraries, worker, development package and
-thumbnailer. Install `libmajoris-image3`, `libmajoris-image-gtk4-3`,
+Use the matching ABI 4 runtime libraries, worker, development package and
+thumbnailer. Install `libmajoris-image4`, `libmajoris-image-gtk4-4`,
 `libmajoris-image-dev`, `majoris-image-worker` and `majoris-image-thumbnailer`.
-Meson consumers use `dependency('majoris-image-1', version: '>=3.0.0')` for
-Core and `dependency('majoris-image-gtk4-1', version: '>=3.0.0')` for GTK.
-Rebuild consumers against ABI 3; do not mix libraries and worker versions.
+Meson consumers use `dependency('majoris-image-1', version: '>=4.0.0')` for
+Core and `dependency('majoris-image-gtk4-1', version: '>=4.0.0')` for GTK.
+Rebuild consumers against ABI 4; do not mix libraries and worker versions.
 
 The [typed API](api-0.1.md) documents ownership, properties and asynchronous
-operations. The [migration guide](abi3-migration.md) lists retired interfaces.
+operations. The [scope guide](abi4-scope.md) lists retired interfaces.
 
 ## Photos
 

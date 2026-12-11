@@ -208,14 +208,13 @@ private async void verify_exact_crop (DecoderRegistry decoder, File input, File 
     }
 }
 
-/** Verifies linear alpha-aware arbitrary-angle sampling using a constant HDR foreground. */
+/** Verifies quarter-turn and mirror geometry preserve HDR samples and straight alpha. */
 private async void verify_rotation (DecoderRegistry decoder, EncoderRegistry encoder,
     File output) throws Error {
     var values = new float[23 * 17 * 4];
     for (var y = 0; y < 17; y++) {
         for (var x = 0; x < 23; x++) {
             var i = 4 * (y * 23 + x);
-            // Fully transparent blue must not contaminate the visible red foreground.
             values[i] = x < 11 ? 2.0f : 0.0f;
             values[i + 2] = x < 11 ? 0.0f : 3.0f;
             values[i + 3] = x < 11 ? 0.5f : 0.0f;
@@ -225,51 +224,74 @@ private async void verify_rotation (DecoderRegistry decoder, EncoderRegistry enc
     Memory.copy (bytes, values, bytes.length);
     var frame = new MediaFrame (new PixelBuffer (23, 17, new Bytes (bytes)), true);
     var recipe = new RenderOptions ();
-    recipe.version = 3;
-    recipe.angle = 23;
+    recipe.turns = 1;
+    recipe.flip_x = true;
     recipe.crop_x = 1.0 / 23;
     recipe.crop_width = 21.0 / 23;
     recipe.crop_y = 1.0 / 17;
     recipe.crop_height = 15.0 / 17;
-    foreach (var trim in new bool[] { false, true }) {
-        recipe.straighten_crop = trim;
-        var result = yield decoder.render_media_frame (frame, recipe);
-        if (trim) {
-            int width, height;
-            RenderOptions.straightened_size (21, 15, 23, out width, out height);
-            assert (result.pixels.width == width && result.pixels.height == height);
-        }
-        var mixed = false;
-        for (var y = 0; y < result.pixels.height; y++) {
-            for (var x = 0; x < result.pixels.width; x++) {
-                var alpha = sample (result.pixels, x, y, 3);
-                if (alpha > 0.02 && alpha < 0.48) {
-                    mixed = true;
-                    assert (Math.fabs (sample (result.pixels, x, y, 0) - 2) < 0.001);
-                    assert (Math.fabs (sample (result.pixels, x, y, 2)) < 0.001);
-                }
-            }
-        }
-        assert (mixed);
-        yield encoder.encode_media_frame (frame, output, ExportOptions.for_conversion ("tiff"), recipe);
-        var restored = yield decoder.open (new ImageSource (output));
-        assert (restored.hdr && restored.has_alpha && restored.width == result.pixels.width &&
-            restored.height == result.pixels.height);
-        for (var y = 0; y < restored.height; y++) {
-            for (var x = 0; x < restored.width; x++) {
-                for (var c = 0; c < 4; c++) {
-                    assert (Math.fabs (sample (restored.preview, x, y, c) -
-                        sample (result.pixels, x, y, c)) < 0.001);
-                }
+    var result = yield decoder.render_media_frame (frame, recipe);
+    assert (result.pixels.width == 15 && result.pixels.height == 21);
+    for (var y = 0; y < result.pixels.height; y++) {
+        for (var x = 0; x < result.pixels.width; x++) {
+            var alpha = sample (result.pixels, x, y, 3);
+            var visible = y < 10;
+            assert (Math.fabs (alpha - (visible ? 0.5 : 0.0)) < 0.001);
+            if (visible) {
+                assert (Math.fabs (sample (result.pixels, x, y, 0) - 2) < 0.001);
+                assert (Math.fabs (sample (result.pixels, x, y, 2)) < 0.001);
             }
         }
     }
-    recipe.nearest_neighbor = true;
-    var nearest = yield decoder.render_media_frame (frame, recipe);
-    for (var y = 0; y < nearest.pixels.height; y++) {
-        for (var x = 0; x < nearest.pixels.width; x++) {
-            var alpha = sample (nearest.pixels, x, y, 3);
-            assert (Math.fabs (alpha) < 0.001 || Math.fabs (alpha - 0.5) < 0.001);
+    yield encoder.encode_media_frame (frame, output, ExportOptions.for_conversion ("tiff"), recipe);
+    var restored = yield decoder.open (new ImageSource (output));
+    assert (restored.hdr && restored.has_alpha && restored.width == result.pixels.width &&
+        restored.height == result.pixels.height);
+    for (var y = 0; y < restored.height; y++) {
+        for (var x = 0; x < restored.width; x++) {
+            for (var c = 0; c < 4; c++) {
+                assert (Math.fabs (sample (restored.preview, x, y, c) -
+                    sample (result.pixels, x, y, c)) < 0.001);
+            }
+        }
+    }
+}
+
+/** Compares native multi-strip imports against exact native crops across raster codecs. */
+private async void verify_import_codecs (DecoderRegistry decoder, File directory) throws Error {
+    var source = new MutablePixelBuffer (2048, 1025, PixelFormat.RGB8);
+    source.fill_region (PixelRegion (0, 0, 2048, 1025), PixelColor (0.25f, 0.5f, 0.75f));
+    source.fill_region (PixelRegion (0, 512, 2048, 513), PixelColor (0.75f, 0.25f, 0.5f));
+    var converter = new ImageConverter ();
+    ImageFormat[] formats = { ImageFormat.JPEG, ImageFormat.TIFF, ImageFormat.HEIF };
+    string[] extensions = { "jpg", "tiff", "heif" };
+    for (var index = 0; index < formats.length; index++) {
+        var destination = directory.get_child ("native-import." + extensions[index]);
+        try {
+            var options = new ConversionOptions (formats[index]);
+            options.sample_depth = formats[index] == ImageFormat.TIFF ?
+                SampleDepth.BIT_16 : SampleDepth.BIT_8;
+            yield converter.convert_mutable (source, destination, options);
+            var request = new DecodeOptions ();
+            request.preview_size = 2;
+            var document = yield decoder.open (new ImageSource (destination), request);
+            var crop = new ImageCrop (document, PixelRegion (0, 0, 2048, 1025),
+                CropRotation.CLOCKWISE_90, true);
+            var imported = yield MutablePixelBuffer.from_crop (crop, PixelFormat.RGBA32F);
+            assert (imported.width == 1025 && imported.height == 2048 && imported.revision == 0);
+            assert (imported.color_provenance == PixelColorProvenance.CANONICAL);
+            // Probe both sides of the 1024-row boundary and the final partial strip.
+            foreach (var x in new int[] { 0, 511, 512, 1023, 1024 }) {
+                var reference = yield crop.render_region (PixelRegion (x, 100, 1, 1));
+                var expected = reference.get_pixel (0, 0);
+                var actual = imported.get_pixel (x, 100);
+                assert (Math.fabs (expected.red - actual.red) < 0.0002);
+                assert (Math.fabs (expected.green - actual.green) < 0.0002);
+                assert (Math.fabs (expected.blue - actual.blue) < 0.0002);
+                assert (Math.fabs (expected.alpha - actual.alpha) < 0.0002);
+            }
+        } finally {
+            FileUtils.unlink (destination.get_path ());
         }
     }
 }
@@ -288,6 +310,7 @@ private async void verify (string fixture) throws Error {
         yield verify_precision (decoder, encoder, input, output, true);
         yield verify_exact_crop (decoder, input, output);
         yield verify_rotation (decoder, encoder, output);
+        yield verify_import_codecs (decoder, directory);
     } finally {
         foreach (var file in new File[] { input, output, oriented }) {
             FileUtils.unlink (file.get_path ());

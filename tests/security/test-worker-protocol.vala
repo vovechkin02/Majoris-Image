@@ -549,83 +549,59 @@ private void verify_hdr_collection_round_trip () {
     }
 }
 
-/** Ensures automatic trimming is versioned even when combined with selected HDR export. */
+/** Ensures a selected HDR crop still round trips through the ordinary worker protocol. */
 private void verify_crop_round_trip () {
     try {
         var request = new WorkerRequest ();
-        request.transform.version = 3;
-        request.transform.straighten_crop = true;
-        request.transform.angle = -12;
+        request.transform.turns = 1;
+        request.transform.crop_width = 0.5;
         request.export_selection = "frame";
         request.options.page = 1;
         request.export_options.format = "avif";
         request.export_options.dynamic_range = "hdr";
         request.export_options.hdr_representation = "pq";
         var parsed = WorkerRequest.deserialize (request.serialize ());
-        assert (parsed.version == 6 && parsed.options.page == 1);
-        assert (parsed.transform.straighten_crop && parsed.transform.angle == -12);
+        assert (parsed.version == 5 && parsed.options.page == 1);
+        assert (parsed.transform.turns == 1 && parsed.transform.crop_width == 0.5);
         assert (parsed.export_options.hdr_representation == "pq");
-        var parser = new Json.Parser ();
-        parser.load_from_data (request.serialize ());
-        var node = parser.get_root ();
-        node.get_object ().set_int_member ("version", 5);
-        try {
-            WorkerRequest.deserialize (Json.to_string (node, false));
-            assert_not_reached ();
-        } catch (ImageError.DECODE error) {
-            // Older workers must not silently drop the trim policy.
-        }
-        node.get_object ().set_int_member ("version", 6);
-        node.get_object ().get_object_member ("transform").remove_member ("straighten-crop");
-        try {
-            WorkerRequest.deserialize (Json.to_string (node, false));
-            assert_not_reached ();
-        } catch (ImageError.DECODE error) {
-            // Explicit version six requires an explicit trim field.
-        }
-    } catch (Error error) {
-        assert_not_reached ();
+    } catch (Error failure) {
+        error ("Ordinary geometry round trip failed: %s", failure.message);
     }
 }
 
-/** Requires explicit version-twelve HLG parameters and rejects unsafe selection. */
-private void verify_hlg_reference_display () {
-    try {
-        var request = new WorkerRequest ();
-        request.transform.version = 4;
-        request.transform.hlg_display_peak_nits = 600;
-        request.transform.hlg_system_gamma = 1.1;
-        var parsed = WorkerRequest.deserialize (request.serialize ());
-        assert (parsed.version == 12 && parsed.transform.hlg_display_peak_nits == 600);
-        assert (parsed.transform.hlg_system_gamma == 1.1);
-        var parser = new Json.Parser ();
-        parser.load_from_data (request.serialize ());
-        var root = parser.get_root ().get_object ();
-        root.set_int_member ("version", 11);
+/** Rejects retired specialist geometry fields and protocol versions before dispatch. */
+private void verify_retired_geometry () {
+    foreach (var key in new string[] { "angle", "straighten-crop", "hlg-display-peak-nits",
+        "hlg-system-gamma" }) {
         try {
+            var request = new WorkerRequest ();
+            var parser = new Json.Parser ();
+            parser.load_from_data (request.serialize ());
+            var root = parser.get_root ().get_object ();
+            var fields = new Json.Object ();
+            fields.set_int_member (key, 1);
+            root.set_object_member ("transform", fields);
             WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
             assert_not_reached ();
-        } catch (ImageError.DECODE error) {
-            // Older protocol versions cannot reinterpret HLG display parameters.
+        } catch (ImageError.UNSUPPORTED failure) {
+            assert (failure.message.length > 0);
+        } catch (Error failure) {
+            error ("Unexpected retired geometry rejection: %s", failure.message);
         }
-        root.set_int_member ("version", 12);
-        root.get_object_member ("transform").remove_member ("hlg-system-gamma");
+    }
+    foreach (var version in new int[] { 6, 12 }) {
         try {
+            var request = new WorkerRequest ();
+            var parser = new Json.Parser ();
+            parser.load_from_data (request.serialize ());
+            parser.get_root ().get_object ().set_int_member ("version", version);
             WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
             assert_not_reached ();
-        } catch (ImageError.INVALID_RECIPE error) {
-            // Missing gamma is not an implicit default in version four.
+        } catch (ImageError.DECODE failure) {
+            assert (failure.message.length > 0);
+        } catch (Error failure) {
+            error ("Unexpected retired protocol rejection: %s", failure.message);
         }
-        request.export_selection = "frame";
-        request.options.page = 1;
-        try {
-            WorkerRequest.deserialize (request.serialize ());
-            assert_not_reached ();
-        } catch (ImageError.DECODE error) {
-            // A non-still selection cannot use the explicit display transform.
-        }
-    } catch (Error error) {
-        assert_not_reached ();
     }
 }
 
@@ -665,20 +641,9 @@ private void verify_extended_gain_map_profiles () {
                 // Extended authoring profiles are still-image operations.
             }
             request.export_selection = "none";
-            request.transform.version = 4;
-            request.transform.hlg_display_peak_nits = 600;
-            request.transform.hlg_system_gamma = 1.1;
+            request.transform.turns = 1;
             parsed = WorkerRequest.deserialize (request.serialize ());
-            assert (parsed.version == version && parsed.transform.hlg_display_peak_nits == 600);
-            parser.load_from_data (request.serialize ());
-            parser.get_root ().get_object ().get_object_member ("transform")
-                .remove_member ("hlg-system-gamma");
-            try {
-                WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
-                assert_not_reached ();
-            } catch (ImageError.INVALID_RECIPE error) {
-                // Gain-map requests with an HLG recipe retain all version-four checks.
-            }
+            assert (parsed.version == version && parsed.transform.turns == 1);
             request.export_options.format = "exr";
             try {
                 request.export_options.validate ();
@@ -692,78 +657,25 @@ private void verify_extended_gain_map_profiles () {
     }
 }
 
-/** Checks the environment envelope without bypassing the selected base protocol. */
-private void verify_icc_environment_round_trip () {
-    try {
-        var request = new WorkerRequest ();
-        request.options.icc_environment = "6c65766c=0.5;61626364=-2";
-        assert (request.options.copy ().icc_environment == request.options.icc_environment);
-        var parser = new Json.Parser ();
-        parser.load_from_data (request.serialize ());
-        var root = parser.get_root ().get_object ();
-        assert (root.get_int_member ("version") == 16 && root.get_int_member ("base-version") == 1);
-        var parsed = WorkerRequest.deserialize (request.serialize ());
-        assert (parsed.version == 1 && parsed.options.icc_environment == request.options.icc_environment);
-        request.export_selection = "page";
-        request.options.page = 2;
-        parsed = WorkerRequest.deserialize (request.serialize ());
-        assert (parsed.version == 3 && parsed.options.page == 2);
-        assert (parsed.options.icc_environment == request.options.icc_environment);
-        foreach (var invalid in new string[] {
-            "{\"version\":1,\"options\":{\"icc-environment\":\"6c65766c=1\"}}",
-            "{\"version\":16,\"options\":{\"icc-environment\":\"6c65766c=1\"}}",
-            "{\"version\":16,\"base-version\":16,\"options\":{\"icc-environment\":\"6c65766c=1\"}}",
-            "{\"version\":16,\"base-version\":1,\"options\":{\"icc-environment\":3}}",
-            "{\"version\":16,\"base-version\":1,\"options\":{\"icc-environment\":\"\"}}",
-            "{\"version\":16,\"base-version\":3,\"options\":{\"icc-environment\":\"6c65766c=1\"}}"
-        }) {
+/** Rejects retired application-bound ICC authoring in every wire version. */
+private void verify_retired_icc_envelopes () {
+    foreach (var version in new int[] { 1, 16, 18, 22 }) {
+        foreach (var key in new string[] { "icc-environment", "icc-visualization-profile" }) {
+            var request = new WorkerRequest ();
+            var parser = new Json.Parser ();
             try {
-                WorkerRequest.deserialize (invalid);
+                parser.load_from_data (request.serialize ());
+                var root = parser.get_root ().get_object ();
+                root.set_int_member ("version", version);
+                root.get_object_member ("options").set_string_member (key, "AA==");
+                WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
                 assert_not_reached ();
             } catch (ImageError.DECODE error) {
-                // Reject incomplete, downgraded, or mismatched envelopes.
-            }
-        }
-    } catch (Error error) {
-        assert_not_reached ();
-    }
-}
-
-/** Preserves the material visualization envelope and rejects ambiguous policy versions. */
-private void verify_icc_visualization_round_trip () {
-    try {
-        var request = new WorkerRequest ();
-        request.options.icc_visualization_profile = "AA==";
-        request.options.icc_environment = "6c65766c=0.5";
-        var parser = new Json.Parser ();
-        parser.load_from_data (request.serialize ());
-        var root = parser.get_root ().get_object ();
-        assert (root.get_int_member ("version") == 18);
-        assert (root.get_int_member ("base-version") == 1);
-        var parsed = WorkerRequest.deserialize (request.serialize ());
-        assert (parsed.options.icc_visualization_profile == "AA==");
-        assert (parsed.options.copy ().icc_visualization_profile == "AA==");
-        assert (parsed.options.icc_environment == request.options.icc_environment);
-        request.export_selection = "page";
-        request.options.page = 2;
-        parsed = WorkerRequest.deserialize (request.serialize ());
-        assert (parsed.version == 3 && parsed.options.page == 2);
-        foreach (var invalid in new string[] {
-            "{\"version\":1,\"options\":{\"icc-visualization-profile\":\"AA==\"}}",
-            "{\"version\":18,\"options\":{\"icc-visualization-profile\":\"AA==\"}}",
-            "{\"version\":18,\"base-version\":1,\"options\":{\"icc-visualization-profile\":3}}",
-            "{\"version\":18,\"base-version\":1,\"options\":{\"icc-visualization-profile\":\"\"}}",
-            "{\"version\":18,\"base-version\":1,\"pair-primaries\":9,\"options\":{\"icc-visualization-profile\":\"AA==\"}}"
-        }) {
-            try {
-                WorkerRequest.deserialize (invalid);
+                // The retired options must never enter a decoder.
+            } catch (Error error) {
                 assert_not_reached ();
-            } catch (ImageError.DECODE error) {
-                // Reject incomplete, downgraded, or conflicting envelopes.
             }
         }
-    } catch (Error error) {
-        assert_not_reached ();
     }
 }
 
@@ -1146,20 +1058,20 @@ private void verify_typed_policy_round_trip () {
         assert (parsed.selection_mode () == ExportSelection.FRAME);
         assert (parsed.export_selection == "frame" && parsed.options.page == 2);
         assert (parsed.options.tone_mapping () == ToneMappingMode.BRIGHT);
-        assert (parsed.options.tone_mode == "bright");
+        assert (parsed.options.tone_policy == ToneMappingMode.BRIGHT);
         assert (parsed.processing_decode.tone_mapping () == ToneMappingMode.BRIGHT);
         assert (parsed.processing_decode.page == 2);
         parsed.options.page = 3;
-        parsed.options.tone_mode = "unknown";
+        parsed.options.tone_policy = ToneMappingMode.AUTOMATIC;
         assert (parsed.processing_decode.page == 2);
         assert (parsed.processing_decode.tone_mapping () == ToneMappingMode.BRIGHT);
-        assert (parsed.processing_decode.to_legacy ().tone_mode == "bright");
+        assert (parsed.processing_decode.to_legacy ().tone_policy == ToneMappingMode.BRIGHT);
         assert (parsed.options.tone_mapping () == ToneMappingMode.AUTOMATIC);
         try {
             parsed.options.set_tone_mapping (ToneMappingMode.INVALID);
             assert_not_reached ();
         } catch (ImageError.UNSUPPORTED error) {
-            assert (parsed.options.tone_mode == "unknown");
+            assert (parsed.options.tone_policy == ToneMappingMode.AUTOMATIC);
         }
         assert (ExportSelection.from_token ("invalid") == ExportSelection.INVALID);
     } catch (Error error) {
@@ -1184,32 +1096,25 @@ private void verify_decode_settings_snapshot () {
         legacy.raw_quality = 0;
         legacy.camera_white_balance = false;
         legacy.sdr_presentation = true;
-        legacy.icc_environment = "74657374=1";
-        legacy.icc_visualization_profile = "dGVzdA==";
         legacy.sequence_frames = 7;
         legacy.source_hdr = 1;
-        foreach (var token in new string[] { "automatic", "highlights", "bright", "unknown", "" }) {
-            legacy.tone_mode = token;
+        foreach (var mode in new ToneMappingMode[] { ToneMappingMode.AUTOMATIC,
+            ToneMappingMode.HIGHLIGHTS, ToneMappingMode.BRIGHT }) {
+            legacy.tone_policy = mode;
             var settings = DecodeSettings.from_legacy (legacy);
             var copy = settings.to_legacy ();
             assert (Json.to_string (Json.gobject_serialize (legacy), false) ==
                 Json.to_string (Json.gobject_serialize (copy), false));
             assert (copy.sequence_frames == 7 && copy.source_hdr == 1);
-            assert (settings.tone_mapping () == ToneMappingMode.for_decode (token));
+            assert (settings.tone_mapping () == mode);
             copy.page = 9;
             copy.set_tone_mapping (ToneMappingMode.BRIGHT);
-            assert (settings.page == 3 && settings.tone_token () == token);
-            assert (legacy.page == 3 && legacy.tone_mode == token);
+            assert (settings.page == 3 && settings.tone_mapping () == mode);
+            assert (legacy.page == 3 && legacy.tone_policy == mode);
         }
-        // Unknown decode tokens retain the historic automatic fallback on the wire.
-        var request = new WorkerRequest ();
-        request.options.tone_mode = "unknown";
-        var parsed = WorkerRequest.deserialize (request.serialize ());
-        assert (parsed.processing_decode.tone_mapping () == ToneMappingMode.AUTOMATIC);
-        assert (parsed.processing_decode.to_legacy ().tone_mode == "unknown");
         var fallback = WorkerRequest.deserialize (new WorkerRequest ().serialize ());
         assert (fallback.processing_decode.tone_mapping () == ToneMappingMode.AUTOMATIC);
-        assert (fallback.processing_decode.to_legacy ().tone_mode == "automatic");
+        assert (fallback.processing_decode.to_legacy ().tone_policy == ToneMappingMode.AUTOMATIC);
     } catch (Error failure) {
         error ("Decode settings snapshot failed: %s", failure.message);
     }
@@ -1278,10 +1183,9 @@ int main () {
     verify_hdr_round_trip ();
     verify_extended_hdr_round_trip ();
     verify_crop_round_trip ();
-    verify_hlg_reference_display ();
+    verify_retired_geometry ();
     verify_extended_gain_map_profiles ();
-    verify_icc_environment_round_trip ();
-    verify_icc_visualization_round_trip ();
+    verify_retired_icc_envelopes ();
     verify_retired_pair_envelopes ();
     verify_retired_adjustment_envelopes ();
     verify_jxl_tone_round_trip ();

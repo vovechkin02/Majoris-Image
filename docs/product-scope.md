@@ -28,34 +28,25 @@ interpretation of these representations in existing inputs is not excluded.
 Compatible flattening, source-preserving sequence conversion and gain-map
 construction from a single HDR image remain ordinary conversion.
 
-## ABI 3 migration boundary
+## ABI 4 scope reduction
 
-Version 0.1.10 deliberately breaks ABI 2. Core and GTK have SONAME 3 and GI
-namespace version 3.0; Debian runtime packages are `libmajoris-image3` and
-`libmajoris-image-gtk4-3`. The worker, libraries and consumers must be rebuilt
-and installed together. See [migration](abi3-migration.md).
-
-Removed: frame selector, filmstrip, timeline, multi-index/range UI snapshots,
-media-edit and crop-edit wrappers, arbitrary straightening in the crop widget,
-motion-photo pairing/extraction and disabled independent HDR rendition methods.
-The old neutral photographic properties are absent. Serialized nonneutral
-legacy effects are rejected at both recipe and worker boundaries.
-
-The underlying codec-facing `ExportOptions` and `RenderOptions`, including
-specialist layout and source interpretation settings, remain as compatibility interfaces. Ordinary encoder processing now uses
-private typed settings, not the legacy export object. Retained documents and
-worker execution likewise capture private typed decode snapshots. Legacy recipe
-turn counts normalize to the existing `CropRotation` enum. These changes retire
-legacy choices from ordinary processing, not from the installed ABI. This is
-not complete removal of every low-level specialist API. Native decoding and ordinary conversion
-remain necessary for fidelity and format coverage.
+Version 0.1.29 intentionally breaks ABI 3 before application integration.
+Core and GTK have SONAME 4 and GI namespace version 4.0. The low-level
+`EncoderRegistry`, `ExportOptions`, and `RenderOptions` are no longer public.
+Arbitrary-angle straightening, manual HLG display parameters and external ICC
+authoring fields have been removed from the request path. Standard conversion
+is provided by `ConversionOptions`, including applicable quality and typed
+compression methods. See [ABI 4 scope](abi4-scope.md).
+Private codec test contracts remain to qualify existing native formats and
+source interpretation; specialist authoring-only worker code still requires
+further reduction. No application should use those private contracts.
 
 ## Design rules
 
 Use Vala for owned policy and orchestration; use C with GLib/GIO where necessary
 for native APIs and validated kernels. Prefer enums, flags and existing types
 for closed choices. A private encoder settings object carries typed policies through Core and the
-worker. The compatibility adapter translates at the existing wire boundary. Do not alter public ABI or serialized identifiers silently.
+worker. The compatibility adapter translates at the existing wire boundary. Version intentional public and private contract changes together; no obsolete public adapter is required.
 The registry is the authority for format aliases, not a second format list.
 
 The desktop thumbnail command writes only the requested output for host-managed

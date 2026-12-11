@@ -1,5 +1,66 @@
 using ImageKit;
 
+/** Verifies retained descriptive metadata on edited pixels after the source is deleted. */
+private async void verify_editable_metadata (File tagged, File directory) throws Error {
+    var source = directory.get_child ("editable-source.jpg");
+    var output = directory.get_child ("editable-result.png");
+    var decoder = new DecoderRegistry ();
+    var converter = new ImageConverter ();
+    try {
+        yield tagged.copy_async (source, 0, Priority.DEFAULT, null, null);
+        var metadata = new GExiv2.Metadata ();
+        assert (metadata.open_path (source.get_path ()));
+        assert (metadata.try_set_tag_string ("Xmp.xmp.Label", "Editable label"));
+        metadata.try_set_orientation ((GExiv2.Orientation) 6);
+        assert (metadata.save_file (source.get_path ()));
+        var document = yield decoder.open (new ImageSource (source));
+        var crop = new ImageCrop (document, PixelRegion (0, 0, 8, 12), CropRotation.CLOCKWISE_90);
+        var buffer = yield MutablePixelBuffer.from_crop (crop, PixelFormat.RGBA32F);
+        assert (buffer.width == 12 && buffer.height == 8);
+        buffer.set_pixel (0, 0, PixelColor (0.25f, 0.5f, 0.75f));
+        // Neither a later edit nor a deletion can change the captured metadata.
+        assert (FileUtils.unlink (source.get_path ()) == 0);
+        var options = new ConversionOptions (ImageFormat.PNG);
+        options.sample_depth = SampleDepth.BIT_16;
+        yield converter.convert_mutable_region (buffer, PixelRegion (0, 0, 5, 3), output, options);
+        var reopened = yield decoder.open (new ImageSource (output));
+        assert (reopened.width == 5 && reopened.height == 3);
+        assert (Math.fabs (reopened.preview.get_pixel (0, 0).red - 0.25f) < 0.002);
+        assert (metadata.open_path (output.get_path ()));
+        assert (metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
+        assert (metadata.try_get_tag_string ("Exif.Photo.DateTimeOriginal") == "2026:01:01 12:00:00");
+        assert (metadata.try_get_tag_string ("Xmp.xmp.Label") == "Editable label");
+        assert (metadata.try_get_orientation () == GExiv2.Orientation.NORMAL ||
+            !("Exif.Image.Orientation" in metadata.get_exif_tags ()));
+        // Immutable snapshots and a new mutable buffer made from them retain the context.
+        var snapshot = buffer.snapshot ();
+        yield converter.convert_pixels (snapshot, ImageDynamicRange.SDR, output, options);
+        assert (metadata.open_path (output.get_path ()));
+        assert (metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
+        var copied = MutablePixelBuffer.from_pixels (snapshot, PixelFormat.RGBA32F, ImageDynamicRange.SDR);
+        yield converter.convert_mutable (copied, output, options);
+        assert (metadata.open_path (output.get_path ()));
+        assert (metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
+        options.metadata_policy = MetadataPolicy.REMOVE;
+        yield converter.convert_mutable (copied, output, options);
+        assert (metadata.open_path (output.get_path ()));
+        assert (!("Exif.Image.Artist" in metadata.get_exif_tags ()));
+        assert (!("Xmp.xmp.Label" in metadata.get_xmp_tags ()));
+        // The retention choice belongs to an export, not the reusable snapshot.
+        options.metadata_policy = MetadataPolicy.PRESERVE;
+        yield converter.convert_mutable (copied, output, options);
+        assert (metadata.open_path (output.get_path ()));
+        assert (metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
+        var fresh = new MutablePixelBuffer (2, 2);
+        yield converter.convert_mutable (fresh, output, options);
+        assert (metadata.open_path (output.get_path ()));
+        assert (!("Exif.Image.Artist" in metadata.get_exif_tags ()));
+    } finally {
+        FileUtils.unlink (source.get_path ());
+        FileUtils.unlink (output.get_path ());
+    }
+}
+
 async void check (File fixtures) throws Error {
     var directory = File.new_for_path (DirUtils.make_tmp ("imagekit-jpeg-XXXXXX"));
     var registry = new DecoderRegistry ();
@@ -70,6 +131,7 @@ async void check (File fixtures) throws Error {
     assert (tagged_metadata.try_set_tag_string ("Exif.Image.Artist", "ImageKit regression"));
     assert (tagged_metadata.try_set_tag_string ("Exif.Photo.DateTimeOriginal", "2026:01:01 12:00:00"));
     assert (tagged_metadata.save_file (tagged.get_path ()));
+    yield verify_editable_metadata (tagged, directory);
     var converted_file = directory.get_child ("fidelity-tagged.png");
     var crop = new RenderOptions ();
     crop.crop_width = 0.5;
@@ -106,6 +168,18 @@ async void check (File fixtures) throws Error {
     yield encoder.encode_document (hdr_document, hdr_crop, ExportOptions.for_conversion ("png"), crop);
     var hdr_cropped = yield registry.open (new ImageSource (hdr_crop));
     assert (hdr_cropped.hdr && hdr_cropped.width == 16 && hdr_cropped.height == 16);
+    var editable_hdr = yield MutablePixelBuffer.from_document (hdr_cropped, PixelFormat.RGBA32F);
+    var edited_hdr = directory.get_child ("editable-hdr.png");
+    try {
+        yield new ImageConverter ().convert_mutable (editable_hdr, edited_hdr,
+            new ConversionOptions (ImageFormat.PNG));
+        var reopened_hdr = yield registry.open (new ImageSource (edited_hdr));
+        assert (reopened_hdr.hdr && reopened_hdr.width == 16 && reopened_hdr.height == 16);
+        tagged_metadata.open_path (edited_hdr.get_path ());
+        assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
+    } finally {
+        FileUtils.unlink (edited_hdr.get_path ());
+    }
     tagged_metadata.open_path (hdr_crop.get_path ());
     assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
     assert (tagged_metadata.try_get_tag_string ("Exif.Photo.DateTimeOriginal") ==

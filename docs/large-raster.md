@@ -10,7 +10,7 @@ is removed or relaxed.
 | Mutable dimension | 16,384 pixels per edge |
 | Mutable total pixels | 67,108,863 (existing staged transport) |
 | Immutable canonical snapshot | 16,777,216 pixels, 256 MiB |
-| Original-source import region | At most 32 MiB canonical payload; 4,096 per edge except exact native PNG forward strips (up to 16,384) |
+| Original-source import region | At most 32 MiB canonical payload; native full-width strips up to 16,384 columns; other routes retain the 4,096 edge policy |
 | Current retained canvas texture payload | 64 MiB conservative estimate including margins |
 | Mutable export staging strip | At most 512 KiB canonical payload |
 | Private file-backed canonical input | 1 GiB including the 12-byte MIF2 header |
@@ -25,19 +25,21 @@ throughput require measurement.
 
 `from_document()` and `from_crop()` build a private destination from exact
 original-source regions, respecting the existing frame/page selection, crop,
-rotation, mirrors, cancellation and source identity. The decoder can re-decode
-source data for each region, and format-specific limits still apply. Native
-still PNG uses full-width source strips within the same 32 MiB budget;
-quarter-turns and mirrors are applied as signed packed destination strides
-while importing instead of forcing a reverse-row decode. Other routes retain
-the existing bounded geometry. Import copies in short owner-context batches;
+rotation, mirrors, cancellation and source identity. Native raster imports use a single worker job with ordered full-width
+strips within the same 32 MiB budget. Quarter-turns and mirrors are applied
+as signed packed destination strides. Glycin, vector, custom worker and
+separate timed-sequence routes retain the existing bounded region requests,
+which may re-decode the source. Format-specific decoder limits still apply. Import copies in short owner-context batches;
 no partial buffer is returned. Float
-storage retains canonical linear color, not the original encoded ICC profile
-or descriptive metadata. Integer formats reject unrepresentable colors or
+storage retains canonical linear color. Since 0.1.28, native imports also
+retain a private bounded snapshot of compatible source ICC and descriptive
+metadata, independently of the packed pixels. Integer formats reject unrepresentable colors or
 alpha as before. From 0.1.23, the least certain imported `PixelColorProvenance` is retained
 across mutable edits, sampling and snapshots. Unverified ICC output cannot be
 exported through the mutable or immutable conversion path, even with an
-explicit destination profile. The original ICC bytes remain source-file data. Exact region rendering above a 4,096 edge remains
+explicit destination profile. Compatible SDR RGB ICC bytes are retained separately for source-aware conversion;
+other profile representations continue to use the existing color conversion policy.
+See [editable metadata](editable-metadata.md). Exact region rendering above a 4,096 edge remains
 subject to the original decoder's exact-crop constraints.
 
 `convert_mutable()` and `convert_mutable_region()` stage a private file using
@@ -56,8 +58,8 @@ registered for storage boundaries, 24 MP import/export, crop region geometry,
 HDR/alpha, cancellation, stale staging, and large-canvas dirty tiles. Source
 policy and declaration checks are executable independently; compiled worker,
 GTK, installed ABI/GIR and performance qualification must run on the complete
-target development stack. Codex 0.1.21 recorded passing compiled checks and
-installed-consumer results for its exact source, before the 0.1.22 changes.
+target development stack. Codex 0.1.26 recorded passing compiled checks and
+installed-consumer results for its exact source, before the 0.1.27 changes.
 
 ## Performance qualification (0.1.21)
 
@@ -122,11 +124,38 @@ The 64 MiB estimate is not a cap on GTK/GPU resources, previously queued
 render nodes, or transient conversion buffers. Filtered sampling still visits
 each source pixel, and sustained painting latency needs target measurements.
 
-Forward PNG imports still start a separate sandboxed decode for each strip;
-no persistent decoding session or shared mutable worker state is introduced.
-A 6000 × 4000 image uses 12 full-width strips rather than 16 horizontal/vertical
-regions under the earlier 4096-edge policy. The elapsed-time benefit depends on
-the codec, source file and system; no improvement is claimed without fresh
-measurements. Native PNG orientation now operates during packing, preserving
-exact quarter-turns and mirrors. Other decoder routes retain their existing
-limitations.
+## Single-job native raster import (0.1.27)
+
+The bundled native worker evaluates the selected original raster once using
+its existing libvips sequential sink, producing numbered, full-width MIF1
+strips and a final exact geometry manifest. It does not allocate a full
+canonical snapshot in the application. Each strip is at most 32 MiB plus its
+12-byte header; the existing 67,108,863-pixel, 16,384-edge limits bound total
+payload below 1 GiB (plus strip headers and manifest). Temporary disk space is
+required for the complete staged result. The client verifies the source
+before and after the job, validates every file through the existing
+non-following output reader with its exact byte limit, packs it on the owner
+context, and deletes it. Failed or canceled jobs and partially imported
+rasters are discarded. The worker's original address-space, CPU and wall-time
+limits remain unchanged; the entire native import must fit within one job.
+There is no long-lived process, additional IPC server, or shared decoder state.
+
+A 6000 × 4000 native PNG requires one sandbox job instead of 12; the
+12 strip payloads are unchanged. JPEG, TIFF, HEIF and other native raster
+routes can also use one job; selected decoder-specific formats may still
+materialize data inside the worker. Separate sequence, SVG and Glycin paths
+continue using their original regional decoding contracts. The native strip
+writer is shared with the existing MIF1 preview writer and uses GLib ownership.
+The large-raster test and installed consumer check now independently count real
+Bubblewrap operation tokens and require exactly two import jobs for the two
+24 MP imports. Additional regression coverage compares exact regional source
+samples with multi-strip JPEG, TIFF and HEIF imports, including rotation.
+
+Packed RGB8/RGBA8 filtered canvas sampling now uses 256 precomputed values
+from the existing sRGB transfer function once per sampled region, without
+altering sample order, alpha weighting, edge geometry or output precision.
+Tests compare exact bytes with the equivalent float32 reference for several
+sampling steps. The texture budget remains 64 MiB. No measured speedup,
+worker RSS improvement, GPU residency or matched performance acceptance is
+claimed until the modified build is qualified. The filter still visits each
+source pixel; persistent cross-request reduced-resolution caching is not added.

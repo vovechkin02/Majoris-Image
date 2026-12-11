@@ -27,7 +27,16 @@ private void verify_options () throws Error {
     } catch (ImageError.EXPORT error) {
         assert (error.message.length > 0);
     }
-    options.quality = 90;
+    options.quality = -1;
+    assert (!options.supports_quality ());
+    options.compression_method = CompressionMethod.NONE;
+    options.validate ();
+    options.compression_method = CompressionMethod.AUTOMATIC;
+    var jpeg = new ConversionOptions (ImageFormat.JPEG);
+    assert (jpeg.supports_quality ());
+    jpeg.quality = 75;
+    jpeg.validate ();
+    assert (CompressionMethod.LZW in new ConversionOptions (ImageFormat.TIFF).supported_compression_methods ());
     options.alpha_policy = AlphaPolicy.COMPOSITE;
     options.background = CompositeColor (2, 0, 0);
     try {
@@ -53,6 +62,59 @@ private void verify_options () throws Error {
     assert (PixelRegion (0, 0, 8, 8).is_within (8, 8));
     assert (!PixelRegion (int.MAX, 0, 1, 1).is_within (8, 8));
     assert (!PixelRegion (0, 0, 0, 1).is_within (8, 8));
+}
+
+/** Verifies ordinary options on every public format identity without opening a source. */
+private void verify_standard_options () throws Error {
+    var quality_formats = new ImageFormat[] { ImageFormat.JPEG, ImageFormat.ULTRA_HDR_JPEG,
+        ImageFormat.WEBP, ImageFormat.AVIF, ImageFormat.HEIF, ImageFormat.JPEG_XL,
+        ImageFormat.JPEG_2000, ImageFormat.JPEG_2000_CODESTREAM };
+    foreach (var format in new FormatRegistry ().output_formats ()) {
+        var options = new ConversionOptions (format);
+        assert (options.supports_quality () == (format in quality_formats));
+        options.validate ();
+        options.quality = 75;
+        if (format in quality_formats) {
+            options.validate ();
+        } else {
+            try {
+                options.validate ();
+                assert_not_reached ();
+            } catch (ImageError.EXPORT error) {
+                assert (error.message.length > 0);
+            }
+        }
+        options.quality = -1;
+        var methods = options.supported_compression_methods ();
+        assert (CompressionMethod.AUTOMATIC in methods);
+        assert (methods.length == (format == ImageFormat.PNG ? 3 :
+            format == ImageFormat.TIFF ? 6 : 1));
+        foreach (var method in methods) {
+            options.compression_method = method;
+            options.validate ();
+        }
+        if (format != ImageFormat.PNG && format != ImageFormat.TIFF) {
+            options.compression_method = CompressionMethod.DEFLATE;
+            try {
+                options.validate ();
+                assert_not_reached ();
+            } catch (ImageError.EXPORT error) {
+                assert (error.message.length > 0);
+            }
+        }
+    }
+    foreach (var format in new ImageFormat[] { ImageFormat.JPEG, ImageFormat.ULTRA_HDR_JPEG,
+        ImageFormat.GIF, ImageFormat.PBM, ImageFormat.XBM, ImageFormat.XPM,
+        ImageFormat.WBMP, ImageFormat.ASTC, ImageFormat.RADIANCE_HDR }) {
+        var options = new ConversionOptions (format);
+        options.compression = CompressionPolicy.LOSSLESS;
+        try {
+            options.validate ();
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            assert (error.message.length > 0);
+        }
+    }
 }
 
 /** Verifies discovery and desktop MIME registration against the installed worker. */
@@ -110,6 +172,7 @@ private async void verify_registry () throws Error {
 /** Exercises the typed facade through real decoding, crop export and thumbnail generation. */
 private async void verify_component (string input_path) throws Error {
     verify_options ();
+    verify_standard_options ();
     yield verify_registry ();
     var directory = DirUtils.make_tmp ("majoris-typed-XXXXXX");
     var destination = File.new_for_path (Path.build_filename (directory, "crop.png"));

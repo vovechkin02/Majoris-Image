@@ -50,6 +50,9 @@ if get_option('tests')
   installed_gainmap_source = files('release/test-installed-gainmap.vala')
   test_zlib = dependency('zlib')
 
+  # Deep codec regressions exercise implementation requests without installing that API.
+  subdir('private-core')
+
   # Packaging and installed consumers use the generated large.tiff in this directory.
   fixture_maker = executable('make-fixtures', 'support/make-fixtures.c', dependencies: native_api)
   fixtures = custom_target(

@@ -1,6 +1,11 @@
 namespace ImageKit {
-    /** ABI 3 compatibility and worker-wire options; new clients use ConversionOptions. */
+#if PRIVATE_CODEC_TESTS
+    /** Private worker wire options populated from typed encoder settings. */
     public class ExportOptions : Object {
+#else
+    /** Private worker wire options populated from typed encoder settings. */
+    internal class ExportOptions : Object {
+#endif
         /** Requested output format identifier or filename extension. */
         public string format { get; set; default = "png"; }
         /** Output encoder quality setting; exact interpretation is codec-specific. */
@@ -71,17 +76,22 @@ namespace ImageKit {
         public string sequence_timing { get; set; default = "exact"; }
         /** Positive constant frame duration in milliseconds; zero for nonconstant timing. */
         public int sequence_duration_ms { get; set; }
+#if PRIVATE_CODEC_TESTS
         /** Creates compatibility settings with ordinary fidelity-first defaults. */
         public static ExportOptions for_conversion (string format) {
             return EncoderSettings.for_conversion (format).to_legacy ();
         }
+#endif
 
+#if PRIVATE_CODEC_TESTS
         /** Infers the encoder from the destination, preserving the existing API contract. */
         public static ExportOptions for_destination (File destination, bool convert_to_sdr = false)
                                                      throws Error {
             return EncoderSettings.for_destination (destination, convert_to_sdr).to_legacy ();
         }
+#endif
 
+#if PRIVATE_CODEC_TESTS
         /** Sets an explicit opaque background; invalid components leave this object unchanged. */
         public void set_composite_background (double red, double green, double blue) throws Error {
             var settings = EncoderSettings.from_legacy (this);
@@ -91,10 +101,13 @@ namespace ImageKit {
             background_blue = settings.background_blue;
             alpha_mode = settings.get_alpha_policy ().token ();
         }
+#endif
 
+#if PRIVATE_CODEC_TESTS || (!CORE_WORKER_CLIENT && !WORKER_PROCESS)
         /** Validates a legacy request through the sole typed encoder policy. */
         public void validate () throws Error {
             EncoderSettings.from_legacy (this).validate ();
         }
+#endif
     }
 }

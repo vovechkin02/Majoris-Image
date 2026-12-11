@@ -1,8 +1,8 @@
 # Majoris-Image
 
-**Product version:** 0.1.26 · **Installed API/ABI:** 3 (library version 3.6.0)  
+**Product version:** 0.1.30 · **Installed API/ABI:** 4 (library version 4.0.0)  
 **Platform:** Debian 13 (Trixie) / Majoris OS · **License:** GPL-3.0-or-later  
-**Status:** Production qualification candidate; the Codex-tested 0.1.21 baseline (102 Meson regressions, 115 source-policy tests and 44 benchmarks) must be requalified after these changes.
+**Status:** Production qualification candidate; the Codex-tested 0.1.26 baseline (102 Meson regressions, 116 source-policy tests and 45 benchmarks) must be requalified after these changes.
 
 Majoris-Image is a reusable GTK4 image component with a headless GLib/GObject
 core. It is intended for Photos, Files, Paintbrush, and other consumers that
@@ -55,13 +55,12 @@ and mutable pixel access. The library is not an editor.
 adjustments, mastering, vector/RAW authoring, media playback or animation
 construction in the new API. Mutable pixel storage and the GTK `ImageCanvas`
 are implemented; the host application owns every drawing operation.
-The former selector, timeline, motion-photo pairing, media-edit and legacy
-crop-edit APIs have been retired in ABI 3. Low-level conversion settings remain for ABI 3 compatibility. Ordinary conversion and encoder processing use independent typed settings;
-legacy export properties are compatibility and serialization adapters. Retained
-documents and the worker also capture typed decode settings; signed legacy
-rotations are normalized to `CropRotation`. See the
-[typed policy boundary](docs/typed-policy.md). See the
-[scope and retirement contract](docs/product-scope.md).
+ABI 4 removes the public low-level encoder and geometry recipe interfaces,
+manual HLG and external ICC authoring, and arbitrary-angle straightening.
+Use `ConversionOptions` and `ImageConverter`, `ImageCrop`, and `ImageView.export_image()`.
+Ordinary codec choices are documented in [standard conversion options](docs/standard-conversion-options.md).
+Private codec test contracts still exercise existing native layouts; their
+presence does not constitute an installed consumer API. See [scope](docs/product-scope.md).
 
 ## Supported image formats
 
@@ -78,8 +77,7 @@ thumbnail registration uses the same validated reader capability records.
 
 The full release retains the 34 existing export identifiers and all existing
 readers, including historical and texture formats. The table summarizes ordinary
-viewing and conversion; specialist storage-layout selectors remain compatibility
-operations. See the [format contract](docs/format-scope.md) for the complete
+viewing and conversion; specialist storage-layout selectors are private codec operations. See the [format contract](docs/format-scope.md) for the complete
 inventory, color, animation and collection support, and limitations.
 
 | Format family | Read | Write / conversion | Image sequences |
@@ -106,8 +104,8 @@ RAW families include DNG, CRW, CR2, CR3, NEF, NRW, ARW, SR2, RAF, RW2,
 ORF, PEF, SRW and MRW. Decoder support is camera- and file-dependent.
 The format catalog is not a guarantee of every possible variant. The standard
 release requires the declared codec stack; diagnostic reduced builds are not
-production releases. `DecoderRegistry.installed_codecs()` and
-`EncoderRegistry.installed_encoders()` expose available capabilities;
+production releases. `FormatRegistry.installed_inputs()` and
+`FormatRegistry.installed_outputs()` expose available capabilities;
 `DecoderRegistry.inspect()` probes individual sources.
 
 Native HDR and wide-gamut texture submission depend on GTK and compositor
@@ -206,8 +204,8 @@ meson compile -C build-headless
 dpkg-buildpackage -us -uc -b
 ```
 
-Debian uses epoch `1:0.1.26` so upgrades from the reference 2.0.1 package remain
-monotonic. The source product version is `0.1.26`. The packages include `libmajoris-image3`, `libmajoris-image-gtk4-3`,
+Debian uses epoch `1:0.1.30` so upgrades from the reference 2.0.1 package remain
+monotonic. The source product version is `0.1.30`. The packages include `libmajoris-image4`, `libmajoris-image-gtk4-4`,
 `libmajoris-image-dev`, `majoris-image-worker` and
 `majoris-image-thumbnailer`. The full profile needs a Majoris-provided or compatible Debian 13 backport
 of libuhdr >= 2.0.2, built with HEIF/AVIF support; the Debian package index
@@ -272,8 +270,11 @@ Use `convert_document()` for the selected frame/page, or
 and converts a complete source without requiring an existing document.
 `plan(document, options, scope)` returns the negotiated format, range, sample
 depth and image count without publishing. It is not an installed-codec or
-pixel-fidelity guarantee. `convert_pixels()` saves canonical immutable pixels
-without borrowing source metadata, including snapshots of mutable rasters.
+pixel-fidelity guarantee. `convert_pixels()` saves canonical immutable pixels. Exact snapshots of an imported
+mutable raster retain its compatible source metadata; caller-created pixels do not.
+The same retention policy applies to `convert_mutable()` and
+`convert_mutable_region()`. Set `MetadataPolicy.REMOVE` to omit descriptive tags
+without removing required color signaling. See [editable metadata](docs/editable-metadata.md).
 
 For explicit SDR color conversion, set `color_space` to a supported standard
 space such as `ConversionColorSpace.SRGB` or `DISPLAY_P3`. The default `SOURCE`
@@ -334,7 +335,7 @@ original pixels with `yield MutablePixelBuffer.from_document(document, format)`
 or `from_crop()`. Packed storage is bounded to 256 MiB and the existing staged
 worker geometry; immutable snapshots retain their independent 16.78 MP limit.
 `convert_mutable()` and `convert_mutable_region()` stage canonical strips in a
-private file and reject edits during staging. See [large raster limits](docs/large-raster.md).
+private file and reject edits during staging. See [large raster limits](docs/large-raster.md). Native raster import now decodes once per selection and packs bounded strips; the standard-only conversion scope is recorded in [codec options](docs/standard-conversion-options.md).
 Large synchronous copies must not block GTK's main loop. See [mutable pixel API](docs/api-0.1.md#mutable-pixel-storage-priority-7).
 
 ### Display a mutable image canvas
@@ -399,11 +400,11 @@ full-size, potentially HDR previews rather than the SDR thumbnail cache.
 
 Vala namespace `ImageKit`; C prefix `image_kit_`; pkg-config and VAPI names
 `majoris-image-1`, `majoris-image-gtk4-1`; headers `majoris-image.h` and
-`majoris-image-gtk4.h`. GI namespaces are `ImageKit-3.0` and `ImageKitGtk-3.0`.
+`majoris-image-gtk4.h`. GI namespaces are `ImageKit-4.0` and `ImageKitGtk-4.0`.
 The development package installs headers, VAPI and GIR; runtime packages install
-SONAME 3 libraries and generated typelibs when introspection is enabled.
+SONAME 4 libraries and generated typelibs when introspection is enabled.
 See [0.1 API](docs/api-0.1.md) for new code and the
-[ABI migration guide](docs/abi3-migration.md) for removed interfaces and rebuild requirements.
+[scope-reduction guide](docs/abi4-scope.md) for removed interfaces and rebuild requirements.
 
 ## Architecture and source layout
 

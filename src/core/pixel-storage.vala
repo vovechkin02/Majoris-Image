@@ -29,6 +29,22 @@ namespace ImageKit {
                 Math.pow ((value + 0.055) / 1.055, 2.4));
         }
 
+        /** Builds the exact sRGB8 transfer table once for a bounded sampling operation. */
+        internal static float[] srgb8_lookup () {
+            var values = new float[256];
+            for (var index = 0; index < values.length; index++) {
+                values[index] = decode_srgb (index / 255.0);
+            }
+            return values;
+        }
+
+        /** Reads integer sRGB8 channels using the precomputed canonical transfer values. */
+        internal static PixelColor read_srgb8 (uint8[] data, int offset, bool has_alpha,
+                                                float[] values) {
+            return PixelColor (values[data[offset]], values[data[offset + 1]],
+                values[data[offset + 2]], has_alpha ? data[offset + 3] / 255.0f : 1.0f);
+        }
+
         /** Encodes and rounds an already validated linear channel to integer sRGB. */
         private static uint16 encode_srgb (float value, int maximum) {
             double encoded = value <= 0.0031308 ? 12.92 * value :

@@ -1,4 +1,4 @@
-"""Run a fail-closed ABI 3 qualification for a configured Meson build."""
+"""Run a fail-closed ABI 4 qualification for a configured Meson build."""
 
 import argparse
 import hashlib
@@ -171,7 +171,7 @@ def verify_profile(
     elif variant == "release":
         if not installed:
             parser.error(
-                "release qualification requires --installed and installed ABI 3 packages"
+                "release qualification requires --installed and installed ABI 4 packages"
             )
         expected.update(
             extended_tests=True,
@@ -442,9 +442,9 @@ def verify_performance_results(build: Path) -> dict:
 def verify_abi(build: Path, gtk: bool, without_glycin: bool) -> None:
     """Checks versioned exported-symbol baselines for the selected release mode."""
     scripts = Path(__file__).resolve().parent
-    libraries = [build / "src/core/libmajoris-image.so.3"]
+    libraries = [build / "src/core/libmajoris-image.so.4"]
     if gtk:
-        libraries.append(build / "src/gtk/libmajoris-image-gtk4.so.3")
+        libraries.append(build / "src/gtk/libmajoris-image-gtk4.so.4")
     abi_options = ["--without-glycin"] if without_glycin else []
     run(
         sys.executable,

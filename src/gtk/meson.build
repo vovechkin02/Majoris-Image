@@ -17,7 +17,7 @@ color_code = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 gtk_deps = [core_api, gtk, gee, math]
-gtk_flags = ['--shared-library=libmajoris-image-gtk4.so.3', '--hide-internal']
+gtk_flags = ['--shared-library=libmajoris-image-gtk4.so.4', '--hide-internal']
 gtk_decoder_policy_source = configure_file(
   input: '../core/decoding/decoder-policy.vala',
   output: 'decoder-policy-impl.vala',
@@ -57,16 +57,16 @@ gtk_library = shared_library(
   link_whole: gtk_native_library,
   vala_args: gtk_flags,
   include_directories: include_directories('.'),
-  # ABI 3 is the scope-reduced development interface.
+  # ABI 4 is the scope-reduced development interface.
   version: abi_library_version,
-  soversion: '3',
+  soversion: '4',
   install: true,
   vala_header: 'majoris-image-gtk4.h',
   vala_vapi: 'majoris-image-gtk4-1.vapi',
-  vala_gir: 'ImageKitGtk-3.0.gir',
+  vala_gir: 'ImageKitGtk-4.0.gir',
   install_dir: [
     get_option('libdir'),
-    get_option('includedir') / 'majoris-image-gtk4-1',
+    false,
     get_option('datadir') / 'vala/vapi',
     get_option('datadir') / 'gir-1.0',
   ],
@@ -74,13 +74,13 @@ gtk_library = shared_library(
 if gir_compiler.found()
   custom_target(
     'ImageKitGtk typelib',
-    output: 'ImageKitGtk-3.0.typelib',
+    output: 'ImageKitGtk-4.0.typelib',
     command: [
       gir_compiler,
       '--includedir=' + core_gir_dir,
       '-o',
       '@OUTPUT@',
-      meson.current_build_dir() / 'ImageKitGtk-3.0.gir',
+      meson.current_build_dir() / 'ImageKitGtk-4.0.gir',
     ],
     depends: [gtk_library, core_typelib],
     install: true,

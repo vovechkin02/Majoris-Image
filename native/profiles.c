@@ -247,6 +247,48 @@ static cmsHPROFILE resolve_output_profile(VipsImage *linear, const char *name,
     return profile;
 }
 
+/** Validates a bounded RGB ICC profile for ordinary output conversion. */
+static gboolean editable_icc_valid(const void *bytes, size_t size)
+{
+    if (!bytes || size < 128 || size > 4 * 1024 * 1024) {
+        return FALSE;
+    }
+    cmsHPROFILE profile = cmsOpenProfileFromMem(bytes, (cmsUInt32Number)size);
+    if (!profile) {
+        return FALSE;
+    }
+    gboolean valid = cmsGetColorSpace(profile) == cmsSigRgbData &&
+        cmsGetDeviceClass(profile) != cmsSigLinkClass &&
+        cmsIsIntentSupported(profile, INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_INPUT) &&
+        cmsIsIntentSupported(profile, INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_OUTPUT);
+    cmsCloseProfile(profile);
+    return valid;
+}
+
+/** Captures a source ICC identity from already color-managed canonical pixels. */
+char *image_codec_capture_editable_icc(VipsImage *image)
+{
+    const void *bytes = NULL;
+    size_t size = 0;
+    if (!image || !vips_image_get_typeof(image, "majoris-image-source-icc") ||
+        vips_image_get_blob(image, "majoris-image-source-icc", &bytes, &size) ||
+        !editable_icc_valid(bytes, size)) {
+        return g_strdup("");
+    }
+    return g_base64_encode(bytes, size);
+}
+
+/** Restores a validated source ICC on canonical pixels, never as an input transfer. */
+gboolean image_codec_restore_editable_icc(VipsImage *image, const guint8 *bytes, size_t size)
+{
+    if (!image || !editable_icc_valid(bytes, size) ||
+        !vips_image_get_typeof(image, "majoris-image-working-linear")) {
+        return FALSE;
+    }
+    vips_image_set_blob_copy(image, "majoris-image-source-icc", bytes, size);
+    return TRUE;
+}
+
 /** Uses the same bounded profile and colorants as the subsequent ICC encode. */
 VipsImage *image_codec_tone_map_for_profile(VipsImage *image, int mode,
                                            const char *profile_name, GError **error)

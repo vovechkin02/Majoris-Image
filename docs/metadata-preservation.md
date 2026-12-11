@@ -326,3 +326,10 @@ ICC profiles that declare conventional CICP primaries and contain an input LUT
 must use the supported relative-colorimetric transform when the embedded ICC
 is authoritative. Unsupported input LUTs are rejected instead of silently
 substituting a conventional-primary transfer calculation.
+
+## Editable image retention
+
+Since 0.1.28, compatible original descriptive tags and output-capable SDR RGB
+ICC bytes may be retained by imported mutable rasters. They are bounded,
+private and independent of source lifetime. No public editing or authoring
+API is introduced. See [editable metadata](editable-metadata.md).

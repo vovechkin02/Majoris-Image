@@ -3,15 +3,11 @@ using ImageKit;
 /** Creates a nondefault recipe exercising the active geometry properties. */
 private RenderOptions adjusted_recipe () {
     var recipe = new RenderOptions ();
-    recipe.version = 4;
-    recipe.hlg_display_peak_nits = 600;
-    recipe.hlg_system_gamma = 1.1;
-    recipe.straighten_crop = true;
+    recipe.version = 1;
     recipe.turns = -3;
     recipe.nearest_neighbor = true;
     recipe.flip_x = true;
     recipe.flip_y = true;
-    recipe.angle = -45;
     recipe.crop_x = 0.25;
     recipe.crop_y = 0.125;
     recipe.crop_width = 0.75;
@@ -40,11 +36,8 @@ private void check_properties () {
         assert (!isolated.is_default ());
         assert (isolated.serialize () != defaults.serialize ());
     }
-    foreach (int version in new int[] {1, 2, 3, 4}) {
+    foreach (int version in new int[] {1, 2}) {
         original.version = version;
-        original.straighten_crop = version >= 3;
-        original.hlg_display_peak_nits = version == 4 ? 600 : 1000;
-        original.hlg_system_gamma = version == 4 ? 1.1 : 1.2;
         var expected = original.serialize ();
         copy = original.copy ().copy ().copy ();
         assert (copy != original);
@@ -102,13 +95,13 @@ private void check_legacy_defaults () {
     var defaults = new RenderOptions ();
     var candidate = new RenderOptions ();
     candidate.crop_x = -0.0;
-    candidate.angle = -1e-90;
+    candidate.crop_y = 1e-90;
     var copy = candidate.copy ();
     assert (Math.copysign (1.0, copy.crop_x) == 1.0);
-    assert (copy.angle == 0);
+    assert (copy.crop_y == 0);
     assert (copy.is_default ());
     assert (copy.serialize () == defaults.serialize ());
-    candidate.angle = double.NAN;
+    candidate.crop_y = double.NAN;
     candidate.crop_width = double.NAN;
     assert (candidate.copy ().is_default ());
     try {
@@ -117,10 +110,10 @@ private void check_legacy_defaults () {
     } catch (Error failure) {
         assert (failure is ImageError.INVALID_RECIPE);
     }
-    candidate.angle = -1e-89;
+    candidate.crop_y = 1e-89;
     candidate.crop_width = 1;
     copy = candidate.copy ();
-    assert (copy.angle == candidate.angle);
+    assert (copy.crop_y == candidate.crop_y);
     assert (!copy.is_default ());
 }
 
@@ -142,38 +135,18 @@ private void check_normalized_preview () {
     }
 }
 
-/** Tests conservative ratio-preserving trim geometry and recipe compatibility. */
-private void check_straightened_size () {
-    try {
-        int width, height;
-        RenderOptions.straightened_size (1600, 1200, 0, out width, out height);
-        assert (width == 1600 && height == 1200);
-        foreach (var angle in new double[] { -45, -30, 15, 45 }) {
-            RenderOptions.straightened_size (1600, 1200, angle, out width, out height);
-            var radians = Math.fabs (angle) * Math.PI / 180;
-            assert (width > 0 && height > 0);
-            assert (Math.fabs (width - height * 4.0 / 3.0) < 2);
-            assert (width * Math.cos (radians) + height * Math.sin (radians) <= 1596);
-            assert (width * Math.sin (radians) + height * Math.cos (radians) <= 1196);
-        }
-        var recipe = new RenderOptions () { version = 3, angle = 15, straighten_crop = true };
-        var decoded = RenderOptions.deserialize (recipe.serialize ());
-        assert (decoded.copy ().straighten_crop && decoded.version == 3);
-        decoded.version = 2;
+/** Verifies retired geometry keys cannot be silently accepted in a private recipe. */
+private void check_retired_geometry () {
+    foreach (var name in new string[] { "angle", "straighten-crop", "hlg-display-peak-nits",
+        "hlg-system-gamma" }) {
         try {
-            decoded.validate ();
+            RenderOptions.deserialize ("{\"version\":2,\"%s\":1}".printf (name));
             assert_not_reached ();
-        } catch (ImageError.INVALID_RECIPE error) {
-            // Version two cannot carry an automatic rotation trim.
+        } catch (ImageError.UNSUPPORTED failure) {
+            assert (failure.message.length > 0);
+        } catch (Error failure) {
+            error ("Unexpected geometry rejection: %s", failure.message);
         }
-        try {
-            RenderOptions.straightened_size (2, 2, 15, out width, out height);
-            assert_not_reached ();
-        } catch (ImageError.INVALID_RECIPE error) {
-            // A too-small crop must not claim to have a safe interior.
-        }
-    } catch (Error error) {
-        assert_not_reached ();
     }
 }
 
@@ -189,33 +162,17 @@ private void check_invalid_copy () {
     Test.trap_assert_stderr ("*code should not be reached*");
 }
 
-/** Checks explicit HLG recipe settings and rejects absent or downgraded parameters. */
-private void check_hlg_reference_display () {
-    try {
-        var recipe = new RenderOptions () { version = 4, hlg_display_peak_nits = 600,
-            hlg_system_gamma = 1.1 };
-        var parsed = RenderOptions.deserialize (recipe.serialize ());
-        assert (parsed.version == 4 && parsed.hlg_display_peak_nits == 600);
-        assert (parsed.hlg_system_gamma == 1.1);
-        recipe.hlg_system_gamma = 0;
-        parsed = RenderOptions.deserialize (recipe.serialize ());
-        assert (parsed.hlg_system_gamma == 0 && parsed.copy ().hlg_system_gamma == 0);
-        foreach (var text in new string[] {
-            "{\"version\":4}",
-            "{\"version\":4,\"hlg-display-peak-nits\":600}",
-            "{\"version\":3,\"hlg-display-peak-nits\":600}",
-            "{\"version\":4,\"hlg-display-peak-nits\":0,\"hlg-system-gamma\":1.2}",
-            "{\"version\":4,\"hlg-display-peak-nits\":100,\"hlg-system-gamma\":0}"
-        }) {
-            try {
-                RenderOptions.deserialize (text);
-                assert_not_reached ();
-            } catch (ImageError.INVALID_RECIPE error) {
-                // Missing, downgraded and out-of-range settings must not be applied.
-            }
+/** Verifies old specialist recipe versions are rejected even without extra fields. */
+private void check_retired_recipe_versions () {
+    foreach (var version in new int[] { 3, 4 }) {
+        try {
+            RenderOptions.deserialize ("{\"version\":%d}".printf (version));
+            assert_not_reached ();
+        } catch (ImageError.INVALID_RECIPE failure) {
+            assert (failure.message.length > 0);
+        } catch (Error failure) {
+            error ("Unexpected geometry version rejection: %s", failure.message);
         }
-    } catch (Error error) {
-        assert_not_reached ();
     }
 }
 
@@ -245,7 +202,7 @@ int main (string[] args) {
     Test.add_func ("/render-options/scope-rejection", check_scope_rejection);
     Test.add_func ("/render-options/normalized-preview", check_normalized_preview);
     Test.add_func ("/render-options/invalid-copy", check_invalid_copy);
-    Test.add_func ("/render-options/straightened-size", check_straightened_size);
-    Test.add_func ("/render-options/hlg-reference-display", check_hlg_reference_display);
+    Test.add_func ("/render-options/retired-geometry", check_retired_geometry);
+    Test.add_func ("/render-options/retired-versions", check_retired_recipe_versions);
     return Test.run ();
 }

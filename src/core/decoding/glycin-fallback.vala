@@ -190,17 +190,12 @@ namespace ImageKit {
                                                        GlycinFrameCursor? cursor = null,
                                                        OutputStream? export_storage = null,
                                                        OutputStream? geometry_storage = null) throws Error {
-            if (request.icc_environment != "" || request.icc_visualization_profile != "") {
-                // The fallback protocol cannot attest application-bound calculator evaluation.
-                throw original;
-            }
 #if HAVE_GLYCIN
             var supported = FEATURES | ImageCapabilities.HIGH_DEPTH | ImageCapabilities.COLOR_MANAGED;
             if (animation != null) {
                 supported |= ImageCapabilities.ANIMATION;
             }
-            if ((crop != null && crop.version == 4) ||
-                (request.page != 0 && animation == null) ||
+            if ((request.page != 0 && animation == null) ||
                 (request.required_capabilities & ~supported) != 0) {
                 throw original;
             }
@@ -496,7 +491,7 @@ namespace ImageKit {
             var requested = options.copy ();
             var edge = requested.preview_size;
             var needs_geometry = edits.rotation () != CropRotation.NONE || edits.flip_x ||
-                edits.flip_y || edits.angle != 0;
+                edits.flip_y;
             if (!needs_geometry) {
                 var document = yield open (source, requested, stop, original, seconds,
                     animation, edits);

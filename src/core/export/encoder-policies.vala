@@ -36,6 +36,7 @@ namespace ImageKit {
             }
         }
 
+#if !WORKER_PROCESS
         /** Produces the stable protocol token for a validated internal choice. */
         internal string token () {
             switch (this) {
@@ -55,6 +56,7 @@ namespace ImageKit {
                     return "";
             }
         }
+#endif
     }
 
     /** Private alpha policy; public ABI and wire tokens remain unchanged. */
@@ -90,6 +92,7 @@ namespace ImageKit {
             }
         }
 
+#if !WORKER_PROCESS
         /** Produces the stable protocol token for a validated internal choice. */
         internal string token () {
             switch (this) {
@@ -107,6 +110,7 @@ namespace ImageKit {
                     return "";
             }
         }
+#endif
     }
 
     /** Closed internal profile choices. */
@@ -315,6 +319,7 @@ namespace ImageKit {
             }
         }
 
+#if !WORKER_PROCESS
         /** Encodes a validated choice using the original wire token. */
         internal string token () {
             switch (this) {
@@ -342,6 +347,7 @@ namespace ImageKit {
                     return "";
             }
         }
+#endif
     }
 
     /** Closed internal hdr gamut policy choices. */
@@ -455,6 +461,7 @@ namespace ImageKit {
             }
         }
 
+#if !WORKER_PROCESS
         /** Encodes a validated choice using the original wire token. */
         internal string token () {
             switch (this) {
@@ -468,5 +475,6 @@ namespace ImageKit {
                     return "";
             }
         }
+#endif
     }
 }

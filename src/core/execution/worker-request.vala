@@ -68,8 +68,8 @@ namespace ImageKit {
     /** Versioned request sent to the isolated image worker. */
     internal sealed class WorkerRequest : Object {
         /** Wire versions: legacy 1, policies 2, selection 3, animation 4,
-         * HDR 5, crop 6, extended sequence 7, extended HDR 8, collections 9,
-         * APNG range 10, source metadata 11, HLG source display 12,
+         * HDR 5, retired geometry 6, extended sequence 7, extended HDR 8, collections 9,
+         * APNG range 10, source metadata 11, retired HLG source display 12,
          * extended HEIF/AVIF collections 13, gain-map profiles 14,
          * HLG-base gain maps 15, explicit ICC.2 environments 16,
          * explicit ICC.2 visualization 18, retired authoring versions 17/19/20/21,
@@ -142,12 +142,6 @@ namespace ImageKit {
                 fields.set_double_member ("peak-luminance-nits",
                     export_options.peak_luminance_nits);
             }
-            if (transform.version == 3) {
-                object.set_int_member ("version", 6);
-                var fields = object.get_object_member ("transform");
-                fields.set_int_member ("version", 3);
-                fields.set_boolean_member ("straighten-crop", transform.straighten_crop);
-            }
             if (selection_mode () == ExportSelection.SEQUENCE) {
                 object.set_int_member ("version", 7);
             }
@@ -175,13 +169,7 @@ namespace ImageKit {
                 fields.set_boolean_member ("retain-page-metadata", export_options.retain_page_metadata);
                 fields.set_boolean_member ("retain-hdr-mastering", export_options.retain_hdr_mastering);
             }
-            if (transform.version == 4) {
-                object.set_int_member ("version", 12);
-                var fields = object.get_object_member ("transform");
-                transform.write_hlg_fields (fields);
-                fields.set_boolean_member ("straighten-crop", transform.straighten_crop);
-            }
-            if (uses_extended_collection (encoding) && transform.version != 4) {
+            if (uses_extended_collection (encoding)) {
                 object.set_int_member ("version", 13);
             }
             if (encoding.uses_hlg_gain_map_profile ()) {
@@ -201,25 +189,6 @@ namespace ImageKit {
                 tone_fields.remove_member ("jxl-min-nits");
                 tone_fields.remove_member ("jxl-linear-below");
                 tone_fields.remove_member ("jxl-relative-to-max-display");
-            }
-            var decoder_fields = object.get_object_member ("options");
-            if (options.icc_environment != "") {
-                if (options.icc_visualization_profile == "" && !encoding.has_jxl_tone_mapping ()) {
-                    object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
-                    object.set_int_member ("version", 16);
-                }
-                decoder_fields.set_string_member ("icc-environment", options.icc_environment);
-            } else {
-                decoder_fields.remove_member ("icc-environment");
-            }
-            if (options.icc_visualization_profile != "") {
-                if (!encoding.has_jxl_tone_mapping ()) {
-                    object.set_int_member ("base-version", object.get_int_member_with_default ("version", 1));
-                    object.set_int_member ("version", 18);
-                }
-                decoder_fields.set_string_member ("icc-visualization-profile", options.icc_visualization_profile);
-            } else {
-                decoder_fields.remove_member ("icc-visualization-profile");
             }
             RenderOptions.translate_recipe (object.get_member ("transform"), true);
             return Json.to_string (node, false);
@@ -273,42 +242,18 @@ namespace ImageKit {
                     throw new ImageError.DECODE ("Invalid or downgraded JPEG XL tone metadata");
                 }
             }
+            if (custom_wire == 16 || custom_wire == 18 || environment != null || visualization != null ||
+                (decoder_fields != null && decoder_fields.has_member ("tone-mode"))) {
+                throw new ImageError.DECODE ("Legacy decode authoring fields were retired");
+            }
             if (custom_wire == 22) {
                 if (base_version == null || base_version.get_value_type () != typeof (int64) ||
-                    base_version.get_int () < 1 || base_version.get_int () > 15 ||
-                    (environment != null && (environment.get_value_type () != typeof (string) ||
-                        environment.get_string () == "" || environment.get_string ().length > 1024)) ||
-                    (visualization != null && (visualization.get_value_type () != typeof (string) ||
-                        visualization.get_string () == "" || visualization.get_string ().length > 1398104))) {
+                    base_version.get_int () < 1 || base_version.get_int () > 15) {
                     throw new ImageError.DECODE ("Invalid JPEG XL tone metadata envelope");
                 }
                 envelope.set_int_member ("version", base_version.get_int ());
                 envelope.remove_member ("base-version");
-            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
-                wire_version.get_int () == 18) {
-                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
-                    base_version.get_int () < 1 || base_version.get_int () > 15 ||
-                    visualization == null ||
-                    visualization.get_value_type () != typeof (string) ||
-                    visualization.get_string () == "" || visualization.get_string ().length > 1398104 ||
-                    (environment != null && (environment.get_value_type () != typeof (string) ||
-                        environment.get_string () == "" || environment.get_string ().length > 1024))) {
-                    throw new ImageError.DECODE ("Invalid ICC visualization envelope");
-                }
-                envelope.set_int_member ("version", base_version.get_int ());
-                envelope.remove_member ("base-version");
-            } else if (wire_version != null && wire_version.get_value_type () == typeof (int64) &&
-                wire_version.get_int () == 16) {
-                if (base_version == null || base_version.get_value_type () != typeof (int64) ||
-                    base_version.get_int () < 1 || base_version.get_int () > 15 ||
-                    visualization != null || environment == null ||
-                    environment.get_value_type () != typeof (string) ||
-                    environment.get_string () == "" || environment.get_string ().length > 1024) {
-                    throw new ImageError.DECODE ("Invalid ICC environment envelope");
-                }
-                envelope.set_int_member ("version", base_version.get_int ());
-                envelope.remove_member ("base-version");
-            } else if (base_version != null || environment != null || visualization != null) {
+            } else if (base_version != null) {
                 throw new ImageError.DECODE ("Extended color policy requires a versioned envelope");
             }
             if (envelope.has_member ("transform")) {
@@ -326,7 +271,6 @@ namespace ImageKit {
                 request.transform == null ||
                 request.version != (encoding.uses_hlg_gain_map_profile () ? 15 :
                     encoding.uses_extended_gain_map_profile () ? 14 :
-                    request.transform.version == 4 ? 12 :
                     request.uses_extended_collection (encoding) ? 13 :
                     encoding.retain_page_metadata ||
                     encoding.retain_hdr_mastering ? 11 :
@@ -334,7 +278,6 @@ namespace ImageKit {
                     request.selection_mode () == ExportSelection.COLLECTION ? 9 :
                     encoding.requires_extended_hdr_protocol () ? 8 :
                     request.selection_mode () == ExportSelection.SEQUENCE ? 7 :
-                    request.transform.version == 3 ? 6 :
                     encoding.requires_hdr_protocol () ? 5 :
                     request.selection_mode () == ExportSelection.ANIMATION ? 4 :
                     request.selection_mode () != ExportSelection.NONE ? 3 :
@@ -429,14 +372,6 @@ namespace ImageKit {
                 }
                 encoding.validate ();
             }
-            if (request.transform.version == 4) {
-                if (!(request.selection_mode () in new ExportSelection[] { ExportSelection.NONE, ExportSelection.PAGE }) ||
-                    request.options.page != 0 || request.sequence_frames != 0) {
-                    throw new ImageError.DECODE ("HLG reference display requires a still source");
-                }
-                request.transform.validate_hlg_fields (
-                    node.get_object ().get_object_member ("transform"));
-            }
             if (request.version == 11 || request.version == 13 ||
                 encoding.retain_page_metadata ||
                 encoding.retain_hdr_mastering) {
@@ -474,14 +409,6 @@ namespace ImageKit {
                     }
                 }
                 encoding.validate ();
-            }
-            if (request.transform.version >= 3) {
-                var fields = node.get_object ().get_object_member ("transform");
-                var trim = fields.has_member ("straighten-crop")
-                    ? fields.get_member ("straighten-crop") : null;
-                if (trim == null || trim.get_value_type () != typeof (bool)) {
-                    throw new ImageError.DECODE ("Missing straightening crop policy");
-                }
             }
             request.transform.validate ();
             request.processing_decode = DecodeSettings.from_legacy (request.options);

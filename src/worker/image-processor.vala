@@ -1,6 +1,6 @@
 namespace ImageKit {
     /** Applies decoded pixel transforms and requests native export codecs. */
-    public class ImageProcessor : Object {
+    internal class ImageProcessor : Object {
         /** Maps native codec return statuses to consistent ImageKit errors. */
         public static void check (int result) throws Error {
             if (result != 0) {
@@ -9,33 +9,13 @@ namespace ImageKit {
         }
 
         /**
-         * Renders a source or applies an image recipe and returns validated pixels. Errors
-         * propagate to the caller.
-         */
-        public static Vips.Image render (string source, RenderOptions recipe,
-            int preview = 0) throws Error {
-            recipe.validate ();
-            var image = Vips.Image.from_file (source, null);
-            if (image == null) {
-                throw new ImageError.DECODE ("%s", Vips.error_buffer ());
-            }
-            ImageNative.annotate_heif (image, source);
-            return render_image (image, recipe, preview);
-        }
-
-        /**
          * Applies decoded rendering transforms before export or preview. Errors propagate to the
          * caller.
          */
-        public static Vips.Image render_image (Vips.Image input, RenderOptions recipe,
+        internal static Vips.Image render_image (Vips.Image input, RenderOptions recipe,
             int preview = 0) throws Error {
             Vips.Image image = input;
             recipe.validate ();
-            if (recipe.version == 4) {
-                // Interpret original code values before interpolation or geometric editing.
-                image = ImageNative.to_linear_hlg (image, recipe.hlg_display_peak_nits,
-                    recipe.hlg_system_gamma);
-            }
             Vips.Image next;
             check (Vips.autorot (image, out next, null));
             image = next;
@@ -57,11 +37,7 @@ namespace ImageKit {
                 image = next;
             }
             // Geometric interpolation must operate on linear, straight-alpha samples.
-            // libvips affine (used by similarity) handles alpha premultiplication itself.
             image = ImageNative.to_linear (image);
-            if (recipe.angle != 0) {
-                image = rotate_linear (image, recipe);
-            }
             if (preview > 0 && (image.width () > preview || image.height () > preview)) {
                 double factor = double.min (
                     (double) preview / image.width (), (double) preview / image.height ());
@@ -110,47 +86,5 @@ namespace ImageKit {
                 (int) Math.floor (recipe.crop_height * image_height + 1e-7)));
         }
 
-        /** Rotates linear samples once, with optional safe centered trimming. */
-        private static Vips.Image rotate_linear (Vips.Image input, RenderOptions recipe)
-            throws Error {
-            int width = 0, height = 0;
-            if (recipe.straighten_crop) {
-                RenderOptions.straightened_size (input.width (), input.height (), recipe.angle,
-                    out width, out height);
-            }
-            Vips.Image rotated;
-            if (recipe.nearest_neighbor) {
-                var interpolator = Vips.Interpolate.from_name ("nearest");
-                if (interpolator == null) {
-                    throw new ImageError.UNSUPPORTED ("Nearest-neighbor rotation is unavailable");
-                }
-                check (Vips.similarity (input, out rotated, "angle", recipe.angle,
-                    "interpolate", interpolator, null));
-            } else {
-                check (Vips.similarity (input, out rotated, "angle", recipe.angle, null));
-            }
-            // Do not premultiply manually: similarity delegates to affine, which already
-            // premultiplies and unpremultiplies alpha. Doing it twice darkens mixed edges.
-            if (!recipe.straighten_crop) {
-                return rotated;
-            }
-            if (width > rotated.width () || height > rotated.height ()) {
-                throw new ImageError.INVALID_RECIPE ("Straightening output cannot contain crop");
-            }
-            Vips.Image trimmed;
-            check (Vips.crop (rotated, out trimmed, (rotated.width () - width) / 2,
-                (rotated.height () - height) / 2, width, height, null));
-            return trimmed;
-        }
-
-        /** Prepares image samples for codec-specific output. Errors propagate to the caller. */
-        public static void export_image (string source, string target, RenderOptions recipe,
-            bool strip = false, int depth = 16) throws Error {
-            var options = new EncoderSettings ();
-            options.format = target.substring (target.last_index_of (".") + 1).down ();
-            options.bit_depth = depth;
-            options.set_metadata_mode (strip ? ExportMetadataMode.REMOVE_ALL : ExportMetadataMode.PRESERVE);
-            ExportEngine.write (render (source, recipe), target, options, false);
-        }
     }
 }

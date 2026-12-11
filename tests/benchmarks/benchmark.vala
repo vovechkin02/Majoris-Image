@@ -47,14 +47,11 @@ private async void measure_export (string workload, ImageSource source, File? re
     var fields = workload.split ("-", 2);
     var format = fields[0];
     var action = fields.length == 2 ? fields[1] : "";
-    var options = new ExportOptions ();
-    options.format = format;
-    options.lossless = true;
-    options.hdr = format == "uhdr";
-    var transform = new RenderOptions ();
-    // The shared large TIFF fixture contributes a 2500 × 1250 region.
-    transform.crop_width = 0.125;
-    transform.crop_height = 0.125;
+    var identity = new FormatRegistry ().infer_output (File.new_for_path ("benchmark." + format));
+    var options = new ConversionOptions (identity);
+    if (identity != ImageFormat.ULTRA_HDR_JPEG) {
+        options.compression = CompressionPolicy.LOSSLESS;
+    }
     var destination = remote ?? File.new_for_path (
         Path.build_filename (Environment.get_tmp_dir (), "benchmark-export"));
     if (remote == null) {
@@ -70,7 +67,13 @@ private async void measure_export (string workload, ImageSource source, File? re
         if (action == "precanceled") {
             cancel.cancel ();
         }
-        yield new EncoderRegistry ().encode (source, destination, options, transform, cancel);
+        var decode = new DecodeOptions ();
+        decode.preview_size = 1;
+        var document = yield new DecoderRegistry ().open (source, decode, cancel);
+        // The shared large TIFF fixture contributes a 2500 × 1250 region.
+        var region = PixelRegion (0, 0, int.max (1, document.width / 8),
+            int.max (1, document.height / 8));
+        yield new ImageCrop (document, region).export_to (destination, options, cancel);
         if (action == "cancel-after-success") {
             cancel.cancel ();
         }
@@ -218,11 +221,12 @@ private async void measure (string mode, ImageSource source, File? remote) throw
     var registry = new DecoderRegistry ();
     var options = new DecodeOptions ();
     if (mode == "render") {
-        var transform = new RenderOptions ();
-        transform.turns = 1;
-        transform.crop_x = transform.crop_y = 0.25;
-        transform.crop_width = transform.crop_height = 0.5;
-        var pixels = yield registry.render (source, transform, 1024);
+        options.preview_size = 1;
+        var document = yield registry.open (source, options);
+        var region = PixelRegion (document.width / 4, document.height / 4,
+            int.max (1, document.width / 2), int.max (1, document.height / 2));
+        var crop = new ImageCrop (document, region, CropRotation.CLOCKWISE_90);
+        var pixels = yield crop.render_preview (1024);
         record_phase ("workload", began);
         stdout.printf ("Rendered %d × %d, %zu bytes\n", pixels.width, pixels.height,
             pixels.bytes.get_size ());

@@ -91,7 +91,7 @@ namespace ImageKit {
             }
         }
 
-        /** Encodes canonical immutable pixels, with no source file or descriptive metadata. */
+        /** Encodes canonical immutable pixels, retaining compatible editable snapshot metadata when available. */
         public async void convert_pixels (PixelBuffer pixels, ImageDynamicRange dynamic_range,
                                           File destination, ConversionOptions options,
                                           Cancellable? cancel = null) throws Error {
@@ -99,10 +99,20 @@ namespace ImageKit {
                 throw new IOError.INVALID_ARGUMENT ("Invalid pixel dynamic range");
             }
             var settings = options.to_encoder_options ();
-            // There is no source metadata to copy. Required output color signaling remains.
-            settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
+            // Caller-created pixels have no original descriptive metadata.
+            if (pixels.editable_metadata == null) {
+                settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
+            }
             yield new EncoderRegistry ().encode_pixels (pixels,
-                dynamic_range == ImageDynamicRange.HDR, destination, settings, null, cancel);
+                dynamic_range == ImageDynamicRange.HDR, destination, settings, null, cancel, true);
+        }
+
+        /** Encodes a validated file-backed canonical media frame without a full memory snapshot. */
+        public async void convert_media_source (MediaFrameSource frame, File destination,
+            ConversionOptions options, Cancellable? cancel = null) throws Error {
+            var settings = options.to_encoder_options ();
+            settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
+            yield new EncoderRegistry ().encode_media_source_typed (frame, destination, settings, null, cancel);
         }
 
         /** Exports a mutable raster without materializing a full canonical PixelBuffer. */
@@ -117,7 +127,6 @@ namespace ImageKit {
         public async void convert_mutable_region (MutablePixelBuffer buffer, PixelRegion region,
             File destination, ConversionOptions options, Cancellable? cancel = null) throws Error {
             var settings = options.to_encoder_options ();
-            settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
             yield new EncoderRegistry ().encode_mutable (buffer, region, destination, settings, cancel);
         }
 

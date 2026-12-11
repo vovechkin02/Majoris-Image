@@ -103,3 +103,39 @@ contains only Majoris-Image and its sample consumers. Actual application source,
 rebuilds, target observations, matched performance, licensed fixtures and the
 authorized maintainer remain external prerequisites. The historical Codex
 0.1.21 results do not qualify 0.1.26.
+
+## 0.1.30: standard-conversion and installed ABI 4 qualification
+
+The component is pre-integration. ABI 4 is the current release contract, not
+an obligation to retain specialist authoring interfaces. Both installed
+package cycles now compile and run the full public conversion matrix against
+the installed Vala binding and worker. The release matrix additionally
+checks JPEG quality 20 versus 95 on a deterministic raster, lossless PNG
+compression modes, and all five explicit TIFF compression methods using
+actual encoded TIFF compression tags. Reopened lossless variants must contain
+identical canonical pixels. The typed component test validates applicable
+quality and compression controls for all 34 output identities and rejects
+lossless requests on inherently quantized outputs. Source-dependent range,
+alpha, depth, and codec-availability checks remain in conversion planning.
+
+The installed ABI check now also verifies C header, GIR and VAPI visibility,
+rejects internal encoder/decoder/request type families and requires the current
+typed facade. The existing symbol, SONAME, GTK dependency and package checks
+remain mandatory. The full profile requires the existing TIFF compression
+stack, including Zstandard; this is not an excuse to substitute a different
+compression or remove a test.
+
+Local verification: all 117 Python release-policy tests pass, including a
+synthetic installed-binding inventory and negative cases. The declaration
+checker passes. Meson, valac, GLib development headers and the full codec
+stack are unavailable locally; the new compiled matrix and installed ABI 4
+visibility checks have not been executed. The prior Codex 0.1.26 evidence
+cannot qualify this source revision. No actual consuming application source
+or physical hardware was supplied. Release owner identity, licensed corpus,
+matched performance, actual application integration and physical display,
+GPU and stylus qualification remain outstanding.
+
+The non-installed private codec test target and some private authoring paths
+remain from 0.1.29. They are not supported public APIs. Their physical removal,
+and a full review of remaining ordinary codec controls, are outstanding
+scope work; verification infrastructure alone does not complete that work.

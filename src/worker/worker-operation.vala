@@ -8,6 +8,8 @@ namespace ImageKit {
         CODECS,
         /** Probes source color interpretation. */
         COLOR_PROBE,
+        /** Captures compatible metadata for a fallback still. */
+        CAPTURE_EDITABLE_METADATA,
         /** The decode worker operation. */
         DECODE,
         /** The encoders worker operation. */
@@ -20,6 +22,8 @@ namespace ImageKit {
         EXPORT_APNG_RANGE,
         /** The export-buffer worker operation. */
         EXPORT_BUFFER,
+        /** Encodes canonical editable pixels with private retained metadata. */
+        EXPORT_EDITABLE,
         /** The export-jxl-pair worker operation. */
         EXPORT_JXL_PAIR,
         /** The export-media-frame worker operation. */
@@ -38,6 +42,8 @@ namespace ImageKit {
         FRAME_TIMING,
         /** The frame-timing-heif worker operation. */
         FRAME_TIMING_HEIF,
+        /** Exact original raster import in bounded canonical strips. */
+        IMPORT_RASTER,
         /** The probe worker operation. */
         PROBE,
         /** The render-buffer worker operation. */
@@ -58,6 +64,8 @@ namespace ImageKit {
                     return CODECS;
                 case "colour-probe":
                     return COLOR_PROBE;
+                case "capture-editable-metadata":
+                    return CAPTURE_EDITABLE_METADATA;
                 case "decode":
                     return DECODE;
                 case "encoders":
@@ -70,6 +78,8 @@ namespace ImageKit {
                     return EXPORT_APNG_RANGE;
                 case "export-buffer":
                     return EXPORT_BUFFER;
+                case "export-editable":
+                    return EXPORT_EDITABLE;
                 case "export-jxl-pair":
                     return EXPORT_JXL_PAIR;
                 case "export-media-frame":
@@ -88,6 +98,8 @@ namespace ImageKit {
                     return FRAME_TIMING;
                 case "frame-timing-heif":
                     return FRAME_TIMING_HEIF;
+                case "import-raster":
+                    return IMPORT_RASTER;
                 case "probe":
                     return PROBE;
                 case "render-buffer":
@@ -110,16 +122,18 @@ namespace ImageKit {
             return this == EXPORT_JXL_PAIR || this == EXPORT_PNG_PAIR || this == EXPORT_ULTRA_PAIR;
         }
 
+#if !WORKER_PROCESS
         /** Identifies source operations that can apply an ICC.2 environment. */
         internal bool supports_icc_source () {
-            return this == DECODE || this == TILE || this == EXPORT ||
+            return this == DECODE || this == TILE || this == IMPORT_RASTER || this == EXPORT ||
                 this == EXPORT_SEQUENCE_FRAME || this == PROBE;
         }
+#endif
 
         /** Identifies operations that can produce an independently encoded still. */
         internal bool supports_still_export () {
             return this == EXPORT || this == EXPORT_BUFFER || this == EXPORT_STAGED ||
-                this == EXPORT_MEDIA_FRAME || this == EXPORT_MEDIA_SOURCE;
+                this == EXPORT_MEDIA_FRAME || this == EXPORT_MEDIA_SOURCE || this == EXPORT_EDITABLE;
         }
 
         /** Identifies exports supporting the existing JPEG XL tone metadata contract. */
@@ -132,6 +146,7 @@ namespace ImageKit {
             switch (this) {
                 case EXPORT:
                 case EXPORT_BUFFER:
+                case EXPORT_EDITABLE:
                 case EXPORT_ANIMATION:
                 case EXPORT_STAGED:
                 case EXPORT_SEQUENCE_FRAME:

@@ -1,6 +1,11 @@
 namespace ImageKit {
+#if PRIVATE_CODEC_TESTS
     /** Coordinates encoding, source protection, and safe destination publication. */
     public sealed class EncoderRegistry : Object {
+#else
+    /** Coordinates encoding, source protection, and safe destination publication. */
+    internal sealed class EncoderRegistry : Object {
+#endif
         private WorkerClient worker = new WorkerClient ();
 
         /** Reports sequence staging and publication on the calling main context.
@@ -39,7 +44,7 @@ namespace ImageKit {
 #if HAVE_GLYCIN
             // Coefficient transforms must never degrade to pixel re-encoding.
             var capability = settings.descriptor ();
-            if (recipe.version == 4 || capability.is_coefficient_export (settings) ||
+            if (capability.is_coefficient_export (settings) ||
                 (settings.format == "exr" && settings.compression == "source-channels") ||
                 GlycinFallback.installed ().length == 0) {
                 throw original;
@@ -138,6 +143,7 @@ namespace ImageKit {
         }
 #endif
 
+#if PRIVATE_CODEC_TESTS
         /**
          * Encodes a decoded media frame using the same isolated still-image pipeline.
          * Media supplies canonical linear pixels, not an encoded video or source metadata.
@@ -152,25 +158,29 @@ namespace ImageKit {
                 options != null ? EncoderSettings.from_legacy (options) :
                     EncoderSettings.for_destination (destination), transform, cancel);
         }
+#endif
 
         /** Shares the existing isolated canonical-pixel export path with ordinary image buffers. */
         internal async void encode_pixels (PixelBuffer pixels, bool hdr, File destination,
                                            EncoderSettings options, RenderOptions? transform,
-                                           Cancellable? cancel) throws Error {
+                                           Cancellable? cancel, bool editable = false) throws Error {
             var settings = options.snapshot ();
+            var metadata = editable ? pixels.editable_metadata : null;
             pixels.color_provenance.require_export (
                 settings.color_profile () == EncoderColorProfile.SOURCE);
-            if (settings.uses_conversion_policy ()) {
+            if (editable) {
+                settings = plan_editable (settings, hdr, metadata);
+            } else if (settings.uses_conversion_policy ()) {
                 settings.validate ();
                 settings = settings.descriptor ().plan_conversion (settings,
                     hdr, false, false, EncoderColorProfile.SRGB, true, true);
             }
-            var recipe = validate_media_export (settings, transform);
+            var recipe = validate_media_export (settings, transform, metadata != null);
             var stop = cancel ?? new Cancellable ();
             stop.set_error_if_cancelled ();
             yield require_export_profile (settings, stop);
             var input = yield WorkerClient.stage_pixels (pixels, stop);
-            yield encode_media_input (input, hdr, destination, settings, recipe, stop, false);
+            yield encode_media_input (input, hdr, destination, settings, recipe, stop, false, metadata);
         }
 
         /** Encodes a bounded file-backed snapshot of a mutable raster or rectangle. */
@@ -181,18 +191,35 @@ namespace ImageKit {
             bool hdr = buffer.dynamic_range == ImageDynamicRange.HDR;
             buffer.color_provenance.require_export (
                 settings.color_profile () == EncoderColorProfile.SOURCE);
-            if (settings.uses_conversion_policy ()) {
-                settings.validate ();
-                settings = settings.descriptor ().plan_conversion (settings,
-                    hdr, false, false, EncoderColorProfile.SRGB, true, true);
-            }
-            var recipe = validate_media_export (settings, null);
+            var metadata = buffer.editable_metadata;
+            settings = plan_editable (settings, hdr, metadata);
+            var recipe = validate_media_export (settings, null, metadata != null);
             var stop = cancel ?? new Cancellable ();
             var input = yield WorkerClient.stage_mutable_pixels (buffer, region, stop);
             yield require_export_profile (settings, stop);
-            yield encode_media_input (input, hdr, destination, settings, recipe, stop, true);
+            yield encode_media_input (input, hdr, destination, settings, recipe, stop, true, metadata);
         }
 
+        /** Resolves ordinary editable conversion without claiming metadata on fresh pixels. */
+        private static EncoderSettings plan_editable (owned EncoderSettings settings, bool hdr,
+                                                       EditableMetadata? metadata) throws Error {
+            settings.validate ();
+            if (metadata == null) {
+                settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
+            }
+            if (settings.uses_conversion_policy ()) {
+                settings = settings.descriptor ().plan_conversion (settings, hdr, false, false,
+                    metadata != null ? metadata.profile : EncoderColorProfile.SRGB, metadata == null, true);
+            }
+            // Only the existing verified descriptive adapters may receive imported tags.
+            if (settings.metadata_mode () != ExportMetadataMode.COMPATIBLE ||
+                !settings.descriptor ().supports_descriptive_metadata (settings, settings.output_hdr (hdr))) {
+                settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
+            }
+            return settings;
+        }
+
+#if PRIVATE_CODEC_TESTS
         /** Encodes a file-backed canonical frame; omitted options infer a fidelity-first format. */
         public async void encode_media_source (MediaFrameSource frame, File destination,
                                                ExportOptions? options = null, RenderOptions? transform = null,
@@ -200,6 +227,7 @@ namespace ImageKit {
             yield encode_media_source_typed (frame, destination,
                 options != null ? EncoderSettings.from_legacy (options) : null, transform, cancel);
         }
+#endif
 
         /** Executes the encode media source operation using typed processing settings. */
         internal async void encode_media_source_typed (MediaFrameSource frame, File destination,
@@ -220,10 +248,11 @@ namespace ImageKit {
 
         /** Freezes and validates the common media still-export policy before staging. */
         private static RenderOptions validate_media_export (EncoderSettings settings,
-                                                            RenderOptions? transform) throws Error {
+                                                            RenderOptions? transform, bool editable = false) throws Error {
             settings.validate ();
             var capability = settings.descriptor ();
-            if (settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL || settings.has_sequence_policy () ||
+            if ((settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
+                !(editable && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE)) || settings.has_sequence_policy () ||
                 capability.is_coefficient_export (settings) || settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS) {
                 throw new ImageError.EXPORT (
                     "Media-frame export requires removed metadata and 203-nit reference white");
@@ -235,16 +264,22 @@ namespace ImageKit {
         /** Publishes a validated in-memory or file-backed media transport through the worker. */
         private async void encode_media_input (ImageSource input, bool hdr, File destination,
                                                 EncoderSettings settings, RenderOptions recipe,
-                                                Cancellable stop, bool staged) throws Error {
+                                                Cancellable stop, bool staged,
+                                                EditableMetadata? metadata = null) throws Error {
             var request = new DecodeOptions ();
             request.source_hdr = hdr ? 1 : 0;
             void* protected_source = null;
             string? output = null;
             try {
                 protected_source = yield ExportTransaction.prepare_export (input.file, destination, stop);
-                output = yield worker.run (input.file, staged ? "export-media-source" :
-                    "export-media-frame", recipe, stop, 0,
-                    request, settings, false, protected_source);
+                ImageSource? metadata_source = null;
+                if (metadata != null) {
+                    metadata_source = yield ImageSource.from_bytes (metadata.payload, stop);
+                }
+                output = yield worker.run (input.file, metadata_source != null ? "export-editable" :
+                    staged ? "export-media-source" : "export-media-frame", recipe, stop, 0,
+                    request, settings, false, protected_source, ExportSelection.NONE,
+                    metadata_source != null ? metadata_source.file : null);
                 var extension = settings.output_extension ();
                 var payload = yield ExportTransaction.transfer_output (output + "." + extension, destination,
                     protected_source, ExportTransaction.MAX_EXPORT_BYTES, stop);
@@ -259,6 +294,7 @@ namespace ImageKit {
             }
         }
 
+#if PRIVATE_CODEC_TESTS
         /**
          * Returns the concrete still-export settings for a fidelity conversion of a document.
          * Applications can inspect the encoder, range, precision, profile and metadata
@@ -268,6 +304,7 @@ namespace ImageKit {
         public ExportOptions plan_conversion (ImageDocument document, ExportOptions options) throws Error {
             return plan_conversion_typed (document, EncoderSettings.from_legacy (options)).to_legacy ();
         }
+#endif
 
         /** Executes the plan conversion operation using typed processing settings. */
         internal EncoderSettings plan_conversion_typed (ImageDocument document, EncoderSettings options)
@@ -314,7 +351,7 @@ namespace ImageKit {
         }
 
         /** Selects a truthful RGB output profile when the source is not an RGB ICC image. */
-        private static EncoderColorProfile conversion_profile (ImageDocument document) throws Error {
+        internal static EncoderColorProfile conversion_profile (ImageDocument document) throws Error {
             var parser = new Json.Parser ();
             parser.load_from_data (document.metadata.json);
             var root = parser.get_root ();
@@ -329,12 +366,14 @@ namespace ImageKit {
             return EncoderColorProfile.for_source_details (color, document.hdr);
         }
 
+#if PRIVATE_CODEC_TESTS
         /** Encodes the default source image as a still; omitted options infer a fidelity-first format. */
         public async void encode (ImageSource source, File destination, ExportOptions? options = null,
                                   RenderOptions? transform = null, Cancellable? cancel = null) throws Error {
             yield encode_typed (source, destination,
                 options != null ? EncoderSettings.from_legacy (options) : null, transform, cancel);
         }
+#endif
 
         /** Executes the encode operation using typed processing settings. */
         internal async void encode_typed (ImageSource source, File destination, EncoderSettings? options = null,
@@ -344,6 +383,7 @@ namespace ImageKit {
             yield encode_selected (source, destination, settings, transform, cancel, null);
         }
 
+#if PRIVATE_CODEC_TESTS
         /**
          * Exports the selected document page or fully composited animation frame as a still.
          * Re-decodes original-resolution pixels, not the document's preview. The source must
@@ -356,6 +396,7 @@ namespace ImageKit {
             yield encode_document_typed (document, destination,
                 options != null ? EncoderSettings.from_legacy (options) : null, transform, cancel);
         }
+#endif
 
         /** Executes the encode document operation using typed processing settings. */
         internal async void encode_document_typed (ImageDocument document, File destination,
@@ -365,6 +406,7 @@ namespace ImageKit {
             yield encode_selected (document.source, destination, settings, transform, cancel, document);
         }
 
+#if PRIVATE_CODEC_TESTS
         /**
          * Converts an entire document rather than extracting its selected still.
          * Timed images retain their sequence, and multipage images retain their pages.
@@ -377,6 +419,7 @@ namespace ImageKit {
             yield encode_complete_document_typed (document, destination,
                 options != null ? EncoderSettings.from_legacy (options) : null, cancel);
         }
+#endif
 
         /** Executes the encode complete document operation using typed processing settings. */
         internal async void encode_complete_document_typed (ImageDocument document, File destination,
@@ -397,6 +440,7 @@ namespace ImageKit {
             }
         }
 
+#if PRIVATE_CODEC_TESTS
         /**
          * Exports a consecutive frame or page range to caller-provided destinations.
          * Each still is independently published; cancellation or failure leaves earlier
@@ -409,7 +453,9 @@ namespace ImageKit {
             yield encode_sequence_typed (document, first_index, destinations,
                 EncoderSettings.from_legacy (options), transform, cancel);
         }
+#endif
 
+#if PRIVATE_CODEC_TESTS
         /** Executes the encode sequence operation using typed processing settings. */
         internal async void encode_sequence_typed (ImageDocument document, int first_index,
                                            File[] destinations, EncoderSettings options,
@@ -425,7 +471,9 @@ namespace ImageKit {
             yield encode_indexed_sequence_typed (document, indices, destinations, options, transform,
                 cancel);
         }
+#endif
 
+#if PRIVATE_CODEC_TESTS
         /** Exports distinct selected indices in caller order to separate still destinations. */
         public async void encode_indexed_sequence (ImageDocument document, int[] indices,
             File[] destinations, ExportOptions options, RenderOptions? transform = null,
@@ -433,7 +481,9 @@ namespace ImageKit {
             yield encode_indexed_sequence_typed (document, indices, destinations,
                 EncoderSettings.from_legacy (options), transform, cancel);
         }
+#endif
 
+#if PRIVATE_CODEC_TESTS
         /** Executes the encode indexed sequence operation using typed processing settings. */
         internal async void encode_indexed_sequence_typed (ImageDocument document, int[] indices,
             File[] destinations, EncoderSettings options, RenderOptions? transform = null,
@@ -482,7 +532,9 @@ namespace ImageKit {
                     index + 1 == targets.length ? "complete" : "publishing");
             }
         }
+#endif
 
+#if PRIVATE_CODEC_TESTS
         /** Converts a timed range; omitted options infer a fidelity-first format. */
         public async void encode_animation (ImageDocument document, File destination,
                                             int first_frame, int frame_count,
@@ -491,6 +543,7 @@ namespace ImageKit {
             yield encode_animation_typed (document, destination, first_frame, frame_count,
                 options != null ? EncoderSettings.from_legacy (options) : null, transform, cancel);
         }
+#endif
 
         /** Executes the encode animation operation using typed processing settings. */
         internal async void encode_animation_typed (ImageDocument document, File destination,
@@ -509,6 +562,7 @@ namespace ImageKit {
                 transform, cancel);
         }
 
+#if PRIVATE_CODEC_TESTS
         /** Combines consecutive images into an untimed collection; omitted options infer the format. */
         public async void encode_multipage (ImageDocument document, File destination,
                                             int first_index, int page_count,
@@ -517,6 +571,7 @@ namespace ImageKit {
             yield encode_multipage_typed (document, destination, first_index, page_count,
                 options != null ? EncoderSettings.from_legacy (options) : null, transform, cancel);
         }
+#endif
 
         /** Executes the encode multipage operation using typed processing settings. */
         internal async void encode_multipage_typed (ImageDocument document, File destination,
@@ -568,6 +623,7 @@ namespace ImageKit {
             return settings;
         }
 
+#if PRIVATE_CODEC_TESTS
         /**
          * Plans a complete fidelity conversion without extracting the selected still.
          * The returned profile identifies the destination staging gamut or a per-page
@@ -576,6 +632,7 @@ namespace ImageKit {
         public ExportOptions plan_complete_document (ImageDocument document, ExportOptions options) throws Error {
             return plan_complete_document_typed (document, EncoderSettings.from_legacy (options)).to_legacy ();
         }
+#endif
 
         /** Executes the plan complete document operation using typed processing settings. */
         internal EncoderSettings plan_complete_document_typed (ImageDocument document, EncoderSettings options)

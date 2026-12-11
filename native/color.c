@@ -234,31 +234,12 @@ static int linear_generate(VipsRegion *out, void *sequence, void *a, void *b, gb
     return 0;
 }
 
-/** Converts samples using the legacy or explicitly configured HLG display contract. */
-static VipsImage *to_linear(VipsImage *image, gboolean custom_hlg, double peak_nits,
-                            double gamma, GError **error)
+/** Converts source samples using their automatic color interpretation. */
+static VipsImage *to_linear(VipsImage *image, GError **error)
 {
-    if (custom_hlg) {
-        if (!image_codec_hlg_resolve_gamma(peak_nits, gamma, &gamma)) {
-            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                                "Invalid HLG reference-display gamma");
-            return NULL;
-        }
-        int transfer = 0;
-        int primaries = 0;
-        double black[3] = {0};
-        double scale;
-        if (vips_image_get_typeof(image, "majoris-image-working-linear") ||
-            !vips_image_get_typeof(image, "majoris-image-transfer") ||
-            vips_image_get_int(image, "majoris-image-transfer", &transfer) || transfer != 18 ||
-            vips_image_get_int(image, "majoris-image-primaries", &primaries) ||
-            !image_codec_hlg_display_scale_configured(black, primaries == 2 ? 1 : primaries,
-                                                      peak_nits, gamma, &scale)) {
-            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                                "Configured HLG display requires original supported HLG samples");
-            return NULL;
-        }
-    }
+    gboolean custom_hlg = FALSE;
+    double peak_nits = 1000;
+    double gamma = 1.2;
     if (vips_image_get_typeof(image, "majoris-image-working-linear")) {
         return g_object_ref(image);
     }
@@ -544,14 +525,7 @@ fail:
 /** Converts pixels with the legacy 1000-nit HLG reference display. */
 VipsImage *image_codec_to_linear(VipsImage *image, GError **error)
 {
-    return to_linear(image, FALSE, 1000, 1.2, error);
-}
-
-/** Converts original HLG pixels using explicit reference-display parameters. */
-VipsImage *image_codec_to_linear_hlg(VipsImage *image, double peak_nits, double gamma,
-                                     GError **error)
-{
-    return to_linear(image, TRUE, peak_nits, gamma, error);
+    return to_linear(image, error);
 }
 
 /** Holds the immutable destination gamut and tone policy for lazy evaluation. */

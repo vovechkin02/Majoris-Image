@@ -1,5 +1,13 @@
 [CCode (cheader_filename = "vips/vips.h")]
 namespace Vips {
+    /** Controls lossless PNG scanline filtering before compression. */
+    [CCode (cname = "VipsForeignPngFilter", cprefix = "VIPS_FOREIGN_PNG_FILTER_")]
+    public enum PngFilter {
+        /** Store scanlines without filtering. */
+        NONE,
+        /** Select the best supported filter for each scanline. */
+        ALL
+    }
     /** Controls whether a foreign loader must support out-of-order row access. */
     [CCode (cname = "VipsAccess", cprefix = "VIPS_ACCESS_")]
     public enum Access { RANDOM, SEQUENTIAL }

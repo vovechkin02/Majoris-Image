@@ -1,8 +1,8 @@
 # Majoris-Image 0.1 public API
 
 The Vala namespace is `ImageKit`, including the GTK widgets. Core remains
-headless and exposes GI `ImageKit-3.0`; GTK exposes `ImageKitGtk-3.0`. The
-installed pkg-config and VAPI names are unchanged, but SONAME 3 is an intentional incompatible migration. Rebuild consumers; see [migration](abi3-migration.md).
+headless and exposes GI `ImageKit-4.0`; GTK exposes `ImageKitGtk-4.0`. The
+installed pkg-config and VAPI names are unchanged, but SONAME 4 is an intentional incompatible migration. Rebuild consumers; see [scope](abi4-scope.md).
 
 ## Typed conversion
 
@@ -26,7 +26,8 @@ also available. APNG is a PNG sequence, not a separate output enum member.
 | `compression` | `CompressionPolicy.AUTOMATIC`, `LOSSLESS`, `LOSSY` |
 | `color_space` | `ConversionColorSpace.SOURCE` or a supported standard SDR space |
 | `sample_depth` | `SampleDepth.AUTOMATIC` or a supported explicit sample depth |
-| `quality` | Integer 1–100, default 90 |
+| `quality` | Integer 1–100 for supported lossy modes; -1 automatic |
+| `compression_method` | `CompressionMethod.AUTOMATIC` or a supported ordinary method |
 | `background` | `CompositeColor`, encoded sRGB, black by default; used only for `COMPOSITE` |
 
 Color is automatically interpreted and preserved to compatible output by default.
@@ -46,7 +47,8 @@ throw errors, and publish through the existing protected encoder transaction:
 | `convert_complete_document(document, destination, options, cancel)` | Existing compatible complete document, never silent flattening |
 | `convert_crop(document, destination, options, region, cancel)` | Original-image pixel rectangle, no viewport transform |
 | `convert_source(source, destination, options, scope, cancel)` | Explicit selected or complete source; complete probes before export |
-| `convert_pixels(pixels, dynamic_range, destination, options, cancel)` | Immutable canonical pixels, no source descriptive metadata |
+| `convert_pixels(pixels, dynamic_range, destination, options, cancel)` | Immutable canonical pixels; compatible editable snapshot metadata when present |
+| `convert_media_source(frame, destination, options, cancel)` | Bounded file-backed canonical media raster |
 | `plan(document, options, scope)` | Synchronous source-dependent policy inspection; no I/O or publication |
 
 Options are translated into an independent request before the first yield.
@@ -55,17 +57,18 @@ for the operation. Preview pixels are never used as the implicit export source f
 `convert_pixels()` exports exactly the caller-supplied buffer, which is not necessarily
 the full original resolution. It accepts `ImageDynamicRange.SDR` or `HDR` and
 uses the existing isolated canonical-pixel transport. The caller declares the
-range; no HDR is inferred from sample extrema. A pixel buffer has no descriptive
-metadata to preserve. Both immutable and mutable buffers expose the read-only
+range; no HDR is inferred from sample extrema. A caller-created pixel buffer has no descriptive metadata to preserve. Exact
+snapshots of an imported editable raster carry its bounded retention context. Both immutable and mutable buffers expose the read-only
 `color_provenance` property (`PixelColorProvenance`). Caller-supplied canonical
 samples and native output use `CANONICAL`; fallback default color can use
 `ASSUMED_SRGB`, uncertain source facts use `UNKNOWN`, and unattested ICC
 conversion uses `UNVERIFIED_ICC`. Unverified ICC buffers are display/edit-only
 and cannot be exported even with an explicit destination profile. Unknown
 fallback color requires explicit output color selection. Mutable imports and
-subsequent snapshots retain the least certain imported state. This does not
-retain original encoded ICC or descriptive tags. Direct document conversion is
-preferred when the original metadata must be preserved.
+subsequent snapshots retain the least certain imported state. Native imports
+also retain compatible SDR RGB ICC bytes and allowlisted descriptive tags.
+`MetadataPolicy.REMOVE` removes optional descriptive metadata from the output,
+not required color signaling. See [editable metadata](editable-metadata.md).
 
 ## GTK and geometry
 
@@ -201,8 +204,8 @@ regions, preserve the selected range and validate source identity. For export us
 `convert_mutable_region(buffer, region, destination, options, cancel)`. Staging
 writes a private MIF2 file in canonical strips and rejects concurrent mutations
 with `IOError.BUSY`. Once staging succeeds, later edits do not change the saved
-raster. There is no source-file descriptive metadata. Snapshots remain available
-for bounded independent copies. See [large raster limits](large-raster.md).
+raster. Compatible imported metadata is retained independently of the source
+file. Exact snapshots remain available for bounded independent copies. See [large raster limits](large-raster.md).
 This is a raster, not a layer/brush/undo model.
 
 ## ImageCanvas (Priority 8)
@@ -264,9 +267,9 @@ still require target qualification.
 
 ## Compatibility and verification
 
-For the incompatible transition and removed entry points, see [ABI 3 migration](abi3-migration.md). The [ABI 2 reference](api-2.md) is historical.
+For the incompatible transition and removed entry points, see [ABI 4 scope](abi4-scope.md). The [ABI 2 reference](api-2.md) is historical.
 New APIs deliberately translate only at the existing encoder/worker boundary;
-legacy strings and enum wire values retain their behavior. The current archive
+private worker tokens are not application interfaces. The current archive
 requires compilation, tests and installed API/ABI comparison in the target
 build environment. See [scope](product-scope.md) and [verification](TESTING.md).
 
@@ -295,8 +298,7 @@ shared automatic tone curve operates on original-resolution working samples for
 export, independent of display settings. The same mathematical kernel produces
 SDR previews, thumbnails and target-gamut GTK presentation. Original HDR values
 remain available for later export. `ToneMappingMode` recognizes the three
-historical decode/export tokens for compatibility; it is not a new creative
-adjustment or mastering option. Legacy JSON property names remain unchanged.
+standard SDR presentation curves; decode configuration uses `DecodeOptions.tone_policy`. It is not a creative adjustment or mastering option.
 
 ## Focused ImageView (Priority 4)
 
@@ -304,7 +306,7 @@ Use `yield view.export_image(destination, options, cancel)` to save the selected
 original frame or page, including quarter-turn rotation and mirroring. The
 optional `ConversionOptions` defaults to destination-inferred fidelity-first
 settings. Display tone mapping, zoom and pan do not affect the result.
-`export_still()` remains an ABI 3 compatibility entry point.
+The old `export_still()` entry point has been removed.
 
 `ImageView` is a sealed `Gtk.Widget`; applications own their menus, toolbars,
 file selection, playback controls and error UI. All widget operations run on

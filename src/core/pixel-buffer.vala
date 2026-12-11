@@ -43,6 +43,9 @@ namespace ImageKit {
         /** Color interpretation evidence, independent of the actual pixel layout. */
         public PixelColorProvenance color_provenance { get; private set; default = PixelColorProvenance.CANONICAL; }
 
+        /** Private source metadata retained by exact editable snapshots. */
+        internal EditableMetadata? editable_metadata { get; set; }
+
         /** Retains the least certain interpretation before publishing a derived buffer. */
         internal void record_color_provenance (PixelColorProvenance provenance) {
             if ((int) provenance > (int) color_provenance) {

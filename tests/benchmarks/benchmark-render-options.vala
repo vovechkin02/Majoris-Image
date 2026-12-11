@@ -4,7 +4,6 @@ private int copy_recipes (int repetitions) {
     var recipe = new RenderOptions () {
         turns = 1,
         flip_x = true,
-        angle = 2.5,
         crop_width = 0.75,
         nearest_neighbor = true
     };

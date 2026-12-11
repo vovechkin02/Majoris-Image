@@ -1,11 +1,9 @@
 using ImageKit;
 
-/** Verifies JPEG gain-map authoring, HDR decoding and the SDR rendition. */
+/** Verifies JPEG gain-map conversion, HDR decoding and the SDR rendition. */
 private async void verify_installed_gainmap_round_trip (ImageSource source, File output) throws Error {
-    var options = new ExportOptions ();
-    options.format = "uhdr";
-    options.hdr = true;
-    yield new EncoderRegistry ().encode (source, output, options);
+    var options = new ConversionOptions (ImageFormat.ULTRA_HDR_JPEG);
+    yield new ImageConverter ().convert (source, output, options);
     var reopened = yield new DecoderRegistry ().open (new ImageSource (output));
     assert (reopened.hdr && (reopened.capabilities & ImageCapabilities.GAIN_MAP) != 0);
     var sdr = yield reopened.render_preview (true);

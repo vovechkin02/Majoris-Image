@@ -26,7 +26,6 @@ private void compare (PixelBuffer expected, PixelBuffer actual, double tolerance
 /** Exercises the pixel-to-view boundary and a durable original-resolution crop capture. */
 private async void verify_crop (ImageCropView crop, File directory, File sdr) throws Error {
     var decoder = new DecoderRegistry ();
-    var encoder = new EncoderRegistry ();
     var values = new float[12 * 8 * 4];
     for (var y = 0; y < 8; y++) {
         for (var x = 0; x < 12; x++) {
@@ -57,10 +56,11 @@ private async void verify_crop (ImageCropView crop, File directory, File sdr) th
     var expected = yield edit.render_preview (32);
     assert (expected.width == 3 && expected.height == 2);
     assert (Math.fabs (sample (expected, 0, 0, 0) - 1.625) < 0.001);
-    var settings = ExportOptions.for_destination (output);
-    var plan = encoder.plan_conversion (edit.document, settings);
-    assert (plan.hdr_representation == "pq" && plan.bit_depth == 16);
-    assert (settings.dynamic_range == "fidelity" && settings.bit_depth == 0);
+    var settings = ConversionOptions.for_destination (output);
+    var plan = converter.plan (edit.document, settings);
+    assert (plan.dynamic_range == ImageDynamicRange.HDR && plan.sample_depth == SampleDepth.BIT_16);
+    assert (settings.dynamic_range == DynamicRangePolicy.PRESERVE &&
+        settings.sample_depth == SampleDepth.AUTOMATIC);
     view.clear ();
     var png_options = new ConversionOptions (ImageFormat.PNG);
     yield view.load_file (sdr);
@@ -112,22 +112,19 @@ private async void verify_animation (ImageView view, File animation, File direct
     var still = directory.get_child ("displayed.TIF");
     view.rotate_clockwise ();
     yield view.export_image (still);
-    var legacy = directory.get_child ("displayed-legacy.TIF");
-    yield view.export_still (legacy);
     var rotated = yield decoder.open (new ImageSource (still));
-    var recipe = new RenderOptions ();
-    recipe.turns = 1;
-    var expected = yield selected.render_edit (recipe, 4096);
+    var selection = new ImageCrop (selected, PixelRegion (0, 0, selected.width, selected.height),
+        CropRotation.CLOCKWISE_90);
+    var expected = yield selection.render_preview (4096);
     assert (rotated.hdr && rotated.has_alpha);
     compare (expected, rotated.preview, 0.001);
-    var legacy_result = yield decoder.open (new ImageSource (legacy));
-    compare (rotated.preview, legacy_result.preview, 0.001);
     view.rotate_counterclockwise ();
-    var encoder = new EncoderRegistry ();
+    var converter = new ImageConverter ();
     var incompatible = directory.get_child ("complete.tiff");
     FileUtils.set_contents (incompatible.get_path (), "unchanged");
     try {
-        yield encoder.encode_complete_document (selected, incompatible);
+        yield converter.convert_complete_document (selected, incompatible,
+            ConversionOptions.for_destination (incompatible));
         assert_not_reached ();
     } catch (ImageError.EXPORT error) {
         string contents;
@@ -135,7 +132,8 @@ private async void verify_animation (ImageView view, File animation, File direct
         assert (contents == "unchanged");
     }
     var complete = directory.get_child ("complete.apng");
-    yield encoder.encode_complete_document (selected, complete);
+    yield converter.convert_complete_document (selected, complete,
+        ConversionOptions.for_destination (complete));
     var restored = yield decoder.open (new ImageSource (complete));
     assert (restored.animated && restored.hdr && restored.has_alpha && restored.frame_count == 4);
     assert (restored.loop_count == selected.loop_count);
@@ -146,7 +144,7 @@ private async void verify_animation (ImageView view, File animation, File direct
     }
     view.clear ();
     try {
-        yield view.export_still (still);
+        yield view.export_image (still);
         assert_not_reached ();
     } catch (IOError.INVALID_ARGUMENT error) {
         var intact = yield decoder.open (new ImageSource (still));
@@ -154,13 +152,13 @@ private async void verify_animation (ImageView view, File animation, File direct
     }
     var first = directory.get_child ("frame3.tiff");
     var second = directory.get_child ("frame1.tiff");
-    yield encoder.encode_indexed_sequence (selected, { 3, 1 }, { first, second },
-        ExportOptions.for_conversion ("tiff"));
+    var reference = yield selected.open_frame (3);
+    yield converter.convert_document (reference, first, new ConversionOptions (ImageFormat.TIFF));
+    yield converter.convert_document (selected, second, new ConversionOptions (ImageFormat.TIFF));
     var last = yield decoder.open (new ImageSource (first));
     var middle = yield decoder.open (new ImageSource (second));
     assert (last.hdr && middle.hdr && !last.animated && !middle.animated);
     assert (last.has_alpha && middle.has_alpha);
-    var reference = yield selected.open_frame (3);
     compare (reference.preview, last.preview, 0.001);
     compare (selected.preview, middle.preview, 0.001);
 }

@@ -180,6 +180,71 @@ static void staged_pixel_transport(void)
     g_assert_cmpint(g_unlink(path), ==, 0);
 }
 
+/** Checks strip ordering, exact boundaries, alpha and partial final rows. */
+static void raster_strip_transport(void)
+{
+    const int height = 4097;
+    g_autofree float *samples = g_new(float, height * 4);
+    for (int y = 0; y < height; y++) {
+        samples[4 * y] = y;
+        samples[4 * y + 1] = -0.5f;
+        samples[4 * y + 2] = 2.0f;
+        samples[4 * y + 3] = 0.25f;
+    }
+    g_autoptr(GError) error = NULL;
+    g_autofree char *dir = g_dir_make_tmp("imagekit-strips-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *prefix = g_build_filename(dir, "output", NULL);
+    g_autoptr(VipsImage) source = vips_image_new_from_memory(samples,
+        (gsize)height * 4 * sizeof(float), 1, height, 4, VIPS_FORMAT_FLOAT);
+    g_assert_nonnull(source);
+    g_assert_true(image_codec_write_pixel_strips(source, prefix, &error));
+    g_assert_no_error(error);
+    g_autofree char *first = g_strdup_printf("%s.0", prefix);
+    g_autofree char *last = g_strdup_printf("%s.1", prefix);
+    g_autofree char *extra = g_strdup_printf("%s.2", prefix);
+    assert_mif1(first, 1, 4096, samples);
+    assert_mif1(last, 1, 1, samples + 4096 * 4);
+    g_assert_false(g_file_test(extra, G_FILE_TEST_EXISTS));
+    g_assert_cmpint(g_unlink(first), ==, 0);
+    g_assert_cmpint(g_unlink(last), ==, 0);
+    g_assert_cmpint(g_rmdir(dir), ==, 0);
+}
+
+/** Enforces the 32 MiB full-width payload limit and maximum raster geometry. */
+static void raster_strip_budget(void)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree char *dir = g_dir_make_tmp("imagekit-strip-budget-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *prefix = g_build_filename(dir, "output", NULL);
+    g_autoptr(VipsImage) black = NULL;
+    g_autoptr(VipsImage) linear = NULL;
+    g_assert_cmpint(vips_black(&black, 4096, 513, "bands", 3, NULL), ==, 0);
+    g_assert_cmpint(vips_linear1(black, &linear, 1, 2, NULL), ==, 0);
+    g_assert_true(image_codec_write_pixel_strips(linear, prefix, &error));
+    g_assert_no_error(error);
+    for (int index = 0; index < 2; index++) {
+        g_autofree char *path = g_strdup_printf("%s.%d", prefix, index);
+        GStatBuf info;
+        int rows = index == 0 ? 512 : 1;
+        g_assert_cmpint(g_stat(path, &info), ==, 0);
+        g_assert_cmpint(info.st_size, ==, 12 + (gint64)4096 * rows * 16);
+        g_autoptr(VipsImage) pixels = image_codec_read_pixels(path, &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(pixels);
+        g_assert_cmpint(vips_image_get_width(pixels), ==, 4096);
+        g_assert_cmpint(vips_image_get_height(pixels), ==, rows);
+        g_assert_cmpint(g_unlink(path), ==, 0);
+    }
+    g_autoptr(VipsImage) oversized = vips_image_new();
+    vips_image_init_fields(oversized, 16384, 4097, 3, VIPS_FORMAT_FLOAT,
+        VIPS_CODING_NONE, VIPS_INTERPRETATION_scRGB, 1, 1);
+    g_assert_false(image_codec_write_pixel_strips(oversized, prefix, &error));
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    g_assert_cmpint(g_rmdir(dir), ==, 0);
+}
+
 static void float_buffer_sequential(gconstpointer data)
 {
     int width = GPOINTER_TO_INT(data);
@@ -1169,6 +1234,8 @@ int main(int argc, char **argv)
     g_test_add_func("/imaging/rec2020-primary-reference", rec2020_primary_reference);
     g_test_add_func("/imaging/float-buffer-boundaries", float_buffer_boundaries);
     g_test_add_func("/imaging/staged-pixel-transport", staged_pixel_transport);
+    g_test_add_func("/imaging/raster-strip-transport", raster_strip_transport);
+    g_test_add_func("/imaging/raster-strip-budget", raster_strip_budget);
     g_test_add_data_func("/imaging/float-buffer-sequential-narrow", GINT_TO_POINTER(1),
                          float_buffer_sequential);
     g_test_add_data_func("/imaging/float-buffer-sequential-wide", GINT_TO_POINTER(8193),

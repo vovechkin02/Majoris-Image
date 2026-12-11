@@ -1,4 +1,4 @@
-[CCode (gir_namespace = "ImageKitGtk", gir_version = "3.0")]
+[CCode (gir_namespace = "ImageKitGtk", gir_version = "4.0")]
 namespace ImageKit {
     /** Reusable GTK4 image widget for loading, presentation, navigation and gestures. */
     [CCode (cname = "ImageKitView")]
@@ -749,26 +749,6 @@ namespace ImageKit {
         public async void load_bytes (Bytes bytes, DecodeOptions? options = null,
                                       Cancellable? cancel = null) throws Error {
             yield load_stream (new MemoryInputStream.from_bytes (bytes), options, cancel);
-        }
-
-        /**
-         * Compatibility export; new consumers use export_image().
-         * Exports the currently displayed frame or page, including view rotation and mirroring.
-         * Zoom, pan and monitor presentation never affect the saved pixels. Captures the
-         * selected document and geometry before yielding; later navigation cannot change them.
-         * A texture or undeveloped preview without an exportable document is rejected.
-         */
-        public async void export_still (File destination, ExportOptions? options = null,
-                                        Cancellable? cancel = null) throws Error {
-            var selection = require_export_selection ();
-            var recipe = new RenderOptions ();
-            int rotation;
-            bool flip_x, flip_y;
-            crop_orientation (out rotation, out flip_x, out flip_y);
-            recipe.turns = rotation;
-            recipe.flip_x = flip_x;
-            recipe.flip_y = flip_y;
-            yield new EncoderRegistry ().encode_document (selection, destination, options, recipe, cancel);
         }
 
         /** Exports the selected original image using only ordinary typed conversion options. */

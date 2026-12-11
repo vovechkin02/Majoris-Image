@@ -128,3 +128,12 @@ HEIF input. The existing ABI inventory and installed GI checks include the
 new enum and read-only properties. These compiled integration changes need
 requalification in the full development environment; no physical color or
 sequence metadata qualification is inferred from the standalone scalar test.
+
+## Editable source fidelity (0.1.28)
+
+Exact editable snapshots retain compatible SDR RGB ICC bytes independently of
+the source file. The destination uses the real retained ICC transform for
+source-aware SDR conversion, not a relabeled working raster. Explicit standard
+color spaces override the source profile. HDR pixels retain the established
+canonical reference-white and automatic output transfer policy. Unverified
+Glycin ICC samples still cannot be exported. See [editable metadata](editable-metadata.md).

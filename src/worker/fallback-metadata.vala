@@ -66,8 +66,13 @@ namespace ImageKit {
             };
             for (var index = 0; index < mappings.length; index += 2) {
                 if (details.has_member (mappings[index])) {
+                    var value = details.get_string_member (mappings[index]);
+                    if (!value.validate () || value.length > MAX_BYTES - result.byte_count) {
+                        throw new ImageError.EXPORT ("Page metadata exceeds safe text limits");
+                    }
+                    result.byte_count += value.length;
                     var array = new Json.Array ();
-                    array.add_string_element (details.get_string_member (mappings[index]));
+                    array.add_string_element (value);
                     result.tags.set_array_member (mappings[index + 1], array);
                 }
             }
@@ -129,6 +134,107 @@ namespace ImageKit {
             } finally {
                 FileUtils.unlink (path);
             }
+        }
+
+        /** Captures only tags associated with the selected original still or page. */
+        internal static FallbackMetadata read_selected (string source, string output,
+                                                         ImageProbe probe, int page) throws Error {
+            var policy = ExportMetadataMode.COMPATIBLE;
+            if (probe.timed_sequence && probe.mime in new string[] { "image/heif", "image/heic", "image/avif" }) {
+                return new FallbackMetadata ();
+            }
+            if (!probe.animated && !probe.timed_sequence &&
+                probe.mime in new string[] { "image/heif", "image/heic", "image/avif" }) {
+                return read_heif_item (source, page, output, policy);
+            }
+            if (!probe.animated && probe.pages > 1) {
+                if (probe.mime == "image/tiff") {
+                    return read_tiff_page (source, page, policy);
+                }
+                return new FallbackMetadata ();
+            }
+            if (probe.mime == "image/jxl") {
+                return read_jxl (source, output, policy);
+            }
+            return read (source, policy);
+        }
+
+        /** Serializes allowlisted source tags and compatible ICC bytes into a bounded envelope. */
+        internal void save_editable (string path, string icc) throws Error {
+            var envelope = new Json.Object ();
+            envelope.set_object_member ("tags", tags);
+            envelope.set_string_member ("icc", icc);
+            var node = new Json.Node (Json.NodeType.OBJECT);
+            node.set_object (envelope);
+            var generator = new Json.Generator ();
+            generator.set_root (node);
+            var text = generator.to_data (null);
+            if (text.length > 12 * 1024 * 1024) {
+                throw new ImageError.MEMORY ("Editable metadata exceeds its snapshot budget");
+            }
+            FileUtils.set_contents (path, text);
+        }
+
+        /** Revalidates a private snapshot before any tag or ICC bytes reach an encoder. */
+        internal static FallbackMetadata load_editable (string path, out string icc) throws Error {
+            icc = "";
+            var info = File.new_for_path (path).query_info ("standard::type,standard::size", FileQueryInfoFlags.NOFOLLOW_SYMLINKS);
+            if (info.get_file_type () != FileType.REGULAR || info.get_size () > 12 * 1024 * 1024) {
+                throw new ImageError.EXPORT ("Invalid editable metadata file");
+            }
+            string text;
+            size_t length;
+            FileUtils.get_contents (path, out text, out length);
+            if (length > 12 * 1024 * 1024 || length != text.length || !text.validate ()) {
+                throw new ImageError.EXPORT ("Invalid editable metadata text");
+            }
+            var parser = new Json.Parser ();
+            parser.load_from_data (text);
+            var root = parser.get_root ();
+            if (root == null || root.get_node_type () != Json.NodeType.OBJECT) {
+                throw new ImageError.EXPORT ("Invalid editable metadata envelope");
+            }
+            var envelope = root.get_object ();
+            var tag_node = envelope.get_member ("tags");
+            var icc_node = envelope.get_member ("icc");
+            if (tag_node == null || tag_node.get_node_type () != Json.NodeType.OBJECT ||
+                icc_node == null || icc_node.get_node_type () != Json.NodeType.VALUE ||
+                icc_node.get_value_type () != typeof (string)) {
+                throw new ImageError.EXPORT ("Invalid editable metadata fields");
+            }
+            icc = icc_node.get_string ();
+            if (icc.length > ((4 * 1024 * 1024 + 2) / 3) * 4) {
+                throw new ImageError.EXPORT ("Editable ICC exceeds its snapshot budget");
+            }
+            var result = new FallbackMetadata ();
+            var source = tag_node.get_object ();
+            foreach (var tag in source.get_members ()) {
+                bool gps = tag.has_prefix ("Exif.GPSInfo.") || tag.has_prefix ("Xmp.exif.GPS");
+                var value = source.get_member (tag);
+                if (++result.tag_count > MAX_TAGS || structural (tag) ||
+                    (!technical (tag) && !descriptive (tag) && !gps) ||
+                    value.get_node_type () != Json.NodeType.ARRAY) {
+                    throw new ImageError.EXPORT ("Invalid editable metadata tag");
+                }
+                var values = value.get_array ();
+                if (values.get_length () == 0 || values.get_length () > MAX_TAGS ||
+                    (tag.has_prefix ("Exif.") && values.get_length () != 1)) {
+                    throw new ImageError.EXPORT ("Invalid editable metadata value count");
+                }
+                for (uint index = 0; index < values.get_length (); index++) {
+                    var item = values.get_element (index);
+                    if (item.get_node_type () != Json.NodeType.VALUE || item.get_value_type () != typeof (string)) {
+                        throw new ImageError.EXPORT ("Invalid editable metadata value");
+                    }
+                    var content = item.get_string ();
+                    if (!content.validate () || content.length > MAX_BYTES - result.byte_count) {
+                        throw new ImageError.EXPORT ("Editable metadata exceeds safe text limits");
+                    }
+                    result.byte_count += content.length;
+                }
+                result.tags.set_array_member (tag, values);
+            }
+            return result;
         }
 
         /** Checks whether a policy has any selected descriptive metadata. */

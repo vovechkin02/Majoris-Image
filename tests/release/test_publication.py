@@ -176,7 +176,7 @@ class PublicationTests(unittest.TestCase):
         """Detect substituted and missing production packages by exact archive hash."""
         with patch("publication.command", side_effect=lambda *args: Path(args[2]).stem):
             self.assertEqual(len(verify_packages(self.artifacts, self.software)), 5)
-            archive = self.artifacts / "libmajoris-image3.deb"
+            archive = self.artifacts / "libmajoris-image4.deb"
             archive.write_text("substituted")
             with self.assertRaisesRegex(ValueError, "changed"):
                 verify_packages(self.artifacts, self.software)

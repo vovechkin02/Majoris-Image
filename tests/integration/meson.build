@@ -5,6 +5,7 @@ mutable_pixel_test = executable(
 )
 test('Mutable pixel storage and snapshots', mutable_pixel_test, suite: 'integration')
 
+raster_worker_check = files('../support/verify_raster_worker.py')
 mutable_measurement_source = configure_file(
   input: '../support/raster-measurement.vala',
   output: 'mutable-raster-measurement.vala',
@@ -19,7 +20,7 @@ test(
   'Large mutable raster import and export',
   python,
   suite: 'integration',
-  args: isolated + [large_mutable_test],
+  args: isolated + [python.full_path()] + raster_worker_check + [large_mutable_test],
   depends: worker,
   env: worker_env,
   timeout: 300,
@@ -29,20 +30,20 @@ benchmark(
   'Large mutable raster import and export performance',
   python,
   suite: 'performance',
-  args: isolated + ['--repeat', '3', large_mutable_test],
+  args: isolated + ['--repeat', '3', python.full_path()] + raster_worker_check + [large_mutable_test],
   depends: worker,
   env: worker_env,
   timeout: 1050,
 )
 
 decoder_test = executable(
-  'test-decoders', 'test-decoder-selection.vala', dependencies: [core_api, gexiv, json],
+  'test-decoders', 'test-decoder-selection.vala', dependencies: [private_core_api, gexiv, json],
 )
-headless = executable('test-headless', 'test-core-api.vala', dependencies: [core_api, json, math])
+headless = executable('test-headless', 'test-core-api.vala', dependencies: [private_core_api, json, math])
 encoder_catalog_test = executable(
   'test-encoder-catalog',
   'test-encoder-catalog.vala',
-  dependencies: [core_api, json],
+  dependencies: [private_core_api, json],
 )
 test(
   'Installed encoder catalog and option validation',
@@ -63,7 +64,7 @@ test(
 cross_format_test = executable(
   'test-cross-format-export',
   'test-cross-format-export.vala',
-  dependencies: [core_api, json],
+  dependencies: [private_core_api, json],
 )
 test(
   'Full-resolution cross-format export',
@@ -92,7 +93,7 @@ test(
   timeout: 1200,
 )
 crop_geometry_test = executable(
-  'test-crop-geometry', 'test-crop-geometry.vala', dependencies: core_api,
+  'test-crop-geometry', 'test-crop-geometry.vala', dependencies: private_core_api,
 )
 test(
   'Original-resolution crop and geometry fidelity',
@@ -104,7 +105,7 @@ test(
   timeout: 180,
 )
 specialist_public = executable(
-  'test-specialist-public', 'test-specialist-public.vala', dependencies: core_api,
+  'test-specialist-public', 'test-specialist-public.vala', dependencies: private_core_api,
 )
 test(
   'Specialist JPEG and Basis public round trips',
@@ -184,7 +185,7 @@ test(
 )
 if get_option('image_corpus') != ''
   external_image_test = executable(
-    'test-external-image', 'test-external-image.vala', dependencies: core_api,
+    'test-external-image', 'test-external-image.vala', dependencies: private_core_api,
   )
   test(
     'Real-world still-image fidelity',
@@ -462,7 +463,7 @@ if get_option('gtk')
   endif
 endif
 
-lossless_jpeg_test = executable('test-lossless-jpeg', 'test-lossless-jpeg.vala', dependencies: [core_api, gexiv])
+lossless_jpeg_test = executable('test-lossless-jpeg', 'test-lossless-jpeg.vala', dependencies: [private_core_api, gexiv])
 test('Lossless JPEG public export', python, suite: 'integration',
   args: isolated + [lossless_jpeg_test, fixture_dir], depends: worker, env: worker_env, timeout: 90)
 

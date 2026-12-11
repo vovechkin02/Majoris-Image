@@ -1,9 +1,9 @@
-# Release readiness — Majoris-Image 0.1.26
+# Release readiness — Majoris-Image 0.1.30
 
 ImageKit is a reusable image display, conversion, crop and mutable canvas component. Its existing
-viewing and conversion format inventory, native codecs, ABI 3 and worker
-protocol compatibility are retained. Specialist legacy authoring interfaces
-are retired or compatibility-only; see [product scope](product-scope.md) and
+viewing and conversion format inventory and native codecs are retained.
+The current matched library and worker contract uses ABI 4. Specialist legacy authoring interfaces
+are removed from the public API or remain private implementation work; see [product scope](product-scope.md) and
 [format coverage](format-scope.md).
 
 ## Full software qualification
@@ -45,7 +45,7 @@ The package gate creates a clean POSIX source tarball and matching ZIP from the 
 verifies modes and source identity after extraction, builds all five Debian
 packages without diagnostic or nocheck profiles, and runs both installation
 cycles with the C, Vala, GI, Files, Photos, mutable canvas, typed pixel export,
-HDR gain-map, thumbnail and concurrent consumer checks. All five candidate
+HDR gain-map, thumbnail and concurrent consumer checks. Both cycles also run the entire public conversion matrix against the installed libraries and inspect the installed ABI 4 C header, VAPI and GIR scope. All five candidate
 package versions must match the source changelog before installation. It verifies installed payloads against the produced package
 checksum inventories after **each** installation cycle, requires identical package identities between cycles, and requires all mandatory native, GTK, security,
 interoperability and extended tests, ABI comparisons and performance workload
@@ -95,16 +95,17 @@ a trusted runner. Keep them with the exact tested packages.
 
 ## Current status
 
-The supplied Codex 0.1.21 baseline recorded 102 passing Meson tests, 115
-Python policy tests, 44 benchmarks, a separate 98-test software qualification
-run, all 34 encoder identities, 417 Core and 141 GTK required ABI symbols,
-and two completed Debian installation cycles. That evidence is for 0.1.21,
-not this modified revision. Repeat compilation, integration, installed ABI/GIR,
-package cycles and performance qualification against 0.1.26, including the
-scale-aware texture budget, forward-row PNG import, nine measured raster
-phases, ICC LUT and color-provenance regressions, typed decoder settings,
-larger-tier desktop thumbnail reuse, installed cross-process cache tests, thumbnail timings and worker-start counts, and physical target qualification. See [large raster limits](large-raster.md) and [conversion fidelity](conversion-fidelity.md) and the historical
-[qualification changes](production-qualification.md).
+The supplied Codex 0.1.26 baseline recorded 102 passing Meson tests, 116
+Python policy tests, 45 benchmarks, 34 encoder identities, 421 Core and 142
+GTK required ABI symbols, and two completed Debian installation cycles.
+That evidence applies to its exact source, not this modified revision.
+Repeat all compiled, installed, and performance checks against 0.1.30,
+including the single-job native raster import, 32 MiB strip validation,
+worker-start inventory, exact integer sRGB sampling, editable metadata retention
+after source deletion, independent page ICC and metadata removal regressions. Physical
+HDR, GPU, stylus and actual application qualification remain external.
+See [large raster limits](large-raster.md), [conversion fidelity](conversion-fidelity.md)
+and [qualification changes](production-qualification.md).
 
 Known software limitations include unverified generic Glycin ICC fallback,
 perceptual gamut-boundary solving for arbitrary ICC LUT profiles (the actual

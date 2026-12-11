@@ -248,10 +248,6 @@ namespace ImageNative {
     [CCode (cname = "image_codec_tone_map_for_profile")]
     public Vips.Image tone_map_for_profile (Vips.Image image, int mode, string profile)
         throws GLib.Error;
-    /** Interprets original HLG samples with an explicit reference display. */
-    [CCode (cname = "image_codec_to_linear_hlg")]
-    public Vips.Image to_linear_hlg (Vips.Image image, double peak_nits, double gamma)
-        throws GLib.Error;
     [CCode (cname = "image_codec_develop_raw_options")]
     public bool develop_raw_options (string source, string target, int quality,
         bool camera_wb) throws GLib.Error;
@@ -271,6 +267,9 @@ namespace ImageNative {
     public double hlg_to_linear (double value);
     [CCode (cname = "image_codec_write_pixels")]
     public bool write_pixels (Vips.Image image, string path) throws GLib.Error;
+    /** Writes bounded full-width canonical strips from one decoder pipeline. */
+    [CCode (cname = "image_codec_write_pixel_strips")]
+    public bool write_pixel_strips (Vips.Image image, string path) throws GLib.Error;
     [CCode (cname = "image_codec_frame_duration")]
     public int frame_duration (Vips.Image image, int page);
     /** Reads container timing without materializing any frame pixels. */
@@ -313,6 +312,13 @@ namespace ImageNative {
     /** Preserves original PNG mastering metadata without copying stale content-light values. */
     [CCode (cname = "image_codec_retain_hdr_mastering")]
     public bool retain_hdr_mastering (string source, string target) throws GLib.Error;
+    /** Captures compatible source ICC bytes from canonical pixels. */
+    [CCode (cname = "image_codec_capture_editable_icc")]
+    public string capture_editable_icc (Vips.Image image);
+    /** Restores compatible ICC bytes on a canonical working image. */
+    [CCode (cname = "image_codec_restore_editable_icc")]
+    public bool restore_editable_icc (Vips.Image image,
+        [CCode (array_length_type = "size_t")] uint8[] profile);
     /** Verifies exact source ICC bytes in the encoded output. */
     [CCode (cname = "image_codec_verify_source_icc")]
     public bool verify_source_icc (Vips.Image image, string target) throws GLib.Error;

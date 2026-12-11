@@ -31,12 +31,6 @@ namespace ImageKit {
         public bool hdr { get; private set; }
         /** Whether source HDR values have been converted for SDR presentation. */
         public bool tone_mapped { get; private set; }
-        /** Compatibility tone token; new consumers use tone_mapping(). */
-        public string tone_mode {
-            get {
-                return options.tone_token ();
-            }
-        }
         /** Returns the effective typed tone policy for this document's SDR presentation. */
         public ToneMappingMode tone_mapping () {
             return options.tone_mapping ();
@@ -462,9 +456,17 @@ namespace ImageKit {
         }
 
         /** Compatibility recipe preview; new consumers use ImageCrop.render_preview(). */
+#if PRIVATE_CODEC_TESTS
+        /** Private geometry operation used by the component and codec regression tests. */
         public async PixelBuffer render_edit (RenderOptions transform, int edge,
                                                bool tone_map = false,
                                                Cancellable? cancel = null) throws Error {
+#else
+        /** Private geometry operation used by the component and codec regression tests. */
+        internal async PixelBuffer render_edit (RenderOptions transform, int edge,
+                                               bool tone_map = false,
+                                               Cancellable? cancel = null) throws Error {
+#endif
             if (edge < 1 || edge > 4096 || (timed_sequence && !animated)) {
                 throw new IOError.INVALID_ARGUMENT ("Invalid selected-image edit preview");
             }
@@ -518,6 +520,49 @@ namespace ImageKit {
                     throw new ImageError.INVALID_RESPONSE ("Edit preview exceeded its requested edge");
                 }
                 return pixels;
+            } finally {
+                WorkerClient.cleanup (output);
+            }
+        }
+
+        /** Identifies bundled native raster sources with the single-job strip contract. */
+        internal bool supports_native_raster_import () {
+            return worker.supports_builtin_operations () &&
+                DecoderRoute.from_label (decoder) == DecoderRoute.WORKER && !vector &&
+                !(animated && mime_type == "image/apng" && decoder != "apng-native");
+        }
+
+        /** Starts one native decoder job for exact source rows; caller owns its temporary output. */
+        internal async string stage_raster_import (PixelRegion region, Cancellable stop) throws Error {
+            if (!region.is_within (width, height)) {
+                throw new IOError.INVALID_ARGUMENT ("Invalid original raster import region");
+            }
+            yield verify_export_source (stop);
+            var recipe = new RenderOptions ();
+            recipe.crop_x = (double) region.x / width;
+            recipe.crop_y = (double) region.y / height;
+            recipe.crop_width = (double) region.width / width;
+            recipe.crop_height = (double) region.height / height;
+            var requested = export_decode_options ();
+            requested.source_hdr = hdr ? 1 : 0;
+            return yield worker.run (source.file, "import-raster", recipe, stop, 0, requested);
+        }
+
+        /** Reads the bounded private metadata envelope from a completed native import. */
+        internal async EditableMetadata read_editable_metadata (string path, Cancellable stop) throws Error {
+            var payload = yield WorkerClient.read_output (path, 12 * 1024 * 1024, stop);
+            return new EditableMetadata (payload, EncoderRegistry.conversion_profile (this), hdr);
+        }
+
+        /** Captures descriptive metadata for a fallback still without asserting ICC interpretation. */
+        internal async EditableMetadata? capture_editable_metadata (Cancellable stop) throws Error {
+            if (!worker.supports_builtin_operations () || animated || timed_sequence || page_count != 1 || vector) {
+                return null;
+            }
+            yield verify_export_source (stop);
+            var output = yield worker.run (source.file, "capture-editable-metadata", null, stop);
+            try {
+                return yield read_editable_metadata (output, stop);
             } finally {
                 WorkerClient.cleanup (output);
             }

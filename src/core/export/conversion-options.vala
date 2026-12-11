@@ -71,6 +71,22 @@ namespace ImageKit {
         LOSSY
     }
 
+    /** Selects a standard lossless compression method where the codec implements it. */
+    public enum CompressionMethod {
+        /** Let the encoder select its ordinary default. */
+        AUTOMATIC,
+        /** Store without compression. */
+        NONE,
+        /** Deflate compression. */
+        DEFLATE,
+        /** LZW compression. */
+        LZW,
+        /** PackBits run-length compression. */
+        PACKBITS,
+        /** Zstandard compression. */
+        ZSTD
+    }
+
     /** Selects the output precision; automatic retains compatible source precision. */
     public enum SampleDepth {
         /** Negotiate compatible source-aware precision. */
@@ -118,13 +134,15 @@ namespace ImageKit {
         public MetadataPolicy metadata_policy { get; set; default = MetadataPolicy.PRESERVE; }
         /** Compression preference; unsupported explicit modes fail. */
         public CompressionPolicy compression { get; set; default = CompressionPolicy.AUTOMATIC; }
+        /** Explicit ordinary compression method; automatic for fixed-method codecs. */
+        public CompressionMethod compression_method { get; set; default = CompressionMethod.AUTOMATIC; }
         /** Standard output color space; explicit SDR spaces never silently discard HDR. */
         public ConversionColorSpace color_space { get; set;
             default = ConversionColorSpace.SOURCE; }
         /** Compatible output sample depth. */
         public SampleDepth sample_depth { get; set; default = SampleDepth.AUTOMATIC; }
-        /** Codec quality in the inclusive range one to 100. */
-        public int quality { get; set; default = 90; }
+        /** Lossy quality, one to 100; minus one selects the codec default. */
+        public int quality { get; set; default = -1; }
         /** Background used only for explicit compositing; defaults to black. */
         public CompositeColor background { get; set; }
 
@@ -137,6 +155,38 @@ namespace ImageKit {
         public static ConversionOptions for_destination (File destination) throws Error {
             var descriptor = EncoderFormat.for_destination (destination);
             return new ConversionOptions (descriptor.kind);
+        }
+
+        /** Reports whether the destination exposes an ordinary lossy quality control. */
+        public bool supports_quality () {
+            switch (format) {
+                case ImageFormat.JPEG:
+                case ImageFormat.ULTRA_HDR_JPEG:
+                case ImageFormat.WEBP:
+                case ImageFormat.AVIF:
+                case ImageFormat.HEIF:
+                case ImageFormat.JPEG_XL:
+                case ImageFormat.JPEG_2000:
+                case ImageFormat.JPEG_2000_CODESTREAM:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /** Lists the standard compression methods implemented by the selected codec. */
+        public CompressionMethod[] supported_compression_methods () {
+            switch (format) {
+                case ImageFormat.PNG:
+                    return { CompressionMethod.AUTOMATIC, CompressionMethod.NONE,
+                        CompressionMethod.DEFLATE };
+                case ImageFormat.TIFF:
+                    return { CompressionMethod.AUTOMATIC, CompressionMethod.NONE,
+                        CompressionMethod.DEFLATE, CompressionMethod.LZW,
+                        CompressionMethod.PACKBITS, CompressionMethod.ZSTD };
+                default:
+                    return { CompressionMethod.AUTOMATIC };
+            }
         }
 
         /** Validates options before any source access or destination publication. */
@@ -184,13 +234,16 @@ namespace ImageKit {
                 case CompressionPolicy.AUTOMATIC:
                     break;
                 case CompressionPolicy.LOSSLESS:
+                    if (format in new ImageFormat[] { ImageFormat.JPEG,
+                        ImageFormat.ULTRA_HDR_JPEG, ImageFormat.GIF, ImageFormat.PBM,
+                        ImageFormat.XBM, ImageFormat.XPM, ImageFormat.WBMP,
+                        ImageFormat.ASTC, ImageFormat.RADIANCE_HDR }) {
+                        throw new ImageError.EXPORT ("Destination cannot guarantee lossless pixels");
+                    }
                     settings.lossless = true;
                     break;
                 case CompressionPolicy.LOSSY:
-                    if (!(format in new ImageFormat[] { ImageFormat.JPEG, ImageFormat.WEBP,
-                        ImageFormat.AVIF, ImageFormat.HEIF, ImageFormat.JPEG_XL,
-                        ImageFormat.JPEG_2000, ImageFormat.JPEG_2000_CODESTREAM,
-                        ImageFormat.ULTRA_HDR_JPEG })) {
+                    if (!supports_quality ()) {
                         throw new ImageError.EXPORT ("Destination has no ordinary lossy mode");
                     }
                     settings.lossless = false;
@@ -199,7 +252,26 @@ namespace ImageKit {
                     throw new ImageError.EXPORT ("Invalid compression policy");
             }
             settings.bit_depth = (int) sample_depth;
-            settings.quality = quality;
+            if (!(compression_method in supported_compression_methods ()) ||
+                (compression_method != CompressionMethod.AUTOMATIC && compression == CompressionPolicy.LOSSY)) {
+                throw new ImageError.EXPORT ("Unsupported ordinary compression method");
+            }
+            switch (compression_method) {
+                case CompressionMethod.NONE: settings.compression = "none"; break;
+                case CompressionMethod.DEFLATE: settings.compression = "deflate"; break;
+                case CompressionMethod.LZW: settings.compression = "lzw"; break;
+                case CompressionMethod.PACKBITS: settings.compression = "packbits"; break;
+                case CompressionMethod.ZSTD: settings.compression = "zstd"; break;
+                default: break;
+            }
+            if (quality != -1) {
+                if (!supports_quality () || quality < 1 || quality > 100 ||
+                    compression == CompressionPolicy.LOSSLESS) {
+                    throw new ImageError.EXPORT ("Quality requires a supported lossy conversion");
+                }
+                settings.quality = quality;
+                settings.lossless = false;
+            }
             settings.validate ();
             return settings;
         }

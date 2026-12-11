@@ -8,4 +8,39 @@ namespace ImageKit {
             this.json = json;
         }
     }
+
+    /** Private immutable metadata from an imported editable source, not a metadata editor. */
+    internal sealed class EditableMetadata : Object {
+        /** Bounded metadata envelope emitted by the isolated source reader. */
+        internal Bytes payload { get; private set; }
+        /** Compatible source-aware output policy, independent of packed pixel storage. */
+        internal EncoderColorProfile profile { get; private set; }
+
+        /** Retains validated worker output without retaining the original source file. */
+        internal EditableMetadata (Bytes payload, EncoderColorProfile profile, bool hdr) throws Error {
+            unowned uint8[] data = payload.get_data ();
+            uint8[] text = new uint8[data.length + 1];
+            Memory.copy (text, data, data.length);
+            if (!((string) text).validate (data.length)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid editable metadata text");
+            }
+            var parser = new Json.Parser ();
+            parser.load_from_data ((string) text, data.length);
+            var root = parser.get_root ();
+            if (root == null || root.get_node_type () != Json.NodeType.OBJECT) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid editable metadata envelope");
+            }
+            var envelope = root.get_object ();
+            var tags = envelope.get_member ("tags");
+            var icc = envelope.get_member ("icc");
+            if (tags == null || tags.get_node_type () != Json.NodeType.OBJECT ||
+                icc == null || icc.get_node_type () != Json.NodeType.VALUE ||
+                icc.get_value_type () != typeof (string)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid editable metadata fields");
+            }
+            this.payload = payload;
+            this.profile = !hdr && icc.get_string () != "" ? EncoderColorProfile.SOURCE :
+                profile == EncoderColorProfile.SOURCE ? EncoderColorProfile.SRGB : profile;
+        }
+    }
 }

@@ -775,6 +775,33 @@ private async void verify_independent_page_profiles (string directory) throws Er
                 assert (Math.fabs (sample (expected.preview, 0, 0, channel) -
                     sample (actual.preview, 0, 0, channel)) < 0.001);
             }
+            // The editable round trip must retain the selected page's own ICC, not page zero.
+            var editable = yield MutablePixelBuffer.from_document (expected, PixelFormat.RGBA32F);
+            var edited_path = File.new_for_path (target.get_path () + ".editable.png");
+            try {
+                var editable_options = new ConversionOptions (ImageFormat.PNG);
+                editable_options.sample_depth = SampleDepth.BIT_16;
+                editable_options.metadata_policy = MetadataPolicy.REMOVE;
+                yield converter.convert_mutable (editable, edited_path, editable_options);
+                var edited = yield decoder.open (new ImageSource (edited_path));
+                parser.load_from_data (edited.metadata.json);
+                assert (parser.get_root ().get_object ().get_object_member ("colour")
+                    .get_string_member ("source-icc-sha256") == digest);
+                for (var channel = 0; channel < 4; channel++) {
+                    assert (Math.fabs (sample (expected.preview, 0, 0, channel) -
+                        sample (edited.preview, 0, 0, channel)) < 0.001);
+                }
+                if (index == 1) {
+                    editable_options.color_space = ConversionColorSpace.SRGB;
+                    yield converter.convert_mutable (editable, edited_path, editable_options);
+                    var converted = yield decoder.open (new ImageSource (edited_path));
+                    parser.load_from_data (converted.metadata.json);
+                    var color = parser.get_root ().get_object ().get_object_member ("colour");
+                    assert (color.get_string_member_with_default ("source-icc-sha256", "") != digest);
+                }
+            } finally {
+                FileUtils.unlink (edited_path.get_path ());
+            }
         }
     } finally {
         FileUtils.unlink (target.get_path ());
@@ -1325,12 +1352,12 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
         yield encoder.encode (source, hdr_png, settings);
         var direct = yield registry.open (new ImageSource (hdr_png));
         var original_hdr = yield registry.open (source);
-        assert (original_hdr.tone_mode == "automatic");
+        assert (original_hdr.tone_mapping () == ToneMappingMode.AUTOMATIC);
         var bright_options = new DecodeOptions ();
         bright_options.set_tone_mapping (ToneMappingMode.BRIGHT);
         var bright_document = yield registry.open (source, bright_options);
         bright_options.set_tone_mapping (ToneMappingMode.AUTOMATIC);
-        assert (bright_document.tone_mode == "bright");
+        assert (bright_document.tone_mapping () == ToneMappingMode.BRIGHT);
         assert (bright_document.tone_mapping () == ToneMappingMode.BRIGHT);
         assert (direct.hdr && direct.bit_depth == 16 && direct.has_alpha);
         for (int channel = 0; channel < 4; channel++) {

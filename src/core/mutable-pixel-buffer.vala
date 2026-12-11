@@ -20,6 +20,8 @@ namespace ImageKit {
         public ImageDynamicRange dynamic_range { get; private set; }
         /** Least certain color interpretation of any pixels imported into this raster. */
         public PixelColorProvenance color_provenance { get; private set; default = PixelColorProvenance.CANONICAL; }
+        /** Immutable source metadata; edits never mutate this envelope. */
+        internal EditableMetadata? editable_metadata { get; private set; }
         /** Packed row width in bytes. */
         public int stride { get; private set; }
         /** Number of committed writes; initial content has revision zero. */
@@ -85,6 +87,7 @@ namespace ImageKit {
             cancel?.set_error_if_cancelled ();
             var result = new MutablePixelBuffer (pixels.width, pixels.height, format, dynamic_range);
             result.import_pixels (pixels, 0, 0, 0, pixels.height, cancel);
+            result.editable_metadata = pixels.editable_metadata;
             cancel?.set_error_if_cancelled ();
             return result;
         }
@@ -102,31 +105,59 @@ namespace ImageKit {
             var stop = cancel ?? new Cancellable ();
             stop.set_error_if_cancelled ();
             var result = new MutablePixelBuffer (crop.width, crop.height, format, crop.dynamic_range);
-            // Decode native PNG in source-row order, including when the destination
-            // is rotated or mirrored. Apply exact integer orientation during packing.
-            bool forward_png = crop.document.mime_type == "image/png" &&
-                DecoderRoute.from_label (crop.document.decoder) == DecoderRoute.WORKER &&
-                !crop.document.animated && !crop.document.timed_sequence;
-            ImageCrop? orientation = null;
-            var source_crop = crop;
-            if (forward_png && (crop.rotation != CropRotation.NONE || crop.flip_x || crop.flip_y)) {
-                source_crop = new ImageCrop (crop.document, crop.region);
-                orientation = crop;
-            }
-            int tile_width = forward_png ? source_crop.width : int.min (4096, source_crop.width);
-            int strip_height = int.min (4096, IMPORT_STRIP_BYTES / (tile_width * 16));
-            for (int y = 0; y < source_crop.height; y += strip_height) {
-                int rows = int.min (strip_height, source_crop.height - y);
-                for (int x = 0; x < source_crop.width; x += tile_width) {
-                    stop.set_error_if_cancelled ();
-                    int columns = int.min (tile_width, source_crop.width - x);
-                    var pixels = yield source_crop.render_region (PixelRegion (x, y, columns, rows), stop);
-                    yield result.import_strip (pixels, x, y, stop, orientation);
+            var document = crop.document;
+            // The native worker can evaluate an entire selected raster once. Keep the
+            // Glycin and vector region routes, which have different decoding contracts.
+            bool native_raster = document.supports_native_raster_import ();
+            if (native_raster) {
+                yield result.import_native_raster (crop, stop);
+            } else {
+                int tile_width = int.min (4096, crop.width);
+                int strip_height = int.min (4096, IMPORT_STRIP_BYTES / (tile_width * 16));
+                for (int y = 0; y < crop.height; y += strip_height) {
+                    int rows = int.min (strip_height, crop.height - y);
+                    for (int x = 0; x < crop.width; x += tile_width) {
+                        stop.set_error_if_cancelled ();
+                        int columns = int.min (tile_width, crop.width - x);
+                        var pixels = yield crop.render_region (PixelRegion (x, y, columns, rows), stop);
+                        yield result.import_strip (pixels, x, y, stop, null);
+                    }
                 }
+                result.editable_metadata = yield document.capture_editable_metadata (stop);
             }
             yield crop.document.verify_export_source (stop);
             stop.set_error_if_cancelled ();
             return result;
+        }
+
+        /** Consumes one validated native strip set and applies orientation while packing. */
+        private async void import_native_raster (ImageCrop crop, Cancellable stop) throws Error {
+            var output = yield crop.document.stage_raster_import (crop.region, stop);
+            try {
+                yield crop.document.verify_export_source (stop);
+                editable_metadata = yield crop.document.read_editable_metadata (output + ".metadata", stop);
+                int columns = crop.region.width;
+                int height = crop.region.height;
+                var manifest = yield WorkerClient.read_text (output, stop);
+                if (manifest != "%d %d".printf (columns, height)) {
+                    throw new ImageError.INVALID_RESPONSE ("Raster import geometry changed");
+                }
+                int strip_height = int.min (4096, IMPORT_STRIP_BYTES / (columns * 16));
+                for (int y = 0; y < height; y += strip_height) {
+                    stop.set_error_if_cancelled ();
+                    int rows = int.min (strip_height, height - y);
+                    var path = "%s.%d".printf (output, y / strip_height);
+                    var pixels = yield WorkerClient.read_pixels (path, stop,
+                        (int64) columns * rows * 16 + 12);
+                    if (pixels.width != columns || pixels.height != rows) {
+                        throw new ImageError.INVALID_RESPONSE ("Invalid native raster import strip");
+                    }
+                    yield import_strip (pixels, 0, y, stop, crop);
+                    FileUtils.unlink (path);
+                }
+            } finally {
+                WorkerClient.cleanup (output);
+            }
         }
 
         /** Copies a decoded strip in short owner-context batches to keep GTK responsive. */
@@ -350,6 +381,7 @@ namespace ImageKit {
             cancel?.set_error_if_cancelled ();
             var pixels = new PixelBuffer (region.width, region.height, new Bytes.take ((owned) result));
             pixels.record_color_provenance (color_provenance);
+            pixels.editable_metadata = editable_metadata;
             return pixels;
         }
 
@@ -375,6 +407,10 @@ namespace ImageKit {
                 throw new ImageError.MEMORY ("Sampled region exceeds the canonical snapshot budget");
             }
             var result = new uint8[output_width * output_height * 16];
+            float[] srgb8 = {};
+            if (!nearest && (format == PixelFormat.RGB8 || format == PixelFormat.RGBA8)) {
+                srgb8 = PixelStorage.srgb8_lookup ();
+            }
             for (var y = 0; y < output_height; y++) {
                 cancel?.set_error_if_cancelled ();
                 int top = region.y + y * step;
@@ -387,7 +423,7 @@ namespace ImageKit {
                         color = PixelStorage.read (format, storage,
                             (top + rows / 2) * stride + (left + columns / 2) * pixel_bytes);
                     } else {
-                        color = average_block (left, top, columns, rows, cancel);
+                        color = average_block (left, top, columns, rows, srgb8, cancel);
                     }
                     PixelStorage.write (PixelFormat.RGBA32F, result,
                         (y * output_width + x) * 16, color);
@@ -401,13 +437,17 @@ namespace ImageKit {
 
         /** Averages a bounded source block in premultiplied linear light, then restores straight alpha. */
         private PixelColor average_block (int left, int top, int columns, int rows,
-                                          Cancellable? cancel) throws Error {
+                                          float[] srgb8, Cancellable? cancel) throws Error {
             double red = 0, green = 0, blue = 0, alpha = 0;
+            bool has_alpha = format.has_alpha ();
             for (var y = 0; y < rows; y++) {
                 cancel?.set_error_if_cancelled ();
                 int offset = (top + y) * stride + left * pixel_bytes;
                 for (var x = 0; x < columns; x++) {
-                    var color = PixelStorage.read (format, storage, offset + x * pixel_bytes);
+                    int index = offset + x * pixel_bytes;
+                    var color = srgb8.length != 0 ?
+                        PixelStorage.read_srgb8 (storage, index, has_alpha, srgb8) :
+                        PixelStorage.read (format, storage, index);
                     red += (double) color.red * color.alpha;
                     green += (double) color.green * color.alpha;
                     blue += (double) color.blue * color.alpha;

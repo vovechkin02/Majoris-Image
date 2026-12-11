@@ -7,5 +7,7 @@
 #define IMAGE_STAGED_EDGE_LIMIT 32768u
 #define IMAGE_STAGED_PIXEL_LIMIT 67108863u
 #define IMAGE_STAGED_BYTE_LIMIT 1073741824u
+/* Maximum canonical payload per native import strip, excluding the MIF1 header. */
+#define IMAGE_IMPORT_STRIP_BYTES (32u * 1024u * 1024u)
 
 #endif

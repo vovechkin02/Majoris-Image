@@ -167,9 +167,9 @@ def mapped_imagekit_libraries(name: str, maps: str) -> dict[str, str]:
     libraries = {}
     mapped = {line.split(maxsplit=5)[5] for line in maps.splitlines()
               if len(line.split(maxsplit=5)) == 6}
-    for package, library in (("libmajoris-image3", "libmajoris-image.so.3"),
-                             ("libmajoris-image-gtk4-3", "libmajoris-image-gtk4.so.3")):
-        if name == "media" and package == "libmajoris-image-gtk4-3":
+    for package, library in (("libmajoris-image4", "libmajoris-image.so.4"),
+                             ("libmajoris-image-gtk4-4", "libmajoris-image-gtk4.so.4")):
+        if name == "media" and package == "libmajoris-image-gtk4-4":
             continue
         candidates = [Path(path) for path in command("dpkg-query", "-L", package).splitlines()
                       if Path(path).name == library]
@@ -321,9 +321,9 @@ def validate(root: Path, directory: Path) -> dict:
         require(text(app.get("revision")) and isinstance(binary, str) and len(binary) == 64
                 and all(char in "0123456789abcdef" for char in binary), f"Missing application identity: {name}")
         runtime = read_json(attachment(directory, app.get("runtime_evidence"), hashes))
-        required_libraries = {"libmajoris-image.so.3"}
+        required_libraries = {"libmajoris-image.so.4"}
         if name != "media":
-            required_libraries.add("libmajoris-image-gtk4.so.3")
+            required_libraries.add("libmajoris-image-gtk4.so.4")
         require(runtime.get("application") == name and runtime.get("revision") == app["revision"]
                 and runtime.get("binary_sha256") == binary
                 and runtime.get("source_sha256") == digest

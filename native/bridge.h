@@ -136,18 +136,6 @@ VipsImage *image_codec_tone_map_for_profile(VipsImage *image, int mode,
                                            const char *profile_name, GError **error);
 
 /**
- * image_codec_to_linear_hlg:
- * @image: Original transfer-coded HLG image.
- * @peak_nits: Reference-display peak luminance.
- * @gamma: System gamma.
- * @error: Receives conversion errors.
- *
- * Interprets original HLG samples with the requested display OOTF.
- * Returns: (transfer full) (nullable): Working linear RGB(A), or NULL on failure.
- */
-VipsImage *image_codec_to_linear_hlg(VipsImage *image, double peak_nits, double gamma,
-                                     GError **error);
-/**
  * image_codec_convert_profile:
  * @linear: Input image containing linear-light samples.
  * @profile_name: Target color profile identifier, including the source-profile policy.
@@ -801,6 +789,19 @@ VipsImage *image_codec_svg_region(const char *path, double x, double y, double w
  * Returns: TRUE if the requested operation succeeds; FALSE if it fails or is unsupported.
  */
 gboolean image_codec_write_pixels(VipsImage *image, const char *path, GError **error);
+
+/**
+ * image_codec_write_pixel_strips:
+ * @image: Canonical float32 image with three or four bands.
+ * @path: Private output prefix; numbered MIF1 files are written beside it.
+ * @error: Receives the failure details.
+ *
+ * Evaluates one decoder pipeline into ordered full-width strips of at most 32 MiB.
+ * The caller owns cleanup of all partial outputs on failure.
+ *
+ * Returns: TRUE when every row was written and closed successfully.
+ */
+gboolean image_codec_write_pixel_strips(VipsImage *image, const char *path, GError **error);
 /**
  * image_codec_frame_duration:
  * @image: Image whose pixel data or metadata is inspected or transformed.
@@ -864,6 +865,11 @@ VipsImage *image_codec_read_staged_pixels(const char *path, GError **error);
  * Returns: (transfer full): An allocated identity string, or NULL on failure.
  */
 char *image_codec_metadata_color_identity(const char *path, GError **error);
+
+/** Captures compatible RGB source ICC bytes as bounded base64 text. */
+char *image_codec_capture_editable_icc(VipsImage *image);
+/** Restores compatible source ICC bytes on a canonical working raster. */
+gboolean image_codec_restore_editable_icc(VipsImage *image, const guint8 *bytes, size_t size);
 
 /** Attaches filtered metadata without modifying existing PNG or JPEG XL encoded pixels. */
 gboolean image_codec_attach_descriptive_metadata(const char *donor, const char *target,

@@ -24,6 +24,7 @@ GTK_TIMEOUT_SECONDS = 25
 WORKFLOW_TIMEOUT_SECONDS = 180
 CANVAS_TIMEOUT_SECONDS = 60
 LARGE_RASTER_TIMEOUT_SECONDS = 300
+CONVERSION_MATRIX_TIMEOUT_SECONDS = 1200
 STRESS_PREVIEW_TIMEOUT_SECONDS = 120
 STRESS_SELECTION_COUNT = 96
 STRESS_THUMBNAIL_ROUNDS = 12
@@ -70,19 +71,23 @@ def run(
 def check_headless(env: dict[str, str]) -> None:
     """Builds and exercises a Core-only consumer without pulling in GTK dependencies."""
     for package in (CORE_PACKAGE, GTK_PACKAGE):
-        run(env, "pkg-config", "--atleast-version=3.0.0", package)
+        run(env, "pkg-config", "--atleast-version=4.0.0", package)
     core_libdir = Path(
         run(env, "pkg-config", "--variable=libdir", CORE_PACKAGE, capture=True).strip()
     )
     gtk_libdir = Path(
         run(env, "pkg-config", "--variable=libdir", GTK_PACKAGE, capture=True).strip()
     )
+    prefix = Path(
+        run(env, "pkg-config", "--variable=prefix", CORE_PACKAGE, capture=True).strip()
+    )
     run(
         env,
         sys.executable,
         RELEASE / "check_abi.py",
-        core_libdir / "libmajoris-image.so.3",
-        gtk_libdir / "libmajoris-image-gtk4.so.3",
+        core_libdir / "libmajoris-image.so.4",
+        gtk_libdir / "libmajoris-image-gtk4.so.4",
+        "--bindings-prefix", prefix,
     )
     run(
         env,
@@ -111,7 +116,8 @@ def check_headless(env: dict[str, str]) -> None:
         TESTS / "integration/test-large-mutable-pixels.vala",
         TESTS / "support/raster-measurement.vala", "-o", "large-raster-check",
     )
-    run(env, "./large-raster-check", timeout=LARGE_RASTER_TIMEOUT_SECONDS)
+    run(env, SYSTEM_PYTHON, TESTS / "support/verify_raster_worker.py", "./large-raster-check",
+        timeout=LARGE_RASTER_TIMEOUT_SECONDS)
     run(
         env, "valac", "--pkg", CORE_PACKAGE, "--pkg=posix",
         TESTS / "security/test-desktop-thumbnail-client.vala", "-o", "desktop-cache-check",
@@ -120,6 +126,11 @@ def check_headless(env: dict[str, str]) -> None:
         env, sys.executable, TESTS / "security/desktop_cache.py",
         "./desktop-cache-check", FIXTURES / "rgb16.png", timeout=WORKFLOW_TIMEOUT_SECONDS,
     )
+    run(
+        env, "valac", "--pkg", CORE_PACKAGE, "--pkg", "json-glib-1.0", "-X", "-lm",
+        TESTS / "integration/test-consumer-conversion-matrix.vala", "-o", "conversion-check",
+    )
+    run(env, "./conversion-check", "enabled", timeout=CONVERSION_MATRIX_TIMEOUT_SECONDS)
     linked = run(env, "ldd", "./headless", capture=True)
     leaked = [
         line for line in linked.splitlines() if re.search(r"libgtk|libgdk-", line)
@@ -369,7 +380,7 @@ def main(argv: list[str] | None = None) -> int:
             check_introspection_and_thumbnail(env)
             print(
                 "Installed headless, Vala GTK, C GtkBuilder, introspection, "
-                "Photos export, large raster, canvas and cross-process desktop cache consumers passed"
+                "Photos export, large raster, canvas, conversion matrix and desktop cache consumers passed"
             )
     except subprocess.CalledProcessError as error:
         if error.output:

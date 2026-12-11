@@ -16,7 +16,7 @@ namespace ImageKit {
             var normalized = transform.copy ();
             var rotation = transform.rotation ();
             normalized.turns = 0;
-            if (normalized.serialize () != new RenderOptions ().serialize () ||
+            if (!normalized.is_default () ||
                 options.scale != 1 || options.width != 0 || options.height != 0 ||
                 options.hdr || options.color_profile () != EncoderColorProfile.SOURCE ||
                 options.metadata_mode () != ExportMetadataMode.PRESERVE) {

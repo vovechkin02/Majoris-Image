@@ -1,4 +1,4 @@
-[CCode (gir_namespace = "ImageKit", gir_version = "3.0")]
+[CCode (gir_namespace = "ImageKit", gir_version = "4.0")]
 namespace ImageKit {
     /** The original file or GVfs URI. The decoder receives a read-only mount. */
     public sealed class ImageSource : Object {

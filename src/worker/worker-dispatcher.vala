@@ -152,27 +152,9 @@ namespace ImageKit {
                 !operation.supports_jxl_tone ()) {
                 throw new ImageError.EXPORT ("JPEG XL tone metadata requires an export operation");
             }
-            if (options.icc_environment != "") {
-                if (!operation.supports_icc_source () ||
-                    !ImageNative.configure_icc_environment (options.icc_environment)) {
-                    throw new ImageError.COLOR_PROFILE ("Invalid or unsupported ICC environment request");
-                }
-            }
-            if (options.icc_visualization_profile != "") {
-                var profile = Base64.decode (options.icc_visualization_profile);
-                if (!operation.supports_icc_source () ||
-                    Base64.encode (profile) != options.icc_visualization_profile ||
-                    !ImageNative.configure_icc_visualization (profile)) {
-                    throw new ImageError.COLOR_PROFILE ("Invalid or unsupported ICC visualization request");
-                }
-            }
             if ((request.version == 14 || request.version == 15) &&
                 !operation.supports_still_export ()) {
                 throw new ImageError.DECODE ("Gain-map profiles require a still export");
-            }
-            if (request.transform.version == 4 && operation != WorkerOperation.DECODE &&
-                operation != WorkerOperation.EXPORT) {
-                throw new ImageError.INVALID_RECIPE ("HLG reference display requires a source still");
             }
             if (operation == WorkerOperation.FRAME_TIMING || operation == WorkerOperation.FRAME_TIMING_HEIF) {
                 if (request.version != 1 || edge_argument != "0" ||
@@ -299,12 +281,37 @@ namespace ImageKit {
                 (edge != 0 || options.raw_preview_only || options.sdr_presentation)) {
                 throw new ImageError.EXPORT ("Selected image export requires original pixels");
             }
+            if (operation == WorkerOperation.IMPORT_RASTER &&
+                (edge != 0 || options.raw_preview_only || options.sdr_presentation ||
+                 request.transform.rotation () != CropRotation.NONE || request.transform.flip_x ||
+                 request.transform.flip_y)) {
+                throw new IOError.INVALID_ARGUMENT ("Raster import requires exact untransformed source rows");
+            }
             if (operation == WorkerOperation.RENDER_BUFFER) {
                 render_buffer (source, output, request, edge, media_source);
                 return;
             }
+            if (operation == WorkerOperation.CAPTURE_EDITABLE_METADATA) {
+                if (edge_argument != "0" || options.page != 0 || request.sequence_frames != 0 ||
+                    request.selection_mode () != ExportSelection.NONE || !request.transform.is_default ()) {
+                    throw new ImageError.DECODE ("Invalid editable metadata capture request");
+                }
+                FallbackMetadata metadata;
+                try {
+                    metadata = FallbackMetadata.read (source, ExportMetadataMode.COMPATIBLE);
+                } catch (Error error) {
+                    debug ("Optional editable metadata omitted: %s", error.message);
+                    metadata = new FallbackMetadata ();
+                }
+                metadata.save_editable (output, "");
+                return;
+            }
             if (operation == WorkerOperation.COLOR_PROBE) {
                 FileUtils.set_contents (output, MetadataReader.color_probe (source));
+                return;
+            }
+            if (operation == WorkerOperation.EXPORT_EDITABLE) {
+                write_editable (source, output, request, edge);
                 return;
             }
             if (operation == WorkerOperation.EXPORT || operation == WorkerOperation.EXPORT_BUFFER ||
@@ -316,10 +323,6 @@ namespace ImageKit {
                 encoding.validate ();
                 var capability = encoding.descriptor ();
                 capability.validate_installed (encoding);
-                if (options.icc_visualization_profile != "" &&
-                    (encoding.compression == "source-channels" || capability.is_coefficient_export (encoding))) {
-                    throw new ImageError.COLOR_PROFILE ("ICC visualization requires pixel conversion");
-                }
                 if (encoding.format == "exr" && encoding.compression == "source-channels") {
                     if (operation != WorkerOperation.EXPORT || edge != 0 || !request.transform.is_default () ||
                         request.selection_mode () == ExportSelection.FRAME || options.raw_preview_only ||
@@ -382,23 +385,7 @@ namespace ImageKit {
                         facts.get_int_member_with_default ("qoi-transfer", -1) < 0) {
                         throw new ImageError.COLOR_PROFILE ("Unknown fallback source color");
                     }
-                    var encoding = settings.snapshot ();
-                    encoding.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
-                    request.processing_options = encoding;
-                    string? donor = null;
-                    try {
-                        if (settings.format in new string[] { "png", "jxl", "heif", "avif", "uhdr" }) {
-                            donor = metadata.prepare_donor (output, settings);
-                        }
-                        write_export (image, output, request, request.hdr_hint == 1,
-                            null, -1, null, donor);
-                        var suffix = encoding.output_extension ();
-                        metadata.write (output + "." + suffix, settings, donor);
-                    } finally {
-                        if (donor != null) {
-                            FileUtils.unlink (donor);
-                        }
-                    }
+                    write_staged_metadata (image, output, request, metadata);
                 } else {
                     write_export (image, output, request, request.hdr_hint == 1);
                 }
@@ -407,18 +394,14 @@ namespace ImageKit {
             Vips.Image? prepared;
             ImageProbe probe;
             var transform = request.transform;
-            bool forward_rows = (operation == WorkerOperation.DECODE || operation == WorkerOperation.TILE) &&
-                transform.rotation () == CropRotation.NONE && !transform.flip_y && transform.angle == 0 &&
-                transform.version != 4;
+            bool forward_rows = (operation == WorkerOperation.DECODE || operation == WorkerOperation.TILE ||
+                operation == WorkerOperation.IMPORT_RASTER) &&
+                transform.rotation () == CropRotation.NONE && !transform.flip_y;
             try {
                 probe = ImageInspector.inspect_and_prepare_pixels (source, request.hdr_hint,
                     options.page, out prepared, request.sequence_frames, forward_rows);
             } catch (Error error) {
                 throw classify_source_error (operation, error);
-            }
-            if (options.icc_visualization_profile != "" &&
-                (prepared == null || prepared.type_of ("majoris-image-icc-multiplex") == Type.INVALID)) {
-                throw new ImageError.COLOR_PROFILE ("Source has no supported material identification profile");
             }
             if (operation == WorkerOperation.PROBE) {
                 MetadataReader.update_probe_metadata (source, options, request.hdr_hint, probe, prepared);
@@ -426,7 +409,7 @@ namespace ImageKit {
                 return;
             }
             if (operation != WorkerOperation.THUMBNAIL && operation != WorkerOperation.DECODE &&
-                operation != WorkerOperation.TILE &&
+                operation != WorkerOperation.TILE && operation != WorkerOperation.IMPORT_RASTER &&
                 operation != WorkerOperation.EXPORT) {
                 throw new IOError.INVALID_ARGUMENT ("Unknown decoder operation");
             }
@@ -498,6 +481,64 @@ namespace ImageKit {
                 metadata_donor);
         }
 
+        /** Encodes an editable raster using only its bounded, sanitized import snapshot. */
+        private void write_editable (string source, string output, WorkerRequest request, int edge) throws Error {
+            var settings = request.processing_options;
+            var options = request.processing_decode;
+            if (edge != 0 || options.page != 0 || request.sequence_frames != 0 ||
+                request.selection_mode () != ExportSelection.NONE || !request.transform.is_default () ||
+                !(request.hdr_hint in new int[] { 0, 1 }) ||
+                !(settings.metadata_mode () in new ExportMetadataMode[] {
+                    ExportMetadataMode.COMPATIBLE, ExportMetadataMode.REMOVE_ALL }) ||
+                settings.has_sequence_policy () || settings.has_hdr_metadata () ||
+                settings.retain_hdr_mastering || settings.retain_page_metadata ||
+                settings.has_jxl_tone_mapping () || settings.descriptor ().is_coefficient_export (settings) ||
+                settings.compression == "source-channels" ||
+                settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS) {
+                throw new ImageError.EXPORT ("Invalid editable raster export policy");
+            }
+            bool staged = ImageNative.media_validate_staged_pixels (source) == 1;
+            if (!staged && ImageNative.media_validate_pixels (source) != 1) {
+                throw new ImageError.CORRUPT ("Invalid editable raster transport");
+            }
+            resolve_export (request, request.hdr_hint == 1);
+            settings = request.processing_options;
+            var image = staged ? ImageNative.read_staged_pixels (source) : ImageNative.read_pixels (source);
+            string icc;
+            var metadata = FallbackMetadata.load_editable ("/metadata-source", out icc);
+            if (settings.color_profile () == EncoderColorProfile.SOURCE && icc != "" &&
+                request.hdr_hint == 0 && !settings.hdr) {
+                var profile = Base64.decode (icc);
+                if (Base64.encode (profile) != icc || !ImageNative.restore_editable_icc (image, profile)) {
+                    throw new ImageError.COLOR_PROFILE ("Invalid retained editable ICC profile");
+                }
+            }
+            write_staged_metadata (image, output, request, metadata);
+        }
+
+        /** Attaches isolated descriptive tags after encoding either kind of staged canonical raster. */
+        private void write_staged_metadata (Vips.Image image, string output, WorkerRequest request,
+                                            FallbackMetadata metadata) throws Error {
+            var settings = request.processing_options;
+            var encoding = settings.snapshot ();
+            encoding.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
+            request.processing_options = encoding;
+            string? donor = null;
+            try {
+                if (settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
+                    settings.format in new string[] { "png", "jxl", "heif", "avif", "uhdr" }) {
+                    donor = metadata.prepare_donor (output, settings);
+                }
+                write_export (image, output, request, request.hdr_hint == 1, null, -1, null, donor);
+                metadata.write (output + "." + encoding.output_extension (), settings, donor);
+            } finally {
+                request.processing_options = settings;
+                if (donor != null) {
+                    FileUtils.unlink (donor);
+                }
+            }
+        }
+
         /** Produces a bounded worker pixel-buffer representation. */
         private void render_buffer (string source, string output, WorkerRequest request, int edge,
                                     bool staged)
@@ -515,10 +556,6 @@ namespace ImageKit {
                                      WorkerRequest request, int edge, ImageProbe probe,
                                      Vips.Image? prepared, bool sequence_frame) throws Error {
             var options = request.processing_decode;
-            if (request.transform.version == 4 && (probe.animated || probe.timed_sequence ||
-                probe.pages > 1 || probe.gain_map || probe.raw || probe.vector)) {
-                throw new ImageError.INVALID_RECIPE ("HLG reference display requires original still samples");
-            }
             bool page_color = false;
             if (operation == WorkerOperation.EXPORT) {
                 var encoding = request.processing_options;
@@ -557,9 +594,8 @@ namespace ImageKit {
             if (operation == WorkerOperation.DECODE) {
                 MetadataReader.update_probe_metadata (source, options, request.hdr_hint, probe, prepared);
             }
-            if (probe.vector && edge > 0 && request.transform.angle == 0) {
-                // Resolve the same integer source rectangle as raster export. Arbitrary
-                // rotation must run at original dimensions before safe trim and downsampling.
+            if (probe.vector && edge > 0) {
+                // Resolve the same integer source rectangle as raster export.
                 var crop = request.transform;
                 int x, y, width, height;
                 ImageProcessor.resolve_crop (crop, probe.width, probe.height,
@@ -681,6 +717,18 @@ namespace ImageKit {
                 } else {
                     write_export (image, output, request, probe.hdr);
                 }
+            } else if (operation == WorkerOperation.IMPORT_RASTER) {
+                FallbackMetadata metadata;
+                try {
+                    metadata = FallbackMetadata.read_selected (source, output, probe, options.page);
+                } catch (Error error) {
+                    debug ("Optional editable metadata omitted: %s", error.message);
+                    metadata = new FallbackMetadata ();
+                }
+                metadata.save_editable (output + ".metadata",
+                    probe.hdr ? "" : ImageNative.capture_editable_icc (image));
+                ImageNative.write_pixel_strips (image, output);
+                FileUtils.set_contents (output, "%d %d".printf (image.width (), image.height ()));
             } else if (operation == WorkerOperation.THUMBNAIL) {
                 write_thumbnail (image, output, request, probe.hdr);
             } else {

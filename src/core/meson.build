@@ -58,7 +58,7 @@ core_dependencies = [gio, gee, json, math, dependency('zlib')]
 core_vala_args = [
   # Worker-only contract methods remain available to the worker and protocol tests.
   '--define=CORE_WORKER_CLIENT',
-  '--shared-library=libmajoris-image.so.3',
+  '--shared-library=libmajoris-image.so.4',
   '--hide-internal',
 ]
 if glycin.found()
@@ -75,17 +75,17 @@ core_library = shared_library(
   core_sources,
   dependencies: core_dependencies,
   include_directories: include_directories('../..', '../../native', 'execution', 'export'),
-  # ABI 3 is the scope-reduced development interface.
+  # ABI 4 is the scope-reduced development interface.
   version: abi_library_version,
-  soversion: '3',
+  soversion: '4',
   install: true,
   vala_args: core_vala_args,
   vala_header: 'majoris-image.h',
   vala_vapi: 'majoris-image-1.vapi',
-  vala_gir: 'ImageKit-3.0.gir',
+  vala_gir: 'ImageKit-4.0.gir',
   install_dir: [
     get_option('libdir'),
-    get_option('includedir') / 'majoris-image-1',
+    false,
     get_option('datadir') / 'vala/vapi',
     get_option('datadir') / 'gir-1.0',
   ],
@@ -94,8 +94,8 @@ core_gir_dir = meson.current_build_dir()
 if gir_compiler.found()
   core_typelib = custom_target(
     'ImageKit typelib',
-    output: 'ImageKit-3.0.typelib',
-    command: [gir_compiler, '-o', '@OUTPUT@', core_gir_dir / 'ImageKit-3.0.gir'],
+    output: 'ImageKit-4.0.typelib',
+    command: [gir_compiler, '-o', '@OUTPUT@', core_gir_dir / 'ImageKit-4.0.gir'],
     depends: core_library,
     install: true,
     install_dir: get_option('libdir') / 'girepository-1.0',

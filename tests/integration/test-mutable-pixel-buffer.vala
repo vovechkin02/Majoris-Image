@@ -208,6 +208,27 @@ private void verify_sampling () throws Error {
     }
 }
 
+/** Compares the packed sRGB8 filter with its original canonical float32 reference. */
+private void verify_integer_sampling () throws Error {
+    foreach (var format in new PixelFormat[] { PixelFormat.RGB8, PixelFormat.RGBA8 }) {
+        var buffer = new MutablePixelBuffer (19, 17, format);
+        int bytes_per_pixel = format.bytes_per_pixel ();
+        var data = new uint8[19 * 17 * bytes_per_pixel];
+        for (var i = 0; i < data.length; i++) {
+            data[i] = (uint8) (i % 256);
+        }
+        var region = PixelRegion (0, 0, 19, 17);
+        buffer.write_region (region, new Bytes (data), 19 * bytes_per_pixel);
+        var reference = MutablePixelBuffer.from_pixels (buffer.snapshot (), PixelFormat.RGBA32F,
+            ImageDynamicRange.SDR);
+        foreach (var step in new int[] { 2, 3, 8, 32 }) {
+            var actual = buffer.sample_region (region, step, false);
+            var expected = reference.sample_region (region, step, false);
+            assert (actual.bytes.compare (expected.bytes) == 0);
+        }
+    }
+}
+
 /** Runs the focused public Vala binding tests without requiring GTK or a worker. */
 int main (string[] args) {
     try {
@@ -216,6 +237,7 @@ int main (string[] args) {
         verify_precision ();
         verify_storage_limits ();
         verify_sampling ();
+        verify_integer_sampling ();
     } catch (Error error) {
         stderr.printf ("%s\n", error.message);
         return 1;

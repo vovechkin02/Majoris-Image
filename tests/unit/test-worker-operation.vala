@@ -4,6 +4,9 @@ using ImageKit;
 private void verify_tokens () {
     assert (WorkerOperation.parse ("codecs") == WorkerOperation.CODECS);
     assert (WorkerOperation.parse ("colour-probe") == WorkerOperation.COLOR_PROBE);
+    assert (WorkerOperation.parse ("capture-editable-metadata") == WorkerOperation.CAPTURE_EDITABLE_METADATA);
+    assert (WorkerOperation.parse ("export-editable") == WorkerOperation.EXPORT_EDITABLE);
+    assert (WorkerOperation.parse ("import-raster") == WorkerOperation.IMPORT_RASTER);
     assert (WorkerOperation.parse ("decode") == WorkerOperation.DECODE);
     assert (WorkerOperation.parse ("encoders") == WorkerOperation.ENCODERS);
     assert (WorkerOperation.parse ("export") == WorkerOperation.EXPORT);
@@ -64,6 +67,9 @@ private void verify_policies () {
     assert (WorkerOperation.EXPORT_PNG_PAIR.is_retired_pair ());
     assert (WorkerOperation.EXPORT_ULTRA_PAIR.is_retired_pair ());
     assert (!WorkerOperation.EXPORT.is_retired_pair ());
+    assert (WorkerOperation.EXPORT_EDITABLE.is_export ());
+    assert (!WorkerOperation.CAPTURE_EDITABLE_METADATA.is_export ());
+    assert (WorkerOperation.EXPORT_EDITABLE.supports_still_export ());
     assert (WorkerOperation.EXPORT.supports_still_export ());
     assert (!WorkerOperation.EXPORT_ANIMATION.supports_still_export ());
     assert (WorkerOperation.EXPORT_ANIMATION.supports_jxl_tone ());

@@ -1,3 +1,36 @@
+majoris-image (1:0.1.30) unstable; urgency=medium
+
+  * Qualify the standard conversion parameters and all installed output identities.
+  * Verify installed ABI 4 binding visibility and update release guidance.
+
+ -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 19:04:00 +1100
+
+majoris-image (1:0.1.29) unstable; urgency=medium
+
+  * Retire public specialist interfaces and consolidate standard conversion.
+  * Introduce ABI 4 and update installed consumer qualification.
+
+ -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 16:00:00 +1100
+
+majoris-image (1:0.1.28) unstable; urgency=medium
+
+  * Retain compatible editable source metadata independently of source files.
+  * Preserve verified SDR RGB ICC profiles across editable pixel exports.
+  * Reuse sandboxed descriptive metadata adapters and reject invalid snapshots.
+  * Extend editable crop, source deletion, ICC and metadata removal regressions.
+
+ -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 16:00:00 +1100
+
+majoris-image (1:0.1.27) unstable; urgency=medium
+
+  * Decode native raster imports once into bounded sequential canonical strips.
+  * Validate strip geometry, source identity and cancellation before publication.
+  * Reduce packed sRGB canvas filtering cost using exact transfer lookup values.
+  * Qualify single-job imports and additional codec and strip boundary cases.
+  * Record pre-integration standard conversion scope and planned API removal.
+
+ -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 15:00:00 +1100
+
 majoris-image (1:0.1.26) unstable; urgency=medium
 
   * Qualify shared desktop cache behavior against both installed package cycles.
@@ -20,7 +53,7 @@ majoris-image (1:0.1.25) unstable; urgency=medium
 majoris-image (1:0.1.24) unstable; urgency=medium
 
   * Capture typed decoder settings in retained documents and isolated workers.
-  * Preserve ABI 3 decode properties and legacy worker request defaults.
+  * Preserve ABI 4 decode properties and legacy worker request defaults.
   * Consolidate orthogonal rotation normalization and migrate the Photos example.
   * Extend compatibility and installed introspection regression coverage.
 
@@ -41,7 +74,7 @@ majoris-image (1:0.1.22) unstable; urgency=medium
   * Decode native still PNG imports in full-width forward strips and apply exact
     quarter-turn and mirror geometry during packed import.
   * Qualify fitted canvases, larger regional export and rotated 24 MP imports.
-  * Preserve the ABI 3 and worker protocol contracts; add sampling queries.
+  * Preserve the ABI 4 and worker protocol contracts; add sampling queries.
 
  -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 09:00:00 +1100
 
@@ -66,7 +99,7 @@ majoris-image (1:0.1.20) unstable; urgency=medium
 majoris-image (1:0.1.19) unstable; urgency=medium
 
   * Store closed encoder policy choices directly in private typed settings.
-  * Keep ABI 3 export options as a compatibility and worker serialization adapter.
+  * Keep ABI 4 export options as a compatibility and worker serialization adapter.
   * Add typed selected-image export to ImageView and extend protocol regression tests.
   * Preserve existing codecs, source fidelity and worker protocol versions.
 
@@ -128,7 +161,7 @@ majoris-image (1:0.1.12) unstable; urgency=medium
 
   * Centralize typed export policies, color profiles, HDR representation and selection.
   * Use typed tone mapping from decode through GTK presentation.
-  * Retain existing ABI 3 property types and worker serialization tokens.
+  * Retain existing ABI 4 property types and worker serialization tokens.
   * Extend protocol round-trip regression coverage.
 
  -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 18:00:00 +1100
@@ -136,7 +169,7 @@ majoris-image (1:0.1.12) unstable; urgency=medium
 majoris-image (1:0.1.11) unstable; urgency=medium
 
   * Consolidate project-owned native allocations and consumers on GLib.
-  * Share Vala Glycin loader discovery and retain the ABI 3 C adapters.
+  * Share Vala Glycin loader discovery and retain the ABI 4 C adapters.
   * Remove redundant APNG staging copies and bound packed texture output.
   * Add ownership and loader-discovery regression checks.
 
@@ -147,7 +180,7 @@ majoris-image (1:0.1.10) unstable; urgency=medium
   * Retire specialist GTK editing and frame-selector interfaces.
   * Remove motion pairing and independent rendition authoring entry points.
   * Remove neutral-only photographic properties and reject active legacy effects.
-  * Introduce ABI 3 and migrate installed-consumer checks.
+  * Introduce ABI 4 and migrate installed-consumer checks.
 
  -- Majoris contributors <packages@majoris.invalid>  Thu, 10 Dec 2026 16:00:00 +1100
 

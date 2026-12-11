@@ -8,47 +8,44 @@ import gi
 def check_builder() -> None:
     """Creates a GtkBuilder image widget through installed GObject Introspection."""
     gi.require_version("Gtk", "4.0")
-    gi.require_version("ImageKit", "3.0")
-    gi.require_version("ImageKitGtk", "3.0")
+    gi.require_version("ImageKit", "4.0")
+    gi.require_version("ImageKitGtk", "4.0")
     from gi.repository import Gio, Gtk, ImageKit, ImageKitGtk
 
     Gtk.init()
     assert ImageKit.DecoderRegistry()
     decode = ImageKit.DecodeOptions()
-    assert decode.props.tone_mode == "automatic"
+    assert decode.props.tone_policy == ImageKit.ToneMappingMode.AUTOMATIC
     assert decode.tone_mapping() == ImageKit.ToneMappingMode.AUTOMATIC
     decode.set_tone_mapping(ImageKit.ToneMappingMode.BRIGHT)
-    assert decode.props.tone_mode == "bright"
+    assert decode.props.tone_policy == ImageKit.ToneMappingMode.BRIGHT
     copied_decode = decode.copy()
-    decode.props.tone_mode = "unknown"
+    decode.props.tone_policy = ImageKit.ToneMappingMode.AUTOMATIC
     assert decode.tone_mapping() == ImageKit.ToneMappingMode.AUTOMATIC
     assert copied_decode.tone_mapping() == ImageKit.ToneMappingMode.BRIGHT
     assert int(ImageKit.CropRotation.CLOCKWISE_270) == 3
-    conversion = ImageKit.ExportOptions.for_conversion("PNG")
-    assert conversion.props.format == "png"
-    assert conversion.props.dynamic_range == "fidelity"
-    assert conversion.props.bit_depth == 0
-    inferred = ImageKit.ExportOptions.for_destination(
-        Gio.File.new_for_path("photo.TIF"), False
-    )
-    assert inferred.props.format == "tiff" and inferred.props.lossless
-    inferred.set_composite_background(0.25, 0.5, 1.0)
-    assert inferred.props.alpha_mode == "composite" and inferred.props.background_green == 0.5
-    assert callable(ImageKit.EncoderRegistry.plan_conversion)
-    assert callable(ImageKit.EncoderRegistry.plan_complete_document)
-    assert callable(ImageKit.EncoderRegistry.encode_complete_document)
-    assert callable(ImageKit.EncoderRegistry.encode_complete_document_finish)
+    conversion = ImageKit.ConversionOptions.for_destination(Gio.File.new_for_path("photo.TIF"))
+    assert conversion.props.format == ImageKit.ImageFormat.TIFF
+    assert conversion.props.dynamic_range == ImageKit.DynamicRangePolicy.PRESERVE
+    for retired in ("ExportOptions", "EncoderRegistry", "RenderOptions"):
+        assert not hasattr(ImageKit, retired)
+    assert not hasattr(ImageKit.ImageDocument, "render_edit")
+    assert not hasattr(ImageKit.DecoderRegistry, "render_media_frame")
+    assert not hasattr(ImageKit.DecoderRegistry, "render_media_source")
+    assert not hasattr(ImageKit.DecoderRegistry, "render")
+    assert not hasattr(decode.props, "icc_environment")
+    assert not hasattr(decode.props, "icc_visualization_profile")
+    assert not hasattr(decode.props, "tone_mode")
+    assert conversion.props.compression_method == ImageKit.CompressionMethod.AUTOMATIC
+    assert not conversion.supports_quality()
     assert callable(ImageKitGtk.ImageView.export_image)
     assert callable(ImageKitGtk.ImageView.export_image_finish)
-    assert callable(ImageKitGtk.ImageView.export_still)
-    assert callable(ImageKitGtk.ImageView.export_still_finish)
+    assert not hasattr(ImageKitGtk.ImageView, "export_still")
     assert callable(ImageKit.ImageDocument.read_frame_durations)
     assert callable(ImageKit.ImageDocument.read_frame_durations_finish)
     assert callable(ImageKit.ImageDocument.open_preview_index)
-    assert callable(ImageKit.EncoderRegistry.encode_document)
     assert not hasattr(ImageKit, "MotionPhoto")
     assert not hasattr(ImageKit, "MediaClip")
-    assert not hasattr(ImageKit.EncoderRegistry, "encode_gain_map_pair")
     ImageKitGtk.ImageView.register_type()
     builder = Gtk.Builder.new_from_string(
         "<interface><object class='ImageKitView' id='view'>"

@@ -1,6 +1,6 @@
-# Majoris-Image architecture (0.1 product, ABI 3)
+# Majoris-Image architecture (0.1 product, ABI 4)
 
-**Status:** Current design reference for Majoris-Image 0.1.26 (ABI 3). This document describes
+**Status:** Current design reference for Majoris-Image 0.1.30 (ABI 4). This document describes
 implementation boundaries and accepted design decisions, not additional public API.
 Refer to [the 0.1 API guide](api-0.1.md) for new consumer contracts and [ABI 2](api-2.md) for legacy contracts, and to
 [historical verification](verification/README.md) for prior test results.
@@ -53,7 +53,7 @@ The only public GTK controls are ImageView, ImageCropView and ImageCanvas. The h
 The public format enum replaces the private encoder-kind enum, rather than
 adding a second enum and maintaining two parallel mappings. Existing string
 identifiers remain only at the existing protocol/catalog and legacy boundaries.
-The current product retains ABI 3 and the worker contract; remaining low-level
+The ABI 3 design is historical; ABI 4 hides the low-level public interfaces. See [ABI 4 scope](abi4-scope.md). Remaining low-level
 specialist interfaces are migration-only. No new wrapper class is added per codec.
 Mutable buffers and `ImageCanvas` are implemented in Priorities 7 and 8. See [scope](product-scope.md).
 
@@ -133,7 +133,7 @@ own file, `src/core/decoding/decoder-backend.vala`.
 `ScrollZoomMode`. `src/gtk/presentation-types.vala` owns `PresentationPolicy`
 and `PresentationStatus`. `ImageView` remains the implementation in
 `src/gtk/image-view.vala`; the names, numeric enum values, GObject properties,
-signals and ABI 3 GIR namespace remain stable. These splits do not create
+signals and current GIR namespace remain stable. These splits do not create
 new classes, objects, resource lifecycles or virtual calls.
 
 ## GoF pattern decisions
@@ -165,7 +165,7 @@ them as fully implemented GoF patterns.
 
 ## Safety, ownership and performance invariants
 
-- Keep public ABI 3, SONAME 3, GIR/VAPI and existing worker protocol versions intact.
+- Update public ABI, SONAME, GIR/VAPI and worker contracts together when scope requires retirement.
 - Core processing and worker parsing remain independent of GTK.
 - Worker output is validated through a stable descriptor and bounded reads.
 - Native export protects source identity and publication; non-native export
@@ -181,7 +181,7 @@ them as fully implemented GoF patterns.
 ## Verification before changing structure
 
 This restructuring is intended to change locations and declaration grouping,
-not behavior. Revalidate a configured Meson build, all Core and GTK ABI 3
+not behavior. Revalidate a configured Meson build, all Core and GTK ABI 4
 baselines, generated GIR/VAPI, installed external consumers, worker protocol,
 headless builds and the relevant test profiles on the release toolchain.
 Historical benchmark figures remain evidence for their recorded revisions,
@@ -269,10 +269,12 @@ publication; cancellation propagates through the existing async operations.
 
 Canonical buffer export and legacy media-frame export share
 `EncoderRegistry.encode_pixels()`, `WorkerClient.stage_pixels()` and the
-existing pinned export transaction. Buffer metadata is absent, so the narrow
-API omits descriptive tags; output color signaling remains independent. This
-extends the existing Facade and Adapter boundaries without introducing a new
-codec, native ABI, transport, worker operation or service. The format matrix,
+existing pinned export transaction. Imported mutable rasters and their exact
+snapshots retain a private metadata envelope. A distinct isolated editable
+operation restores compatible source ICCs and uses the same descriptive adapter
+as staged fallback export; caller-created pixels and Media frames remain
+metadata-free. The canonical pixel transport is unchanged. This extends the
+existing Facade and Adapter boundaries without introducing a new codec or service. The format matrix,
 HDR alpha tests, and wide-gamut sequence tests now exercise the typed facade.
 
 ## Priority 7 design decisions

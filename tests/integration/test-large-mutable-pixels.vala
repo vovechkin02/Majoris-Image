@@ -77,6 +77,18 @@ private async void verify_large_raster (File destination, File region_file) thro
     assert (rotated_corner.red > 0.99f && Math.fabs (rotated_corner.alpha - 0.5f) < 0.005);
 }
 
+/** Rejects a stale source document before publishing any imported raster. */
+private async void verify_stale_import (File source) throws Error {
+    var document = yield new DecoderRegistry ().open (new ImageSource (source));
+    FileUtils.set_contents (source.get_path (), "changed source");
+    try {
+        yield MutablePixelBuffer.from_document (document, PixelFormat.RGBA8);
+        assert_not_reached ();
+    } catch (ImageError.SOURCE_CHANGED error) {
+        // Source validation must fail before starting an import job.
+    }
+}
+
 /** Rejects a raster edited while the asynchronous staging transaction is pending. */
 private async void verify_revision (File destination) throws Error {
     var buffer = new MutablePixelBuffer (64, 64);
@@ -124,6 +136,7 @@ private async void verify () throws Error {
         yield verify_large_raster (image, region);
         yield verify_revision (region);
         yield verify_hdr (hdr);
+        yield verify_stale_import (region);
     } finally {
         FileUtils.unlink (image.get_path ());
         FileUtils.unlink (region.get_path ());

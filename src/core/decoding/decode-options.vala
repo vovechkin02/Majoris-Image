@@ -1,5 +1,5 @@
 namespace ImageKit {
-    /** Public decoder preferences and compatibility wire adapter; use typed tone methods. */
+    /** Public decoder preferences. */
     public sealed class DecodeOptions : Object {
         /** Zero-based page index requested or represented by this image. */
         public int page { get; set; }
@@ -19,14 +19,11 @@ namespace ImageKit {
         public int raw_quality { get; set; default = 1; }
         /** Whether RAW development uses camera-supplied white balance. */
         public bool camera_white_balance { get; set; default = true; }
-        /** Compatibility tone token; use set_tone_mapping() for new callers. */
-        public string tone_mode { get; set; default = "automatic"; }
+        /** Typed SDR presentation tone curve. */
+        public ToneMappingMode tone_policy { get; set; default = ToneMappingMode.AUTOMATIC; }
         /** Whether decoding should target an SDR presentation. */
         public bool sdr_presentation { get; set; }
-        /** Compatibility ICC.2 calculator environment, as hexadecimal signature=decimal pairs. */
-        public string icc_environment { get; set; default = ""; }
-        /** Compatibility ICC.2 visualization profile for a supported material source, in Base64. */
-        public string icc_visualization_profile { get; set; default = ""; }
+
         /** Requested frame count for sequence decoding; internal worker hint. */
         internal int sequence_frames { get; set; }
         /** Internal hint describing HDR state of the source; -1 means unknown. */
@@ -34,7 +31,7 @@ namespace ImageKit {
 
         /** Returns the effective typed tone curve, preserving the decode fallback contract. */
         public ToneMappingMode tone_mapping () {
-            return ToneMappingMode.for_decode (tone_mode ?? "");
+            return tone_policy == ToneMappingMode.INVALID ? ToneMappingMode.AUTOMATIC : tone_policy;
         }
 
         /** Sets a known tone curve without requiring a wire-format string. */
@@ -43,7 +40,7 @@ namespace ImageKit {
                 mode != ToneMappingMode.BRIGHT) {
                 throw new ImageError.UNSUPPORTED ("Invalid tone mapping mode");
             }
-            tone_mode = mode.token ();
+            tone_policy = mode;
         }
 
         /** Returns a separately mutable options snapshot with identical effective values. */
@@ -57,9 +54,7 @@ namespace ImageKit {
             copy.raw_preview_only = raw_preview_only;
             copy.raw_quality = raw_quality;
             copy.camera_white_balance = camera_white_balance;
-            copy.tone_mode = tone_mode;
-            copy.icc_environment = icc_environment;
-            copy.icc_visualization_profile = icc_visualization_profile;
+            copy.tone_policy = tone_policy;
             copy.sdr_presentation = sdr_presentation;
             copy.source_hdr = source_hdr;
             copy.sequence_frames = sequence_frames;
@@ -85,16 +80,11 @@ namespace ImageKit {
         internal int raw_quality = 1;
         /** Use source camera white balance. */
         internal bool camera_white_balance = true;
-        /** Effective tone policy; unknown legacy tokens retain automatic behavior. */
+        /** Effective typed tone policy. */
         private ToneMappingMode tone_value = ToneMappingMode.AUTOMATIC;
-        /** Original token only for an unrecognized compatibility value. */
-        private string? unknown_tone;
         /** Map decoded HDR samples to SDR for presentation only. */
         internal bool sdr_presentation;
-        /** Structured external ICC calculator environment. */
-        internal string icc_environment = "";
-        /** Encoded external ICC visualization profile. */
-        internal string icc_visualization_profile = "";
+
         /** Known frame-count hint. */
         internal int sequence_frames;
         /** Source HDR hint; -1 denotes unknown. */
@@ -111,13 +101,8 @@ namespace ImageKit {
             settings.raw_preview_only = legacy.raw_preview_only;
             settings.raw_quality = legacy.raw_quality;
             settings.camera_white_balance = legacy.camera_white_balance;
-            settings.tone_value = ToneMappingMode.from_token (legacy.tone_mode ?? "");
-            if (settings.tone_value == ToneMappingMode.INVALID) {
-                settings.unknown_tone = legacy.tone_mode;
-            }
+            settings.tone_value = legacy.tone_mapping ();
             settings.sdr_presentation = legacy.sdr_presentation;
-            settings.icc_environment = legacy.icc_environment;
-            settings.icc_visualization_profile = legacy.icc_visualization_profile;
             settings.sequence_frames = legacy.sequence_frames;
             settings.source_hdr = legacy.source_hdr;
             return settings;
@@ -129,14 +114,6 @@ namespace ImageKit {
         }
 
 #if !WORKER_PROCESS
-        /** Reconstructs the original token for the legacy document property or wire adapter. */
-        internal unowned string tone_token () {
-            if (tone_value == ToneMappingMode.INVALID) {
-                return unknown_tone;
-            }
-            return tone_value.wire_token ();
-        }
-
         /** Creates an independent compatibility request for a later decode operation. */
         internal DecodeOptions to_legacy () {
             var legacy = new DecodeOptions ();
@@ -148,10 +125,8 @@ namespace ImageKit {
             legacy.raw_preview_only = raw_preview_only;
             legacy.raw_quality = raw_quality;
             legacy.camera_white_balance = camera_white_balance;
-            legacy.tone_mode = tone_token ();
+            legacy.tone_policy = tone_value;
             legacy.sdr_presentation = sdr_presentation;
-            legacy.icc_environment = icc_environment;
-            legacy.icc_visualization_profile = icc_visualization_profile;
             legacy.sequence_frames = sequence_frames;
             legacy.source_hdr = source_hdr;
             return legacy;

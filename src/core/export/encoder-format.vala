@@ -275,6 +275,7 @@ namespace ImageKit {
             return format;
         }
 
+#if CORE_WORKER_CLIENT
         /** Resolves a destination basename without opening it; APNG is a PNG sequence. */
         internal static EncoderFormat for_destination (File destination) throws Error {
             var basename = destination.get_basename ();
@@ -295,6 +296,7 @@ namespace ImageKit {
                 throw new ImageError.EXPORT (_("Unsupported image output extension: %s").printf (extension));
             }
         }
+#endif
 
         /** Identifies encoders with a timed-image output path. */
         internal bool supports_animation () {

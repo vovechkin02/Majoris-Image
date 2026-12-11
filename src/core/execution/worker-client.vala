@@ -148,7 +148,7 @@ namespace ImageKit {
                 }
                 if (metadata_source != null) {
                     var metadata_path = metadata_source.get_path ();
-                    if (!(operation in new string[] { "export-staged", "export-animation" }) ||
+                    if (!(operation in new string[] { "export-staged", "export-animation", "export-editable" }) ||
                         metadata_path == null) {
                         throw new IOError.INVALID_ARGUMENT ("Invalid fallback metadata source");
                     }
@@ -450,8 +450,9 @@ namespace ImageKit {
         }
 
         /** Reads and validates the pixel-buffer transport payload. */
-        internal static async PixelBuffer read_pixels (string path, Cancellable stop) throws Error {
-            var bytes = yield read_output (path, 268435468, stop);
+        internal static async PixelBuffer read_pixels (string path, Cancellable stop,
+                                                       int64 limit = 268435468) throws Error {
+            var bytes = yield read_output (path, limit, stop);
             unowned uint8[] data = bytes.get_data ();
             if (data.length < 12 || data[0] != 'M' || data[1] != 'I' || data[2] != 'F' || data[3] != '1') {
                 throw new ImageError.INVALID_RESPONSE ("Invalid decoder pixel header");

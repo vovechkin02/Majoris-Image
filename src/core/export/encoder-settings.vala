@@ -36,11 +36,13 @@ namespace ImageKit {
             return resolved;
         }
 
+#if CORE_WORKER_CLIENT
         /** Selects an already resolved typed encoder, with its canonical identifier. */
         internal void select_format (EncoderFormat descriptor) {
             selected_format = descriptor;
             format_alias = null;
         }
+#endif
         /** Output encoder quality setting; exact interpretation is codec-specific. */
         internal int quality = 90;
         /** Requested bits per sample; zero selects automatic precision (source-aware for fidelity stills). */
@@ -109,8 +111,9 @@ namespace ImageKit {
         private SequenceTiming sequence_timing_value = SequenceTiming.EXACT;
         /** Positive constant frame duration in milliseconds; zero for nonconstant timing. */
         internal int sequence_duration_ms;
+#if PRIVATE_CODEC_TESTS
         /**
-         * Creates ordinary image-conversion settings without changing the ABI 3 defaults.
+         * Creates ordinary image-conversion settings without changing the ABI 4 defaults.
          * Preserves source range and continuous alpha, selects source-aware precision, and
          * retains descriptive metadata on compatible paths. Set fidelity-sdr to explicitly
          * permit tone mapping, or composite with a chosen background for opaque formats.
@@ -124,7 +127,9 @@ namespace ImageKit {
             settings.apply_conversion_defaults ();
             return settings;
         }
+#endif
 
+#if CORE_WORKER_CLIENT
         /** Creates an ordinary conversion directly from a resolved typed format. */
         internal static EncoderSettings for_format (EncoderFormat format) {
             var settings = new EncoderSettings ();
@@ -132,7 +137,9 @@ namespace ImageKit {
             settings.apply_conversion_defaults ();
             return settings;
         }
+#endif
 
+#if CORE_WORKER_CLIENT
         /** Applies ordinary fidelity defaults without a protocol-token round trip. */
         private void apply_conversion_defaults () {
             set_range_mode (ExportRangeMode.FIDELITY);
@@ -143,7 +150,9 @@ namespace ImageKit {
             lossless = format in new string[] { "png", "apng", "tiff", "tif",
                 "webp", "jxl", "jp2", "j2k", "exr", "pfm" };
         }
+#endif
 
+#if CORE_WORKER_CLIENT
         /**
          * Creates fidelity-first settings from the destination basename, without accessing it.
          * A recognized extension is required; aliases are resolved to the canonical encoder.
@@ -159,7 +168,9 @@ namespace ImageKit {
             }
             return settings;
         }
+#endif
 
+#if CORE_WORKER_CLIENT
         /**
          * Explicitly composites transparency against an encoded-sRGB background.
          * Invalid components leave the request unchanged. The encoder checks whether
@@ -174,6 +185,7 @@ namespace ImageKit {
             background_blue = blue;
             set_alpha_policy (ExportAlphaMode.COMPOSITE);
         }
+#endif
 
         /** Returns the typed profile choice. */
         internal EncoderColorProfile color_profile () {
@@ -315,7 +327,8 @@ namespace ImageKit {
             return result;
         }
 
-        /** Serializes the typed request through the established ABI 3 / worker DTO. */
+#if !WORKER_PROCESS
+        /** Serializes the typed request through the established ABI 4 / worker DTO. */
         internal ExportOptions to_legacy () {
             var result = new ExportOptions ();
             result.format = format;
@@ -355,6 +368,7 @@ namespace ImageKit {
             result.sequence_duration_ms = sequence_duration_ms;
             return result;
         }
+#endif
 
         /** Copies the current options so an asynchronous export uses one consistent request. */
         internal EncoderSettings snapshot () {

@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from check_abi import check_public_bindings
 from installed_consumers import check_canvas, check_headless
 from qualify import (CORE_TESTS, GTK_TESTS, RASTER_BENCHMARKS, RASTER_SAMPLES, RELEASE_TESTS,
                      THUMBNAIL_BENCHMARK, THUMBNAIL_PHASES, THUMBNAIL_SAMPLES,
@@ -153,6 +154,45 @@ class QualificationEvidenceTests(unittest.TestCase):
         self.assertTrue(any("./large-raster-check" in call for call in calls))
         self.assertTrue(any("valac" in call and "desktop-cache-check" in call for call in calls))
         self.assertTrue(any("./desktop-cache-check" in call for call in calls))
+        self.assertTrue(any("valac" in call and "conversion-check" in call for call in calls))
+        self.assertTrue(any("./conversion-check" in call and "enabled" in call for call in calls))
+        self.assertTrue(any("--bindings-prefix" in call for call in calls))
+
+    def test_installed_binding_scope(self) -> None:
+        """Accept the reduced ABI and reject private declarations or retired symbols."""
+        prefix = self.path.parent / "prefix"
+        for stem, namespace, names in (
+            ("majoris-image-1", "ImageKit", ("ConversionOptions", "ImageConverter", "DecodeOptions")),
+            ("majoris-image-gtk4-1", "ImageKitGtk", ("ImageView", "ImageCropView", "ImageCanvas")),
+        ):
+            gir = prefix / "share/gir-1.0" / f"{namespace}-4.0.gir"
+            vapi = prefix / "share/vala/vapi" / f"{stem}.vapi"
+            header = prefix / "include" / stem / f"{stem.removesuffix('-1')}.h"
+            for path in (gir, vapi, header):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            types = "".join(f'<class name="{name}"/>' for name in names)
+            gir.write_text(
+                '<repository xmlns="http://www.gtk.org/introspection/core/1.0">'
+                f'<namespace name="{namespace}" version="4.0">{types}</namespace></repository>'
+            )
+            vapi.write_text("\n".join(f"public class {name} {{}}" for name in names))
+            header.write_text("/* synthetic public header */\n")
+        check_public_bindings(prefix)
+        vapi = prefix / "share/vala/vapi/majoris-image-1.vapi"
+        original = vapi.read_text()
+        vapi.write_text(original + "\npublic class EncoderSettings {}\n")
+        with self.assertRaises(ValueError):
+            check_public_bindings(prefix)
+        vapi.write_text(original)
+        header = prefix / "include/majoris-image-gtk4-1/majoris-image-gtk4.h"
+        header.write_text("void image_kit_image_view_export_still(void);\n")
+        with self.assertRaises(ValueError):
+            check_public_bindings(prefix)
+        header.write_text("/* synthetic public header */\n")
+        gir = prefix / "share/gir-1.0/ImageKit-4.0.gir"
+        gir.write_text(gir.read_text().replace("</namespace>", '<class name="ExportOptions"/></namespace>'))
+        with self.assertRaises(ValueError):
+            check_public_bindings(prefix)
 
     def test_fresh_performance_results(self) -> None:
         """Require every benchmark and fresh positive phase measurements."""

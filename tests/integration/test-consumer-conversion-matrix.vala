@@ -102,6 +102,102 @@ private async void verify_mutable_export (ImageConverter converter, DecoderRegis
     }
 }
 
+/** Reads a classic TIFF unsigned field with the file's declared byte order. */
+private uint32 tiff_uint (uint8[] data, int offset, int count, bool little) {
+    assert (offset >= 0 && count > 0 && offset <= data.length - count);
+    uint32 value = 0;
+    for (var index = 0; index < count; index++) {
+        value = (value << 8) | data[offset + (little ? count - index - 1 : index)];
+    }
+    return value;
+}
+
+/** Reads the compression tag from the first classic TIFF directory. */
+private uint32 tiff_compression (Bytes bytes) {
+    unowned uint8[] data = bytes.get_data ();
+    assert (data.length >= 8);
+    var little = data[0] == 73 && data[1] == 73;
+    assert (little || (data[0] == 77 && data[1] == 77));
+    assert (tiff_uint (data, 2, 2, little) == 42);
+    var offset = (int) tiff_uint (data, 4, 4, little);
+    var entries = (int) tiff_uint (data, offset, 2, little);
+    for (var index = 0; index < entries; index++) {
+        var entry = offset + 2 + 12 * index;
+        if (tiff_uint (data, entry, 2, little) == 259) {
+            assert (tiff_uint (data, entry + 2, 2, little) == 3);
+            assert (tiff_uint (data, entry + 4, 4, little) == 1);
+            return tiff_uint (data, entry + 8, 2, little);
+        }
+    }
+    assert_not_reached ();
+}
+
+/** Checks that standard public controls change encoded output, not only the plan. */
+private async void verify_standard_encoding (ImageConverter converter, DecoderRegistry decoder,
+                                             File directory) throws Error {
+    var data = new ByteArray ();
+    data.append ("P6\n128 128\n255\n".data);
+    for (var y = 0; y < 128; y++) {
+        for (var x = 0; x < 128; x++) {
+            data.append ({ (uint8) ((x * 13 + y * 7) % 256),
+                (uint8) ((x * 3 + y * 19) % 256), (uint8) ((x * y) % 256) });
+        }
+    }
+    var source = yield ImageSource.from_bytes (new Bytes (data.data));
+    var jpeg = directory.get_child ("quality.jpg");
+    var png = directory.get_child ("compression.png");
+    var tiff = directory.get_child ("compression.tiff");
+    try {
+        var options = new ConversionOptions (ImageFormat.JPEG);
+        options.quality = 20;
+        yield converter.convert (source, jpeg, options);
+        var low = yield jpeg.load_bytes_async (null, null);
+        options.quality = 95;
+        yield converter.convert (source, jpeg, options);
+        var high = yield jpeg.load_bytes_async (null, null);
+        assert (high.get_size () > low.get_size ());
+        var reopened = yield decoder.open (new ImageSource (jpeg));
+        assert (reopened.width == 128 && reopened.height == 128);
+        options = new ConversionOptions (ImageFormat.PNG);
+        options.compression_method = CompressionMethod.NONE;
+        yield converter.convert (source, png, options);
+        var plain = yield png.load_bytes_async (null, null);
+        var plain_pixels = (yield decoder.open (new ImageSource (png))).preview.bytes;
+        options.compression_method = CompressionMethod.DEFLATE;
+        yield converter.convert (source, png, options);
+        var compressed = yield png.load_bytes_async (null, null);
+        assert (plain.get_size () > compressed.get_size ());
+        reopened = yield decoder.open (new ImageSource (png));
+        assert (reopened.width == 128 && reopened.height == 128);
+        assert (reopened.preview.bytes.compare (plain_pixels) == 0);
+        options = new ConversionOptions (ImageFormat.TIFF);
+        var methods = new CompressionMethod[] { CompressionMethod.NONE,
+            CompressionMethod.DEFLATE, CompressionMethod.LZW, CompressionMethod.PACKBITS,
+            CompressionMethod.ZSTD };
+        var tags = new uint32[] { 1, 8, 5, 32773, 50000 };
+        Bytes? first_pixels = null;
+        for (var index = 0; index < methods.length; index++) {
+            options.compression_method = methods[index];
+            yield converter.convert (source, tiff, options);
+            var encoded = yield tiff.load_bytes_async (null, null);
+            var tag = tiff_compression (encoded);
+            assert (tag == tags[index] || (methods[index] == CompressionMethod.DEFLATE && tag == 32946));
+            reopened = yield decoder.open (new ImageSource (tiff));
+            assert (reopened.width == 128 && reopened.height == 128);
+            if (first_pixels == null) {
+                first_pixels = reopened.preview.bytes;
+            } else {
+                assert (reopened.preview.bytes.compare (first_pixels) == 0);
+            }
+        }
+        stdout.printf ("Standard encoding controls: JPEG quality, PNG and TIFF compression\n");
+    } finally {
+        FileUtils.unlink (jpeg.get_path ());
+        FileUtils.unlink (png.get_path ());
+        FileUtils.unlink (tiff.get_path ());
+    }
+}
+
 /** Reuses a decoded output as an original-resolution input to the PNG encoder. */
 private async void verify_source_conversion (ImageConverter converter, DecoderRegistry decoder,
                                             ImageDocument source, File directory) throws Error {
@@ -282,6 +378,7 @@ private async void verify_matrix (bool require_gain_map) throws Error {
     var directory = File.new_for_path (DirUtils.make_tmp ("majoris-matrix-XXXXXX"));
     var hdr_file = directory.get_child ("matrix-source-hdr.png");
     try {
+        yield verify_standard_encoding (converter, decoder, directory);
         yield verify_mutable_export (converter, decoder, directory);
         yield verify_color_and_precision (converter, decoder, directory);
         var hdr_settings = new ConversionOptions (ImageFormat.PNG);

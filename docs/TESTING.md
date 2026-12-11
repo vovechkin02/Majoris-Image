@@ -19,7 +19,7 @@ The historical baseline and verification reports use the names from their runs. 
 
 ## Current scope and historical verification
 
-The active API is ABI 3. Retired filmstrip, timeline, media-edit and motion-pair
+The active API is ABI 4. Retired filmstrip, timeline, media-edit and motion-pair
 workflows are not release requirements for this component. Their historical
 test descriptions are preserved in the companion documentation archive.
 The current Meson registrations and release gate determine mandatory tests.
@@ -547,7 +547,7 @@ python3 tests/release/installed_consumers.py /absolute/build/tests/large.tiff
 
 The fixture argument is required; `delta-pq.apng` must be present in the same
 generated fixture directory. The workflow compiles its C and Vala
-consumers using installed headers and bindings, verifies ABI 3 and the GTK
+consumers using installed headers and bindings, verifies ABI 4 and the GTK
 ready/error state, loads both typelibs, instantiates the widget through
 GtkBuilder, and runs Files, Photos, and thumbnail consumers. Photos renders,
 exports, reopens, and compares dimensions and representative RGBA pixels.

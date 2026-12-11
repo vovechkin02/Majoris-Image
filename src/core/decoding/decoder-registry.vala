@@ -238,6 +238,8 @@ namespace ImageKit {
          * declared dynamic range. An SDR presentation explicitly tone-maps an HDR input.
          * A zero edge requests original dimensions, subject to the PixelBuffer size budget.
          */
+#if PRIVATE_CODEC_TESTS
+        /** Private geometry operation used by the component and codec regression tests. */
         public async MediaFrame render_media_frame (MediaFrame frame, RenderOptions transform,
                                                     int edge = 0, bool sdr = false,
                                                     Cancellable? cancel = null) throws Error {
@@ -266,8 +268,11 @@ namespace ImageKit {
                 WorkerClient.cleanup (output);
             }
         }
+#endif
 
         /** Renders a file-backed media frame to a bounded in-memory preview, retaining timing. */
+#if PRIVATE_CODEC_TESTS
+        /** Private geometry operation used by the component and codec regression tests. */
         public async MediaFrame render_media_source (MediaFrameSource frame,
                                                      RenderOptions transform, int edge = 4096,
                                                      bool sdr = false,
@@ -295,8 +300,11 @@ namespace ImageKit {
                 WorkerClient.cleanup (output);
             }
         }
+#endif
 
         /** Render a transformed source without modifying it. */
+#if PRIVATE_CODEC_TESTS
+        /** Private geometry operation used by the component and codec regression tests. */
         public async PixelBuffer render (ImageSource source, RenderOptions transform, int edge,
                                          DecodeOptions? options = null,
                                              Cancellable? cancel = null) throws Error {
@@ -341,5 +349,6 @@ namespace ImageKit {
                 return yield GlycinFallback.render (source, request, transform, stop, error, timeout_seconds);
             }
         }
+#endif
     }
 }

@@ -508,7 +508,7 @@ namespace ImageKit {
             FileIOStream storage;
             var pixels = ImageSource.own_temporary (File.new_tmp (
                 "majoris-image-crop-pixels-XXXXXX", out storage));
-            PixelColorProvenance provenance;
+            PixelColorProvenance provenance = PixelColorProvenance.UNKNOWN;
             try {
                 var decoded = yield open (source, requested, stop, original, seconds, animation, edits,
                     false, null, null, storage.output_stream);

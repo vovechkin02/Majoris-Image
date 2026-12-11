@@ -128,6 +128,7 @@ namespace ImageKit {
             return tone_value == ToneMappingMode.INVALID ? ToneMappingMode.AUTOMATIC : tone_value;
         }
 
+#if !WORKER_PROCESS
         /** Reconstructs the original token for the legacy document property or wire adapter. */
         internal unowned string tone_token () {
             if (tone_value == ToneMappingMode.INVALID) {
@@ -155,5 +156,6 @@ namespace ImageKit {
             legacy.source_hdr = source_hdr;
             return legacy;
         }
+#endif
     }
 }

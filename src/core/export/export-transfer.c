@@ -669,7 +669,6 @@ static void release_preparation(gpointer data)
 static void run_preparation(GTask *task, gpointer object, gpointer data, GCancellable *cancel)
 {
     (void)object;
-    (void)cancel;
     const ExportPreparation *preparation = data;
     if (g_task_return_error_if_cancelled(task)) {
         return;
@@ -703,6 +702,11 @@ static void run_preparation(GTask *task, gpointer object, gpointer data, GCancel
             g_task_return_error(task, g_steal_pointer(&error));
             return;
         }
+    }
+    if (g_cancellable_set_error_if_cancelled(cancel, &error)) {
+        g_clear_pointer(&source, image_export_source_free);
+        g_task_return_error(task, g_steal_pointer(&error));
+        return;
     }
     g_task_return_pointer(task, g_steal_pointer(&source),
                           (GDestroyNotify)image_export_source_free);

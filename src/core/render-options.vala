@@ -56,10 +56,12 @@ namespace ImageKit {
             validate_geometry ();
         }
 
+#if WORKER_PROCESS || HAVE_GLYCIN || RENDER_OPTIONS_TEST
         /** Normalizes legacy signed turn counts to the existing typed orthogonal rotation. */
         internal CropRotation rotation () {
             return (CropRotation) (((turns % 4) + 4) % 4);
         }
+#endif
 
         /** Validates recipe geometry and source interpretation. */
         private void validate_geometry () throws Error {

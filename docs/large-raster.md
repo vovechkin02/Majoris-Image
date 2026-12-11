@@ -81,8 +81,9 @@ is no simplified benchmark-only path.
 | `canvas-24mp-fit` | Fit the full image, wait for coverage of every source region, verify center color |
 | `canvas-24mp-fit-dirty` | Update fitted center pixels and verify the reduced texture |
 
-The high-water mark covers the application process from its launch, including
-prior operations in the same regression. It is not incremental RSS, worker
+The high-water mark uses the largest Linux `VmHWM` reading observed at a phase
+boundary since the application process launched. It retains earlier observations
+if batched RSS accounting produces a lower reading later. It is not incremental RSS, worker
 RSS, GPU residency, or a whole-system memory measurement. The canvas timings
 include polling and correctness checks. These observations qualify execution
 and provide a reproducible candidate record, not a performance threshold or

@@ -450,6 +450,7 @@ render_options_test = executable(
   'test-render-options',
   ['test-render-options.vala', render_options_source, render_error_source],
   dependencies: [gio, json, math],
+  vala_args: ['--define=RENDER_OPTIONS_TEST'],
 )
 test('Render recipe copying and compatibility', render_options_test, suite: 'unit')
 

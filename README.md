@@ -1,8 +1,8 @@
 # Majoris-Image
 
-**Product version:** 0.1.21 · **Installed API/ABI:** 3 (library version 3.4.0)  
+**Product version:** 0.1.26 · **Installed API/ABI:** 3 (library version 3.6.0)  
 **Platform:** Debian 13 (Trixie) / Majoris OS · **License:** GPL-3.0-or-later  
-**Status:** Production qualification candidate; the Codex-tested 0.1.16 baseline must be requalified after these changes.
+**Status:** Production qualification candidate; the Codex-tested 0.1.21 baseline (102 Meson regressions, 115 source-policy tests and 44 benchmarks) must be requalified after these changes.
 
 Majoris-Image is a reusable GTK4 image component with a headless GLib/GObject
 core. It is intended for Photos, Files, Paintbrush, and other consumers that
@@ -34,19 +34,22 @@ and mutable pixel access. The library is not an editor.
   documents. Source HDR is retained unless SDR conversion is explicitly requested.
 - Color-managed SDR PNG thumbnails for all supported readers, through the
   direct library API and the registered desktop thumbnailer. Files and desktop
-  consumers can reuse the standard desktop cache directly through `get_desktop()`
+  consumers can reuse exact or larger standard desktop cache entries through `get_desktop()`
   or continue using their normal thumbnail infrastructure. The executable does not
   populate a duplicate private cache.
 - Immutable canonical float32 linear-sRGB pixels, six mutable packed storage formats,
   validated region operations, dirty notifications, byte-budgeted large raster import
-  and file-backed export, and sandboxed image processing.
+  and file-backed export, and sandboxed image processing. Color provenance
+  is retained across decoded, editable and derived pixel buffers.
 - GTK4 ImageCanvas with original-pixel input, mutable raster presentation, pixel-aligned
-  zoom, transparency, optional grid, and incremental visible-region updates.
+  zoom, transparency, optional grid, scale-aware bounded textures, and incremental visible-region updates.
 - Shared automatic SDR tone-mapping kernel for previews, thumbnails, exports
   and wide-gamut GTK presentation; no display-dependent export decisions.
   HDR-to-SDR export maps in sRGB, Display P3, Rec.2020, Adobe RGB, ProPhoto
   RGB, or a validated compatible matrix ICC gamut according to the negotiated
-  destination profile. See [conversion fidelity](docs/conversion-fidelity.md).
+  destination profile. Compatible LUT-based SDR output uses the actual ICC
+  transform after luminance placement without preliminary sRGB clipping.
+  See [conversion fidelity](docs/conversion-fidelity.md).
 
 **Scope boundary:** No drawing tools, layers, undo stack, filters, creative
 adjustments, mastering, vector/RAW authoring, media playback or animation
@@ -54,7 +57,9 @@ construction in the new API. Mutable pixel storage and the GTK `ImageCanvas`
 are implemented; the host application owns every drawing operation.
 The former selector, timeline, motion-photo pairing, media-edit and legacy
 crop-edit APIs have been retired in ABI 3. Low-level conversion settings remain for ABI 3 compatibility. Ordinary conversion and encoder processing use independent typed settings;
-legacy export properties are compatibility and serialization adapters; see the
+legacy export properties are compatibility and serialization adapters. Retained
+documents and the worker also capture typed decode settings; signed legacy
+rotations are normalized to `CropRotation`. See the
 [typed policy boundary](docs/typed-policy.md). See the
 [scope and retirement contract](docs/product-scope.md).
 
@@ -201,8 +206,8 @@ meson compile -C build-headless
 dpkg-buildpackage -us -uc -b
 ```
 
-Debian uses epoch `1:0.1.21` so upgrades from the reference 2.0.1 package remain
-monotonic. The source product version is `0.1.21`. The packages include `libmajoris-image3`, `libmajoris-image-gtk4-3`,
+Debian uses epoch `1:0.1.26` so upgrades from the reference 2.0.1 package remain
+monotonic. The source product version is `0.1.26`. The packages include `libmajoris-image3`, `libmajoris-image-gtk4-3`,
 `libmajoris-image-dev`, `majoris-image-worker` and
 `majoris-image-thumbnailer`. The full profile needs a Majoris-provided or compatible Debian 13 backport
 of libuhdr >= 2.0.2, built with HEIF/AVIF support; the Debian package index
@@ -349,7 +354,7 @@ The canvas subscribes to `MutablePixelBuffer.changed`; writes automatically
 invalidate intersecting visible textures. It supports fit, physical actual size,
 explicit zoom, pan, pixel hit testing, alpha visualization, keyboard and
 middle-button navigation, and primary mouse/touch/stylus contact. GTK/GDK device
-tool and pressure information is delivered when available. Canvas display
+tool and pressure information is delivered when available. Fitted views use reduced textures with a 64 MiB retained-payload budget; `presentation_sample_step` reports the selected sampling resolution. Original coordinates and full-resolution exports are independent of that choice. Canvas display
 policy does not change original pixels or export. Use `ImageConverter.convert_mutable()` to save, as in the preceding example,
 or `convert_mutable_region()` to save a rectangle without a full float snapshot.
 The `majoris-image-canvas-example` build target demonstrates host-controlled pixel
@@ -366,7 +371,9 @@ var png = yield generator.get_desktop (
 ```
 
 `png` is immutable `GLib.Bytes`. `get_desktop()` reuses or publishes a validated
-standard thumbnail; `lookup_desktop()` only looks up an existing valid entry
+standard thumbnail. On an exact-tier miss it tries the nearest valid larger
+entry, reusing already-fitting PNGs or reducing larger ones in the sandbox.
+`lookup_desktop()` only looks up an existing valid exact-tier entry
 and returns null on a cache miss. `generate_desktop()` remains uncached for hosts
 that own cache publication. For an arbitrary-size private application preview,
 call `generate(source, edge)`. See [desktop cache integration](docs/desktop-cache.md)
@@ -468,7 +475,12 @@ desktop. See the [platform qualification guide](docs/TESTING.md#matched-debian-a
 for a newly reorganized source archive.** Build, ABI baseline comparison,
 GIR/VAPI checks and installed-consumer verification must be repeated against
 this revision. Installed checks now exercise the typed Core API, all four shared
-desktop thumbnail cache sizes, the 24 MP mutable-raster round trip, and ImageCanvas at normal and HiDPI scales. The release benchmark suite records three isolated samples of raster import, full and regional export, visible canvas presentation and dirty-region updates, including application-process peak RSS. These measurements are not matched-performance acceptance. Actual Paintbrush and stylus tests are required for
+desktop thumbnail cache sizes, cross-process larger-tier reuse and invalidation,
+the 24 MP mutable-raster round trip, and ImageCanvas at normal and HiDPI scales.
+The release benchmark suite records three isolated samples of each of nine raster
+phases, including application-process peak RSS, and four desktop cache phases,
+including sandbox start counts. These measurements are not matched-performance
+acceptance. Actual Paintbrush and stylus tests are required for
 target qualification, alongside Photos, Files and Media. Formal release still requires an authorized Debian maintainer
 contact and any applicable target-platform qualification.
 

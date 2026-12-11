@@ -112,6 +112,14 @@ def check_headless(env: dict[str, str]) -> None:
         TESTS / "support/raster-measurement.vala", "-o", "large-raster-check",
     )
     run(env, "./large-raster-check", timeout=LARGE_RASTER_TIMEOUT_SECONDS)
+    run(
+        env, "valac", "--pkg", CORE_PACKAGE, "--pkg=posix",
+        TESTS / "security/test-desktop-thumbnail-client.vala", "-o", "desktop-cache-check",
+    )
+    run(
+        env, sys.executable, TESTS / "security/desktop_cache.py",
+        "./desktop-cache-check", FIXTURES / "rgb16.png", timeout=WORKFLOW_TIMEOUT_SECONDS,
+    )
     linked = run(env, "ldd", "./headless", capture=True)
     leaked = [
         line for line in linked.splitlines() if re.search(r"libgtk|libgdk-", line)
@@ -361,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
             check_introspection_and_thumbnail(env)
             print(
                 "Installed headless, Vala GTK, C GtkBuilder, introspection, "
-                "Photos export, large raster, canvas and thumbnail consumers passed"
+                "Photos export, large raster, canvas and cross-process desktop cache consumers passed"
             )
     except subprocess.CalledProcessError as error:
         if error.output:

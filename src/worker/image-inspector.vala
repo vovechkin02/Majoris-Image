@@ -631,7 +631,7 @@ namespace ImageKit {
         }
 
         /** Opens decoded pixels from the selected native codec path. */
-        internal static Vips.Image open_pixels (string source, ImageProbe probe, DecodeOptions options) throws Error {
+        internal static Vips.Image open_pixels (string source, ImageProbe probe, DecodeSettings options) throws Error {
             if (probe.raw) {
                 if (options.raw_preview_only) {
                     ImageNative.raw_preview (source, "/job/embedded-preview.jpg");

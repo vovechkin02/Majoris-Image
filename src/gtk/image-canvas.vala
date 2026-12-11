@@ -20,7 +20,7 @@ namespace ImageKit {
     private sealed class CanvasTile : Object {
         /** Original raster coordinates. */
         public PixelRegion region;
-        /** One-pixel sampling margin, clipped to the source extent. */
+        /** One-texel sampling margin in original pixels, clipped to the source extent. */
         public PixelRegion samples;
         /** Source revision that last invalidated this tile. */
         public uint64 revision;
@@ -42,6 +42,10 @@ namespace ImageKit {
     public sealed class ImageCanvas : Gtk.Widget {
         /** Source extent of each independently invalidated texture. */
         private const int TILE_EDGE = 256;
+        /** Maximum original-pixel edge of a reduced tile, bounding synchronous sampling. */
+        private const int MAX_SAMPLE_EDGE = 512;
+        /** Maximum retained texture payload, including sampling margins. */
+        private const int64 TEXTURE_BUDGET = 64 * 1024 * 1024;
         /** Smallest allowed explicit zoom in logical units per pixel. */
         private const double MIN_ZOOM = 0.001;
         /** Largest allowed explicit zoom in logical units per pixel. */
@@ -73,6 +77,9 @@ namespace ImageKit {
                 pan_x = pan_y = 0;
                 contact_active = false;
                 reset_tiles ();
+                if (raster == null) {
+                    presentation_sample_step = 1;
+                }
                 update_presentation ();
                 update_viewport ();
                 thaw_notify ();
@@ -94,6 +101,8 @@ namespace ImageKit {
         public PresentationPolicy presentation_policy { get; set; default = PresentationPolicy.AUTOMATIC; }
         /** Actual encoding of completed visible textures; never claims physical HDR scanout. */
         public PresentationStatus presentation_status { get; private set; default = PresentationStatus.NONE; }
+        /** Original pixels per presentation texel; one means full-resolution sampling. */
+        public int presentation_sample_step { get; private set; default = 1; }
         /** Most recent presentation failure; empty when no failure is pending. */
         public string error_message { get; private set; default = ""; }
 
@@ -128,6 +137,8 @@ namespace ImageKit {
         private ulong buffer_changed;
         /** Visible tiles only, keyed by row-major source tile index. */
         private Gee.HashMap<int, CanvasTile> tiles = new Gee.HashMap<int, CanvasTile> ();
+        /** Current reduction filter; changes invalidate reduced textures. */
+        private bool sample_nearest = true;
         /** Current texture conversion decision. */
         private PresentationDecision decision;
         /** True after a negotiated encoding failed and working-space fallback was selected. */
@@ -330,6 +341,12 @@ namespace ImageKit {
                 double max_y = double.max (0, (raster.height * zoom - get_height ()) / 2);
                 pan_x = pan_x.clamp (-max_x, max_x);
                 pan_y = pan_y.clamp (-max_y, max_y);
+                if (get_mapped ()) {
+                    var visible = visible_region ();
+                    if (visible.width > 0 && visible.height > 0) {
+                        update_tiles (visible);
+                    }
+                }
             }
             queue_draw ();
             transformed ();
@@ -434,13 +451,51 @@ namespace ImageKit {
             return PixelRegion (x, y, end_x - x, end_y - y);
         }
 
-        /** Keeps only visible source tiles, preserving unchanged texture identity. */
+        /** Computes the source edge per tile at a given sample step. */
+        private static int tile_edge (int step) {
+            return int.min (MAX_SAMPLE_EDGE, TILE_EDGE * step);
+        }
+
+        /** Chooses a power-of-two sampling step from physical zoom and the visible payload budget. */
+        private int choose_sample_step (PixelRegion visible) {
+            double physical_zoom = zoom * display_scale ();
+            int step = 1;
+            while (step < MAX_SAMPLE_EDGE && physical_zoom * step * 2 <= 1) {
+                step *= 2;
+            }
+            while (step < MAX_SAMPLE_EDGE) {
+                int edge = tile_edge (step);
+                int columns = (visible.x + visible.width - 1) / edge - visible.x / edge + 1;
+                int rows = (visible.y + visible.height - 1) / edge - visible.y / edge + 1;
+                int texels = edge / step + 2;
+                int bytes_per_texel = step == 1 && decision.encoding == PresentationEncoding.WORKING &&
+                    !decision.tone_map && !raster.format.is_floating_point () ?
+                    raster.format.bytes_per_pixel () : 16;
+                if ((int64) columns * rows * texels * texels * bytes_per_texel <= TEXTURE_BUDGET) {
+                    break;
+                }
+                step *= 2;
+            }
+            return step;
+        }
+
+        /** Keeps only visible source tiles at the chosen resolution, preserving unchanged textures. */
         private void update_tiles (PixelRegion visible) {
-            int columns = (raster.width + TILE_EDGE - 1) / TILE_EDGE;
-            int first_x = visible.x / TILE_EDGE;
-            int first_y = visible.y / TILE_EDGE;
-            int last_x = (visible.x + visible.width - 1) / TILE_EDGE;
-            int last_y = (visible.y + visible.height - 1) / TILE_EDGE;
+            int step = choose_sample_step (visible);
+            freeze_notify ();
+            if (step != presentation_sample_step || (step > 1 && sample_nearest != nearest_neighbor)) {
+                reset_tiles ();
+            }
+            if (step != presentation_sample_step) {
+                presentation_sample_step = step;
+            }
+            sample_nearest = nearest_neighbor;
+            int edge = tile_edge (step);
+            int columns = (raster.width + edge - 1) / edge;
+            int first_x = visible.x / edge;
+            int first_y = visible.y / edge;
+            int last_x = (visible.x + visible.width - 1) / edge;
+            int last_y = (visible.y + visible.height - 1) / edge;
             var iterator = tiles.map_iterator ();
             while (iterator.next ()) {
                 int key = iterator.get_key ();
@@ -454,20 +509,21 @@ namespace ImageKit {
                 for (var x = first_x; x <= last_x; x++) {
                     int key = y * columns + x;
                     if (!tiles.has_key (key)) {
-                        int origin_x = x * TILE_EDGE;
-                        int origin_y = y * TILE_EDGE;
+                        int origin_x = x * edge;
+                        int origin_y = y * edge;
                         var region = PixelRegion (origin_x, origin_y,
-                            int.min (TILE_EDGE, raster.width - origin_x),
-                            int.min (TILE_EDGE, raster.height - origin_y));
-                        int sample_x = int.max (0, origin_x - 1);
-                        int sample_y = int.max (0, origin_y - 1);
-                        int end_x = int.min (raster.width, origin_x + region.width + 1);
-                        int end_y = int.min (raster.height, origin_y + region.height + 1);
+                            int.min (edge, raster.width - origin_x),
+                            int.min (edge, raster.height - origin_y));
+                        int sample_x = int.max (0, origin_x - step);
+                        int sample_y = int.max (0, origin_y - step);
+                        int end_x = int.min (raster.width, origin_x + region.width + step);
+                        int end_y = int.min (raster.height, origin_y + region.height + step);
                         var samples = PixelRegion (sample_x, sample_y, end_x - sample_x, end_y - sample_y);
                         tiles[key] = new CanvasTile (region, samples, raster.revision);
                     }
                 }
             }
+            thaw_notify ();
         }
 
         /** Schedules at most one tile per idle turn; GTK remains responsive during updates. */
@@ -489,8 +545,8 @@ namespace ImageKit {
 
         /** Prepares a compact SDR texture directly or uses the shared canonical color kernel. */
         private async Gdk.Texture prepare_texture (MutablePixelBuffer source, PixelRegion region,
-            PresentationDecision selected, Cancellable stop) throws Error {
-            if (selected.encoding == PresentationEncoding.WORKING && !selected.tone_map &&
+            PresentationDecision selected, int step, bool nearest, Cancellable stop) throws Error {
+            if (step == 1 && selected.encoding == PresentationEncoding.WORKING && !selected.tone_map &&
                 !source.format.is_floating_point ()) {
                 Gdk.MemoryFormat format;
                 switch (source.format) {
@@ -511,7 +567,7 @@ namespace ImageKit {
                 return new Gdk.MemoryTexture (region.width, region.height, format, bytes,
                     (size_t) region.width * source.format.bytes_per_pixel ());
             }
-            var pixels = source.snapshot_region (region, stop);
+            var pixels = source.sample_region (region, step, nearest, stop);
             var encoding = selected.encoding;
             if (selected.tone_map && encoding == PresentationEncoding.WORKING) {
                 encoding = PresentationEncoding.SRGB_TONE_MAPPED;
@@ -544,7 +600,8 @@ namespace ImageKit {
             uint64 revision = selected_tile.revision;
             preparing = true;
             try {
-                var texture = yield prepare_texture (source, selected_tile.samples, selected, stop);
+                var texture = yield prepare_texture (source, selected_tile.samples, selected,
+                    presentation_sample_step, sample_nearest, stop);
                 if (!disposed && !stop.is_cancelled () && raster == source &&
                     tiles.get (key) == selected_tile && revision == selected_tile.revision) {
                     selected_tile.texture = texture;
@@ -620,7 +677,11 @@ namespace ImageKit {
             if (visible.width <= 0 || visible.height <= 0) {
                 return;
             }
+            var source = raster;
             update_tiles (visible);
+            if (disposed || raster != source) {
+                return;
+            }
             double left, top, right, bottom;
             var transform = viewport ();
             transform.to_widget (0, 0, out left, out top);
@@ -637,11 +698,12 @@ namespace ImageKit {
                     snapshot.push_clip (bounds (x, y, tile.region.width * zoom, tile.region.height * zoom));
                     transform.to_widget (tile.samples.x, tile.samples.y, out x, out y);
                     snapshot.append_scaled_texture (tile.texture, filter,
-                        bounds (x, y, tile.samples.width * zoom, tile.samples.height * zoom));
+                        bounds (x, y, (double) tile.texture.get_width () * presentation_sample_step * zoom,
+                            (double) tile.texture.get_height () * presentation_sample_step * zoom));
                     snapshot.pop ();
                 }
             }
-            if (show_pixel_grid && zoom * display_scale () >= GRID_THRESHOLD) {
+            if (show_pixel_grid && presentation_sample_step == 1 && zoom * display_scale () >= GRID_THRESHOLD) {
                 snapshot.push_clip (bounds (left, top, right - left, bottom - top));
                 draw_grid (snapshot, visible);
                 snapshot.pop ();

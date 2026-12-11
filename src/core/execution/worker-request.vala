@@ -84,6 +84,8 @@ namespace ImageKit {
 #if !CORE_WORKER_CLIENT
         /** Private processing request populated only after decoding the wire object. */
         internal EncoderSettings processing_options = new EncoderSettings ();
+        /** Independent typed decoder settings captured after wire validation. */
+        internal DecodeSettings processing_decode = new DecodeSettings ();
 #endif
         /** Explicit export selection: none, frame, page, animation, sequence, collection, or range. */
         public string export_selection { get; set; default = "none"; }
@@ -482,6 +484,7 @@ namespace ImageKit {
                 }
             }
             request.transform.validate ();
+            request.processing_decode = DecodeSettings.from_legacy (request.options);
             return request;
         }
 #endif

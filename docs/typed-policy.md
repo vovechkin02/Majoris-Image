@@ -33,6 +33,28 @@ unchanged. Invalid closed choices remain invalid and are rejected by validation.
 Compression and layout grammar, MIME identifiers, filename extensions and
 external ICC data retain their existing representations.
 
+## Decoder and orthogonal geometry boundaries (0.1.24)
+
+`DecodeOptions` retains its installed GObject defaults and property types. The
+worker validates the original wire object and then captures `DecodeSettings`;
+retained `ImageDocument` instances also capture that private typed snapshot.
+The effective curve is stored as `ToneMappingMode`, and only an unrecognized
+legacy token needs string storage in the private snapshot. A later decode
+request reconstructs the existing adapter, preserving all decoder fields and
+internal hints. Unknown legacy decode tokens still select the automatic curve;
+invalid explicit typed choices still fail. No worker schema or public symbol is
+removed. The public legacy adapter continues to store its wire token, as does
+Core request assembly; this is not a physical removal of that property.
+
+`RenderOptions` remains the compatibility recipe. Its signed integer turn
+counts are normalized once through `rotation()` into the existing `CropRotation`
+enum at the geometry boundary. Native image transforms, fallback dispatch and
+coefficient-domain JPEG exports consume that typed identity. The original signed
+value remains available for legacy recipe serialization. Arbitrary-angle and
+version-four HLG interpretation remain supported only for compatibility callers;
+the ordinary `ImageCrop` interface cannot express those controls. The Photos
+example now requests SDR, sRGB and sixteen-bit output via `ConversionOptions`.
+
 ## Compatibility and retirement
 
 The public ABI 3 `ExportOptions` properties and `EncoderRegistry` entry points
@@ -60,5 +82,9 @@ No new specialist public configuration is introduced.
 The protocol regression covers typed-token round trips, independent snapshots,
 legacy default serialization, format aliases, invalid requests and worker-side
 separation. The installed workflow also compares typed and legacy selected
-image export. Full compilation, ABI comparison and conversion regression
+image export. Decode snapshot tests verify default-equivalent JSON, all decode fields,
+unknown tokens, internal hints and independence from later adapter mutations.
+Recipe tests check signed rotations including integer extrema and unchanged
+serialization. Installed introspection tests check the original property and
+typed methods. Full compilation, ABI comparison and conversion regression
 qualification must be repeated; these source changes are not yet qualified.

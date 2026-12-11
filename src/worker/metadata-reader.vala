@@ -264,7 +264,7 @@ namespace ImageKit {
         }
 
         /** Adds normalized metadata fields to the decoder probe. */
-        internal static void update_probe_metadata (string source, DecodeOptions options,
+        internal static void update_probe_metadata (string source, DecodeSettings options,
                                                     int hdr_hint, ImageProbe probe,
                                                     Vips.Image? prepared) throws Error {
             var metadata = read (source, options.page, hdr_hint, probe, prepared);

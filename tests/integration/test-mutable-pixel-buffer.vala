@@ -34,6 +34,8 @@ private void verify_formats () throws Error {
             assert (packed[0] == 128);
         }
         var snapshot = buffer.snapshot ();
+        assert (snapshot.color_provenance == PixelColorProvenance.CANONICAL);
+        assert (buffer.color_provenance == PixelColorProvenance.CANONICAL);
         assert (snapshot.get_pixel (2, 2).red == pixel.red);
         var tile = buffer.snapshot_region (PixelRegion (1, 1, 3, 2));
         assert (tile.width == 3 && tile.height == 2 && sample (tile, 1, 1, 0) == pixel.red);
@@ -167,6 +169,45 @@ private void verify_storage_limits () throws Error {
     assert (region.get_pixel (0, 0).red == 1);
 }
 
+/** Checks reduced snapshot geometry, alpha-weighted linear filtering and exact nearest samples. */
+private void verify_sampling () throws Error {
+    var buffer = new MutablePixelBuffer (5, 3, PixelFormat.RGBA32F, ImageDynamicRange.HDR);
+    buffer.fill_region (PixelRegion (0, 0, 5, 3), PixelColor (0, 0, 4, 0));
+    buffer.set_pixel (0, 0, PixelColor (2, 0, 0, 1));
+    buffer.set_pixel (1, 1, PixelColor (0, 2, 0, 0.5f));
+    buffer.set_pixel (4, 2, PixelColor (-0.25f, 1, 3, 1));
+    var revision = buffer.revision;
+    var region = PixelRegion (0, 0, 5, 3);
+    var nearest = buffer.sample_region (region, 2, true);
+    assert (nearest.width == 3 && nearest.height == 2);
+    assert (nearest.get_pixel (0, 0).green == 2 && nearest.get_pixel (0, 0).alpha == 0.5f);
+    assert (nearest.get_pixel (2, 1).red == -0.25f);
+    var filtered = buffer.sample_region (region, 2, false);
+    var mixed = filtered.get_pixel (0, 0);
+    assert (Math.fabs (mixed.red - 4.0 / 3) < 0.00001);
+    assert (Math.fabs (mixed.green - 2.0 / 3) < 0.00001);
+    assert (mixed.blue == 0 && mixed.alpha == 0.375f);
+    assert (filtered.get_pixel (2, 1).blue == 3);
+    assert (filtered.get_pixel (1, 0).alpha == 0 && filtered.get_pixel (1, 0).blue == 0);
+    assert (buffer.sample_region (region, 1, false).bytes.compare (buffer.snapshot ().bytes) == 0);
+    var offset = buffer.sample_region (PixelRegion (1, 1, 4, 2), 2, false);
+    assert (offset.width == 2 && offset.height == 1 && offset.get_pixel (0, 0).green == 2);
+    var stop = new Cancellable ();
+    stop.cancel ();
+    try {
+        buffer.sample_region (region, 2, false, stop);
+        assert_not_reached ();
+    } catch (IOError.CANCELLED error) {
+        assert (buffer.revision == revision);
+    }
+    try {
+        buffer.sample_region (region, 0, false);
+        assert_not_reached ();
+    } catch (IOError.INVALID_ARGUMENT error) {
+        assert (buffer.revision == revision);
+    }
+}
+
 /** Runs the focused public Vala binding tests without requiring GTK or a worker. */
 int main (string[] args) {
     try {
@@ -174,6 +215,7 @@ int main (string[] args) {
         verify_regions ();
         verify_precision ();
         verify_storage_limits ();
+        verify_sampling ();
     } catch (Error error) {
         stderr.printf ("%s\n", error.message);
         return 1;

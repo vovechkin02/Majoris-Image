@@ -147,7 +147,7 @@ namespace ImageKit {
             string json;
             FileUtils.get_contents (request_path, out json);
             var request = WorkerRequest.deserialize (json);
-            var options = request.options;
+            var options = request.processing_decode;
             if (request.processing_options.has_jxl_tone_mapping () &&
                 !operation.supports_jxl_tone ()) {
                 throw new ImageError.EXPORT ("JPEG XL tone metadata requires an export operation");
@@ -408,7 +408,7 @@ namespace ImageKit {
             ImageProbe probe;
             var transform = request.transform;
             bool forward_rows = (operation == WorkerOperation.DECODE || operation == WorkerOperation.TILE) &&
-                transform.turns % 4 == 0 && !transform.flip_y && transform.angle == 0 &&
+                transform.rotation () == CropRotation.NONE && !transform.flip_y && transform.angle == 0 &&
                 transform.version != 4;
             try {
                 probe = ImageInspector.inspect_and_prepare_pixels (source, request.hdr_hint,
@@ -448,7 +448,7 @@ namespace ImageKit {
         /** Rejects a mismatched or unavailable frame/page before starting the encoder. */
         private void validate_selection (WorkerRequest request, ImageProbe probe) throws Error {
             var frame = request.selection_mode () == ExportSelection.FRAME;
-            if (frame != probe.animated || request.options.page >= probe.pages ||
+            if (frame != probe.animated || request.processing_decode.page >= probe.pages ||
                 (probe.timed_sequence && !probe.animated)) {
                 throw new ImageError.EXPORT ("The requested image selection is unavailable");
             }
@@ -504,8 +504,8 @@ namespace ImageKit {
                                     throws Error {
             var image = ImageProcessor.render_image (staged ? ImageNative.read_staged_pixels (source) :
                 ImageNative.read_pixels (source), request.transform, edge);
-            if (request.options.sdr_presentation) {
-                image = ToneMapper.map (image, request.options.tone_mapping ());
+            if (request.processing_decode.sdr_presentation) {
+                image = ToneMapper.map (image, request.processing_decode.tone_mapping ());
             }
             ImageNative.write_pixels (image, output);
         }
@@ -514,7 +514,7 @@ namespace ImageKit {
         private void process_source (WorkerOperation operation, string source, string output,
                                      WorkerRequest request, int edge, ImageProbe probe,
                                      Vips.Image? prepared, bool sequence_frame) throws Error {
-            var options = request.options;
+            var options = request.processing_decode;
             if (request.transform.version == 4 && (probe.animated || probe.timed_sequence ||
                 probe.pages > 1 || probe.gain_map || probe.raw || probe.vector)) {
                 throw new ImageError.INVALID_RECIPE ("HLG reference display requires original still samples");
@@ -697,7 +697,7 @@ namespace ImageKit {
         /** Produces a thumbnail in the desktop cache-compatible format. */
         private void write_thumbnail (Vips.Image input, string output, WorkerRequest request,
                                       bool hdr) throws Error {
-            var image = hdr ? ToneMapper.map (input, request.options.tone_mapping ()) : input;
+            var image = hdr ? ToneMapper.map (input, request.processing_decode.tone_mapping ()) : input;
             Vips.Image srgb;
             ImageProcessor.check (Vips.colorspace (image, out srgb, 22, null));
             ImageNative.tag_srgb (srgb);

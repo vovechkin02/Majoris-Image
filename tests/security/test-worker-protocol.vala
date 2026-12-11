@@ -1147,7 +1147,13 @@ private void verify_typed_policy_round_trip () {
         assert (parsed.export_selection == "frame" && parsed.options.page == 2);
         assert (parsed.options.tone_mapping () == ToneMappingMode.BRIGHT);
         assert (parsed.options.tone_mode == "bright");
+        assert (parsed.processing_decode.tone_mapping () == ToneMappingMode.BRIGHT);
+        assert (parsed.processing_decode.page == 2);
+        parsed.options.page = 3;
         parsed.options.tone_mode = "unknown";
+        assert (parsed.processing_decode.page == 2);
+        assert (parsed.processing_decode.tone_mapping () == ToneMappingMode.BRIGHT);
+        assert (parsed.processing_decode.to_legacy ().tone_mode == "bright");
         assert (parsed.options.tone_mapping () == ToneMappingMode.AUTOMATIC);
         try {
             parsed.options.set_tone_mapping (ToneMappingMode.INVALID);
@@ -1158,6 +1164,54 @@ private void verify_typed_policy_round_trip () {
         assert (ExportSelection.from_token ("invalid") == ExportSelection.INVALID);
     } catch (Error error) {
         assert_not_reached ();
+    }
+}
+
+/** Checks all decode fields, defaults, unknown tokens and independent worker snapshots. */
+private void verify_decode_settings_snapshot () {
+    try {
+        var defaults = new DecodeOptions ();
+        var restored = DecodeSettings.from_legacy (defaults).to_legacy ();
+        assert (Json.to_string (Json.gobject_serialize (defaults), false) ==
+            Json.to_string (Json.gobject_serialize (restored), false));
+        var legacy = new DecodeOptions ();
+        legacy.page = 3;
+        legacy.required_capabilities = ImageCapabilities.STILL | ImageCapabilities.COLOR_MANAGED;
+        legacy.allow_regions = false;
+        legacy.preview_size = 321;
+        legacy.raw_preview_first = false;
+        legacy.raw_preview_only = true;
+        legacy.raw_quality = 0;
+        legacy.camera_white_balance = false;
+        legacy.sdr_presentation = true;
+        legacy.icc_environment = "74657374=1";
+        legacy.icc_visualization_profile = "dGVzdA==";
+        legacy.sequence_frames = 7;
+        legacy.source_hdr = 1;
+        foreach (var token in new string[] { "automatic", "highlights", "bright", "unknown", "" }) {
+            legacy.tone_mode = token;
+            var settings = DecodeSettings.from_legacy (legacy);
+            var copy = settings.to_legacy ();
+            assert (Json.to_string (Json.gobject_serialize (legacy), false) ==
+                Json.to_string (Json.gobject_serialize (copy), false));
+            assert (copy.sequence_frames == 7 && copy.source_hdr == 1);
+            assert (settings.tone_mapping () == ToneMappingMode.for_decode (token));
+            copy.page = 9;
+            copy.set_tone_mapping (ToneMappingMode.BRIGHT);
+            assert (settings.page == 3 && settings.tone_token () == token);
+            assert (legacy.page == 3 && legacy.tone_mode == token);
+        }
+        // Unknown decode tokens retain the historic automatic fallback on the wire.
+        var request = new WorkerRequest ();
+        request.options.tone_mode = "unknown";
+        var parsed = WorkerRequest.deserialize (request.serialize ());
+        assert (parsed.processing_decode.tone_mapping () == ToneMappingMode.AUTOMATIC);
+        assert (parsed.processing_decode.to_legacy ().tone_mode == "unknown");
+        var fallback = WorkerRequest.deserialize (new WorkerRequest ().serialize ());
+        assert (fallback.processing_decode.tone_mapping () == ToneMappingMode.AUTOMATIC);
+        assert (fallback.processing_decode.to_legacy ().tone_mode == "automatic");
+    } catch (Error failure) {
+        error ("Decode settings snapshot failed: %s", failure.message);
     }
 }
 
@@ -1205,6 +1259,7 @@ private void verify_encoder_settings_snapshot () {
 
 int main () {
     verify_encoder_settings_snapshot ();
+    verify_decode_settings_snapshot ();
     verify_typed_policy_round_trip ();
     verify_format_inventory ();
     verify_layout_compatibility ();

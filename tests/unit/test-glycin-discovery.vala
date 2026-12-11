@@ -67,10 +67,22 @@ private void verify_mime_matching () {
     assert (!GlycinDiscovery.matches ("image/png", null));
 }
 
+/** Checks the production discovery entry point without requiring specific installed loaders. */
+private void verify_default_discovery () {
+    var mimes = GlycinDiscovery.discover ();
+    for (var index = 0; index < mimes.length; index++) {
+        assert (mimes[index].has_prefix ("image/"));
+        if (index > 0) {
+            assert (strcmp (mimes[index - 1], mimes[index]) < 0);
+        }
+    }
+}
+
 /** Registers the focused loader discovery tests. */
 int main (string[] args) {
     Test.init (ref args);
     Test.add_func ("/glycin-discovery/precedence", verify_discovery);
     Test.add_func ("/glycin-discovery/mime-matching", verify_mime_matching);
+    Test.add_func ("/glycin-discovery/default-roots", verify_default_discovery);
     return Test.run ();
 }

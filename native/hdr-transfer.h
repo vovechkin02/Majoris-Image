@@ -10,6 +10,9 @@
 /** Returns the common luminance placement for the legacy tone mode (0, 1 or 2). */
 double image_codec_tone_placement(int mode);
 
+/** Places HDR luminance in SDR while retaining extended linear working chroma for ICC LUT encoding. */
+bool image_codec_tone_map_unbounded_rgb(const double rgb[3], int mode, double output[3]);
+
 /** Maps linear destination RGB using normalized colorant luminance weights. */
 bool image_codec_tone_map_weighted_rgb(const double rgb[3], const double weights[3],
                                        int mode, double output[3]);

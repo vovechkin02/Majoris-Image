@@ -68,6 +68,14 @@ geometry and canvas tests also exercise the separated byte budget, exact crop
 output coordinates and large canvas dirty-tile updates. These new compiled
 checks are required, not recorded as passed until executed on the target stack.
 
+The 0.1.22 suite retains the original actual-size and tiny-region phases and
+adds 4 MP regional export, rotated/mirrored 24 MP PNG import, complete fitted
+canvas coverage and fitted dirty-region rendering. Reduced sampling tests
+cover partial edge blocks, HDR values, straight-alpha filtering, cancellation,
+all 16 exact import orientations, and resolution/filter changes. The nine
+phase measurements remain mandatory in three isolated benchmark repetitions.
+See [large-raster qualification](large-raster.md).
+
 ## Mutable pixel storage (0.1 Priority 7)
 
 `Mutable pixel storage and snapshots` exercises the public Vala bindings for
@@ -448,9 +456,32 @@ cache regressions.
 meson test -C build --print-errorlogs \
   'Bounded worker output validation' \
   'Worker timeout, cancellation, crash and response validation' \
-  'Cross-process thumbnail publication'
+  'Cross-process thumbnail publication' \
+  'Shared desktop thumbnail cache integration'
 ```
 
+The desktop cache suite also checks exact-tier lookup, larger-tier reuse,
+sandboxed reduction, weak and strong identity, and original-source changes
+during reduction. The native PNG test verifies donor identity inheritance. Both installed package
+cycles compile the same public desktop-cache client against installed VAPI and
+run the cross-process suite. The separate performance workload uses a generated
+4000 × 3000 JPEG, three independent isolated runs and four measured cache
+paths: original-source generation, exact hit, larger-tier reduction and
+already-fitting larger-tier reuse. It checks dimensions, URI, strong stamp,
+publication and donor preservation. Each observation measures wall-clock
+client invocation latency (including process startup and output reading), and
+counts instrumented Bubblewrap starts; no decoder is expected on either hit.
+The already-fitting scenario stages previously generated valid thumbnail bytes
+in a larger tier. Setup of the larger donor is outside the measured interval.
+The workload does not report GPU, worker or process RSS, or claim matched
+performance acceptance.
+
+```sh
+meson test -C build --benchmark --print-errorlogs 'Shared desktop thumbnail cache performance'
+```
+
+The full release and publication gates require all twelve thumbnail observations
+in addition to the existing twenty-seven raster observations.
 The direct tests inject faults at specific system calls in the production
 reader. The sandbox suite also cancels and truncates a read after the worker has
 exited. The performance suite includes an isolated comparison against the

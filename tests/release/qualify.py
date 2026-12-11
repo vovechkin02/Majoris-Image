@@ -18,12 +18,21 @@ from verify_raw_fixtures import verify as verify_raw
 RASTER_SAMPLES = 3
 RASTER_BENCHMARKS = {
     "Large mutable raster import and export performance": (
-        "export-24mp", "import-24mp", "region-export",
+        "export-24mp", "import-24mp", "region-export", "region-export-4mp", "import-24mp-rotated",
     ),
     "GTK large mutable canvas presentation performance": (
-        "canvas-24mp-visible", "canvas-24mp-dirty",
+        "canvas-24mp-visible", "canvas-24mp-dirty", "canvas-24mp-fit", "canvas-24mp-fit-dirty",
     ),
 }
+
+THUMBNAIL_BENCHMARK = "Shared desktop thumbnail cache performance"
+THUMBNAIL_PHASES = {
+    "thumbnail-cold": 1,
+    "thumbnail-exact-hit": 0,
+    "thumbnail-larger-reduce": 1,
+    "thumbnail-larger-fit": 0,
+}
+THUMBNAIL_SAMPLES = 3
 
 CORE_TESTS = {
     "Source declaration documentation",
@@ -372,14 +381,44 @@ def read_raster_measurements(log: Path) -> dict:
     return measurements
 
 
+def read_thumbnail_measurements(log: Path) -> dict:
+    """Require ordered positive timings and the expected sandbox start counts."""
+    outputs = []
+    for line in log.read_text(encoding="utf-8").splitlines():
+        record = json.loads(line)
+        if record["name"].split(" / ")[-1] == THUMBNAIL_BENCHMARK:
+            outputs.append(record.get("stdout"))
+    if len(outputs) != 1 or not isinstance(outputs[0], str):
+        raise ValueError("Missing or duplicate thumbnail benchmark output")
+    rows = []
+    for line in outputs[0].splitlines():
+        if not line.startswith("Thumbnail-phase"):
+            continue
+        match = re.fullmatch(
+            r"Thumbnail-phase ([a-z0-9-]+) elapsed_us=(\d+) worker_starts=(\d+)", line,
+        )
+        if match is None:
+            raise ValueError("Malformed thumbnail measurement")
+        rows.append(match.groups())
+    if tuple(row[0] for row in rows) != tuple(THUMBNAIL_PHASES) * THUMBNAIL_SAMPLES:
+        raise ValueError("Missing, duplicate or unordered thumbnail phases")
+    measurements = {}
+    for phase, elapsed, starts in rows:
+        elapsed, starts = int(elapsed), int(starts)
+        if elapsed <= 0 or starts != THUMBNAIL_PHASES[phase]:
+            raise ValueError(f"Invalid thumbnail measurement: {phase}")
+        measurements.setdefault(phase, []).append({"elapsed_us": elapsed, "worker_starts": starts})
+    return measurements
+
+
 def verify_performance_results(build: Path) -> dict:
     """Execute every registered performance benchmark and bind the fresh log."""
     selected = {
         item["name"] for item in load_json(build / "meson-info/intro-benchmarks.json")
         if any(suite.rsplit(":", 1)[-1] == "performance" for suite in item["suite"])
     }
-    if not RASTER_BENCHMARKS.keys() <= selected:
-        raise ValueError("Required large-raster benchmarks are not registered")
+    if not (RASTER_BENCHMARKS.keys() | {THUMBNAIL_BENCHMARK}) <= selected:
+        raise ValueError("Required raster or thumbnail benchmarks are not registered")
     candidates = performance_logs(build)
     for path in candidates:
         path.unlink(missing_ok=True)
@@ -396,6 +435,7 @@ def verify_performance_results(build: Path) -> dict:
         "sha256": hashlib.sha256(logs[0].read_bytes()).hexdigest(),
         "benchmarks": sorted(selected),
         "raster_measurements": read_raster_measurements(logs[0]),
+        "thumbnail_measurements": read_thumbnail_measurements(logs[0]),
     }
 
 

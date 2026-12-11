@@ -1,5 +1,5 @@
 namespace ImageKit {
-    /** Headless PNG generation and a shared, private disk cache. */
+    /** Headless PNG generation with private preview and shared desktop caches. */
     public sealed class ThumbnailService : Object {
         internal const string STAMP_ATTRIBUTES = "standard::type,standard::size,etag::value,id::file,time::modified,time::modified-usec,time::changed,time::changed-usec";
         private const int MAX_PNG = 8 * 1024 * 1024;
@@ -82,6 +82,9 @@ namespace ImageKit {
                         }
                         var cached = yield read_cached (saved, edge, stop);
                         if (cached != null) {
+                            if (key != (yield source.stamp (stop))) {
+                                throw new ImageError.SOURCE_CHANGED ("Image changed while reading its thumbnail");
+                            }
                             return cached;
                         }
                     }
@@ -149,7 +152,7 @@ namespace ImageKit {
         }
 
         /** Resolves the standard directory name without accepting arbitrary path components. */
-        private static string desktop_directory (ThumbnailSize size) throws Error {
+        internal static string desktop_directory (ThumbnailSize size) throws Error {
             switch (size) {
                 case ThumbnailSize.NORMAL:
                     return "normal";
@@ -248,6 +251,45 @@ namespace ImageKit {
                 source, info, stop);
         }
 
+        /** Reuses the nearest larger valid entry, reducing pixels only inside the worker. */
+        private async Bytes? reuse_larger (ImageSource source, ThumbnailSize size,
+                                           FileInfo info, Cancellable stop) throws Error {
+            ThumbnailSize[] tiers = { ThumbnailSize.LARGE, ThumbnailSize.EXTRA_LARGE,
+                ThumbnailSize.DOUBLE_EXTRA_LARGE };
+            foreach (var tier in tiers) {
+                if ((int) tier <= (int) size) {
+                    continue;
+                }
+                var candidate = yield read_desktop (desktop_entry (source, desktop_directory (tier)),
+                    (int) tier, source, info, stop);
+                if (candidate == null) {
+                    continue;
+                }
+                // Small originals can already fit the requested tier. Never upscale them.
+                if (valid_png (candidate, (int) size)) {
+                    return candidate;
+                }
+                try {
+                    // Stage the validated bytes, not the potentially replaced cache filename.
+                    var staged = yield ImageSource.from_bytes (candidate, stop);
+                    var reduced = yield generate_uncached (staged, (int) size, stop);
+                    var digest = Checksum.compute_for_string (ChecksumType.SHA256,
+                        source_stamp (source.file, info));
+                    return inherit_desktop_identity (reduced, (int) size, candidate,
+                        source.file.get_uri (),
+                        info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED).to_string (),
+                        info.get_size ().to_string (), digest);
+                } catch (IOError.CANCELLED error) {
+                    throw error;
+                } catch (Error error) {
+                    debug ("Larger desktop thumbnail reuse: %s", error.message);
+                    // A failed derivative must not prevent decoding the original source.
+                }
+                yield check_desktop_source (source, source_stamp (source.file, info), stop);
+            }
+            return null;
+        }
+
         /** Reuses a valid desktop PNG or generates and atomically publishes a fresh one. */
         internal async Bytes get_desktop (ImageSource source, ThumbnailSize size,
                                           Cancellable? cancel) throws Error {
@@ -296,14 +338,20 @@ namespace ImageKit {
                         return cached;
                     }
                 }
-                var png = yield generate_uncached (source, (int) size, stop);
+                Bytes? reused = null;
+                if (fd >= 0) {
+                    reused = yield reuse_larger (source, size, info, stop);
+                }
+                var png = reused ?? (yield generate_uncached (source, (int) size, stop));
                 yield check_desktop_source (source, stamp, stop);
                 if (fd >= 0) {
                     try {
-                        var digest = Checksum.compute_for_string (ChecksumType.SHA256, stamp);
-                        png = stamp_desktop (png, (int) size, source.file.get_uri (),
-                            info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED).to_string (),
-                            info.get_size ().to_string (), digest);
+                        if (reused == null) {
+                            var digest = Checksum.compute_for_string (ChecksumType.SHA256, stamp);
+                            png = stamp_desktop (png, (int) size, source.file.get_uri (),
+                                info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED).to_string (),
+                                info.get_size ().to_string (), digest);
+                        }
                         stop.set_error_if_cancelled ();
                         if (safe_directory (desktop_root ().get_path ()) &&
                             safe_directory (saved.get_parent ().get_path ())) {
@@ -342,6 +390,11 @@ namespace ImageKit {
         [CCode (cname = "image_desktop_thumbnail_stamp")]
         private extern static Bytes stamp_desktop (Bytes png, int edge, string uri,
             string mtime, string source_size, string stamp) throws Error;
+
+        /** Retains the donor's actual freshness evidence without promoting weak identity. */
+        [CCode (cname = "image_desktop_thumbnail_inherit_identity")]
+        private extern static Bytes inherit_desktop_identity (Bytes png, int edge, Bytes donor,
+            string uri, string mtime, string source_size, string stamp) throws Error;
 
         /** Reads a thumbnail only when its cached metadata and PNG bytes are valid. */
         private static async Bytes? read_cached (File saved, int edge, Cancellable stop) throws Error {

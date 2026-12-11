@@ -4,7 +4,7 @@ using ImageKit;
 private async void verify_files_preview_workflow (ImageView view, File image, File hdr, File? raw,
     string[] extra) throws Error {
     var registry = new DecoderRegistry ();
-    var thumbnails = new ThumbnailService ();
+    var thumbnails = new ThumbnailGenerator ();
     var options = new DecodeOptions ();
     options.preview_size = 256;
     options.allow_regions = false;
@@ -17,6 +17,11 @@ private async void verify_files_preview_workflow (ImageView view, File image, Fi
     assert (view.document.preview.width <= 256);
     assert (view.scroll_zoom_mode == ScrollZoomMode.CONTROL);
     view.accessible_description = "Selected image preview";
+    // Local files use the shared desktop cache; staged streams use private previews.
+    var local_source = new ImageSource (image);
+    var thumbnail = yield thumbnails.get_desktop (local_source, ThumbnailSize.NORMAL);
+    var cached = yield thumbnails.lookup_desktop (local_source, ThumbnailSize.NORMAL);
+    assert (cached != null && thumbnail.compare (cached) == 0);
     var details = yield registry.inspect (staged);
     assert (details.width == view.document.width);
 

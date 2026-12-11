@@ -752,6 +752,7 @@ namespace ImageKit {
         }
 
         /**
+         * Compatibility export; new consumers use export_image().
          * Exports the currently displayed frame or page, including view rotation and mirroring.
          * Zoom, pan and monitor presentation never affect the saved pixels. Captures the
          * selected document and geometry before yielding; later navigation cannot change them.

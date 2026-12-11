@@ -294,8 +294,9 @@ VipsImage *image_codec_tone_map_for_profile(VipsImage *image, int mode,
         return image_codec_tone_map_for_matrix(linear, mode, &matrix, error);
     }
     if (!matrix_profile && !strcmp(profile_name, "source")) {
-        // Preserve the historical conservative behavior for non-matrix source profiles.
-        return image_codec_tone_map(linear, mode, error);
+        // The actual relative-colorimetric output LUT is applied by export_profile.
+        // Do not first discard colors outside sRGB or infer primaries from a LUT.
+        return image_codec_tone_map_for_lut(linear, mode, error);
     }
     g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                         "Cannot derive destination ICC colorants for tone mapping");

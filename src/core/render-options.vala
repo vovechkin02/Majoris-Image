@@ -1,4 +1,16 @@
 namespace ImageKit {
+    /** Clockwise quarter-turn applied after selecting original-image pixels. */
+    public enum CropRotation {
+        /** Keep the EXIF-oriented source axes. */
+        NONE = 0,
+        /** Rotate clockwise by 90 degrees. */
+        CLOCKWISE_90 = 1,
+        /** Rotate clockwise by 180 degrees. */
+        CLOCKWISE_180 = 2,
+        /** Rotate clockwise by 270 degrees. */
+        CLOCKWISE_270 = 3
+    }
+
     /** Renames one JSON object member without changing its value or wire representation. */
     internal static void rename_json_member (Json.Object object, string from, string to) {
         if (!object.has_member (from)) {
@@ -8,7 +20,7 @@ namespace ImageKit {
         object.remove_member (from);
     }
 
-    /** Versioned non-destructive recipe for image geometry and source interpretation. */
+    /** ABI 3 compatibility geometry and source-interpretation recipe; prefer ImageCrop. */
     public class RenderOptions : Object {
         /** Version of this request or edit recipe used for compatibility validation. */
         public int version { get; set; default = 2; }
@@ -20,13 +32,13 @@ namespace ImageKit {
         public bool flip_x { get; set; }
         /** Whether the image is mirrored across its vertical coordinate axis. */
         public bool flip_y { get; set; }
-        /** Additional arbitrary rotation angle in degrees; validation limits it to -45..45. */
+        /** Compatibility-only arbitrary rotation in degrees; validated to -45..45. */
         public double angle { get; set; }
-        /** Trim rotation corners to the original crop ratio; requires recipe version 3. */
+        /** Compatibility-only straightening trim; requires recipe version 3. */
         public bool straighten_crop { get; set; }
-        /** HLG source reference-display peak in nits; recipe version 4 opts in. */
+        /** Compatibility-only HLG source reference peak; recipe version 4 opts in. */
         public double hlg_display_peak_nits { get; set; default = 1000; }
-        /** HLG source system gamma; zero derives gamma from the configured peak. */
+        /** Compatibility-only HLG source gamma; zero derives gamma from the peak. */
         public double hlg_system_gamma { get; set; default = 1.2; }
         /** Left edge of the normalized crop rectangle in source-relative coordinates. */
         public double crop_x { get; set; }
@@ -42,6 +54,11 @@ namespace ImageKit {
          */
         public void validate () throws Error {
             validate_geometry ();
+        }
+
+        /** Normalizes legacy signed turn counts to the existing typed orthogonal rotation. */
+        internal CropRotation rotation () {
+            return (CropRotation) (((turns % 4) + 4) % 4);
         }
 
         /** Validates recipe geometry and source interpretation. */

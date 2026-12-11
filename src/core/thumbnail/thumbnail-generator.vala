@@ -25,25 +25,18 @@ namespace ImageKit {
         /** Generates a standard-sized thumbnail for the desktop cache owner to publish. */
         public async Bytes generate_desktop (ImageSource source, ThumbnailSize size,
                                                Cancellable? cancel = null) throws Error {
-            switch (size) {
-                case ThumbnailSize.NORMAL:
-                case ThumbnailSize.LARGE:
-                case ThumbnailSize.EXTRA_LARGE:
-                case ThumbnailSize.DOUBLE_EXTRA_LARGE:
-                    return yield generate_uncached (source, (int) size, cancel);
-                default:
-                    throw new IOError.INVALID_ARGUMENT ("Unknown desktop thumbnail size");
-            }
+            ThumbnailService.desktop_directory (size);
+            return yield generate_uncached (source, (int) size, cancel);
         }
 
-        /** Reuses or publishes a standard desktop thumbnail for an accessible persistent source.
+        /** Reuses an exact or larger valid entry, or publishes a newly generated thumbnail.
          * Cache failures fall back to uncached generation; source errors and cancellation propagate. */
         public async Bytes get_desktop (ImageSource source, ThumbnailSize size,
                                         Cancellable? cancel = null) throws Error {
             return yield service.get_desktop (source, size, cancel);
         }
 
-        /** Looks up a validated standard desktop thumbnail without generating a new one. */
+        /** Looks up a validated exact-tier desktop thumbnail without generating a new one. */
         public async Bytes? lookup_desktop (ImageSource source, ThumbnailSize size,
                                             Cancellable? cancel = null) throws Error {
             return yield service.lookup_desktop (source, size, cancel);

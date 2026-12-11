@@ -42,3 +42,12 @@ Run the existing decoder routing, HDR presentation, viewport tile coverage,
 and worker protocol tests, then the full Meson suites and installed ABI checks.
 Source documentation, policy tests, and deterministic packaging are independent
 checks; they do not substitute for compilation or target qualification.
+
+## 0.1.25 discovery test cleanup
+
+The Glycin discovery unit target now compiles the complete production discovery
+module, including the default-root entry point. It checks the sorted, unique
+image MIME inventory without requiring any particular installed loader. The
+`GLYCIN_DISCOVERY_TEST` exclusion is retired. Existing controlled-root tests
+continue verifying precedence, validation and MIME aliases. Client/worker
+and genuine feature-availability definitions are retained.

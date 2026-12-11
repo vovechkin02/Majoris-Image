@@ -219,9 +219,28 @@ private void check_hlg_reference_display () {
     }
 }
 
+/** Normalizes signed legacy quarter turns without changing the serialized recipe. */
+private void check_typed_rotation () {
+    var recipe = new RenderOptions ();
+    foreach (var turns in new int[] { int.MIN, -9, -8, -7, -6, -5, -4, -3, -2, -1,
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, int.MAX }) {
+        recipe.turns = turns;
+        var expected = (CropRotation) (((turns % 4) + 4) % 4);
+        assert (recipe.rotation () == expected);
+        assert (recipe.copy ().turns == turns);
+        try {
+            var parsed = RenderOptions.deserialize (recipe.serialize ());
+            assert (parsed.turns == turns && parsed.rotation () == expected);
+        } catch (Error failure) {
+            error ("Rotation compatibility failed: %s", failure.message);
+        }
+    }
+}
+
 int main (string[] args) {
     Test.init (ref args);
     Test.add_func ("/render-options/property-inventory", check_properties);
+    Test.add_func ("/render-options/typed-rotation", check_typed_rotation);
     Test.add_func ("/render-options/legacy-defaults", check_legacy_defaults);
     Test.add_func ("/render-options/scope-rejection", check_scope_rejection);
     Test.add_func ("/render-options/normalized-preview", check_normalized_preview);

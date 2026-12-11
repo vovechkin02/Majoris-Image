@@ -31,10 +31,10 @@ namespace ImageKit {
         public bool hdr { get; private set; }
         /** Whether source HDR values have been converted for SDR presentation. */
         public bool tone_mapped { get; private set; }
-        /** Retained tone-mapping mode used for SDR previews of this document. */
+        /** Compatibility tone token; new consumers use tone_mapping(). */
         public string tone_mode {
             get {
-                return options.tone_mode;
+                return options.tone_token ();
             }
         }
         /** Returns the effective typed tone policy for this document's SDR presentation. */
@@ -77,7 +77,7 @@ namespace ImageKit {
         public PixelBuffer preview { get; private set; }
         /** Decoder probe metadata used to construct this document. */
         internal ImageProbe probe { get; private set; }
-        private DecodeOptions options;
+        private DecodeSettings options;
         private WorkerClient worker;
         private string identity;
         // Never exported: one incremental Glycin decoder, owned by this document.
@@ -116,7 +116,7 @@ namespace ImageKit {
             this.source = source;
             this.probe = probe;
             this.preview = preview;
-            this.options = options;
+            this.options = DecodeSettings.from_legacy (options);
             this.worker = worker;
             this.identity = identity;
             width = probe.width;
@@ -363,7 +363,7 @@ namespace ImageKit {
             if (route == DecoderRoute.FALLBACK && !animated && index == 0 && preview_edge == 0) {
                 return this;
             }
-            var requested = options.copy ();
+            var requested = options.to_legacy ();
             requested.page = index;
             if (preview_edge != 0) {
                 requested.preview_size = preview_edge;
@@ -440,7 +440,7 @@ namespace ImageKit {
                 return yield render_region (0, 0, width, height,
                     int.max (preview.width, preview.height), false, stop);
             }
-            var requested = options.copy ();
+            var requested = options.to_legacy ();
             requested.sdr_presentation = true;
             return yield new WorkerClient ().render_pixels (preview, null, 0, requested, stop);
         }
@@ -461,7 +461,7 @@ namespace ImageKit {
             return yield render_selected_edit (transform, edge, tone_map, false, cancel);
         }
 
-        /** Renders a complete edit from original selected pixels, bounded to the requested edge. */
+        /** Compatibility recipe preview; new consumers use ImageCrop.render_preview(). */
         public async PixelBuffer render_edit (RenderOptions transform, int edge,
                                                bool tone_map = false,
                                                Cancellable? cancel = null) throws Error {
@@ -485,7 +485,7 @@ namespace ImageKit {
             bool tone_map, bool require_identity, Cancellable? cancel) throws Error {
             transform.validate ();
             var recipe = transform.copy ();
-            var requested = require_identity ? export_decode_options () : options.copy ();
+            var requested = require_identity ? export_decode_options () : options.to_legacy ();
             requested.source_hdr = hdr ? 1 : 0;
             var route = DecoderRoute.from_label (decoder);
             if (identity != "" && DecoderTiming.uses_known_frame_count (decoder)) {
@@ -525,7 +525,7 @@ namespace ImageKit {
 
         /** Copies the selected decode settings without retaining preview-only policies. */
         internal DecodeOptions export_decode_options () {
-            var request = options.copy ();
+            var request = options.to_legacy ();
             request.page = animated ? frame : page;
             request.preview_size = 0;
             request.raw_preview_only = false;

@@ -431,7 +431,12 @@ namespace ImageKit {
                 var generator = new Json.Generator ();
                 generator.set_root (node);
                 probe.metadata = generator.to_data (null);
-                var document = new ImageDocument (source, probe, new PixelBuffer (width, height, bytes),
+                var preview = new PixelBuffer (width, height, bytes);
+                preview.record_color_provenance (tagged ? PixelColorProvenance.UNVERIFIED_ICC :
+                    verified ? PixelColorProvenance.CANONICAL :
+                    provenance == GlycinColorProvenance.UNKNOWN ? PixelColorProvenance.UNKNOWN :
+                    PixelColorProvenance.ASSUMED_SRGB);
+                var document = new ImageDocument (source, probe, preview,
                     request, new WorkerClient (), identity);
                 if (animation != null && identity != "") {
                     // Retain at most one decoder per document; only validated frames
@@ -490,7 +495,7 @@ namespace ImageKit {
             var edits = transform.copy ();
             var requested = options.copy ();
             var edge = requested.preview_size;
-            var needs_geometry = edits.turns % 4 != 0 || edits.flip_x ||
+            var needs_geometry = edits.rotation () != CropRotation.NONE || edits.flip_x ||
                 edits.flip_y || edits.angle != 0;
             if (!needs_geometry) {
                 var document = yield open (source, requested, stop, original, seconds,
@@ -503,9 +508,11 @@ namespace ImageKit {
             FileIOStream storage;
             var pixels = ImageSource.own_temporary (File.new_tmp (
                 "majoris-image-crop-pixels-XXXXXX", out storage));
+            PixelColorProvenance provenance;
             try {
-                yield open (source, requested, stop, original, seconds, animation, edits,
+                var decoded = yield open (source, requested, stop, original, seconds, animation, edits,
                     false, null, null, storage.output_stream);
+                provenance = decoded.preview.color_provenance;
                 yield storage.close_async (Priority.DEFAULT, stop);
             } finally {
                 if (!storage.is_closed ()) {
@@ -528,6 +535,7 @@ namespace ImageKit {
                 if (identity != "" && identity != (yield source.stamp (stop))) {
                     throw new ImageError.SOURCE_CHANGED ("Image changed during Glycin rendering");
                 }
+                result.record_color_provenance (provenance);
                 return result;
             } finally {
                 WorkerClient.cleanup (output);

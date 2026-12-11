@@ -47,6 +47,28 @@ static void verify_working_curve(void)
     assert(!image_codec_tone_map_rgb(neutral, 1, 3, output));
 }
 
+/** Checks luminance-only placement before the destination LUT performs color conversion. */
+static void verify_unbounded_curve(void)
+{
+    const double samples[] = {-.2, 2.4, .1};
+    const double luminance = .2126 * samples[0] + .7152 * samples[1] + .0722 * samples[2];
+    const double bad[] = {NAN, 0, 1};
+    double output[3];
+    for (int mode = 0; mode < 3; mode++) {
+        double placement = image_codec_tone_placement(mode);
+        assert(image_codec_tone_map_unbounded_rgb(samples, mode, output));
+        for (unsigned channel = 0; channel < 3; channel++) {
+            assert(fabs(output[channel] - samples[channel] * placement /
+                (1 + luminance * placement)) < 1e-12);
+        }
+        assert(output[0] < 0);
+        assert(fabs(.2126 * output[0] + .7152 * output[1] + .0722 * output[2] -
+            luminance * placement / (1 + luminance * placement)) < 1e-12);
+    }
+    assert(!image_codec_tone_map_unbounded_rgb(bad, 0, output));
+    assert(!image_codec_tone_map_unbounded_rgb(samples, 3, output));
+}
+
 /** Ensures export gamut mapping preserves colors that are outside SDR sRGB. */
 static void verify_destination_gamut(void)
 {
@@ -294,6 +316,7 @@ static void verify_optimized_compression(void)
 int main(void)
 {
     verify_working_curve();
+    verify_unbounded_curve();
     verify_destination_gamut();
     verify_weighted_curve();
     neutral_reference(IMAGE_PRESENTATION_SRGB_TONE_MAPPED, 2, 3.2 / 4.2);

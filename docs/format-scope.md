@@ -63,12 +63,16 @@ reconstruction and generation for conversion remain required. Explicit
 HDR-to-SDR or alpha-loss requests are necessary when a destination cannot
 preserve the source. Display P3/Rec.2020, ICC/CICP and supported native ICC.2
 interpretation remain available; unverified generic Glycin 1 ICC output cannot
-be treated as verified source color. Source-preserving typed conversion rejects
-such a fallback document; the staged-export boundary also rejects tagged or
-unverified-transfer fallback pixels for explicitly chosen destinations.
+be treated as verified source color. Typed conversion rejects such a fallback document even for an explicit
+output profile; the staged-export boundary independently rejects tagged or
+unverified-transfer fallback pixels. Immutable and mutable buffer exports
+retain and enforce the same color interpretation evidence.
 HDR-to-SDR export maps within sRGB, Display P3, Rec.2020, Adobe RGB, ProPhoto
 RGB or a validated compatible matrix ICC gamut, without clipping wide working
-samples back to sRGB. Ordinary source-preserving SDR TIFF page conversion
+samples back to sRGB. Compatible non-matrix SDR ICC output defers gamut
+mapping to the actual relative-colorimetric LUT after luminance placement;
+it does not promise a general perceptual gamut-boundary solver.
+Ordinary source-preserving SDR TIFF page conversion
 retains compatible page-local ICC profiles; common Rec.2020 staging for other
 sequences does not promise preservation of arbitrary colors outside that gamut
 or independent timed-frame profiles. Native HDR texture submission is not proof of physical HDR output.

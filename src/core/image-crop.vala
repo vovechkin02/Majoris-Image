@@ -1,16 +1,4 @@
 namespace ImageKit {
-    /** Clockwise quarter-turn applied after selecting original-image pixels. */
-    public enum CropRotation {
-        /** Keep the EXIF-oriented source axes. */
-        NONE = 0,
-        /** Rotate clockwise by 90 degrees. */
-        CLOCKWISE_90 = 1,
-        /** Rotate clockwise by 180 degrees. */
-        CLOCKWISE_180 = 2,
-        /** Rotate clockwise by 270 degrees. */
-        CLOCKWISE_270 = 3
-    }
-
     /** Immutable rectangular crop of one selected original-resolution image. */
     public sealed class ImageCrop : Object {
         /** Selected still, page or composited frame; retained independently of the viewer. */
@@ -86,7 +74,19 @@ namespace ImageKit {
             if (!PixelBuffer.supports_dimensions (width, height)) {
                 throw new ImageError.MEMORY ("Crop exceeds the immutable pixel buffer budget");
             }
-            var pixels = yield document.render_crop_pixels (create_recipe (), cancel);
+            var route = DecoderRoute.from_label (document.decoder);
+            bool fallback = route == DecoderRoute.FALLBACK ||
+                (document.animated && document.mime_type == "image/apng" &&
+                document.decoder != "apng-native");
+            PixelBuffer pixels;
+            int edge = int.max (width, height);
+            if (fallback && edge <= 4096) {
+                // The file-backed fallback geometry route requires a positive edge.
+                // An edge equal to the exact output extent must not resample the crop.
+                pixels = yield document.render_edit (create_recipe (), edge, false, cancel);
+            } else {
+                pixels = yield document.render_crop_pixels (create_recipe (), cancel);
+            }
             if (pixels.width != width || pixels.height != height) {
                 throw new ImageError.INVALID_RESPONSE ("Crop did not return its exact pixel dimensions");
             }

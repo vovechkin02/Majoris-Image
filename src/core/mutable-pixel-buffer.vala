@@ -18,6 +18,8 @@ namespace ImageKit {
         public PixelFormat format { get; private set; }
         /** Explicit source range, independent of the monitor or storage precision. */
         public ImageDynamicRange dynamic_range { get; private set; }
+        /** Least certain color interpretation of any pixels imported into this raster. */
+        public PixelColorProvenance color_provenance { get; private set; default = PixelColorProvenance.CANONICAL; }
         /** Packed row width in bytes. */
         public int stride { get; private set; }
         /** Number of committed writes; initial content has revision zero. */
@@ -100,15 +102,26 @@ namespace ImageKit {
             var stop = cancel ?? new Cancellable ();
             stop.set_error_if_cancelled ();
             var result = new MutablePixelBuffer (crop.width, crop.height, format, crop.dynamic_range);
-            int tile_width = int.min (4096, crop.width);
+            // Decode native PNG in source-row order, including when the destination
+            // is rotated or mirrored. Apply exact integer orientation during packing.
+            bool forward_png = crop.document.mime_type == "image/png" &&
+                DecoderRoute.from_label (crop.document.decoder) == DecoderRoute.WORKER &&
+                !crop.document.animated && !crop.document.timed_sequence;
+            ImageCrop? orientation = null;
+            var source_crop = crop;
+            if (forward_png && (crop.rotation != CropRotation.NONE || crop.flip_x || crop.flip_y)) {
+                source_crop = new ImageCrop (crop.document, crop.region);
+                orientation = crop;
+            }
+            int tile_width = forward_png ? source_crop.width : int.min (4096, source_crop.width);
             int strip_height = int.min (4096, IMPORT_STRIP_BYTES / (tile_width * 16));
-            for (int y = 0; y < crop.height; y += strip_height) {
-                int rows = int.min (strip_height, crop.height - y);
-                for (int x = 0; x < crop.width; x += tile_width) {
+            for (int y = 0; y < source_crop.height; y += strip_height) {
+                int rows = int.min (strip_height, source_crop.height - y);
+                for (int x = 0; x < source_crop.width; x += tile_width) {
                     stop.set_error_if_cancelled ();
-                    int columns = int.min (tile_width, crop.width - x);
-                    var pixels = yield crop.render_region (PixelRegion (x, y, columns, rows), stop);
-                    yield result.import_strip (pixels, x, y, stop);
+                    int columns = int.min (tile_width, source_crop.width - x);
+                    var pixels = yield source_crop.render_region (PixelRegion (x, y, columns, rows), stop);
+                    yield result.import_strip (pixels, x, y, stop, orientation);
                 }
             }
             yield crop.document.verify_export_source (stop);
@@ -117,12 +130,13 @@ namespace ImageKit {
         }
 
         /** Copies a decoded strip in short owner-context batches to keep GTK responsive. */
-        private async void import_strip (PixelBuffer pixels, int left, int top, Cancellable stop)
-                                         throws Error {
+        private async void import_strip (PixelBuffer pixels, int left, int top, Cancellable stop,
+                                         ImageCrop? orientation) throws Error {
             int batch_rows = int.max (1, 32768 / pixels.width);
             for (int y = 0; y < pixels.height; y += batch_rows) {
                 stop.set_error_if_cancelled ();
-                import_pixels (pixels, left, top, y, int.min (batch_rows, pixels.height - y), stop);
+                import_pixels (pixels, left, top, y, int.min (batch_rows, pixels.height - y), stop,
+                    orientation);
                 var idle = new IdleSource ();
                 idle.set_callback (() => {
                     import_strip.callback ();
@@ -133,21 +147,87 @@ namespace ImageKit {
             }
         }
 
-        /** Copies validated canonical rows into a not-yet-published raster. */
+        /** Copies canonical rows into a private raster, optionally applying an exact orientation. */
         private void import_pixels (PixelBuffer pixels, int left, int top, int first_row,
-                                    int row_count, Cancellable? cancel) throws Error {
-            validate_region (PixelRegion (left, top, pixels.width, pixels.height));
+                                    int row_count, Cancellable? cancel,
+                                    ImageCrop? orientation = null) throws Error {
+            if ((int) pixels.color_provenance > (int) color_provenance) {
+                color_provenance = pixels.color_provenance;
+            }
+            int origin, column_step, row_step;
+            import_layout (PixelRegion (left, top, pixels.width, pixels.height), orientation,
+                out origin, out column_step, out row_step);
             unowned uint8[] source = pixels.bytes.get_data ();
             for (int y = first_row; y < first_row + row_count; y++) {
                 cancel?.set_error_if_cancelled ();
+                int destination = origin + y * row_step;
                 for (var x = 0; x < pixels.width; x++) {
                     var color = PixelStorage.read (PixelFormat.RGBA32F, source,
                         y * pixels.stride + x * 16);
                     validate_color (color);
-                    PixelStorage.write (format, storage,
-                        (top + y) * stride + (left + x) * pixel_bytes, color);
+                    PixelStorage.write (format, storage, destination, color);
+                    destination += column_step;
                 }
             }
+        }
+
+        /** Resolves validated source-strip coordinates to signed packed destination strides. */
+        private void import_layout (PixelRegion part, ImageCrop? orientation,
+                                    out int origin, out int column_step, out int row_step) throws Error {
+            column_step = pixel_bytes;
+            row_step = stride;
+            int x = part.x;
+            int y = part.y;
+            if (orientation == null) {
+                validate_region (part);
+            } else {
+                int source_width = orientation.region.width;
+                int source_height = orientation.region.height;
+                if (!part.is_within (source_width, source_height) ||
+                    width != orientation.width || height != orientation.height) {
+                    throw new IOError.INVALID_ARGUMENT ("Invalid oriented import strip");
+                }
+                switch (orientation.rotation) {
+                    case CropRotation.CLOCKWISE_90:
+                        x = source_height - 1 - part.y;
+                        y = part.x;
+                        column_step = stride;
+                        row_step = -pixel_bytes;
+                        break;
+                    case CropRotation.CLOCKWISE_180:
+                        x = source_width - 1 - part.x;
+                        y = source_height - 1 - part.y;
+                        column_step = -pixel_bytes;
+                        row_step = -stride;
+                        break;
+                    case CropRotation.CLOCKWISE_270:
+                        x = part.y;
+                        y = source_width - 1 - part.x;
+                        column_step = -stride;
+                        row_step = pixel_bytes;
+                        break;
+                    default:
+                        break;
+                }
+                bool swapped = (int) orientation.rotation % 2 != 0;
+                if (orientation.flip_x) {
+                    x = width - 1 - x;
+                    if (swapped) {
+                        row_step = -row_step;
+                    } else {
+                        column_step = -column_step;
+                    }
+                }
+                if (orientation.flip_y) {
+                    y = height - 1 - y;
+                    if (swapped) {
+                        column_step = -column_step;
+                    } else {
+                        row_step = -row_step;
+                    }
+                }
+            }
+            origin = y * stride + x * pixel_bytes;
         }
 
         /** Reads a single pixel in linear sRGB with straight alpha. */
@@ -268,7 +348,77 @@ namespace ImageKit {
                 }
             }
             cancel?.set_error_if_cancelled ();
-            return new PixelBuffer (region.width, region.height, new Bytes.take ((owned) result));
+            var pixels = new PixelBuffer (region.width, region.height, new Bytes.take ((owned) result));
+            pixels.record_color_provenance (color_provenance);
+            return pixels;
+        }
+
+        /**
+         * Returns a reduced canonical snapshot for presentation, with one sample per
+         * step-by-step block (including partial edge blocks). Nearest selects the
+         * central source pixel; filtered sampling averages premultiplied linear light.
+         * This never changes the source or applies display tone mapping.
+         */
+        public PixelBuffer sample_region (PixelRegion region, int step, bool nearest,
+                                          Cancellable? cancel = null) throws Error {
+            validate_region (region);
+            cancel?.set_error_if_cancelled ();
+            if (step < 1 || step > MAX_EDGE) {
+                throw new IOError.INVALID_ARGUMENT ("Invalid raster sampling step");
+            }
+            if (step == 1) {
+                return snapshot_region (region, cancel);
+            }
+            int output_width = (region.width + step - 1) / step;
+            int output_height = (region.height + step - 1) / step;
+            if (!PixelBuffer.supports_dimensions (output_width, output_height)) {
+                throw new ImageError.MEMORY ("Sampled region exceeds the canonical snapshot budget");
+            }
+            var result = new uint8[output_width * output_height * 16];
+            for (var y = 0; y < output_height; y++) {
+                cancel?.set_error_if_cancelled ();
+                int top = region.y + y * step;
+                int rows = int.min (step, region.y + region.height - top);
+                for (var x = 0; x < output_width; x++) {
+                    int left = region.x + x * step;
+                    int columns = int.min (step, region.x + region.width - left);
+                    PixelColor color;
+                    if (nearest) {
+                        color = PixelStorage.read (format, storage,
+                            (top + rows / 2) * stride + (left + columns / 2) * pixel_bytes);
+                    } else {
+                        color = average_block (left, top, columns, rows, cancel);
+                    }
+                    PixelStorage.write (PixelFormat.RGBA32F, result,
+                        (y * output_width + x) * 16, color);
+                }
+            }
+            cancel?.set_error_if_cancelled ();
+            var pixels = new PixelBuffer (output_width, output_height, new Bytes.take ((owned) result));
+            pixels.record_color_provenance (color_provenance);
+            return pixels;
+        }
+
+        /** Averages a bounded source block in premultiplied linear light, then restores straight alpha. */
+        private PixelColor average_block (int left, int top, int columns, int rows,
+                                          Cancellable? cancel) throws Error {
+            double red = 0, green = 0, blue = 0, alpha = 0;
+            for (var y = 0; y < rows; y++) {
+                cancel?.set_error_if_cancelled ();
+                int offset = (top + y) * stride + left * pixel_bytes;
+                for (var x = 0; x < columns; x++) {
+                    var color = PixelStorage.read (format, storage, offset + x * pixel_bytes);
+                    red += (double) color.red * color.alpha;
+                    green += (double) color.green * color.alpha;
+                    blue += (double) color.blue * color.alpha;
+                    alpha += color.alpha;
+                }
+            }
+            if (alpha == 0) {
+                return PixelColor (0, 0, 0, 0);
+            }
+            return PixelColor ((float) (red / alpha), (float) (green / alpha),
+                (float) (blue / alpha), (float) (alpha / ((double) columns * rows)));
         }
 
         /** Rejects empty, negative or out-of-bounds rectangles before offset arithmetic. */

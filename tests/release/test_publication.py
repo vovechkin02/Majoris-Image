@@ -16,7 +16,8 @@ from publication import (
     verify_source_archive,
 )
 from qualify import (CORE_TESTS, GTK_TESTS, RASTER_BENCHMARKS, RASTER_SAMPLES, RELEASE_TESTS,
-                     read_raster_measurements)
+                     THUMBNAIL_BENCHMARK, THUMBNAIL_PHASES, THUMBNAIL_SAMPLES,
+                     read_raster_measurements, read_thumbnail_measurements)
 from source_release import (
     EXECUTABLES,
     ROOT_DIRECTORIES,
@@ -82,12 +83,20 @@ class PublicationTests(unittest.TestCase):
                                  for phase in phases * RASTER_SAMPLES)}
             for name, phases in sorted(RASTER_BENCHMARKS.items())
         ]
+        self.performance_rows.append({
+            "name": THUMBNAIL_BENCHMARK, "result": "OK", "returncode": 0,
+            "stdout": "\n".join(
+                f"Thumbnail-phase {phase} elapsed_us=1000 worker_starts={THUMBNAIL_PHASES[phase]}"
+                for phase in tuple(THUMBNAIL_PHASES) * THUMBNAIL_SAMPLES
+            ),
+        })
         self.performance.write_text("\n".join(json.dumps(row) for row in self.performance_rows))
         self.software["performance_workloads"] = "executed_not_compared"
         self.software["performance_evidence"] = {
             "log": self.performance.name, "sha256": sha256(self.performance),
-            "benchmarks": sorted(RASTER_BENCHMARKS),
+            "benchmarks": sorted(RASTER_BENCHMARKS.keys() | {THUMBNAIL_BENCHMARK}),
             "raster_measurements": read_raster_measurements(self.performance),
+            "thumbnail_measurements": read_thumbnail_measurements(self.performance),
         }
         self.software_path = self.logs / "release-evidence.json"
         self.software_path.write_text(json.dumps(self.software))
@@ -147,6 +156,20 @@ class PublicationTests(unittest.TestCase):
             verify_performance_log(self.logs, self.software)
         self.software["performance_evidence"]["sha256"] = sha256(self.performance)
         with self.assertRaisesRegex(ValueError, "raster phases"):
+            verify_performance_log(self.logs, self.software)
+
+    def test_thumbnail_performance_log(self) -> None:
+        """Reject changed thumbnail evidence even when the new log digest is supplied."""
+        thumbnail = self.performance_rows[-1]
+        thumbnail["stdout"] = thumbnail["stdout"].replace("elapsed_us=1000", "elapsed_us=2000")
+        self.performance.write_text("\n".join(json.dumps(row) for row in self.performance_rows))
+        self.software["performance_evidence"]["sha256"] = sha256(self.performance)
+        with self.assertRaisesRegex(ValueError, "Thumbnail measurements changed"):
+            verify_performance_log(self.logs, self.software)
+        thumbnail["stdout"] = thumbnail["stdout"].replace("worker_starts=0", "worker_starts=1")
+        self.performance.write_text("\n".join(json.dumps(row) for row in self.performance_rows))
+        self.software["performance_evidence"]["sha256"] = sha256(self.performance)
+        with self.assertRaisesRegex(ValueError, "Invalid thumbnail measurement"):
             verify_performance_log(self.logs, self.software)
 
     def test_packages(self) -> None:

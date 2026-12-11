@@ -14,6 +14,16 @@ def check_builder() -> None:
 
     Gtk.init()
     assert ImageKit.DecoderRegistry()
+    decode = ImageKit.DecodeOptions()
+    assert decode.props.tone_mode == "automatic"
+    assert decode.tone_mapping() == ImageKit.ToneMappingMode.AUTOMATIC
+    decode.set_tone_mapping(ImageKit.ToneMappingMode.BRIGHT)
+    assert decode.props.tone_mode == "bright"
+    copied_decode = decode.copy()
+    decode.props.tone_mode = "unknown"
+    assert decode.tone_mapping() == ImageKit.ToneMappingMode.AUTOMATIC
+    assert copied_decode.tone_mapping() == ImageKit.ToneMappingMode.BRIGHT
+    assert int(ImageKit.CropRotation.CLOCKWISE_270) == 3
     conversion = ImageKit.ExportOptions.for_conversion("PNG")
     assert conversion.props.format == "png"
     assert conversion.props.dynamic_range == "fidelity"
@@ -79,6 +89,11 @@ def check_builder() -> None:
     assert canvas.props.buffer is None and canvas.props.show_transparency
     assert canvas.get_accessible_role() == Gtk.AccessibleRole.IMG
     assert callable(ImageKit.MutablePixelBuffer.snapshot)
+    assert callable(ImageKit.MutablePixelBuffer.sample_region)
+    assert canvas.props.presentation_sample_step == 1
+    assert ImageKit.PixelColorProvenance.UNVERIFIED_ICC
+    assert hasattr(ImageKit.PixelBuffer.props, "color_provenance")
+    assert hasattr(ImageKit.MutablePixelBuffer.props, "color_provenance")
     assert ImageKit.MutablePixelBuffer.supports_storage(6000, 4000, ImageKit.PixelFormat.RGBA8)
     assert callable(ImageKit.MutablePixelBuffer.from_document)
     assert callable(ImageKit.MutablePixelBuffer.from_crop)

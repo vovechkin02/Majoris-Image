@@ -68,8 +68,12 @@ when the workflow and its fidelity checks succeed; use `failed` or
 log only when it contains the individual scenario's observations. Run the
 Media cases using actual decoded frame delivery and real Motion/Live Photo
 companions, not a synthetic viewer-only substitute. Paintbrush must exercise real host-owned
-pixel writes, mouse and stylus contacts, snapshot save/reopen, and HDR/SDR
-conversion using the installed ImageCanvas and Core. Record unavailable stylus
+pixel writes, mouse and stylus contacts, snapshot save/reopen, fitted and
+actual-size presentation at both display scales, and HDR/SDR conversion using
+the installed ImageCanvas and Core. Check fallback color provenance when
+importing and exporting edited pixels. Files must demonstrate larger-tier reuse
+and invalidation, retaining observations of worker launches or equivalent
+source-decode instrumentation. Record unavailable stylus
 hardware or an unavailable application as not tested; neither qualifies publication.
 
 For each application choose a representative workload (e.g., opening a

@@ -27,11 +27,25 @@ yield selection.export_to (destination, settings, cancel);
 
 ## Files and desktop
 
-Use `ThumbnailGenerator` or the registered desktop thumbnailer. Standard
-thumbnail cache lookup and publication belong to the desktop infrastructure;
-private arbitrary-size previews use the bounded preview cache. Use `ImageView`
-for full-resolution previews, including HDR. Cancel work when a file selection
-changes. Do not register a second independent image decoder.
+Use `ThumbnailGenerator.get_desktop()` for library-managed standard thumbnails
+of original local files. It handles exact and larger-tier reuse and safe
+publication. `lookup_desktop()` is an exact-tier, decode-free lookup; hosts
+that own publication can use the registered thumbnailer or `generate_desktop()`.
+Use `generate()` for private arbitrary-size previews, including staged streams,
+and `ImageView` for full-resolution previews, including HDR. Cancel work when
+a file selection changes. Do not register a second independent image decoder.
+
+```vala
+var source = new ImageKit.ImageSource (file);
+var generator = new ImageKit.ThumbnailGenerator ();
+var png = yield generator.get_desktop (
+    source, ImageKit.ThumbnailSize.NORMAL, cancel);
+```
+
+Do not assume a cache hit proves that the original is unchanged beyond the
+donor's timestamp and optional stronger stamp. Cache unavailability can still
+return an uncached PNG. The Files example exercises both shared and private APIs;
+installed package qualification also runs the full cross-process cache suite.
 
 ## Paintbrush
 
@@ -39,7 +53,11 @@ Bind an `ImageCanvas` to a `MutablePixelBuffer`. The host owns tools and undo
 history, handles the canvas pointer signal, and commits validated pixel/region
 writes. Import original-resolution pixels with `MutablePixelBuffer.from_document()`
 or `from_crop()`. Save with `ImageConverter.convert_mutable()` or
-`convert_mutable_region()`; a full float32 snapshot is not required. See
+`convert_mutable_region()`; a full float32 snapshot is not required. Use
+`color_provenance` to surface uncertain fallback color interpretation without
+promoting it to verified source color. Canvas `presentation_sample_step`
+reports presentation-only resolution; input and export remain in original
+pixel coordinates. See
 [large raster limits](large-raster.md).
 
 ## Media

@@ -20,41 +20,61 @@ private async void verify_large_raster (File destination, File region_file) thro
     var pixels = yield crop.render_pixels ();
     assert (pixels.get_pixel (1, 1).red > 0.99f);
     assert (Math.fabs (pixels.get_pixel (1, 1).alpha - 0.5f) < 0.005);
-    started = get_monotonic_time ();
-    var imported = yield MutablePixelBuffer.from_document (document, PixelFormat.RGBA8);
-    report_raster_phase ("import-24mp", started);
-    assert (imported.width == 6000 && imported.height == 4000 && imported.revision == 0);
-    assert (imported.get_pixel (0, 0).green > 0.99f);
-    assert (imported.get_pixel (5999, 3999).red > 0.99f);
-    started = get_monotonic_time ();
-    yield converter.convert_mutable_region (buffer, PixelRegion (5998, 3998, 2, 2),
-        region_file, options);
-    report_raster_phase ("region-export", started);
-    var selected = yield decoder.open (new ImageSource (region_file));
-    assert (selected.width == 2 && selected.height == 2);
-    assert (selected.preview.get_pixel (1, 1).red > 0.99f);
-    var before = yield region_file.load_bytes_async (null, null);
-    var stop = new Cancellable ();
-    stop.cancel ();
-    try {
-        yield converter.convert_mutable (buffer, region_file, options, stop);
-        assert_not_reached ();
-    } catch (IOError.CANCELLED error) {
-        assert ((yield region_file.load_bytes_async (null, null)).compare (before) == 0);
-    }
-    try {
-        yield MutablePixelBuffer.from_document (document, PixelFormat.RGBA8, stop);
-        assert_not_reached ();
-    } catch (IOError.CANCELLED error) {
-        assert (imported.revision == 0);
-    }
-    try {
-        yield converter.convert_mutable_region (buffer, PixelRegion (6000, 0, 1, 1),
+    {
+        started = get_monotonic_time ();
+        var imported = yield MutablePixelBuffer.from_document (document, PixelFormat.RGBA8);
+        report_raster_phase ("import-24mp", started);
+        assert (imported.width == 6000 && imported.height == 4000 && imported.revision == 0);
+        assert (imported.get_pixel (0, 0).green > 0.99f);
+        assert (imported.get_pixel (5999, 3999).red > 0.99f);
+        started = get_monotonic_time ();
+        yield converter.convert_mutable_region (buffer, PixelRegion (5998, 3998, 2, 2),
             region_file, options);
-        assert_not_reached ();
-    } catch (IOError.INVALID_ARGUMENT error) {
-        assert ((yield region_file.load_bytes_async (null, null)).compare (before) == 0);
+        report_raster_phase ("region-export", started);
+        var selected = yield decoder.open (new ImageSource (region_file));
+        assert (selected.width == 2 && selected.height == 2);
+        assert (selected.preview.get_pixel (1, 1).red > 0.99f);
+        var before = yield region_file.load_bytes_async (null, null);
+        var stop = new Cancellable ();
+        stop.cancel ();
+        try {
+            yield converter.convert_mutable (buffer, region_file, options, stop);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert ((yield region_file.load_bytes_async (null, null)).compare (before) == 0);
+        }
+        try {
+            yield MutablePixelBuffer.from_document (document, PixelFormat.RGBA8, stop);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert (imported.revision == 0);
+        }
+        try {
+            yield converter.convert_mutable_region (buffer, PixelRegion (6000, 0, 1, 1),
+                region_file, options);
+            assert_not_reached ();
+        } catch (IOError.INVALID_ARGUMENT error) {
+            assert ((yield region_file.load_bytes_async (null, null)).compare (before) == 0);
+        }
     }
+    started = get_monotonic_time ();
+    yield converter.convert_mutable_region (buffer, PixelRegion (4000, 2000, 2000, 2000),
+        region_file, options);
+    report_raster_phase ("region-export-4mp", started);
+    var large_region = yield decoder.open (new ImageSource (region_file), decode);
+    assert (large_region.width == 2000 && large_region.height == 2000);
+    var corner = yield large_region.render_region (1999, 1999, 1, 1, 1);
+    assert (corner.get_pixel (0, 0).red > 0.99f);
+    assert (Math.fabs (corner.get_pixel (0, 0).alpha - 0.5f) < 0.005);
+    var rotated_crop = new ImageCrop (document, PixelRegion (0, 0, 6000, 4000),
+        CropRotation.CLOCKWISE_90, false, true);
+    started = get_monotonic_time ();
+    var rotated = yield MutablePixelBuffer.from_crop (rotated_crop, PixelFormat.RGBA8);
+    report_raster_phase ("import-24mp-rotated", started);
+    assert (rotated.width == 4000 && rotated.height == 6000 && rotated.revision == 0);
+    assert (rotated.get_pixel (3999, 5999).green > 0.99f);
+    var rotated_corner = rotated.get_pixel (0, 0);
+    assert (rotated_corner.red > 0.99f && Math.fabs (rotated_corner.alpha - 0.5f) < 0.005);
 }
 
 /** Rejects a raster edited while the asynchronous staging transaction is pending. */

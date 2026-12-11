@@ -95,6 +95,27 @@ private async void verify_precision (DecoderRegistry decoder, EncoderRegistry en
     var imported = yield MutablePixelBuffer.from_crop (crop, PixelFormat.RGBA32F);
     assert (imported.width == crop.width && imported.height == crop.height && imported.revision == 0);
     assert (Math.fabs (imported.get_pixel (1, 2).red - sample (rendered, 1, 2, 0)) < 0.0002);
+    // Compare the packed forward-row path against the existing native orientation path.
+    if (!hdr) {
+        for (var turn = 0; turn < 4; turn++) {
+            for (var mirrors = 0; mirrors < 4; mirrors++) {
+                var oriented = new ImageCrop (document, crop.region, (CropRotation) turn,
+                    (mirrors & 1) != 0, (mirrors & 2) != 0);
+                var expected_pixels = yield oriented.render_pixels ();
+                var packed = yield MutablePixelBuffer.from_crop (oriented, PixelFormat.RGBA32F);
+                assert (packed.width == oriented.width && packed.height == oriented.height);
+                var actual_pixels = packed.snapshot ();
+                for (var row = 0; row < packed.height; row++) {
+                    for (var column = 0; column < packed.width; column++) {
+                        for (var channel = 0; channel < 4; channel++) {
+                            assert (Math.fabs (sample (actual_pixels, column, row, channel) -
+                                sample (expected_pixels, column, row, channel)) < 0.0002);
+                        }
+                    }
+                }
+            }
+        }
+    }
     var preview = yield crop.render_preview (3);
     assert (preview.width == 3 && preview.height <= 3);
     var settings = new ConversionOptions (ImageFormat.TIFF);

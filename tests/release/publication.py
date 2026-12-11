@@ -10,7 +10,8 @@ from pathlib import Path
 
 from package_evidence import PACKAGES, command, maintainer, verify_cycle_logs
 from qualify import (CORE_TESTS, GTK_TESTS, RASTER_BENCHMARKS, RELEASE_TESTS,
-                     performance_logs, read_raster_measurements, read_test_results)
+                     THUMBNAIL_BENCHMARK, performance_logs, read_raster_measurements,
+                     read_thumbnail_measurements, read_test_results)
 from source_release import ROOT_DIRECTORIES, source_digest, source_files, source_mode, verify_zip
 from target_qualification import read_json, require, sha256, text, validate
 
@@ -83,11 +84,13 @@ def verify_performance_log(logs: Path, software: dict) -> str:
     require(digest == evidence.get("sha256"), "Performance log changed")
     results = read_test_results(path)
     require(evidence.get("benchmarks") == sorted(results) and
-            RASTER_BENCHMARKS.keys() <= results.keys() and
+            (RASTER_BENCHMARKS.keys() | {THUMBNAIL_BENCHMARK}) <= results.keys() and
             all(result == "OK" for result in results.values()),
             "Incomplete performance qualification")
     require(evidence.get("raster_measurements") == read_raster_measurements(path),
             "Raster measurements changed")
+    require(evidence.get("thumbnail_measurements") == read_thumbnail_measurements(path),
+            "Thumbnail measurements changed")
     return digest
 
 

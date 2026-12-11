@@ -559,6 +559,7 @@ typedef struct {
     int mode;
     int primaries;
     gboolean custom;
+    gboolean defer_gamut;
     ImageHdrIccMatrix matrix;
     double inverse[3][3];
 } ToneMapContext;
@@ -567,6 +568,9 @@ typedef struct {
 static gboolean tone_map_sample(const ToneMapContext *policy, const double rgb[3],
                                  double working[3])
 {
+    if (policy->defer_gamut) {
+        return image_codec_tone_map_unbounded_rgb(rgb, policy->mode, working);
+    }
     if (!policy->custom) {
         return image_codec_tone_map_working_rgb(rgb, policy->primaries, policy->mode, working);
     }
@@ -626,10 +630,11 @@ static int tone_map_generate(VipsRegion *output, void *sequence, void *input,
 
 /** Creates a lazy SDR image without modifying the source or its straight alpha. */
 static VipsImage *tone_map_image(VipsImage *image, int mode, int primaries,
-                                 const ImageHdrIccMatrix *matrix, GError **error)
+                                 const ImageHdrIccMatrix *matrix, gboolean defer_gamut,
+                                 GError **error)
 {
     if (!image || mode < 0 || mode > 2 ||
-        (!matrix && primaries != 1 && primaries != 9 && primaries != 12)) {
+        (!defer_gamut && !matrix && primaries != 1 && primaries != 9 && primaries != 12)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "Invalid tone-mapping input or mode");
         return NULL;
@@ -651,6 +656,7 @@ static VipsImage *tone_map_image(VipsImage *image, int mode, int primaries,
     }
     policy->mode = mode;
     policy->primaries = primaries;
+    policy->defer_gamut = defer_gamut;
     if (matrix) {
         double total = 0;
         for (unsigned channel = 0; channel < 3; channel++) {
@@ -704,7 +710,7 @@ fail:
 VipsImage *image_codec_tone_map_for_primaries(VipsImage *image, int mode, int primaries,
                                              GError **error)
 {
-    return tone_map_image(image, mode, primaries, NULL, error);
+    return tone_map_image(image, mode, primaries, NULL, FALSE, error);
 }
 
 /** Uses validated ICC matrix colorants without altering the working pixel contract. */
@@ -716,7 +722,13 @@ VipsImage *image_codec_tone_map_for_matrix(VipsImage *image, int mode,
                             "Missing destination ICC colorants");
         return NULL;
     }
-    return tone_map_image(image, mode, 0, matrix, error);
+    return tone_map_image(image, mode, 0, matrix, FALSE, error);
+}
+
+/** Places luminance before an actual destination ICC LUT performs gamut conversion. */
+VipsImage *image_codec_tone_map_for_lut(VipsImage *image, int mode, GError **error)
+{
+    return tone_map_image(image, mode, 0, NULL, TRUE, error);
 }
 
 /** Preserves the existing sRGB preview and thumbnail tone-mapping contract. */

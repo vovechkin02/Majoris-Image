@@ -451,6 +451,7 @@ private async void verify_srgb16_fallback (DecoderRegistry registry, string dire
         assert (document.has_alpha == alpha && document.pixel_buffer_bit_depth == 32);
         assert (document.width == 257 && document.height == 129);
         var pixels = document.preview;
+        assert (pixels.color_provenance == PixelColorProvenance.CANONICAL);
         assert (pixels.width == 257 && pixels.height == 129);
         assert (pixels.bytes.get_size () == 257 * 129 * 4 * sizeof (float));
         for (int channel = 0; channel < 4; channel++) {
@@ -469,6 +470,62 @@ private async void verify_srgb16_fallback (DecoderRegistry registry, string dire
         assert (sample_float_channel (crop, 0, 0) == 0);
         var hash = Checksum.compute_for_bytes (ChecksumType.SHA256, pixels.bytes);
         stdout.printf ("%s RGBA32F SHA-256 %s\n", layouts[i], hash);
+    }
+}
+
+/** Verifies that fallback ICC uncertainty survives crops, mutable imports, and derived snapshots. */
+private async void verify_unverified_color (ImageDocument document, string directory) throws Error {
+    assert (document.preview.color_provenance == PixelColorProvenance.UNVERIFIED_ICC);
+    var crop = new ImageCrop (document, PixelRegion (0, 0, document.width, document.height),
+        CropRotation.CLOCKWISE_90, true);
+    var pixels = yield crop.render_pixels ();
+    assert (pixels.color_provenance == PixelColorProvenance.UNVERIFIED_ICC);
+    var buffer = yield MutablePixelBuffer.from_crop (crop, PixelFormat.RGBA16F);
+    assert (buffer.color_provenance == PixelColorProvenance.UNVERIFIED_ICC);
+    var copied = MutablePixelBuffer.from_pixels (pixels, PixelFormat.RGBA16F, ImageDynamicRange.SDR);
+    assert (copied.color_provenance == buffer.color_provenance);
+    buffer.set_pixel (0, 0, PixelColor (0, 0, 0, 1));
+    assert (buffer.snapshot ().color_provenance == buffer.color_provenance);
+    assert (buffer.sample_region (PixelRegion (0, 0, buffer.width, buffer.height), 2, false)
+        .color_provenance == buffer.color_provenance);
+    var destination = File.new_for_path (Path.build_filename (directory, "unverified-export.png"));
+    var converter = new ImageConverter ();
+    var options = new ConversionOptions (ImageFormat.PNG);
+    FileUtils.set_contents (destination.get_path (), "protected destination");
+    var before = yield destination.load_bytes_async (null, null);
+    try {
+        foreach (var space in new ConversionColorSpace[] { ConversionColorSpace.SOURCE,
+            ConversionColorSpace.SRGB }) {
+            options.color_space = space;
+            try {
+                converter.plan (document, options);
+                assert_not_reached ();
+            } catch (ImageError.COLOR_PROFILE error) {
+                // An explicit profile cannot verify the original decoder output.
+            }
+            try {
+                yield converter.convert_document (document, destination, options);
+                assert_not_reached ();
+            } catch (ImageError.COLOR_PROFILE error) {
+                // Direct selected-document export enforces the same rule.
+            }
+            try {
+                yield converter.convert_mutable (buffer, destination, options);
+                assert_not_reached ();
+            } catch (ImageError.COLOR_PROFILE error) {
+                // A mutable import cannot promote unverified colors to canonical evidence.
+            }
+            try {
+                yield converter.convert_pixels (buffer.snapshot (), ImageDynamicRange.SDR,
+                    destination, options);
+                assert_not_reached ();
+            } catch (ImageError.COLOR_PROFILE error) {
+                // Nor can a derived immutable snapshot bypass the same rule.
+            }
+            assert ((yield destination.load_bytes_async (null, null)).compare (before) == 0);
+        }
+    } finally {
+        FileUtils.unlink (destination.get_path ());
     }
 }
 
@@ -668,6 +725,11 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         var heic = yield registry.open (new ImageSource (File.new_for_path (args[7])));
         assert (heic.decoder == "libheif-sequence" && heic.frame_count == 2 && heic.loop_count == 2);
         assert (heic.width == 64 && heic.height == 64 && heic.frame_duration_us == 70000);
+        var track_options = ExportOptions.for_conversion ("png");
+        var track_encoder = new EncoderRegistry ();
+        assert (track_encoder.plan_complete_document (heic, track_options).profile == "rec2020-sdr");
+        track_options.profile = "srgb";
+        assert (track_encoder.plan_complete_document (heic, track_options).profile == "srgb");
         var heic_timing = yield heic.read_frame_durations ();
         assert (heic_timing.length == 2 && heic_timing[0] == 70000 && heic_timing[1] == 160000);
         assert (sample_float_channel (heic.preview, 0, 0) > 0.9f);
@@ -920,16 +982,7 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         var fallback_p3 = yield registry.open (png_p3);
         assert (fallback_p3.decoder == "Glycin" && fallback_p3.bit_depth == 16);
         assert (!fallback_p3.color_managed && fallback_p3.color_diagnostic.contains ("ICC"));
-        var conversion = new ConversionOptions (ImageFormat.PNG);
-        var converter = new ImageConverter ();
-        try {
-            converter.plan (fallback_p3, conversion);
-            assert_not_reached ();
-        } catch (ImageError.COLOR_PROFILE error) {
-            // The fallback decoder cannot attest the source ICC output state.
-        }
-        conversion.color_space = ConversionColorSpace.SRGB;
-        assert (converter.plan (fallback_p3, conversion).format == ImageFormat.PNG);
+        yield verify_unverified_color (fallback_p3, directory);
         for (int channel = 0; channel < 3; channel++) {
             assert (Math.fabs (sample_float_channel (fallback_p3.preview, 0,
                 channel) - reference[channel]) < 0.01);

@@ -1,4 +1,4 @@
-# Release readiness — Majoris-Image 0.1.21
+# Release readiness — Majoris-Image 0.1.26
 
 ImageKit is a reusable image display, conversion, crop and mutable canvas component. Its existing
 viewing and conversion format inventory, native codecs, ABI 3 and worker
@@ -57,14 +57,14 @@ The build's `meson-logs` directory contains fresh test logs, `debian-package.log
 `installed-cycle-1.log`, `installed-cycle-2.log`, `package-cycle-1.json`, `package-evidence.json` and,
 only after successful software qualification, `release-evidence.json`.
 The latter identifies the source SHA-256, installed package payload inventories,
-package archive hashes, required test count, exact qualification and performance log hashes, benchmark identities and raw raster observations, both installed-cycle log hashes and
+package archive hashes, required test count, exact qualification and performance log hashes, benchmark identities and raw raster and thumbnail observations, both installed-cycle log hashes and
 outstanding qualification categories.
 The exact candidate package files, source tarball and source ZIP are copied into
 `release-artifacts` as soon as package compilation succeeds, even if later
 qualification fails. Artifact presence alone does not establish qualification;
 require fresh `release-evidence.json`. The protected release CI uploads these
 alongside logs.
-The performance gate requires every registered performance benchmark to execute successfully, including three isolated samples of each new raster workload. It removes stale log candidates and fingerprints the fresh Meson JSON log. Publication checks that log again and reconstructs the five phase measurements. A successful benchmark run is not a matched performance acceptance decision. The required consumer codec matrix exercises all 34 still encoder
+The performance gate requires every registered performance benchmark to execute successfully, including three isolated samples of each new raster workload. It removes stale log candidates and fingerprints the fresh Meson JSON log. Publication checks that log again and reconstructs the nine raster and four thumbnail phase measurements (three observations each). A successful benchmark run is not a matched performance acceptance decision. The required consumer codec matrix exercises all 34 still encoder
 identifiers in the full profile. Matched performance must include fingerprinted
 ordinary preview, crop, thumbnail and GIF traversal requests in addition to
 the existing scaling and lifecycle workloads. See [testing](TESTING.md).
@@ -95,20 +95,20 @@ a trusted runner. Keep them with the exact tested packages.
 
 ## Current status
 
-The Codex 0.1.16 baseline recorded 101 passing Meson tests, a separate 97-test
-software qualification run, all 34 encoder identities, 406 Core and 139 GTK
-required ABI symbols, and two completed Debian installation cycles. That evidence
-is for 0.1.16, not this modified revision. The 0.1.17 source-policy tests,
-declaration checker and standalone native HDR/ICC numerical regressions passed
-locally. The full Meson build, new ICC worker and independent TIFF-page tests,
-expanded conversion matrix, installed consumers, ABI comparison, package cycles,
-matched performance and physical target qualification must be repeated against
-this source, including large mutable raster import/export, canvas regressions,
-typed encoder configuration, the 0.1.20 shared-policy build refactor and the 0.1.21 installed large-raster and benchmark-evidence changes. See [large raster limits](large-raster.md) and [conversion fidelity](conversion-fidelity.md) and the historical
+The supplied Codex 0.1.21 baseline recorded 102 passing Meson tests, 115
+Python policy tests, 44 benchmarks, a separate 98-test software qualification
+run, all 34 encoder identities, 417 Core and 141 GTK required ABI symbols,
+and two completed Debian installation cycles. That evidence is for 0.1.21,
+not this modified revision. Repeat compilation, integration, installed ABI/GIR,
+package cycles and performance qualification against 0.1.26, including the
+scale-aware texture budget, forward-row PNG import, nine measured raster
+phases, ICC LUT and color-provenance regressions, typed decoder settings,
+larger-tier desktop thumbnail reuse, installed cross-process cache tests, thumbnail timings and worker-start counts, and physical target qualification. See [large raster limits](large-raster.md) and [conversion fidelity](conversion-fidelity.md) and the historical
 [qualification changes](production-qualification.md).
 
 Known software limitations include unverified generic Glycin ICC fallback,
-non-matrix ICC gamut mapping, colors outside the common Rec.2020 timed sequence
+perceptual gamut-boundary solving for arbitrary ICC LUT profiles (the actual
+ICC LUT now handles destination conversion), colors outside the common Rec.2020 timed sequence
 staging gamut, carrier-dependent
 metadata retention and bounded full-frame fallback exports. See
 [format scope](format-scope.md) and [metadata preservation](metadata-preservation.md).

@@ -78,10 +78,11 @@ private async void verify_photos_export_workflow (ImageView view, File large, Fi
         assert (view.document.raw_state == RawState.RAW_DEVELOPED);
     }
     // This example explicitly requests an SDR copy. Normal Save As preserves HDR.
-    var export_options = ExportOptions.for_destination (destination, true);
-    export_options.profile = "srgb";
-    export_options.bit_depth = 16;
-    yield new EncoderRegistry ().encode (next_source, destination, export_options);
+    var export_options = ConversionOptions.for_destination (destination);
+    export_options.dynamic_range = DynamicRangePolicy.SDR;
+    export_options.color_space = ConversionColorSpace.SRGB;
+    export_options.sample_depth = SampleDepth.BIT_16;
+    yield new ImageConverter ().convert (next_source, destination, export_options);
     var exported = yield registry.open (new ImageSource (destination));
     var reference = yield registry.open (next_source);
     assert (exported.width == reference.width && exported.height == reference.height);

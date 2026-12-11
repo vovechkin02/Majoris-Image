@@ -43,8 +43,11 @@ legacy effects are rejected at both recipe and worker boundaries.
 
 The underlying codec-facing `ExportOptions` and `RenderOptions`, including
 specialist layout and source interpretation settings, remain as compatibility interfaces. Ordinary encoder processing now uses
-private typed settings, not the legacy export object. This is not complete removal
-of every low-level specialist API. Native decoding and ordinary conversion
+private typed settings, not the legacy export object. Retained documents and
+worker execution likewise capture private typed decode snapshots. Legacy recipe
+turn counts normalize to the existing `CropRotation` enum. These changes retire
+legacy choices from ordinary processing, not from the installed ABI. This is
+not complete removal of every low-level specialist API. Native decoding and ordinary conversion
 remain necessary for fidelity and format coverage.
 
 ## Design rules

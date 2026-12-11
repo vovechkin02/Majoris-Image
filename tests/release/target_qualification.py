@@ -28,6 +28,7 @@ APPLICATION_CASES = {
         "Rapidly change selections; check correct preview, cancellation and error recovery",
         "Replace or modify a source; verify stale thumbnails and previews are invalidated",
         "Reuse shared desktop thumbnails across process restarts and check all four standard sizes",
+        "Reuse a larger cached thumbnail at a smaller size, verify no source decode on a hit, and check invalidation after source changes",
         "Close and reopen preview panels; measure ordinary preview latency and host memory",
     ),
     "paintbrush": (
@@ -36,7 +37,9 @@ APPLICATION_CASES = {
         "Exercise actual stylus pressure, mouse input and contact cancellation without stuck input",
         "Save an immutable snapshot through typed conversion; reopen and compare pixels and dimensions",
         "Import a 24 MP RGBA8 image, edit visible and distant pixels, export the full raster and a region without a full snapshot, and reopen to compare pixels and dimensions",
+        "Fit a 24 MP raster, zoom to actual size at display scales 1 and 2, edit a region and verify original-pixel coordinates and texture sampling",
         "Open HDR pixels in floating-point storage; verify preserve-HDR and explicit SDR export",
+        "Import a tagged fallback image; verify color provenance survives edits and export enforces the documented fidelity policy",
     ),
     "media": (
         "Open a real Motion Photo or Live Photo and hand its companion to Media",

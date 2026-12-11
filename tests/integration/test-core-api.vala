@@ -1327,9 +1327,11 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
         var original_hdr = yield registry.open (source);
         assert (original_hdr.tone_mode == "automatic");
         var bright_options = new DecodeOptions ();
-        bright_options.tone_mode = "bright";
+        bright_options.set_tone_mapping (ToneMappingMode.BRIGHT);
         var bright_document = yield registry.open (source, bright_options);
+        bright_options.set_tone_mapping (ToneMappingMode.AUTOMATIC);
         assert (bright_document.tone_mode == "bright");
+        assert (bright_document.tone_mapping () == ToneMappingMode.BRIGHT);
         assert (direct.hdr && direct.bit_depth == 16 && direct.has_alpha);
         for (int channel = 0; channel < 4; channel++) {
             assert (Math.fabs (sample (direct.preview, 16, 8, channel) -

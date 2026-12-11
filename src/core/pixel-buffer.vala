@@ -1,4 +1,28 @@
 namespace ImageKit {
+    /** Describes the evidence for the interpretation of canonical pixel colors. */
+    public enum PixelColorProvenance {
+        /** Native managed/default decoding or caller-declared canonical samples. */
+        CANONICAL = 0,
+        /** Documented fallback interpretation using assumed sRGB primaries. */
+        ASSUMED_SRGB = 1,
+        /** The fallback source color metadata could not be established. */
+        UNKNOWN = 2,
+        /** A fallback ICC conversion has no independently attested output state. */
+        UNVERIFIED_ICC = 3;
+
+        /** Applies the same conservative color contract to transported and source pixels. */
+        internal void require_export (bool source_profile) throws ImageError {
+            if (this == UNVERIFIED_ICC) {
+                throw new ImageError.COLOR_PROFILE (
+                    "Fallback pixels cannot attest the original ICC color state; use a native decoder");
+            }
+            if (this == UNKNOWN && source_profile) {
+                throw new ImageError.COLOR_PROFILE (
+                    "Unknown fallback source color; select an explicit output color space");
+            }
+        }
+    }
+
     /** Immutable, straight-alpha, native-endian float32 RGBA in linear sRGB. */
     public sealed class PixelBuffer : Object {
         /** Width of this pixel buffer in pixels, independently of the encoded source size. */
@@ -16,6 +40,15 @@ namespace ImageKit {
          * reference-counted.
          */
         public Bytes bytes { get; private set; }
+        /** Color interpretation evidence, independent of the actual pixel layout. */
+        public PixelColorProvenance color_provenance { get; private set; default = PixelColorProvenance.CANONICAL; }
+
+        /** Retains the least certain interpretation before publishing a derived buffer. */
+        internal void record_color_provenance (PixelColorProvenance provenance) {
+            if ((int) provenance > (int) color_provenance) {
+                color_provenance = provenance;
+            }
+        }
 
         /** Reads a bounded canonical linear sample without exposing writable storage. */
         public PixelColor get_pixel (int x, int y) throws Error {

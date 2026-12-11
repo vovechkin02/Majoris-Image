@@ -106,3 +106,20 @@ test(
   env: worker_env,
   timeout: 90,
 )
+
+benchmark(
+  'Shared desktop thumbnail cache performance',
+  python,
+  suite: 'performance',
+  args: isolated + [
+    '--repeat', '3',
+    python.full_path(),
+    files('desktop_cache.py'),
+    desktop_cache_client,
+    fixture_build_dir / 'photo-workload.jpg',
+    '--benchmark',
+  ],
+  depends: [worker, desktop_cache_client, fixtures],
+  env: worker_env,
+  timeout: 600,
+)

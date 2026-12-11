@@ -1,5 +1,6 @@
 #include "hdr-transfer.h"
 
+#include <float.h>
 #include <math.h>
 #include <string.h>
 
@@ -14,6 +15,28 @@ double image_codec_tone_placement(int mode)
     default:
         return 1.6;
     }
+}
+
+/** Places HDR luminance without clipping chroma into the working RGB gamut. */
+bool image_codec_tone_map_unbounded_rgb(const double rgb[3], int mode, double output[3])
+{
+    if (!rgb || !output || mode < 0 || mode > 2 ||
+        !isfinite(rgb[0]) || !isfinite(rgb[1]) || !isfinite(rgb[2])) {
+        return false;
+    }
+    double luminance = .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+    if (!isfinite(luminance)) {
+        return false;
+    }
+    const double placement = image_codec_tone_placement(mode);
+    const double ratio = placement / (1 + placement * fmax(0, luminance));
+    for (unsigned channel = 0; channel < 3; channel++) {
+        output[channel] = rgb[channel] * ratio;
+        if (!isfinite(output[channel]) || fabs(output[channel]) > FLT_MAX) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /** Applies the reference curve in a linear RGB space with normalized luminance weights. */

@@ -412,18 +412,109 @@ static uint8_t *reversible_profile(int transfer, size_t *size)
     return profile;
 }
 
+/** Constructs a wide-gamut SDR LUT fixture by replacing both independent PCS mappings. */
+static void set_wide_lut_colorants(uint8_t *profile)
+{
+    const double matrix[3][3] = {{.6097559, .2052401, .1492240},
+        {.3111242, .6256560, .0632197}, {.0194811, .0608902, .7448387}};
+    double inverse[3][3];
+    assert(image_codec_hdr_invert_matrix(matrix, inverse));
+    size_t offset = 248 + 52 + 6 * CURVE_ENTRIES;
+    for (unsigned point = 0; point < 8; point++) {
+        for (unsigned row = 0; row < 3; row++, offset += 2) {
+            double value = 0;
+            for (unsigned channel = 0; channel < 3; channel++) {
+                if (point & (4 >> channel)) {
+                    value += matrix[row][channel];
+                }
+            }
+            put16(profile + offset, (uint16_t)llround(value * 32768));
+        }
+    }
+    uint8_t *lut = profile + 248 + LUT_BYTES;
+    for (unsigned row = 0; row < 3; row++) {
+        for (unsigned channel = 0; channel < 3; channel++) {
+            put32(lut + 12 + 4 * (3 * row + channel), (uint32_t)(int32_t)llround(
+                inverse[row][channel] * 65535.0 / 32768 * 65536));
+        }
+    }
+    // The colorants and LUT are authoritative, not the sRGB CICP primaries.
+    profile[200] = 2;
+}
+
+/** Verifies HDR placement before a real destination LUT, including straight alpha and profile bytes. */
+static void check_lut_sdr_export(const uint8_t *profile, size_t size)
+{
+    const float samples[][4] = {{2, 2, 2, .5f}, {-.2f, 2, .1f, .25f}};
+    g_autoptr(VipsImage) source = vips_image_new_from_memory_copy(samples, sizeof(samples),
+        2, 1, 4, VIPS_FORMAT_FLOAT);
+    assert(source);
+    source->Type = VIPS_INTERPRETATION_scRGB;
+    vips_image_set_int(source, "majoris-image-working-linear", 1);
+    vips_image_set_int(source, "majoris-image-hdr", 1);
+    vips_image_set_blob_copy(source, "majoris-image-source-icc", profile, size);
+    g_autoptr(GError) error = NULL;
+    g_autoptr(VipsImage) mapped = image_codec_tone_map_for_profile(source, 0, "source", &error);
+    assert(mapped && !error);
+    int count = 0;
+    g_autofree double *neutral = NULL;
+    g_autofree double *saturated = NULL;
+    assert(!vips_getpoint(mapped, &neutral, &count, 0, 0, NULL) && count == 4);
+    assert(!vips_getpoint(mapped, &saturated, &count, 1, 0, NULL) && count == 4);
+    for (unsigned channel = 0; channel < 3; channel++) {
+        assert(fabs(neutral[channel] - 3.2 / 4.2) < 1e-6);
+    }
+    assert(neutral[3] == .5 && saturated[3] == .25 && saturated[0] < -.01);
+    g_autoptr(VipsImage) encoded = image_codec_convert_profile(mapped, "source", 16, &error);
+    assert(encoded && !error);
+    const void *actual = NULL;
+    size_t actual_size = 0;
+    assert(!vips_image_get_blob(encoded, VIPS_META_ICC_NAME, &actual, &actual_size));
+    assert(actual_size == size && !memcmp(actual, profile, size));
+    g_autofree double *codes = NULL;
+    assert(!vips_getpoint(encoded, &codes, &count, 0, 0, NULL) && count == 4);
+    for (unsigned channel = 0; channel < 3; channel++) {
+        assert(fabs(codes[channel] / 65535.0 - sqrt(3.2 / 4.2)) < .02);
+    }
+    assert(fabs(codes[3] - 32768) <= 1);
+
+    // Independent Adobe RGB green expressed in extended working linear RGB.
+    g_autofree uint8_t *wide = g_memdup2(profile, size);
+    set_wide_lut_colorants(wide);
+    const float green[] = {-.398335f, .99999f, -.04294f, .5f};
+    g_autoptr(VipsImage) wide_source = vips_image_new_from_memory_copy(green, sizeof(green),
+        1, 1, 4, VIPS_FORMAT_FLOAT);
+    assert(wide_source);
+    wide_source->Type = VIPS_INTERPRETATION_scRGB;
+    vips_image_set_int(wide_source, "majoris-image-working-linear", 1);
+    vips_image_set_int(wide_source, "majoris-image-hdr", 1);
+    vips_image_set_blob_copy(wide_source, "majoris-image-source-icc", wide, size);
+    g_autoptr(VipsImage) wide_mapped = image_codec_tone_map_for_profile(wide_source, 0,
+        "source", &error);
+    assert(wide_mapped && !error);
+    g_autoptr(VipsImage) wide_encoded = image_codec_convert_profile(wide_mapped, "source",
+        16, &error);
+    assert(wide_encoded && !error);
+    g_autofree double *wide_codes = NULL;
+    assert(!vips_getpoint(wide_encoded, &wide_codes, &count, 0, 0, NULL) && count == 4);
+    assert(wide_codes[0] < .04 * 65535 && wide_codes[2] < .04 * 65535);
+    assert(wide_codes[1] > .85 * 65535 && wide_codes[1] < .94 * 65535);
+    assert(fabs(wide_codes[3] - 32768) <= 1);
+}
+
 /** Verifies paired LUT authoring, inverse failure rejection and actual carrier reconstruction. */
 static void check_reversible_lut(void)
 {
     char path[] = "/tmp/image-reversible-lut-XXXXXX";
     int descriptor = mkstemp(path);
     assert(descriptor >= 0 && !close(descriptor));
-#ifdef IMAGE_CODEC_JXL_GAIN_MAP
     assert(VIPS_INIT("test-reversible-lut") == 0);
-#endif
     for (int transfer = 13; transfer <= 18; transfer += transfer == 13 ? 3 : 2) {
         size_t size;
         uint8_t *bytes = reversible_profile(transfer, &size);
+        if (transfer == 13) {
+            check_lut_sdr_export(bytes, size);
+        }
         ImageIccPairProfile profile = {0};
         assert(image_icc_pair_init_colorimetric(&profile, bytes, size, transfer));
         const double low[] = {.25, .36, .49}, high[] = {1.5, 2, 2.5};
@@ -478,9 +569,7 @@ static void check_reversible_lut(void)
         g_free(bytes);
     }
     assert(!unlink(path));
-#ifdef IMAGE_CODEC_JXL_GAIN_MAP
     vips_shutdown();
-#endif
 }
 
 #ifdef IMAGE_CODEC_JXL_GAIN_MAP

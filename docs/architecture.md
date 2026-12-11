@@ -1,6 +1,6 @@
 # Majoris-Image architecture (0.1 product, ABI 3)
 
-**Status:** Current design reference for Majoris-Image 0.1.21 (ABI 3). This document describes
+**Status:** Current design reference for Majoris-Image 0.1.26 (ABI 3). This document describes
 implementation boundaries and accepted design decisions, not additional public API.
 Refer to [the 0.1 API guide](api-0.1.md) for new consumer contracts and [ABI 2](api-2.md) for legacy contracts, and to
 [historical verification](verification/README.md) for prior test results.
@@ -47,7 +47,7 @@ The only public GTK controls are ImageView, ImageCropView and ImageCanvas. The h
 | --- | --- | --- |
 | Ordinary still, crop, sequence conversion | Facade: `ImageConverter` delegates to `EncoderRegistry` | No native or specialist parameters; options translated before yielding |
 | Codecs and native libraries | Existing Strategy/Adapter boundaries | Retain registry and worker; no new codec hierarchy or duplicated tables |
-| Desktop versus arbitrary preview thumbnails | Direct policy branch in `ThumbnailService`, exposed by `ThumbnailGenerator` | Shared decode; standard desktop cache or caller-owned publication, private bounded cache for arbitrary previews |
+| Desktop versus arbitrary preview thumbnails | Direct policy branch in `ThumbnailService`, exposed by `ThumbnailGenerator` | Shared decode; exact/larger-tier desktop cache reuse or caller-owned publication, private bounded cache for arbitrary previews |
 | GTK state and crop notifications | Existing GObject Observer | No new event bus; main-context ownership |
 
 The public format enum replaces the private encoder-kind enum, rather than
@@ -304,9 +304,11 @@ texture conversion adapter, without inheriting `ImageView` or adding a second
 codec path. A local tile record owns texture identity, source rectangle, sampling
 margin and invalidation revision. GObject Observer connects the buffer's dirty
 signal to the canvas, with explicit disconnect and main-context ownership.
-Only the visible tile set is retained. Compact integer working-space textures
-avoid canonical expansion; other output encodings prepare one bounded immutable
-region at a time. Cancellation, buffer identity, tile identity and tile revision
+Only the visible tile set is retained. Physical zoom and a 64 MiB texture
+payload budget choose a power-of-two sampling step. Compact integer
+working-space textures at full resolution avoid canonical expansion; reduced
+textures use canonical central sampling or alpha-weighted linear filtering.
+Other output encodings prepare one bounded immutable region at a time. Cancellation, buffer identity, tile identity and tile revision
 protect publication. A failed negotiated output can fall back through the shared
 working-space tone mapper; further failure is reported until retry. Display
 mapping and input hit testing share geometry. Host input handlers, not the

@@ -441,7 +441,9 @@ namespace ImageKit {
             var output = yield run (staged.file,
                 "render-buffer", transform, stop, edge, options);
             try {
-                return yield WorkerClient.read_pixels (output, stop);
+                var result = yield WorkerClient.read_pixels (output, stop);
+                result.record_color_provenance (pixels.color_provenance);
+                return result;
             } finally {
                 WorkerClient.cleanup (output);
             }

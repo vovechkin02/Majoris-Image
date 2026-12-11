@@ -14,7 +14,7 @@ namespace ImageKit {
                                     RenderOptions transform) throws Error {
             options.validate ();
             var normalized = transform.copy ();
-            int turns = ((transform.turns % 4) + 4) % 4;
+            var rotation = transform.rotation ();
             normalized.turns = 0;
             if (normalized.serialize () != new RenderOptions ().serialize () ||
                 options.scale != 1 || options.width != 0 || options.height != 0 ||
@@ -37,7 +37,7 @@ namespace ImageKit {
 
             int width, height;
             try {
-                transform_file (source, target, orientation, turns, out width, out height);
+                transform_file (source, target, orientation, (int) rotation, out width, out height);
             } catch (IOError.NOT_SUPPORTED error) {
                 throw new ImageError.UNSUPPORTED ("%s", error.message);
             }

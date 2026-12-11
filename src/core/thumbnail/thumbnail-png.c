@@ -378,16 +378,9 @@ gboolean image_desktop_thumbnail_matches(GBytes *bytes, int edge, const char *ur
     return seen[0] && seen[1];
 }
 
-/** Replaces identity text without decoding or recompressing the thumbnail pixels. */
-GBytes *image_desktop_thumbnail_stamp(GBytes *bytes, int edge, const char *uri,
-                                      const char *mtime, const char *source_size,
-                                      const char *stamp, GError **error)
+/** Replaces identity chunks in a previously validated PNG without changing its pixels. */
+static GBytes *replace_identity(GBytes *bytes, const GByteArray *identity)
 {
-    if (!image_thumbnail_valid(bytes, edge) || strlen(uri) > 65500 || !*mtime) {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                            "Cannot stamp desktop thumbnail identity");
-        return NULL;
-    }
     gsize length;
     const guint8 *data = g_bytes_get_data(bytes, &length);
     g_autoptr(GByteArray) png = g_byte_array_sized_new(length);
@@ -401,17 +394,64 @@ GBytes *image_desktop_thumbnail_stamp(GBytes *bytes, int edge, const char *uri,
             g_byte_array_append(png, data + offset, size + 12);
         }
         if (!memcmp(type, "IHDR", 4)) {
-            png_text(png, "Thumb::URI", uri);
-            png_text(png, "Thumb::MTime", mtime);
-            png_text(png, "Thumb::Size", source_size);
-            png_text(png, "Majoris::SourceStamp", stamp);
+            g_byte_array_append(png, identity->data, identity->len);
         }
         offset += size + 12;
     }
-    g_autoptr(GBytes) result = g_byte_array_free_to_bytes(g_steal_pointer(&png));
+    return g_byte_array_free_to_bytes(g_steal_pointer(&png));
+}
+
+/** Replaces identity text without decoding or recompressing the thumbnail pixels. */
+GBytes *image_desktop_thumbnail_stamp(GBytes *bytes, int edge, const char *uri,
+                                      const char *mtime, const char *source_size,
+                                      const char *stamp, GError **error)
+{
+    if (!image_thumbnail_valid(bytes, edge) || strlen(uri) > 65500 || !*mtime) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Cannot stamp desktop thumbnail identity");
+        return NULL;
+    }
+    g_autoptr(GByteArray) identity = g_byte_array_new();
+    png_text(identity, "Thumb::URI", uri);
+    png_text(identity, "Thumb::MTime", mtime);
+    png_text(identity, "Thumb::Size", source_size);
+    png_text(identity, "Majoris::SourceStamp", stamp);
+    g_autoptr(GBytes) result = replace_identity(bytes, identity);
     if (!image_desktop_thumbnail_matches(result, edge, uri, mtime, source_size, stamp)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "Invalid stamped desktop thumbnail");
+        return NULL;
+    }
+    return g_steal_pointer(&result);
+}
+
+/** Copies only the validated donor's identity fields into a reduced thumbnail. */
+GBytes *image_desktop_thumbnail_inherit_identity(GBytes *bytes, int edge, GBytes *donor,
+                                                const char *uri, const char *mtime,
+                                                const char *source_size, const char *stamp,
+                                                GError **error)
+{
+    if (!image_thumbnail_valid(bytes, edge) ||
+        !image_desktop_thumbnail_matches(donor, 1024, uri, mtime, source_size, stamp)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Invalid desktop thumbnail derivative or donor");
+        return NULL;
+    }
+    gsize length;
+    const guint8 *data = g_bytes_get_data(donor, &length);
+    g_autoptr(GByteArray) identity = g_byte_array_new();
+    for (gsize offset = 8; offset < length;) {
+        guint32 size = read_be32(data + offset);
+        const guint8 *type = data + offset + 4;
+        if (!memcmp(type, "tEXt", 4) && identity_key(type + 4, size) >= 0) {
+            g_byte_array_append(identity, data + offset, size + 12);
+        }
+        offset += size + 12;
+    }
+    g_autoptr(GBytes) result = replace_identity(bytes, identity);
+    if (!image_desktop_thumbnail_matches(result, edge, uri, mtime, source_size, stamp)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Invalid desktop thumbnail derivative identity");
         return NULL;
     }
     return g_steal_pointer(&result);

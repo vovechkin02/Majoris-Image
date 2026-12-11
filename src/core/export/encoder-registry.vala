@@ -118,17 +118,7 @@ namespace ImageKit {
             try {
                 var document = yield GlycinFallback.open (staged, request, stop, original,
                     120, animation, recipe, false, cursor, storage.output_stream);
-                if (settings.color_profile () == EncoderColorProfile.SOURCE) {
-                    var parser = new Json.Parser ();
-                    parser.load_from_data (document.metadata.json);
-                    var color = parser.get_root ().get_object ()
-                        .get_object_member ("colour-probe");
-                    if (!color.get_boolean_member_with_default ("header-read", false) &&
-                        color.get_int_member_with_default ("qoi-transfer", -1) < 0) {
-                        throw new ImageError.COLOR_PROFILE (
-                            "Unknown fallback source color; select an explicit output profile");
-                    }
-                }
+                verify_source_color_policy (document, settings);
                 yield storage.close_async (Priority.DEFAULT, stop);
                 var buffer_options = new DecodeOptions ();
                 buffer_options.source_hdr = document.hdr ? 1 : 0;
@@ -168,6 +158,8 @@ namespace ImageKit {
                                            EncoderSettings options, RenderOptions? transform,
                                            Cancellable? cancel) throws Error {
             var settings = options.snapshot ();
+            pixels.color_provenance.require_export (
+                settings.color_profile () == EncoderColorProfile.SOURCE);
             if (settings.uses_conversion_policy ()) {
                 settings.validate ();
                 settings = settings.descriptor ().plan_conversion (settings,
@@ -187,6 +179,8 @@ namespace ImageKit {
                                             Cancellable? cancel) throws Error {
             var settings = options.snapshot ();
             bool hdr = buffer.dynamic_range == ImageDynamicRange.HDR;
+            buffer.color_provenance.require_export (
+                settings.color_profile () == EncoderColorProfile.SOURCE);
             if (settings.uses_conversion_policy ()) {
                 settings.validate ();
                 settings = settings.descriptor ().plan_conversion (settings,
@@ -290,26 +284,11 @@ namespace ImageKit {
                 has_signaled_hdr (document));
         }
 
-        /** Rejects source-color preservation when fallback ICC output cannot be attested. */
+        /** Applies the same interpretation policy before planning or staging fallback exports. */
         private static void verify_source_color_policy (ImageDocument document,
                                                         EncoderSettings settings) throws Error {
-            if (settings.color_profile () != EncoderColorProfile.SOURCE ||
-                document.decoder != "Glycin") {
-                return;
-            }
-            var parser = new Json.Parser ();
-            parser.load_from_data (document.metadata.json);
-            var root = parser.get_root ().get_object ();
-            var node = root.get_member ("colour-probe");
-            if (node == null || node.get_node_type () != Json.NodeType.OBJECT) {
-                throw new ImageError.COLOR_PROFILE ("Fallback source color metadata is unavailable");
-            }
-            var color = node.get_object ();
-            if (color.get_boolean_member_with_default ("icc", false) &&
-                !root.get_boolean_member_with_default ("decoder-output-colour-verified", false)) {
-                throw new ImageError.COLOR_PROFILE (
-                    "Fallback ICC output is unverified; choose an explicit output color space");
-            }
+            document.preview.color_provenance.require_export (
+                settings.color_profile () == EncoderColorProfile.SOURCE);
         }
 
         /** Identifies explicit HDR transfer signaling independently of measured highlights. */
@@ -565,8 +544,15 @@ namespace ImageKit {
                     !settings.descriptor ().is_direct_hdr (settings)) {
                     settings.retain_page_metadata = true;
                 }
+                var source_profile = conversion_profile (document);
+                // ISO BMFF timed tracks can carry different sample descriptions. A
+                // selected sRGB frame does not establish the gamut of the entire track.
+                if (!pages && document.animated && source_profile == EncoderColorProfile.SRGB &&
+                    (document.decoder == "libheif-sequence" || document.decoder == "libavif-sequence")) {
+                    source_profile = EncoderColorProfile.REC2020_SDR;
+                }
                 settings = settings.descriptor ().plan_conversion (settings,
-                    document.hdr, true, pages, conversion_profile (document), false, document.has_alpha);
+                    document.hdr, true, pages, source_profile, false, document.has_alpha);
             }
             var capability = settings.descriptor ();
             // Only carriers with known global descriptive metadata may supply animation

@@ -128,7 +128,10 @@ VipsImage *image_codec_tone_map_for_primaries(VipsImage *image, int mode, int pr
 VipsImage *image_codec_tone_map_for_matrix(VipsImage *image, int mode,
                                           const ImageHdrIccMatrix *matrix, GError **error);
 
-/** Maps using the actual encoder ICC profile; non-matrix source profiles retain sRGB mapping. */
+/** Places luminance without clipping working chroma before a destination ICC LUT. */
+VipsImage *image_codec_tone_map_for_lut(VipsImage *image, int mode, GError **error);
+
+/** Maps using the actual encoder ICC profile, deferring non-matrix gamut conversion to its LUT. */
 VipsImage *image_codec_tone_map_for_profile(VipsImage *image, int mode,
                                            const char *profile_name, GError **error);
 

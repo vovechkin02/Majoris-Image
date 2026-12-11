@@ -43,8 +43,9 @@ namespace ImageKit {
             resolve_crop (recipe, image.width (), image.height (), out x, out y, out w, out h);
             check (Vips.crop (image, out next, x, y, w, h, null));
             image = next;
-            if (recipe.turns % 4 != 0) {
-                check (Vips.rot (image, out next, ((recipe.turns % 4) + 4) % 4, null));
+            var rotation = recipe.rotation ();
+            if (rotation != CropRotation.NONE) {
+                check (Vips.rot (image, out next, (int) rotation, null));
                 image = next;
             }
             if (recipe.flip_x) {

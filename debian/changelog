@@ -1,3 +1,50 @@
+majoris-image (1:0.1.26) unstable; urgency=medium
+
+  * Qualify shared desktop cache behavior against both installed package cycles.
+  * Measure cold generation, exact hits, larger-tier reduction and fitting reuse.
+  * Bind thumbnail timing and sandbox start counts to release publication evidence.
+  * Update typed Files example, installed introspection and actual consumer checklists.
+
+ -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 13:00:00 +1100
+
+majoris-image (1:0.1.25) unstable; urgency=medium
+
+  * Reuse validated larger desktop thumbnails on exact-tier cache misses.
+  * Reduce cached PNGs in the sandbox and preserve the donor's identity evidence.
+  * Revalidate private cache hits after waiting for a producer.
+  * Consolidate thumbnail preset validation and exercise complete Glycin discovery.
+  * Update active release and cache documentation and extend regression coverage.
+
+ -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 12:00:00 +1100
+
+majoris-image (1:0.1.24) unstable; urgency=medium
+
+  * Capture typed decoder settings in retained documents and isolated workers.
+  * Preserve ABI 3 decode properties and legacy worker request defaults.
+  * Consolidate orthogonal rotation normalization and migrate the Photos example.
+  * Extend compatibility and installed introspection regression coverage.
+
+ -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 11:00:00 +1100
+
+majoris-image (1:0.1.23) unstable; urgency=medium
+
+  * Retain color interpretation provenance across decoded and mutable pixels.
+  * Apply consistent fallback color validation to source and pixel conversion.
+  * Defer non-matrix destination gamut conversion to the actual ICC output LUT.
+  * Extend color fidelity and installed ABI regression coverage.
+
+ -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 10:00:00 +1100
+
+majoris-image (1:0.1.22) unstable; urgency=medium
+
+  * Bound retained canvas texture payloads and select scale-aware sampling.
+  * Decode native still PNG imports in full-width forward strips and apply exact
+    quarter-turn and mirror geometry during packed import.
+  * Qualify fitted canvases, larger regional export and rotated 24 MP imports.
+  * Preserve the ABI 3 and worker protocol contracts; add sampling queries.
+
+ -- Majoris contributors <packages@majoris.invalid>  Fri, 11 Dec 2026 09:00:00 +1100
+
 majoris-image (1:0.1.21) unstable; urgency=medium
 
   * Exercise the original-resolution 24 MP raster workflow using installed APIs.

@@ -26,6 +26,11 @@ namespace ImageKit {
 
         /** Encodes the original tone policy token. */
         public string token () {
+            return wire_token ();
+        }
+
+        /** Returns the static token without allocating a string for internal adapters. */
+        internal unowned string wire_token () {
             switch (this) {
                 case AUTOMATIC:
                     return "automatic";

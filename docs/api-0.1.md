@@ -56,7 +56,16 @@ for the operation. Preview pixels are never used as the implicit export source f
 the full original resolution. It accepts `ImageDynamicRange.SDR` or `HDR` and
 uses the existing isolated canonical-pixel transport. The caller declares the
 range; no HDR is inferred from sample extrema. A pixel buffer has no descriptive
-metadata to preserve.
+metadata to preserve. Both immutable and mutable buffers expose the read-only
+`color_provenance` property (`PixelColorProvenance`). Caller-supplied canonical
+samples and native output use `CANONICAL`; fallback default color can use
+`ASSUMED_SRGB`, uncertain source facts use `UNKNOWN`, and unattested ICC
+conversion uses `UNVERIFIED_ICC`. Unverified ICC buffers are display/edit-only
+and cannot be exported even with an explicit destination profile. Unknown
+fallback color requires explicit output color selection. Mutable imports and
+subsequent snapshots retain the least certain imported state. This does not
+retain original encoded ICC or descriptive tags. Direct document conversion is
+preferred when the original metadata must be preserved.
 
 ## GTK and geometry
 
@@ -118,8 +127,10 @@ source changes are checked using available source stamps before returning.
 
 The desktop command and direct API use the same `ThumbnailService` worker
 and fallback implementation. `get_desktop(source, size, cancel)` additionally
-reuses or publishes standard desktop cache entries; `lookup_desktop()` returns
-nullable `Bytes` without generating on a miss. Hosts that own the cache may
+reuses or publishes standard desktop cache entries. Exact hits take precedence;
+larger valid entries may be reused unchanged or reduced by the sandboxed worker.
+`lookup_desktop()` returns nullable `Bytes` from the exact tier without generating
+on a miss. Hosts that own the cache may
 continue using the uncached routes. See [desktop cache integration](desktop-cache.md).
 No new cache service is introduced. Existing private cache generation remains
 for arbitrary application previews. `ImageView`
@@ -163,6 +174,7 @@ converter for intentional display or export conversion.
 | `write_region_if_current(region, bytes, expected_revision, source_stride)` | Same write, but reject if staged against an earlier revision |
 | `fill_region(region, color)` / `clear_region(region)` | Fill with a sample or reset to initial black/alpha |
 | `snapshot(cancel)` / `snapshot_region(region, cancel)` | Independent canonical `PixelBuffer`, with no display conversion |
+| `sample_region(region, step, nearest, cancel)` | Reduced canonical snapshot using central nearest samples or premultiplied linear box filtering; partial edge blocks retained |
 
 All rectangles have positive extents and must be within the buffer. Every
 successful write increments `revision` and synchronously emits `changed(region)`
@@ -215,6 +227,7 @@ copies require exclusive ownership outside GTK's main loop.
 | `show_transparency` / `show_pixel_grid` | Display-only checkerboard and optional grid at 8× physical magnification |
 | `allow_navigation` | Control-wheel zoom, middle-button pan, arrow keys, +/−, 0 fit and 1 actual size |
 | `presentation_policy` / `presentation_status` | Shared viewer policy and completed texture status; HDR submission is not proof of physical scanout |
+| `presentation_sample_step` | Original pixels per selected texture sample; one is full resolution. |
 | `error_message` / `refresh()` | Reports a failed preparation; explicit retry clears cached state |
 | `transformed` / `region_presented` | Main-context viewport notification and completed rectangle notification |
 
@@ -229,16 +242,23 @@ Consumers decide whether/how to edit pixels and may call buffer mutation APIs
 from input handlers. Keyboard navigation never edits the raster. No stylus
 hardware qualification is implied by the mouse integration tests.
 
-Rendering retains only tiles intersecting the viewport (256-pixel core with
-one-pixel sampling margin), one preparation in flight, and independent immutable
-texture data. Integer SDR working-space textures retain packed sRGB storage;
+Rendering retains only tiles intersecting the viewport, one preparation in
+flight, and independent immutable texture data. A power-of-two sample step
+is chosen from physical zoom and a 64 MiB retained texture payload budget.
+Tiles use a 256-pixel source core at full resolution and at most 512 original
+pixels per edge when reduced, with one texture-sample margin. Nearest uses
+central source samples; smooth reduction uses alpha-weighted linear box
+filtering. Integer SDR working-space textures retain packed sRGB storage;
 other encodings use a bounded canonical snapshot and the existing asynchronous
 presentation conversion. In-memory HDR-to-SDR fallback uses the same tone
 mapping kernel as viewing and export. Dirty tiles retain their previous texture
 until a current replacement is ready. Stale source, encoding, region and
-revision completions cannot publish. Fit may retain textures for the full bounded
-raster; there is no additional whole-image canonical copy by the canvas, but GTK
-renderer allocations and texture margins add overhead. Unmap releases cached
+revision completions cannot publish. A fitted view retains reduced-resolution textures, not one full-resolution
+texture for every source pixel. At exceptionally large physical viewports the
+budget may select reduced sampling even at actual-size geometry; callers can
+inspect `presentation_sample_step`, and the pixel grid is suppressed when
+reduced. The budget covers current retained texture payload estimates, not
+renderer allocations, transient preparation, or GPU memory. Unmap releases cached
 textures. Physical HDR, pressure-device delivery, latency and memory budgets
 still require target qualification.
 

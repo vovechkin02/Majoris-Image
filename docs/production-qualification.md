@@ -67,3 +67,39 @@ compilation, installed-package execution, actual target application workflows,
 matched performance and physical HDR/GPU/stylus qualification remain to be
 performed on the provisioned runner. No external evidence is inferred from
 source-policy tests.
+
+## 0.1.22 qualification extension
+
+The supplied Codex 0.1.21 evidence recorded 102 passing Meson regressions,
+115 policy tests, 44 benchmarks, 558 required ABI symbols and two installed
+package cycles. These results do not qualify the 0.1.22 source. Both installed
+consumer cycles now reuse the expanded raster and canvas regression programs.
+The performance gate requires nine phases (27 observations) per complete
+three-sample benchmark run across the two raster executables. Requalification
+must cover full-width PNG strips, rotated imports, alpha-aware reduced samples,
+fit and actual-size presentation, and the two new additive ABI symbols.
+Physical GPU and combined worker/application memory measurements, actual
+application integration and matched performance acceptance remain separate.
+
+
+## 0.1.26 qualification extension
+
+Both installed package cycles compile the desktop-cache security client against
+the installed Core VAPI and run the existing cross-process regression suite,
+including larger-tier reuse, cancellation, identity changes and symlink rejection.
+The Files example uses `ThumbnailGenerator` for both shared local thumbnails
+and private previews; the GI check includes canvas sampling and pixel sampling.
+The release suite adds the shared desktop thumbnail cache performance benchmark.
+Its four phases record wall-clock client invocation time and observed sandbox
+starts, not application or GPU RSS. Three isolated samples of each phase are
+required; missing, malformed, reordered, duplicate or unexpected measurements
+block publication. The same raw measurements are reconstructed from the
+fingerprinted Meson log during final publication verification.
+
+The target record includes larger-tier Files reuse, fitted and actual-size
+Paintbrush presentation at two scales, and provenance-preserving imports.
+These are required scenarios, not recorded successes. The supplied archive
+contains only Majoris-Image and its sample consumers. Actual application source,
+rebuilds, target observations, matched performance, licensed fixtures and the
+authorized maintainer remain external prerequisites. The historical Codex
+0.1.21 results do not qualify 0.1.26.

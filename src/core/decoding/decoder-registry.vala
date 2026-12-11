@@ -259,6 +259,7 @@ namespace ImageKit {
                     throw new ImageError.INVALID_RESPONSE ("Media frame exceeded render edge");
                 }
                 stop.set_error_if_cancelled ();
+                pixels.record_color_provenance (frame.pixels.color_provenance);
                 return new MediaFrame (pixels, frame.hdr && !sdr,
                     frame.timestamp_us, frame.duration_us);
             } finally {

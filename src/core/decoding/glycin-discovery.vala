@@ -74,7 +74,6 @@ namespace ImageKit {
             return mimes.to_array ();
         }
 
-#if !GLYCIN_DISCOVERY_TEST
         /** Reads system data roots in reverse priority followed by the user data root. */
         [CCode (cname = "image_glycin_discovery_list_impl")]
         internal static string[] discover () {
@@ -86,6 +85,5 @@ namespace ImageKit {
             roots += Environment.get_user_data_dir ();
             return discover_in_roots (roots);
         }
-#endif
     }
 }

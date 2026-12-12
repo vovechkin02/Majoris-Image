@@ -10,7 +10,6 @@ from unittest.mock import patch
 from check_abi import check_public_bindings
 from installed_consumers import check_canvas, check_headless, verify_png_diagnostic
 from qualify import (CORE_TESTS, GTK_TESTS, RASTER_BENCHMARKS, RASTER_SAMPLES, RELEASE_TESTS,
-                     THUMBNAIL_BENCHMARK, THUMBNAIL_PHASES, THUMBNAIL_SAMPLES,
                      qualification_logs, verify_performance_results,
                      read_test_results, verify_candidate_inputs, verify_profile, verify_release_inputs,
                      verify_test_results)
@@ -156,8 +155,6 @@ class QualificationEvidenceTests(unittest.TestCase):
         calls = [call.args for call in run.call_args_list]
         self.assertTrue(any("valac" in call and "large-raster-check" in call for call in calls))
         self.assertTrue(any("./large-raster-check" in call for call in calls))
-        self.assertTrue(any("valac" in call and "desktop-cache-check" in call for call in calls))
-        self.assertTrue(any("./desktop-cache-check" in call for call in calls))
         self.assertTrue(any("valac" in call and "conversion-check" in call for call in calls))
         self.assertTrue(any("./conversion-check" in call and "enabled" in call for call in calls))
         self.assertTrue(any("--bindings-prefix" in call for call in calls))
@@ -257,7 +254,7 @@ class QualificationEvidenceTests(unittest.TestCase):
             ("majoris-image-1", "ImageKit", ("ConversionOptions", "ImageConverter", "DecodeOptions")),
             ("majoris-image-gtk4-1", "ImageKitGtk", ("ImageView", "ImageCropView", "ImageCanvas")),
         ):
-            gir = prefix / "share/gir-1.0" / f"{namespace}-4.0.gir"
+            gir = prefix / "share/gir-1.0" / f"{namespace}-5.0.gir"
             vapi = prefix / "share/vala/vapi" / f"{stem}.vapi"
             header = prefix / "include" / stem / f"{stem.removesuffix('-1')}.h"
             for path in (gir, vapi, header):
@@ -265,7 +262,7 @@ class QualificationEvidenceTests(unittest.TestCase):
             types = "".join(f'<class name="{name}"/>' for name in names)
             gir.write_text(
                 '<repository xmlns="http://www.gtk.org/introspection/core/1.0">'
-                f'<namespace name="{namespace}" version="4.0">{types}</namespace></repository>'
+                f'<namespace name="{namespace}" version="5.0">{types}</namespace></repository>'
             )
             vapi.write_text("\n".join(f"public class {name} {{}}" for name in names))
             header.write_text("/* synthetic public header */\n")
@@ -281,7 +278,7 @@ class QualificationEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_public_bindings(prefix)
         header.write_text("/* synthetic public header */\n")
-        gir = prefix / "share/gir-1.0/ImageKit-4.0.gir"
+        gir = prefix / "share/gir-1.0/ImageKit-5.0.gir"
         gir.write_text(gir.read_text().replace("</namespace>", '<class name="ExportOptions"/></namespace>'))
         with self.assertRaises(ValueError):
             check_public_bindings(prefix)
@@ -293,7 +290,7 @@ class QualificationEvidenceTests(unittest.TestCase):
         info.mkdir(parents=True)
         log = build / "meson-logs/performance-qualification.json"
         log.parent.mkdir()
-        names = set(RASTER_BENCHMARKS) | {"Additional benchmark", THUMBNAIL_BENCHMARK}
+        names = set(RASTER_BENCHMARKS) | {"Additional benchmark"}
         (info / "intro-benchmarks.json").write_text(json.dumps([
             {"name": name, "suite": ["majoris-image:performance"]} for name in sorted(names)
         ]))
@@ -304,12 +301,6 @@ class QualificationEvidenceTests(unittest.TestCase):
             for name in sorted(names)
         ]
 
-        thumbnail = next(row for row in rows if row["name"] == THUMBNAIL_BENCHMARK)
-        thumbnail["stdout"] = "\n".join(
-            f"Thumbnail-phase {phase} elapsed_us=1000 worker_starts={THUMBNAIL_PHASES[phase]}"
-            for phase in tuple(THUMBNAIL_PHASES) * THUMBNAIL_SAMPLES
-        )
-
         def run_benchmarks(*_args: str, **_kwargs: object) -> None:
             """Simulate Meson output; previous logs must not survive the start of a run."""
             self.assertFalse(log.exists())
@@ -319,23 +310,6 @@ class QualificationEvidenceTests(unittest.TestCase):
         with patch("qualify.run", side_effect=run_benchmarks):
             evidence = verify_performance_results(build)
             measured = evidence["raster_measurements"]
-            self.assertEqual(set(evidence["thumbnail_measurements"]), set(THUMBNAIL_PHASES))
-            self.assertTrue(all(len(samples) == THUMBNAIL_SAMPLES
-                                for samples in evidence["thumbnail_measurements"].values()))
-            valid_thumbnail = thumbnail["stdout"]
-            thumbnail["stdout"] = valid_thumbnail.replace("worker_starts=0", "worker_starts=1")
-            with self.assertRaisesRegex(ValueError, "Invalid thumbnail measurement"):
-                verify_performance_results(build)
-            thumbnail["stdout"] = "\n".join(valid_thumbnail.splitlines()[:-1])
-            with self.assertRaisesRegex(ValueError, "thumbnail phases"):
-                verify_performance_results(build)
-            thumbnail["stdout"] = valid_thumbnail.replace("elapsed_us=1000", "elapsed_us=0")
-            with self.assertRaisesRegex(ValueError, "Invalid thumbnail measurement"):
-                verify_performance_results(build)
-            thumbnail["stdout"] = valid_thumbnail + "\nThumbnail-phase invalid"
-            with self.assertRaisesRegex(ValueError, "Malformed thumbnail measurement"):
-                verify_performance_results(build)
-            thumbnail["stdout"] = valid_thumbnail
             self.assertEqual(len(measured), 9)
             self.assertTrue(all(len(samples) == RASTER_SAMPLES for samples in measured.values()))
             extra = rows.pop(0)

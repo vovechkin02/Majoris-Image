@@ -12,7 +12,6 @@
 #include "collection-writer.h"
 #include "hdr-transfer.h"
 #include "jp2-precision.h"
-#include "portable-samples.h"
 
 /** Writes a bounded integer fixture field in the requested byte order. */
 static void put(uint8_t *bytes, uint32_t value, unsigned count, bool big)
@@ -63,34 +62,6 @@ static void verify_components(const char *path)
         opj_stream_destroy(stream);
         opj_destroy_codec(codec);
     }
-}
-
-/** Checks explicit portable sample grids, tuple headers and off-grid rejection. */
-static void verify_portable(const char *path)
-{
-    const uint16_t pixels[] = {0, 0, 0, 65535, 65535, 65535, 65535, 0};
-    assert(image_portable_write_samples(path, "pam", "blackandwhite-alpha", 2, 1,
-        4, 16, pixels, true));
-    FILE *file = fopen(path, "rb");
-    char header[128];
-    assert(file);
-    size_t length = fread(header, 1, sizeof(header) - 1, file);
-    header[length] = 0;
-    assert(strstr(header, "TUPLTYPE BLACKANDWHITE_ALPHA\nENDHDR\n"));
-    assert(length >= 4 && !memcmp(header + length - 4, "\0\1\1\0", 4));
-    fclose(file);
-    const uint16_t rgb[] = {0, 0, 0, 65535, 65535, 65535};
-    const char *grids[] = {"maxval-1", "maxval-31", "maxval-100", "maxval-1023",
-        "maxval-4095", "maxval-65535"};
-    for (unsigned index = 0; index < 6; index++) {
-        assert(image_portable_write_samples(path, "pgm", grids[index], 2, 1,
-            3, 16, rgb, true));
-    }
-    const uint16_t off_grid[] = {1, 1, 1};
-    assert(!image_portable_write_samples(path, "pgm", "maxval-31", 1, 1, 3, 16,
-        off_grid, true));
-    assert(!image_portable_write_samples(path, "ppm", "maxval-65536", 1, 1, 3, 16,
-        off_grid, false));
 }
 
 /** Creates a canonical one-entry DIB icon for collection-directory verification. */
@@ -201,7 +172,6 @@ int main(void)
     descriptor = mkstemp(target);
     assert(descriptor >= 0 && !close(descriptor));
     verify_components(target);
-    verify_portable(target);
     verify_icons(source, target);
     verify_gray_profile();
     unlink(source);

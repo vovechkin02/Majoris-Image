@@ -23,6 +23,78 @@ private async void wait_for (Condition completed) throws Error {
     }
 }
 
+/** Waits for a tile completion without adding a ten-millisecond polling quantum. */
+private async void wait_for_region (ImageCanvas canvas, Condition completed) throws Error {
+    if (completed ()) {
+        return;
+    }
+    uint resume_id = 0;
+    uint timeout_id = 0;
+    ulong handler = canvas.region_presented.connect (() => {
+        if (resume_id == 0 && completed ()) {
+            resume_id = Idle.add (() => {
+                resume_id = 0;
+                wait_for_region.callback ();
+                return Source.REMOVE;
+            });
+        }
+    });
+    timeout_id = Timeout.add (5000, () => {
+        timeout_id = 0;
+        wait_for_region.callback ();
+        return Source.REMOVE;
+    });
+    yield;
+    canvas.disconnect (handler);
+    if (timeout_id != 0) {
+        Source.remove (timeout_id);
+    }
+    if (resume_id != 0) {
+        Source.remove (resume_id);
+    }
+    if (!completed ()) {
+        throw new IOError.TIMED_OUT ("Canvas tile completion did not arrive");
+    }
+}
+
+/** Waits for a fresh GTK paint boundary before starting a subsequent timed edit. */
+private async void await_canvas_paint (ImageCanvas canvas) throws Error {
+    Gdk.FrameClock? clock = canvas.get_frame_clock ();
+    if (clock == null) {
+        throw new IOError.FAILED ("Mapped canvas has no frame clock");
+    }
+    bool painted = false;
+    uint timeout_id = 0;
+    uint resume_id = 0;
+    ulong handler = clock.after_paint.connect (() => {
+        if (!painted) {
+            painted = true;
+            resume_id = Idle.add (() => {
+                resume_id = 0;
+                await_canvas_paint.callback ();
+                return Source.REMOVE;
+            });
+        }
+    });
+    timeout_id = Timeout.add (5000, () => {
+        timeout_id = 0;
+        await_canvas_paint.callback ();
+        return Source.REMOVE;
+    });
+    canvas.queue_draw ();
+    yield;
+    clock.disconnect (handler);
+    if (timeout_id != 0) {
+        Source.remove (timeout_id);
+    }
+    if (resume_id != 0) {
+        Source.remove (resume_id);
+    }
+    if (!painted) {
+        throw new IOError.TIMED_OUT ("Canvas frame clock did not complete a paint");
+    }
+}
+
 /** Downloads one rendered pixel in straight RGBA8, not the mutable source buffer. */
 private Bytes displayed_pixel (ImageCanvas canvas, double image_x, double image_y) {
     double x, y;
@@ -171,7 +243,7 @@ private async void verify_canvas (ImageCanvas canvas) throws Error {
     var started = get_monotonic_time ();
     canvas.buffer = large;
     canvas.actual_size ();
-    yield wait_for (() => center_presented);
+    yield wait_for_region (canvas, () => center_presented);
     var large_display = displayed_pixel (canvas, 3000, 2000);
     unowned uint8[] large_data = large_display.get_data ();
     assert (large_data[0] >= 250 && large_data[1] <= 5 && large_data[3] >= 250);
@@ -179,7 +251,7 @@ private async void verify_canvas (ImageCanvas canvas) throws Error {
     center_presented = false;
     started = get_monotonic_time ();
     large.fill_region (PixelRegion (2990, 1990, 20, 20), green);
-    yield wait_for (() => center_presented);
+    yield wait_for_region (canvas, () => center_presented);
     var modified = displayed_pixel (canvas, 3000, 2000);
     unowned uint8[] modified_data = modified.get_data ();
     assert (modified_data[0] <= 5 && modified_data[1] >= 250 && modified_data[3] >= 250);
@@ -197,24 +269,26 @@ private async void verify_canvas (ImageCanvas canvas) throws Error {
     started = get_monotonic_time ();
     canvas.fit_to_view ();
     assert (canvas.presentation_sample_step > 1);
-    yield wait_for (() => presented_area == 24000000);
+    yield wait_for_region (canvas, () => presented_area == 24000000);
     assert (estimated_payload <= 64 * 1024 * 1024);
     var fitted = displayed_pixel (canvas, 3000, 2000);
     unowned uint8[] fitted_data = fitted.get_data ();
     assert (fitted_data[0] <= 5 && fitted_data[1] >= 250 && fitted_data[3] >= 250);
     report_raster_phase ("canvas-24mp-fit", started);
     canvas.disconnect (fit_handler);
+    // Settle the previous snapshot outside the timed dirty-update workload.
+    yield await_canvas_paint (canvas);
     center_presented = false;
     started = get_monotonic_time ();
     large.fill_region (PixelRegion (2990, 1990, 20, 20), red);
-    yield wait_for (() => center_presented);
+    yield wait_for_region (canvas, () => center_presented);
     var fitted_update = displayed_pixel (canvas, 3000, 2000);
     unowned uint8[] fitted_update_data = fitted_update.get_data ();
     assert (fitted_update_data[0] >= 250 && fitted_update_data[1] <= 5 && fitted_update_data[3] >= 250);
     report_raster_phase ("canvas-24mp-fit-dirty", started);
     center_presented = false;
     canvas.actual_size ();
-    yield wait_for (() => center_presented);
+    yield wait_for_region (canvas, () => center_presented);
     assert (canvas.presentation_sample_step == 1);
     // Filter changes invalidate the reduced texture without touching the source.
     var small = new MutablePixelBuffer (512, 512);

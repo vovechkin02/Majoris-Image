@@ -75,20 +75,6 @@ char *image_codec_raw_info(const char *source);
  */
 gboolean image_codec_raw_preview(const char *source, const char *target, GError **error);
 /**
- * image_codec_develop_raw_options:
- * @source: Source filename, GIO file or source pin as specified by the declaration.
- * @target: Destination filename used for the completed output.
- * @quality: Encoder or RAW-development quality setting, interpreted by the codec.
- * @camera_wb: Whether RAW development should use camera white balance.
- * @error: Receives failure details when the operation cannot complete.
- *
- * Develops a RAW source using the requested quality and camera white balance settings.
- *
- * Returns: TRUE if the requested operation succeeds; FALSE if it fails or is unsupported.
- */
-gboolean image_codec_develop_raw_options(const char *source, const char *target, int quality,
-                                         gboolean camera_wb, GError **error);
-/**
  * image_codec_to_linear:
  * @image: Image whose pixel data or metadata is inspected or transformed.
  * @error: Receives failure details when the operation cannot complete.
@@ -638,21 +624,9 @@ int image_codec_hdr_icc_signaling(const void *data, size_t size, int *primaries,
 /** Reads a supported PNG gain map, returning null for an ordinary PNG. */
 VipsImage *image_codec_png_gain_map_read(const char *path, GError **error);
 
-/** Writes an independent PNG rendition pair from canonical working-light samples. */
-gboolean image_codec_png_gain_map_write_pair(VipsImage *sdr, VipsImage *hdr,
-    const char *path, int transfer, GError **error);
 
-/** Writes independent PNG renditions with explicitly selected D65 RGB primaries. */
-gboolean image_codec_png_gain_map_write_pair_primaries(VipsImage *sdr, VipsImage *hdr,
-    const char *path, int transfer, int primaries, GError **error);
 
-/** Writes custom PNG ICC pairs with an explicit base transfer. */
-gboolean image_codec_png_gain_map_write_pair_icc_transfer(VipsImage *sdr, VipsImage *hdr,
-    const char *path, int transfer, const uint8_t *profile, size_t profile_size, GError **error);
 
-/** Writes independent PNG renditions using an explicit custom SDR ICC profile. */
-gboolean image_codec_png_gain_map_write_pair_icc(VipsImage *sdr, VipsImage *hdr,
-    const char *path, const uint8_t *profile, size_t profile_size, GError **error);
 
 /** Writes a bounded PNG gain map using the selected base transfer and map channels. */
 gboolean image_codec_png_gain_map_write(VipsImage *image, const char *path, int transfer,
@@ -872,6 +846,10 @@ gboolean image_codec_webp_animation_metadata_surrogate(const char *source, const
     GError **error);
 /** Checks the selected decoded raster for a validated static mastering payload. */
 gboolean image_codec_has_mastering_payload(VipsImage *image);
+/** Captures validated mastering bytes from the selected source as bounded base64 text. */
+char *image_codec_capture_editable_mastering(VipsImage *image);
+/** Restores validated static mastering bytes on the private editable transport. */
+gboolean image_codec_restore_editable_mastering(VipsImage *image, const guint8 *bytes, size_t size);
 /** Transfers the selected TIFF page's allowlisted descriptive tags. */
 gboolean image_codec_transfer_tiff_metadata(const char *source, int page, const char *target,
                                              const char *policy, GError **error);
@@ -888,7 +866,7 @@ gboolean image_codec_write_wide_webp_animation(VipsImage *image, const char *tar
 /** Encodes a sequence with optional selected TIFF page metadata retention. */
 gboolean image_codec_write_sequence_metadata(const char *source, const char *target,
     const char *format, int depth, int transfer, int quality, gboolean lossless,
-    const char *compression, gboolean retain_metadata, GError **error);
+    const char *compression, gboolean retain_metadata, gboolean automatic_hdr, GError **error);
 
 /** Writes caller-supplied sequence-wide HDR APNG metadata. */
 gboolean image_codec_write_apng_hdr(const char *source, const char *target, int transfer,

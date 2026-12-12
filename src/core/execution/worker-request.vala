@@ -263,7 +263,6 @@ namespace ImageKit {
                     encoding.requires_policy_protocol () ? 2 : 1) ||
                 request.options == null ||
                 request.options.page < 0 || request.options.page > 100000 ||
-                request.options.raw_quality < 0 || request.options.raw_quality > 1 ||
                 request.sequence_frames < 0 || request.sequence_frames > 10000 ||
                 request.hdr_hint < -1 || request.hdr_hint > 1) {
                 throw new ImageError.DECODE ("Invalid decoder request");
@@ -357,11 +356,10 @@ namespace ImageKit {
             }
             if (request.version == 8 || encoding.requires_extended_hdr_protocol ()) {
                 var fields = node.get_object ().get_object_member ("export-options");
-                foreach (var key in new string[] { "hdr-gamut-policy", "mastering-display",
+                foreach (var key in new string[] { "mastering-display",
                     "mastering-min-nits", "mastering-max-nits", "max-cll-nits", "max-fall-nits" }) {
                     var value = fields.has_member (key) ? fields.get_member (key) : null;
-                    var valid = value != null && (key == "hdr-gamut-policy" ||
-                        key == "mastering-display" ? value.get_value_type () == typeof (string) :
+                    var valid = value != null && (key == "mastering-display" ? value.get_value_type () == typeof (string) :
                         value.get_value_type () == typeof (int64) ||
                         (key.has_prefix ("mastering-") &&
                          value.get_value_type () == typeof (double)));

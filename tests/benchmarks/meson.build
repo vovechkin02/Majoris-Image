@@ -68,14 +68,7 @@ workloads = [
   'stream=' + (fixture_dir / 'rgb16.png'),
   'custom=' + (fixture_dir / 'rgb16.png'),
   'cancel=' + (fixture_dir / 'corrupt.bin'),
-  'warm=' + (fixture_dir / 'rgb16.png'),
   'thumbnail=' + (fixture_build_dir / 'photo-workload.jpg'),
-  'preload=' + (
-    fixture_dir / 'rgb16.png'
-  ),
-  'navigate=' + (
-    fixture_dir / 'rgb16.png'
-  ),
   'icc=' + (
     fixture_build_dir / 'profiled.png'
   ),
@@ -231,7 +224,8 @@ if get_option('gtk')
     )
     lifecycle_benchmark = executable(
       'benchmark-viewer-lifecycle',
-      'benchmark-viewer-lifecycle.vala',
+      ['benchmark-viewer-lifecycle.vala', 'viewer-memory.c'],
+      include_directories: include_directories('.'),
       dependencies: [gtk_api, gee],
     )
     benchmark(

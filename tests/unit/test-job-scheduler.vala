@@ -13,13 +13,13 @@ private async void verify_job_priorities_and_cancellation () throws Error {
     var open = new Cancellable ();
     var canceled = new Cancellable ();
     for (int i = 0; i < 3; i++) {
-        yield scheduler.acquire (JobScheduler.PRELOAD_PRIORITY, open);
+        yield scheduler.acquire (JobScheduler.THUMBNAIL_PRIORITY, open);
     }
     yield scheduler.acquire (0, open);
 
     var order = new Gee.ArrayList<int> ();
     var cancellation_seen = false;
-    scheduler.acquire.begin (JobScheduler.PRELOAD_PRIORITY, canceled, (source, result) => {
+    scheduler.acquire.begin (JobScheduler.THUMBNAIL_PRIORITY, canceled, (source, result) => {
         try {
             scheduler.acquire.end (result);
             assert_not_reached ();
@@ -30,7 +30,7 @@ private async void verify_job_priorities_and_cancellation () throws Error {
         }
     });
     foreach (int priority in new int[] {
-        JobScheduler.PRELOAD_PRIORITY, 1, 0
+        JobScheduler.THUMBNAIL_PRIORITY, 1, 0
     }) {
         int expected = priority;
         scheduler.acquire.begin (expected, open, (source, result) => {
@@ -54,7 +54,7 @@ private async void verify_job_priorities_and_cancellation () throws Error {
     for (int i = 0; i < 100 && order.size < 3; i++) {
         yield wait_tick ();
     }
-    assert (order.size == 3 && order[2] == JobScheduler.PRELOAD_PRIORITY);
+    assert (order.size == 3 && order[2] == JobScheduler.THUMBNAIL_PRIORITY);
     scheduler.release ();
     scheduler.release ();
 }
@@ -67,7 +67,7 @@ private async void verify_seeded_queue () {
     int running = 0, complete = 0, canceled = 0, expected_canceled = 0;
     const int total = 120;
     for (int index = 0; index < total; index++) {
-        int priority = random.int_range (0, JobScheduler.PRELOAD_PRIORITY + 1);
+        int priority = random.int_range (0, JobScheduler.THUMBNAIL_PRIORITY + 1);
         var should_cancel = random.int_range (0, 5) == 0;
         var stop = new Cancellable ();
         scheduler.acquire.begin (priority, stop, (source, result) => {
@@ -118,7 +118,7 @@ private async void verify_large_burst () throws Error {
     int expected_canceled = 0;
     int64 started = get_monotonic_time ();
     for (int index = 0; index < total; index++) {
-        int priority = index % (JobScheduler.PRELOAD_PRIORITY + 1);
+        int priority = index % (JobScheduler.THUMBNAIL_PRIORITY + 1);
         var token = new Cancellable ();
         bool cancel_now = index % 7 == 0;
         scheduler.acquire.begin (priority, token, (source, result) => {

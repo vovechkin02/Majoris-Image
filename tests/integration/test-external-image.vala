@@ -11,7 +11,6 @@ private float sample (PixelBuffer buffer, int x, int y, int c) {
 /** Checks an independently described production image and a bounded original-resolution crop. */
 private async void verify (string[] args) throws Error {
     var decoder = new DecoderRegistry ();
-    var encoder = new EncoderRegistry ();
     var source = new ImageSource (File.new_for_path (args[1]));
     var options = new DecodeOptions ();
     options.preview_size = 128;
@@ -25,24 +24,22 @@ private async void verify (string[] args) throws Error {
     if (args[8] == "wide-gamut") {
         assert (document.color_managed);
     }
-    var thumbnail = yield new ThumbnailService ().generate (source, 128);
+    var thumbnail = yield new ThumbnailGenerator ().generate (source, 128);
     assert (thumbnail.get_size () > 45);
     // The comparison is a round trip in ImageKit's working space, not an independent ICC oracle.
     var width = int.min (32, document.width);
     var height = int.min (32, document.height);
-    var recipe = new RenderOptions ();
-    recipe.crop_x = (double) ((document.width - width) / 2) / document.width;
-    recipe.crop_y = (double) ((document.height - height) / 2) / document.height;
-    recipe.crop_width = (double) width / document.width;
-    recipe.crop_height = (double) height / document.height;
-    var expected = yield document.render_edit (recipe, 32);
+    var crop = new ImageCrop (document, PixelRegion ((document.width - width) / 2,
+        (document.height - height) / 2, width, height));
+    var expected = yield crop.render_pixels ();
     assert (expected.width == width && expected.height == height);
     var format = document.hdr ? "tiff" : "png";
-    var settings = ExportOptions.for_conversion (format);
+    var settings = new ConversionOptions (document.hdr ? ImageFormat.TIFF : ImageFormat.PNG);
+    settings.sample_depth = document.hdr ? SampleDepth.BIT_32 : SampleDepth.BIT_16;
     var destination = File.new_for_path (Path.build_filename (Environment.get_tmp_dir (),
         "external-crop." + format));
     try {
-        yield encoder.encode_document (document, destination, settings, recipe);
+        yield crop.export_to (destination, settings);
         var result = yield decoder.open (new ImageSource (destination));
         assert (result.width == width && result.height == height && result.hdr == document.hdr);
         assert (!document.has_alpha || result.has_alpha);

@@ -1,4 +1,4 @@
-"""Run a fail-closed ABI 4 qualification for a configured Meson build."""
+"""Run a fail-closed ABI 5 qualification for a configured Meson build."""
 
 import argparse
 import hashlib
@@ -24,15 +24,6 @@ RASTER_BENCHMARKS = {
         "canvas-24mp-visible", "canvas-24mp-dirty", "canvas-24mp-fit", "canvas-24mp-fit-dirty",
     ),
 }
-
-THUMBNAIL_BENCHMARK = "Shared desktop thumbnail cache performance"
-THUMBNAIL_PHASES = {
-    "thumbnail-cold": 1,
-    "thumbnail-exact-hit": 0,
-    "thumbnail-larger-reduce": 1,
-    "thumbnail-larger-fit": 0,
-}
-THUMBNAIL_SAMPLES = 3
 
 CORE_TESTS = {
     "Source declaration documentation",
@@ -87,7 +78,7 @@ CORE_TESTS = {
     "Lossless JPEG public export",
     "Editable metadata retention through public conversion",
     "Specialist JPEG and Basis public round trips",
-    "Explicit sample grids, icon collections and HDR gray profiles",
+    "JPEG 2000 components, icon collections and HDR gray profiles",
     "Specialist JPEG, Basis and OpenEXR layouts",
     "Advanced float and BPTC texture profiles",
     "HDR ASTC KTX2 texture profiles",
@@ -95,7 +86,7 @@ CORE_TESTS = {
     "KTX2 block format and layer boundaries",
     "BC4 and BC5 still and array round trips",
     "Texture mip chains, cubemaps and signed data blocks",
-    "Generated texture mip chains",
+    "Existing texture mip chain decoding",
     "BMP and PAM sample layouts",
     "Texture layout collection assembly",
     "Classic indexed ICNS palette and mask round trips",
@@ -115,8 +106,6 @@ CORE_TESTS = {
     "Encoded export transfer validation and publication",
     "Decoder selection and composited APNG frames",
     "Desktop thumbnail registration and output",
-    "Cross-process thumbnail publication",
-    "Shared desktop thumbnail cache integration",
     "Worker timeout, cancellation, crash and response validation",
     "Native parser fuzz smoke",
     "Worker protocol round trips and validation",
@@ -172,7 +161,7 @@ def verify_profile(
     elif variant in ("candidate", "release"):
         if not installed:
             parser.error(
-                f"{variant} qualification requires --installed and installed ABI 4 packages"
+                f"{variant} qualification requires --installed and installed ABI 5 packages"
             )
         expected.update(
             extended_tests=True,
@@ -412,44 +401,14 @@ def read_raster_measurements(log: Path) -> dict:
     return measurements
 
 
-def read_thumbnail_measurements(log: Path) -> dict:
-    """Require ordered positive timings and the expected sandbox start counts."""
-    outputs = []
-    for line in log.read_text(encoding="utf-8").splitlines():
-        record = json.loads(line)
-        if record["name"].split(" / ")[-1] == THUMBNAIL_BENCHMARK:
-            outputs.append(record.get("stdout"))
-    if len(outputs) != 1 or not isinstance(outputs[0], str):
-        raise ValueError("Missing or duplicate thumbnail benchmark output")
-    rows = []
-    for line in outputs[0].splitlines():
-        if not line.startswith("Thumbnail-phase"):
-            continue
-        match = re.fullmatch(
-            r"Thumbnail-phase ([a-z0-9-]+) elapsed_us=(\d+) worker_starts=(\d+)", line,
-        )
-        if match is None:
-            raise ValueError("Malformed thumbnail measurement")
-        rows.append(match.groups())
-    if tuple(row[0] for row in rows) != tuple(THUMBNAIL_PHASES) * THUMBNAIL_SAMPLES:
-        raise ValueError("Missing, duplicate or unordered thumbnail phases")
-    measurements = {}
-    for phase, elapsed, starts in rows:
-        elapsed, starts = int(elapsed), int(starts)
-        if elapsed <= 0 or starts != THUMBNAIL_PHASES[phase]:
-            raise ValueError(f"Invalid thumbnail measurement: {phase}")
-        measurements.setdefault(phase, []).append({"elapsed_us": elapsed, "worker_starts": starts})
-    return measurements
-
-
 def verify_performance_results(build: Path) -> dict:
     """Execute every registered performance benchmark and bind the fresh log."""
     selected = {
         item["name"] for item in load_json(build / "meson-info/intro-benchmarks.json")
         if any(suite.rsplit(":", 1)[-1] == "performance" for suite in item["suite"])
     }
-    if not (RASTER_BENCHMARKS.keys() | {THUMBNAIL_BENCHMARK}) <= selected:
-        raise ValueError("Required raster or thumbnail benchmarks are not registered")
+    if not RASTER_BENCHMARKS.keys() <= selected:
+        raise ValueError("Required raster benchmarks are not registered")
     candidates = performance_logs(build)
     for path in candidates:
         path.unlink(missing_ok=True)
@@ -466,16 +425,73 @@ def verify_performance_results(build: Path) -> dict:
         "sha256": hashlib.sha256(logs[0].read_bytes()).hexdigest(),
         "benchmarks": sorted(selected),
         "raster_measurements": read_raster_measurements(logs[0]),
-        "thumbnail_measurements": read_thumbnail_measurements(logs[0]),
     }
+
+
+def verify_log(log: Path, software: dict, *, candidate: bool = False) -> None:
+    """Revalidate the exact software test log against the selected mandatory profile."""
+    if (not log.is_file() or log.is_symlink() or
+            hashlib.sha256(log.read_bytes()).hexdigest() !=
+            software.get("qualification_log_sha256")):
+        raise ValueError("Software qualification log changed or is not recorded")
+    mandatory = CORE_TESTS | GTK_TESTS | RELEASE_TESTS
+    if candidate:
+        mandatory -= {"Real-camera RAW decoding", "Real-world still-image fidelity"}
+    results = read_test_results(log)
+    if (software.get("required_tests_passed") != len(mandatory) or
+            not all(results.get(name) == "OK" for name in mandatory)):
+        raise ValueError("Mandatory software qualification is incomplete")
+    if any(result != "OK" for result in results.values()):
+        raise ValueError("Unexpected unsuccessful software test result")
+
+
+def verify_performance_log(logs: Path, software: dict) -> str:
+    """Revalidate recorded benchmark execution and reconstruct the raw phase evidence."""
+    evidence = software.get("performance_evidence")
+    if (not isinstance(evidence, dict) or
+            software.get("performance_workloads") != "executed_not_compared"):
+        raise ValueError("Missing performance qualification evidence")
+    candidates = [logs / path.name for path in performance_logs(logs.parent)
+                  if (logs / path.name).is_file()]
+    if (len(candidates) != 1 or candidates[0].is_symlink() or
+            candidates[0].name != evidence.get("log")):
+        raise ValueError("Expected one fresh performance log")
+    path = candidates[0]
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest != evidence.get("sha256"):
+        raise ValueError("Performance log changed")
+    results = read_test_results(path)
+    if (evidence.get("benchmarks") != sorted(results) or
+            not RASTER_BENCHMARKS.keys() <= results.keys() or
+            any(result != "OK" for result in results.values())):
+        raise ValueError("Incomplete performance qualification")
+    if evidence.get("raster_measurements") != read_raster_measurements(path):
+        raise ValueError("Raster measurements changed")
+    return digest
+
+
+def verify_recorded_software_logs(logs: Path, software: dict, *,
+                                  candidate: bool = False) -> tuple[Path, ...]:
+    """Require the current software, benchmark and two installation-cycle logs."""
+    if not logs.is_dir() or logs.is_symlink():
+        raise ValueError("Missing or substituted software qualification log directory")
+    candidates = [logs / path.name for path in qualification_logs(logs.parent)
+                  if (logs / path.name).is_file()]
+    if len(candidates) != 1:
+        raise ValueError("Expected one fresh software qualification log")
+    verify_log(candidates[0], software, candidate=candidate)
+    verify_performance_log(logs, software)
+    verify_cycle_logs(logs, software)
+    return (candidates[0], logs / software["performance_evidence"]["log"],
+            logs / "installed-cycle-1.log", logs / "installed-cycle-2.log")
 
 
 def verify_abi(build: Path, gtk: bool, without_glycin: bool) -> None:
     """Checks versioned exported-symbol baselines for the selected release mode."""
     scripts = Path(__file__).resolve().parent
-    libraries = [build / "src/core/libmajoris-image.so.4"]
+    libraries = [build / "src/core/libmajoris-image.so.5"]
     if gtk:
-        libraries.append(build / "src/gtk/libmajoris-image-gtk4.so.4")
+        libraries.append(build / "src/gtk/libmajoris-image-gtk4.so.5")
     abi_options = ["--without-glycin"] if without_glycin else []
     run(
         sys.executable,

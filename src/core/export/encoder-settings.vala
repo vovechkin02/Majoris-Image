@@ -67,8 +67,6 @@ namespace ImageKit {
         private ExportRangeMode dynamic_range_value = ExportRangeMode.LEGACY;
         /** Authoritative hdr representation choice. */
         private HdrRepresentation hdr_representation_value = HdrRepresentation.LEGACY;
-        /** Authoritative hdr gamut policy choice. */
-        private HdrGamutMode hdr_gamut_policy_value = HdrGamutMode.REJECT;
         /** Authoritative mastering display choice. */
         private MasteringDisplay mastering_display_value = MasteringDisplay.NONE;
         /** Minimum mastering-display luminance in nits. */
@@ -97,7 +95,7 @@ namespace ImageKit {
         internal string compression = "deflate";
 #if PRIVATE_CODEC_TESTS
         /**
-         * Creates ordinary image-conversion settings without changing the ABI 4 defaults.
+         * Creates ordinary image-conversion settings without changing the ABI 5 defaults.
          * Preserves source range and continuous alpha, selects source-aware precision, and
          * retains descriptive metadata on compatible paths. Set fidelity-sdr to explicitly
          * permit tone mapping, or composite with a chosen background for opaque formats.
@@ -201,18 +199,6 @@ namespace ImageKit {
             hdr_representation_value = mode;
         }
 
-        /** Returns the typed hdr_gamut_policy choice. */
-        internal HdrGamutMode gamut_mode () {
-            return hdr_gamut_policy_value;
-        }
-
-#if !WORKER_PROCESS
-        /** Assigns the typed hdr_gamut_policy choice. */
-        internal void set_gamut_mode (HdrGamutMode mode) {
-            hdr_gamut_policy_value = mode;
-        }
-#endif
-
         /** Returns the typed mastering_display choice. */
         internal MasteringDisplay mastering_mode () {
             return mastering_display_value;
@@ -278,7 +264,6 @@ namespace ImageKit {
             result.hdr = legacy.hdr;
             result.dynamic_range_value = ExportRangeMode.from_token (legacy.dynamic_range ?? "");
             result.hdr_representation_value = HdrRepresentation.from_token (legacy.hdr_representation ?? "");
-            result.hdr_gamut_policy_value = HdrGamutMode.from_token (legacy.hdr_gamut_policy ?? "");
             result.mastering_display_value = MasteringDisplay.from_token (legacy.mastering_display ?? "");
             result.mastering_min_nits = legacy.mastering_min_nits;
             result.mastering_max_nits = legacy.mastering_max_nits;
@@ -311,7 +296,6 @@ namespace ImageKit {
             result.hdr = hdr;
             result.dynamic_range = dynamic_range_value.token ();
             result.hdr_representation = hdr_representation_value.token ();
-            result.hdr_gamut_policy = hdr_gamut_policy_value.token ();
             result.mastering_display = mastering_display_value.token ();
             result.mastering_min_nits = mastering_min_nits;
             result.mastering_max_nits = mastering_max_nits;
@@ -346,7 +330,6 @@ namespace ImageKit {
             fields.set_boolean_member ("hdr", hdr);
             fields.set_string_member ("dynamic-range", dynamic_range_value.token ());
             fields.set_string_member ("hdr-representation", hdr_representation_value.token ());
-            fields.set_string_member ("hdr-gamut-policy", hdr_gamut_policy_value.token ());
             fields.set_string_member ("mastering-display", mastering_display_value.token ());
             fields.set_double_member ("mastering-min-nits", mastering_min_nits);
             fields.set_double_member ("mastering-max-nits", mastering_max_nits);
@@ -369,9 +352,10 @@ namespace ImageKit {
         internal static EncoderSettings deserialize_fields (Json.Object fields) throws Error {
             foreach (var key in new string[] { "sequence-loop-count", "sequence-timing",
                 "sequence-duration-ms", "jxl-min-nits", "jxl-linear-below",
-                "jxl-relative-to-max-display", "reference-white-nits", "peak-luminance-nits" }) {
+                "jxl-relative-to-max-display", "reference-white-nits", "peak-luminance-nits",
+                "hdr-gamut-policy" }) {
                 if (fields.has_member (key)) {
-                    throw new ImageError.DECODE ("Specialist timing, tone and luminance authoring was retired");
+                    throw new ImageError.DECODE ("Specialist timing, tone, gamut and luminance authoring was retired");
                 }
             }
             var result = new EncoderSettings ();
@@ -413,9 +397,6 @@ namespace ImageKit {
             }
             if (fields.has_member ("hdr-representation")) {
                 result.hdr_representation_value = HdrRepresentation.from_token (read_string (fields, "hdr-representation"));
-            }
-            if (fields.has_member ("hdr-gamut-policy")) {
-                result.hdr_gamut_policy_value = HdrGamutMode.from_token (read_string (fields, "hdr-gamut-policy"));
             }
             if (fields.has_member ("mastering-display")) {
                 result.mastering_display_value = MasteringDisplay.from_token (read_string (fields, "mastering-display"));
@@ -527,7 +508,6 @@ namespace ImageKit {
             copy.hdr = hdr;
             copy.dynamic_range_value = dynamic_range_value;
             copy.hdr_representation_value = hdr_representation_value;
-            copy.hdr_gamut_policy_value = hdr_gamut_policy_value;
             copy.mastering_display_value = mastering_display_value;
             copy.mastering_min_nits = mastering_min_nits;
             copy.mastering_max_nits = mastering_max_nits;
@@ -621,8 +601,7 @@ namespace ImageKit {
 
         /** Validates metadata ranges and the explicit automatic measurement policy. */
         private void validate_hdr_metadata () throws Error {
-            if (gamut_mode () == HdrGamutMode.INVALID ||
-                mastering_mode () == MasteringDisplay.INVALID ||
+            if (mastering_mode () == MasteringDisplay.INVALID ||
                 !mastering_min_nits.is_finite () || !mastering_max_nits.is_finite () ||
                 mastering_min_nits < 0 || mastering_max_nits > 10000 ||
                 (mastering_mode () == MasteringDisplay.NONE ? mastering_min_nits != 0 || mastering_max_nits != 0 :
@@ -631,13 +610,13 @@ namespace ImageKit {
                 (!measures_hdr_light () && (max_cll_nits < 0 || max_cll_nits > 10000 ||
                     max_fall_nits < 0 || max_fall_nits > max_cll_nits ||
                     ((max_cll_nits == 0) != (max_fall_nits == 0))))) {
-                throw new ImageError.EXPORT ("Invalid HDR gamut or static metadata policy");
+                throw new ImageError.EXPORT ("Invalid static HDR metadata policy");
             }
         }
 
         /** Marks the new direct HDR modes and policies that require wire version 8. */
         internal bool requires_extended_hdr_protocol () {
-            return gamut_mode () != HdrGamutMode.REJECT || has_hdr_metadata () ||
+            return has_hdr_metadata () ||
                 ((representation_mode () == HdrRepresentation.PQ || representation_mode () == HdrRepresentation.HLG) &&
                     (format.down () in new string[] { "jxl", "tif", "tiff" }));
         }

@@ -25,6 +25,7 @@ struct HeifSequenceWriter {
     heif_color_profile_nclx *profile;
     heif_sequence_encoding_options *options;
     unsigned width, height, depth, transfer, loops;
+    uint32_t timescale;
     bool has_transparency;
 };
 
@@ -35,11 +36,12 @@ bool image_heif_sequence_available(void)
            heif_have_decoder_for_format(heif_compression_HEVC);
 }
 
-/** Creates a pict track, never a vide track, with exact millisecond durations. */
+/** Creates a pict track, never a vide track, with an exact negotiated timebase. */
 HeifSequenceWriter *image_heif_sequence_create(unsigned width, unsigned height, unsigned depth,
-                                               unsigned transfer, unsigned loops, int quality)
+                                               unsigned transfer, unsigned loops, int quality,
+                                               uint32_t timescale)
 {
-    if (!image_heif_sequence_available() || !width || !height ||
+    if (!timescale || !image_heif_sequence_available() || !width || !height ||
         width > HEIF_SEQUENCE_MAX_EDGE || height > HEIF_SEQUENCE_MAX_EDGE ||
         (uint64_t)width * height > HEIF_SEQUENCE_MAX_PIXELS ||
         (depth != 8 && depth != 10 && depth != 12) ||
@@ -56,6 +58,7 @@ HeifSequenceWriter *image_heif_sequence_create(unsigned width, unsigned height, 
     writer->depth = depth;
     writer->transfer = transfer;
     writer->loops = loops;
+    writer->timescale = timescale;
     writer->context = heif_context_alloc();
     writer->profile = heif_nclx_color_profile_alloc();
     writer->options = heif_sequence_encoding_options_alloc();
@@ -75,9 +78,9 @@ HeifSequenceWriter *image_heif_sequence_create(unsigned width, unsigned height, 
         writer->options->output_nclx_profile = writer->profile;
         writer->options->save_alpha_channel = 1;
         writer->options->gop_structure = heif_sequence_gop_structure_intra_only;
-        heif_context_set_sequence_timescale(writer->context, 1000);
+        heif_context_set_sequence_timescale(writer->context, timescale);
         heif_context_set_number_of_sequence_repetitions(writer->context, loops);
-        heif_track_options_set_timescale(track_options, 1000);
+        heif_track_options_set_timescale(track_options, timescale);
         ok = heif_context_add_visual_sequence_track(writer->context, width, height,
             heif_track_type_image_sequence, track_options, writer->options,
             &writer->track).code == heif_error_Ok;
@@ -94,13 +97,13 @@ HeifSequenceWriter *image_heif_sequence_create(unsigned width, unsigned height, 
 
 /** Quantizes normalized RGBA samples to the selected HEVC bit depth without changing transfer. */
 bool image_heif_sequence_add(HeifSequenceWriter *writer, const unsigned char *pixels,
-                             uint32_t delay_ms)
+                             uint32_t delay_ticks)
 {
     heif_image *image = NULL;
     unsigned component = writer->depth == 8 ? 1 : 2;
     enum heif_chroma chroma = component == 1 ? heif_chroma_interleaved_RGBA :
         heif_chroma_interleaved_RRGGBBAA_BE;
-    bool ok = delay_ms && heif_image_create(writer->width, writer->height,
+    bool ok = delay_ticks && heif_image_create(writer->width, writer->height,
         heif_colorspace_RGB, chroma, &image).code == heif_error_Ok &&
         heif_image_add_plane(image, heif_channel_interleaved, writer->width, writer->height,
                             writer->depth).code == heif_error_Ok &&
@@ -130,7 +133,7 @@ bool image_heif_sequence_add(HeifSequenceWriter *writer, const unsigned char *pi
             }
         }
         if (ok) {
-            heif_image_set_duration(image, delay_ms);
+            heif_image_set_duration(image, delay_ticks);
             ok = heif_track_encode_sequence_image(writer->track, image, writer->encoder,
                                                   writer->options).code == heif_error_Ok;
         }
@@ -260,12 +263,13 @@ static bool verify_output(const HeifSequenceWriter *writer, const char *path, un
                 (!description || !actual.has_cicp || container_color);
             ok = width == (int)writer->width && height == (int)writer->height &&
                 depth == (int)writer->depth &&
-                duration * 1000 == (uint64_t)delays[i] * timescale && color_ok &&
+                duration <= UINT64_MAX / writer->timescale &&
+                duration * writer->timescale == (uint64_t)delays[i] * timescale && color_ok &&
                 (!writer->has_transparency || alpha);
             if (!ok) {
                 fprintf(stderr, "HEIF sample %u: %dx%d depth %d duration %llu/%u "
                     "alpha %d primaries %d transfer %d container color %d; "
-                    "expected %ux%u depth %u duration %u ms alpha %d primaries %u transfer %u\n",
+                    "expected %ux%u depth %u duration %u ticks alpha %d primaries %u transfer %u\n",
                     i, width, height, depth, (unsigned long long)duration, timescale, alpha,
                     profile ? (int)profile->color_primaries : -1,
                     profile ? (int)profile->transfer_characteristics : -1, container_color,

@@ -392,13 +392,17 @@ private uint32 apng_delay_record (Bytes bytes, int frame) {
 private async void verify_apng_compression (ImageConverter converter, DecoderRegistry decoder,
                                             File directory) throws Error {
     // Independently encoded delays are 1/60 and 1/2000 second, not whole milliseconds.
+    // The x265 sequence plugin pads frames below 64 pixels without signaling a crop.
     var bytes = new Bytes (Base64.decode (
-        "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAACGFjVEwAAAACAAAAA2qEwsoAAAAa" +
-        "ZmNUTAAAAAAAAAAgAAAAIAAAAAAAAAAAAAEAPAAAusG6yAAAAENJREFUeJzt1KENAEAMQlH2X5rb" +
-        "gIpegugXOEieQpKc4iEf9gAAAKgDcsdD9nsAAAD0AfUjAgAAQB2QOxeeEACA44AHQbX4agv1IRcA" +
-        "AAAaZmNUTAAAAAEAAAAgAAAAIAAAAAAAAAAAAAEH0AAAHJ1BYQAAAEdmZEFUAAAAAnic7dSxDQAA" +
-        "CAJB9l8aN8DCQhO/oJN4FbLkFDWZ9gUAAIADADul+zHtAwAA4AIgX3xYQgAAAKwPEQAAAHYBBQV1" +
-        "+GoxIB07AAAAAElFTkSuQmCC"));
+        "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAACGFjVEwAAAACAAAAA2qEwsoAAAAa" +
+        "ZmNUTAAAAAAAAABAAAAAQAAAAAAAAAAAAAEAPAAAk3NlFwAAAJdJREFUeJzt0LENwEAQwzDvv/Rl" +
+        "DD4QFeoJ7bb7c9MAXQM0QNcADdA1QAN0DdAAXQM0QNcADdA1QAN0DdAAXQM0QNcADdA1QAN0DdAA" +
+        "XQM0QNcADdA1QAN0DdAAXQM0QNcADdA1QAN0DdAAXQM0QNcADdA1QAN0DdAAXQM0QNcADdA1QAN0" +
+        "DdAAXQM0QNcADdA14B5AyAEfQ4jh0lM1ORMAAAAaZmNUTAAAAAEAAABAAAAAQAAAAAAAAAAAAAEH" +
+        "0AAANS+evgAAAKxmZEFUAAAAAnic5c4xEQAADAOh9286lcHQwwC153hA4wGNBzQe0HhA4wGNBzQe" +
+        "0HhA4wGNBzQe0HhA4wGNBzQe0HhA4wGNBzQe0HhA4wGNBzQe0HhA4wGNBzQe0HhA4wGNBzQe0HhA" +
+        "4wGNBzQe0HhA4wGNBzQe0HhA4wGNBzQe0HhA4wGNBzQe0HhA4wGNBzQe0HhA4wGNBzQe0HhA4wGN" +
+        "BzQe0HhA4wEtHcAOUpjh0hVDxbUAAAAASUVORK5CYII="));
     var source = yield decoder.open (yield ImageSource.from_bytes (bytes));
     assert (source.animated && source.frame_count == 2);
     var target = directory.get_child ("standard-compression.apng");
@@ -424,6 +428,31 @@ private async void verify_apng_compression (ImageConverter converter, DecoderReg
                 var actual = yield result.open_frame (index);
                 assert (expected.frame_duration_us == actual.frame_duration_us);
                 assert (expected.preview.bytes.compare (actual.preview.bytes) == 0);
+            }
+        }
+        var installed = yield new FormatRegistry ().installed_outputs ();
+        foreach (var output in installed) {
+            if (!(output.format in new ImageFormat[] { ImageFormat.JPEG_XL,
+                ImageFormat.HEIF, ImageFormat.AVIF }) ||
+                (output.capabilities & OutputCapability.ANIMATION) == 0) {
+                continue;
+            }
+            var intermediate = directory.get_child ("fractional-delay." + output.extension);
+            var roundtrip = directory.get_child ("fractional-roundtrip.png");
+            try {
+                var timed = new ConversionOptions (output.format);
+                timed.metadata_policy = MetadataPolicy.REMOVE;
+                yield converter.convert_complete_document (source, intermediate, timed);
+                var reopened = yield decoder.open (new ImageSource (intermediate));
+                assert (reopened.animated && reopened.frame_count == 2 &&
+                    reopened.loop_count == source.loop_count);
+                yield converter.convert_complete_document (reopened, roundtrip, options);
+                var encoded = yield roundtrip.load_bytes_async (null, null);
+                assert (apng_delay_record (encoded, 0) == ((1u << 16) | 60u));
+                assert (apng_delay_record (encoded, 1) == ((1u << 16) | 2000u));
+            } finally {
+                FileUtils.unlink (intermediate.get_path ());
+                FileUtils.unlink (roundtrip.get_path ());
             }
         }
         var incompatible = directory.get_child ("fractional-delay.webp");
@@ -610,6 +639,26 @@ private async void verify_rejected_conversion (ImageConverter converter, ImageDo
     }
 }
 
+/** Opens independently authored portable images with nonstandard sample maxima. */
+private async void verify_portable_sources (DecoderRegistry decoder) throws Error {
+    var gray = new ByteArray ();
+    gray.append ("P5\n2 1\n31\n".data);
+    gray.append ({ 0, 31 });
+    var rgb = new ByteArray ();
+    rgb.append ("P6\n2 1\n1023\n".data);
+    rgb.append ({ 0, 0, 0, 0, 0, 0, 3, 255, 3, 255, 3, 255 });
+    foreach (var input in new Bytes[] { new Bytes (gray.data), new Bytes (rgb.data) }) {
+        var source = yield ImageSource.from_bytes (input);
+        var document = yield decoder.open (source);
+        assert (document.width == 2 && document.height == 1 && !document.hdr);
+        for (var channel = 0; channel < 3; channel++) {
+            float black = sample (document.preview, 0, 0, channel);
+            float bright = sample (document.preview, 1, 0, channel);
+            assert (black == 0.0f && bright.is_finite () && bright > black);
+        }
+    }
+}
+
 /** Exercises each advertised still encoder through the destination-based consumer API. */
 private async void verify_matrix (bool require_gain_map) throws Error {
     var decoder = new DecoderRegistry ();
@@ -623,6 +672,7 @@ private async void verify_matrix (bool require_gain_map) throws Error {
     var directory = File.new_for_path (DirUtils.make_tmp ("majoris-matrix-XXXXXX"));
     var hdr_file = directory.get_child ("matrix-source-hdr.png");
     try {
+        yield verify_portable_sources (decoder);
         yield verify_standard_encoding (converter, decoder, directory, require_gain_map);
         yield verify_other_compression (converter, decoder, directory);
         yield verify_apng_compression (converter, decoder, directory);

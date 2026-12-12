@@ -140,3 +140,67 @@ reduction caching and broader memory tuning are deferred until profiling
 justifies them. Remaining private specialist code, timed metadata limitations,
 actual application integration and physical GPU qualification are not resolved
 by this pass.
+
+
+## 0.1.39 to 0.1.41 matched qualification closure
+
+The 0.1.39 Codex archive recorded a diagnostic comparison for 38 of 41
+workloads, not formal matched acceptance. The 0.1.40 source is the direct
+implementation input for this pass. The four reported blockers are addressed
+at source level:
+
+- The baseline preparation and measurement fingerprint share one explicit
+  harness file inventory. Preparation synchronizes the Python collector and
+  its dependencies, preserves modes, and verifies baseline-side imports.
+  A narrowly scoped, opt-in correction for two known historical
+  `render-options.vala` hashes is recorded separately from the synchronized
+  harness. The current Core includes the same conditional compilation fix;
+  the rotation calculation and enabled-Glycin algorithm are unchanged.
+- APNG benchmark output identifies each decoded frame's backend. All-frame
+  timing and pixel SHA-256 validation remains mandatory. Each native frame
+  requires native worker observations, while Glycin frames require advancement
+  observations. Missing per-sample events cannot be hidden by a median.
+- Viewer measurement records raw VmHWM and RUSAGE_SELF at initial, live,
+  settled and final boundaries. Both interfaces use Linux kernel accounting;
+  neither provides a perfect independent physical memory measurement. The
+  reported peak is the maximum observed eligible kernel reading. A constant
+  resource peak that exceeds all post-exec VmHWM samples may have been inherited
+  from the launcher and is excluded. Each boundary must be covered by the
+  running observed peak, and raw cycle peaks and RSS deltas must agree with
+  original observations. Nonmonotonic raw VmHWM is retained, not overwritten.
+  Viewer finalization and tiled coverage remain mandatory in every cycle.
+- Timed canvas phases wait for tile-publication signals rather than polling on
+  a 10 ms timer. The fitted dirty update begins after a fresh GTK paint
+  boundary outside its measurement. Existing pixel, sample-step and texture
+  budget assertions remain in place. This changes the measurement method,
+  so previous canvas timings are not interchangeable with the new harness.
+
+The optional long-cycle diagnosis now runs separately for both compiled
+reference and candidate profiles, even if matched acceptance fails. It records
+anonymous/file/private RSS categories from `smaps_rollup` where available,
+worker/fixture/executable identities, and an optional glibc `malloc_trim(0)`
+experiment **after** recording normal final RSS. The experiment cannot alter
+mandatory six-cycle measurements. Allocator-reclaimable RSS is not proof of a
+leak or of a repaired leak. No production cache policy was changed without
+measurement evidence. Physical GPU residency remains a separate qualification.
+
+For the Codex-tested 0.1.39 nested source archive, on a provisioned Debian host:
+
+```sh
+python3 tests/release/qualify_matched.py \
+  --baseline-archive /path/to/majoris-image-0.1.39-source.zip \
+  --repair-disabled-glycin \
+  --source "$PWD" \
+  --workdir /tmp/imagekit-matched-041 \
+  --output /tmp/imagekit-matched-041.json \
+  --samples 7 --diagnose-viewer-memory
+```
+
+Use a fresh work directory. The earlier 0.1.34 nested archive can also be
+prepared with this explicit guard repair. The comparison continues to require
+all 41 workloads and unchanged acceptance limits, both Glycin profiles and
+matching harness/environment fingerprints. A blocked reference does not
+prevent independent candidate qualification. Source-policy and baseline
+preparation tests are not native compilation or matched performance evidence.
+The full measured comparison, retained-memory root cause, and physical GPU
+qualification are outstanding until actual execution.

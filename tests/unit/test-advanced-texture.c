@@ -40,28 +40,6 @@ static unsigned field(const unsigned char *bytes)
         (unsigned)bytes[3] << 24;
 }
 
-/** Checks generated levels from odd dimensions, including the final one-pixel surface. */
-static void verify_generated(const char *path, const char *family, ImageAdvancedTextureFormat format)
-{
-    float pixels[7 * 5 * 4];
-    float color = format == IMAGE_TEXTURE_BC7_SRGB ? 0.5f : 2.0f;
-    for (unsigned index = 0; index < 35; index++) {
-        pixels[4 * index] = pixels[4 * index + 1] = pixels[4 * index + 2] = color;
-        pixels[4 * index + 3] = 1;
-    }
-    assert(image_advanced_texture_write_levels(path, family, format, 7, 5, 4, pixels, true));
-    for (unsigned level = 0; level < 3; level++) {
-        uint32_t width, height, count;
-        ImageAdvancedTextureFormat actual;
-        float *samples = image_advanced_texture_read(path, family, level, &width, &height,
-            &count, &actual);
-        assert(samples && count == 3 && width == (7U >> level) && height == (5U >> level));
-        assert(actual == format && fabsf(samples[0] - color) < 0.1f && samples[3] == 1);
-        g_free(samples);
-    }
-    assert(!unlink(path));
-}
-
 /** Checks each new profile's container identifiers, samples and malformed payload rejection. */
 static void verify_profile(const char *path, const char *family, ImageAdvancedTextureFormat profile)
 {
@@ -444,7 +422,22 @@ static void verify_legacy_supercompression(const char *path)
     const char *formats[] = {"ktx2", "ktx2-bc4"};
     for (unsigned profile = 0; profile < 2; profile++) {
         for (unsigned scheme = 2; scheme <= 3; scheme++) {
-            assert(image_texture_generate_mipmaps(path, formats[profile], 8, 8, samples));
+            // Author a constant four-level fixture without resampling or generated mips.
+            FILE *file = fopen(path, "wb");
+            long offsets[128] = {0};
+            assert(file && image_texture_write_surface_header(file, formats[profile],
+                8, 8, 1, 4, offsets));
+            for (unsigned level = 0; level < 4; level++) {
+                unsigned edge = 8U >> level;
+                assert(!fseek(file, offsets[level], SEEK_SET));
+                if (profile == 0) {
+                    assert(fwrite(samples, 4, edge * edge, file) == edge * edge);
+                } else {
+                    assert(image_texture_write_bc_layer(file, edge, edge, samples,
+                        formats[profile]));
+                }
+            }
+            assert(!fclose(file));
             assert(image_texture_supercompress_file(path, scheme));
             for (unsigned page = 0; page < 4; page++) {
                 uint32_t width, height, count;
@@ -566,25 +559,24 @@ static void verify_linear_bc7(const char *path, const char *family)
     }
     ImageAdvancedTextureFormat selected = image_advanced_texture_selector(family, 8, "bc7-linear");
     assert(selected == IMAGE_TEXTURE_BC7_LINEAR_BALANCED);
-    assert(image_advanced_texture_write_levels(path, family, selected, 4, 4, 4, samples, true));
+    assert(image_advanced_texture_write(path, family, selected, 4, 4, 4, samples));
     FILE *file = fopen(path, "rb");
-    uint8_t header[148];
-    assert(file && fread(header, 1, sizeof(header), file) == sizeof(header) && !fclose(file));
+    uint8_t header[148] = {0};
+    size_t header_size = !strcmp(family, "dds") ? 148 : !strcmp(family, "ktx") ? 64 : 80;
+    assert(file && fread(header, 1, header_size, file) == header_size && !fclose(file));
     assert(!strcmp(family, "dds") ? field(header + 128) == 98 :
         !strcmp(family, "ktx") ? field(header + 28) == 0x8e8c : field(header + 12) == 145);
-    for (unsigned page = 0; page < 3; page++) {
-        uint32_t width, height, count;
-        ImageAdvancedTextureFormat actual;
-        float *pixels = image_advanced_texture_read(path, family, page, &width, &height,
-            &count, &actual);
-        assert(pixels && actual == IMAGE_TEXTURE_BC7_LINEAR && count == 3);
-        assert(width == (4U >> page) && height == width);
-        assert(fabsf(pixels[0] - 0.214041f) < 0.008f);
-        assert(fabsf(pixels[1] - 0.050876f) < 0.008f);
-        assert(fabsf(pixels[2] - 0.522522f) < 0.008f);
-        assert(fabsf(pixels[3] - 0.5f) < 0.008f);
-        g_free(pixels);
-    }
+    uint32_t width, height, count;
+    ImageAdvancedTextureFormat actual;
+    float *pixels = image_advanced_texture_read(path, family, 0, &width, &height,
+        &count, &actual);
+    assert(pixels && actual == IMAGE_TEXTURE_BC7_LINEAR && count == 1);
+    assert(width == 4 && height == 4);
+    assert(fabsf(pixels[0] - 0.214041f) < 0.008f);
+    assert(fabsf(pixels[1] - 0.050876f) < 0.008f);
+    assert(fabsf(pixels[2] - 0.522522f) < 0.008f);
+    assert(fabsf(pixels[3] - 0.5f) < 0.008f);
+    g_free(pixels);
     assert(!unlink(path));
 }
 
@@ -701,7 +693,6 @@ int main(void)
         for (unsigned profile = IMAGE_TEXTURE_RGBA16F; profile <= IMAGE_TEXTURE_BC7_SRGB; profile++) {
             ImageAdvancedTextureFormat format = (ImageAdvancedTextureFormat)profile;
             verify_profile(path, families[family], format);
-            verify_generated(path, families[family], format);
             verify_collection(source, path, families[family], format, "array", 2, 1, 1, 0);
             verify_collection(source, path, families[family], format, "cubemap", 1, 6, 1, 0);
             verify_collection(source, path, families[family], format, "mip-chain", 1, 1, 3, 0);

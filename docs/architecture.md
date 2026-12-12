@@ -1,6 +1,6 @@
-# Majoris-Image architecture (0.1 product, ABI 4)
+# Majoris-Image architecture (0.1 product, ABI 5)
 
-**Status:** Current design reference for Majoris-Image 0.1.33 (ABI 4). This document describes
+**Status:** Current design reference for Majoris-Image 0.1.43 (ABI 5). This document describes
 implementation boundaries and accepted design decisions, not additional public API.
 Refer to [the 0.1 API guide](api-0.1.md) for new consumer contracts and [ABI 2](api-2.md) for legacy contracts, and to
 [historical verification](verification/README.md) for prior test results.
@@ -25,7 +25,7 @@ Host application (Majoris Photos / Files / Paintbrush / other consumer)
         │     ├── EncoderFormat / EncoderLayouts (shared contract)
         │     ├── EncoderCatalog (version-1 capability description)
         │     └── ExportTransaction (private publication adapter)
-        ├── ThumbnailGenerator / ThumbnailService / PreloadManager / JobScheduler
+        ├── ThumbnailGenerator / JobScheduler
         └── Bubblewrap process boundary → worker (src/worker/)
                                              └── native codec bridge (native/)
 ```
@@ -47,7 +47,7 @@ The only public GTK controls are ImageView, ImageCropView and ImageCanvas. The h
 | --- | --- | --- |
 | Ordinary still, crop, sequence conversion | Facade: `ImageConverter` delegates to `EncoderRegistry` | No native or specialist parameters; options translated before yielding |
 | Codecs and native libraries | Existing Strategy/Adapter boundaries | Retain registry and worker; no new codec hierarchy or duplicated tables |
-| Desktop versus arbitrary preview thumbnails | Direct policy branch in `ThumbnailService`, exposed by `ThumbnailGenerator` | Shared decode; exact/larger-tier desktop cache reuse or caller-owned publication, private bounded cache for arbitrary previews |
+| Thumbnail generation | `ThumbnailGenerator` and the desktop command | Shared bounded SDR PNG generation, with cache ownership outside the library |
 | GTK state and crop notifications | Existing GObject Observer | No new event bus; main-context ownership |
 
 The public format enum replaces the private encoder-kind enum, rather than
@@ -74,11 +74,11 @@ work. No native implementation or sandbox contract is replaced in this stage.
 
 | Path | Responsibility | Boundary |
 | --- | --- | --- |
-| `src/core/` | Source/document/pixel models, recipes, profiling and preload coordination | Public headless contract and cohesive shared helpers |
+| `src/core/` | Source/document/pixel models, recipes, profiling and worker scheduling | Public headless contract and cohesive shared helpers |
 | `src/core/decoding/` | Decoder selection, capabilities, probe, sniffing and optional Glycin | Recognize and normalize format-specific behavior |
 | `src/core/execution/` | Worker IPC, job scheduling, output validation and worker contract records | Subprocess, cancellation, sandbox and result lifetime |
 | `src/core/export/` | Export facade, format and layout contracts, capability description, protected source and bounded publication | Ordinary conversion with private legacy-authoring adapters |
-| `src/core/thumbnail/` | Thumbnail generation, file validation and desktop/private cache | Bounded PNG outputs |
+| `src/core/thumbnail/` | Thumbnail generation, source and output validation | Bounded PNG outputs |
 | `src/worker/` | Process entry point, operation dispatcher and format processing | Untrusted data processing in sandbox |
 | `native/` | C/C++ codec, color, metadata and pixel adapters | Native library interoperability |
 | `src/gtk/` | ImageView, ImageCropView, ImageCanvas, animation, tile cache and presentation | GTK lifecycle, input and display presentation |
@@ -172,7 +172,7 @@ them as fully implemented GoF patterns.
   retains the verified complete-buffer compatibility path.
 - Cancellation and generation checks prevent stale results from replacing
   the active document or presentation.
-- Tile resources, preloads and worker jobs retain their documented budgets.
+- Tile resources and worker jobs retain their documented budgets.
 - Maintain asynchronous I/O and avoid unnecessary allocations or new virtual
   dispatch in pixel, frame and tile hot paths.
 - Some metadata values have legacy wire spellings (`colour-managed`); never
@@ -267,12 +267,12 @@ freezes options before opening a bounded preview and delegates to the same
 complete-document transaction. The selection or source is retained until
 publication; cancellation propagates through the existing async operations.
 
-Canonical buffer export and legacy media-frame export share
+Canonical buffer export uses
 `EncoderRegistry.encode_pixels()`, `WorkerClient.stage_pixels()` and the
 existing pinned export transaction. Imported mutable rasters and their exact
 snapshots retain a private metadata envelope. A distinct isolated editable
 operation restores compatible source ICCs and uses the same descriptive adapter
-as staged fallback export; caller-created pixels and Media frames remain
+as staged fallback export; caller-created pixels remain
 metadata-free. The canonical pixel transport is unchanged. This extends the
 existing Facade and Adapter boundaries without introducing a new codec or service. The format matrix,
 HDR alpha tests, and wide-gamut sequence tests now exercise the typed facade.
@@ -347,10 +347,8 @@ and orthogonal orientation. The host can request exact pixels, bounded preview
 or protected export through the converter. The crop widget composes ImageView;
 no editing-recipe object, video extraction or timeline control is required.
 
-`ThumbnailGenerator` and `ThumbnailService` share decoding and validation.
-Standard desktop requests use URI-based cache keys and the four standard
-size tiers; arbitrary previews remain in the bounded private cache. See
-[desktop cache](desktop-cache.md) for ownership, cancellation and publication.
+The library and the desktop command use `ThumbnailGenerator` to generate
+bounded PNG output. The application or desktop owns cache lookup and storage.
 
 The conversion policy uses destination-aware SDR mapping for sRGB, Display P3
 and Rec.2020; see [conversion fidelity](conversion-fidelity.md) for remaining

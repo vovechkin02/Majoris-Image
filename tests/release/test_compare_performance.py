@@ -3,6 +3,7 @@
 
 import copy
 import hashlib
+import json
 import math
 import statistics
 import tempfile
@@ -12,10 +13,12 @@ from unittest.mock import patch
 
 from compare_performance import CONSUMER_WORKLOADS, MEMORY_WORKLOADS, REQUIRED_WORKLOADS, compare
 from collect_performance import (
-    PNG_TIMINGS, RASTER_HARNESS_FILES, RASTER_MEMORY, RASTER_TIMINGS,
+    PNG_TIMINGS, RASTER_MEMORY, RASTER_TIMINGS,
     benchmark_harness_hash, parse_viewer_report, record_raster_workloads,
-    summarize_consumer,
+    summarize_apng, summarize_consumer,
 )
+from prepare_baseline import HARNESS_FILES
+from collect_performance import verify_build_source, verify_measurement_identity
 from qualify import RASTER_BENCHMARKS, parse_raster_phases
 
 
@@ -65,6 +68,33 @@ def set_measurement_samples(result: dict, name: str, samples: list[float]) -> No
 class RasterMeasurementTests(unittest.TestCase):
     """Exercise matched raster evidence without inventing native timing results."""
 
+    def test_configured_measurement_build_identity(self) -> None:
+        """Reject another source or build directory before running any workload."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "source"
+            build = Path(temporary) / "build"
+            info = build / "meson-info"
+            info.mkdir(parents=True)
+            configuration = {"directories": {"source": str(root), "build": str(build)}}
+            (info / "meson-info.json").write_text(json.dumps(configuration))
+            (info / "intro-projectinfo.json").write_text(json.dumps({"version": "0.1.43"}))
+            self.assertEqual(verify_build_source(root, build), "0.1.43")
+            with self.assertRaisesRegex(ValueError, "different source"):
+                verify_build_source(root / "other", build)
+            configuration["directories"]["build"] = str(build / "other")
+            (info / "meson-info.json").write_text(json.dumps(configuration))
+            with self.assertRaisesRegex(ValueError, "different source"):
+                verify_build_source(root, build)
+
+    def test_raw_measurement_identity(self) -> None:
+        """Missing or substituted raw source fingerprints cannot qualify a target."""
+        report = {"source_sha256": "a" * 64, "harness_sha256": "b" * 64}
+        verify_measurement_identity(report, "a" * 64, "b" * 64)
+        for invalid in ({}, dict(report, source_sha256="c" * 64),
+                        dict(report, harness_sha256="c" * 64)):
+            with self.assertRaisesRegex(ValueError, "source or harness"):
+                verify_measurement_identity(invalid, "a" * 64, "b" * 64)
+
     def test_raster_phase_order_and_peak(self) -> None:
         """Reject duplicates, malformed rows and decreasing process high water."""
         phases = ("export", "import")
@@ -107,17 +137,23 @@ class ViewerReportParsingTests(unittest.TestCase):
     """Validate the benchmark collector's Linux high-water parsing contract."""
 
     @staticmethod
-    def output(peaks: list[int], tiled: bool = False) -> str:
+    def output(peaks: list[int], tiled: bool = False, resource_peak: int | None = None) -> str:
         """Generate a six-cycle viewer report with independent peak observations."""
-        rows = ["Viewer-memory initial_rss_kib=100"]
+        usage = resource_peak if resource_peak is not None else max(peaks)
+        rows = ["Viewer-memory initial_rss_kib=100",
+                "Viewer-peak stage=initial cycle=0 vmhwm_kib=100 rusage_kib=100"]
         for cycle, peak in enumerate(peaks, start=1):
             rows.append(f"Viewer-lifetime cycle={cycle} released_viewers=8")
             if tiled:
                 rows.append(f"Viewer-tiles cycle={cycle} ready_viewers=8")
+            for stage in ("live", "settled"):
+                rows.append(f"Viewer-peak stage={stage} cycle={cycle} "
+                            f"vmhwm_kib={peak} rusage_kib={usage}")
             rows.append(
                 f"Viewer-memory cycle={cycle} live_rss_kib=600 "
                 f"settled_rss_kib=150 peak_rss_kib={peak}"
             )
+        rows.append(f"Viewer-peak stage=final cycle=6 vmhwm_kib={peaks[-1]} rusage_kib={usage}")
         rows.append("Viewer-memory final_rss_kib=150 retained_delta_kib=50")
         return "\n".join(rows)
 
@@ -134,11 +170,36 @@ class ViewerReportParsingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "six ordered"):
             parse_viewer_report(stdout, "viewer", False)
 
-    def test_nonmonotonic_high_water_is_rejected(self) -> None:
-        """Linux process VmHWM cannot decline across cycles in one process."""
-        with self.assertRaisesRegex(RuntimeError, "Inconsistent Linux"):
-            parse_viewer_report(self.output([2_000, 1_000, 1_000, 1_000, 1_000, 1_000]),
-                                "viewer", False)
+    def test_nonmonotonic_vmhwm_has_independent_evidence(self) -> None:
+        """A declining procfs peak retains actual kernel readings, not fabricated RSS."""
+        output = self.output([2000, 1000, 1500, 1000, 1000, 1800], resource_peak=2200)
+        self.assertEqual(parse_viewer_report(output, "viewer", False), (50, 600, 2200))
+
+    def test_inherited_resource_peak_does_not_inflate_measurement(self) -> None:
+        """A stable pre-exec resource high-water value is not viewer RSS."""
+        output = self.output([2000] * 6, resource_peak=3000).replace(
+            "cycle=0 vmhwm_kib=100 rusage_kib=100",
+            "cycle=0 vmhwm_kib=100 rusage_kib=3000")
+        self.assertEqual(parse_viewer_report(output, "viewer", False), (50, 600, 2000))
+
+    def test_missing_independent_peak_is_rejected(self) -> None:
+        """A lower raw VmHWM is not excused without complete resource accounting."""
+        output = self.output([2000] * 6).replace(
+            "Viewer-peak stage=live cycle=2 vmhwm_kib=2000 rusage_kib=2000", "")
+        with self.assertRaisesRegex(RuntimeError, "Missing or unordered"):
+            parse_viewer_report(output, "viewer", False)
+
+    def test_inconsistent_raw_peak_is_rejected(self) -> None:
+        """The per-cycle peak must agree with its original raw observations."""
+        output = self.output([2000] * 6).replace("peak_rss_kib=2000", "peak_rss_kib=1999")
+        with self.assertRaisesRegex(RuntimeError, "Inconsistent raw Linux"):
+            parse_viewer_report(output, "viewer", False)
+
+    def test_tampered_retained_delta_is_rejected(self) -> None:
+        """Retained memory is recomputed from the initial and final observations."""
+        output = self.output([2000] * 6).replace("retained_delta_kib=50", "retained_delta_kib=0")
+        with self.assertRaisesRegex(RuntimeError, "Inconsistent viewer RSS delta"):
+            parse_viewer_report(output, "viewer", False)
 
     def test_high_water_smaller_than_live_is_rejected(self) -> None:
         """A maximum resident-memory counter cannot be below sampled live RSS."""
@@ -157,6 +218,53 @@ class ViewerReportParsingTests(unittest.TestCase):
         """A tiled measurement must prove tiles actually rendered."""
         with self.assertRaisesRegex(RuntimeError, "did not render tiles"):
             parse_viewer_report(self.output([2_000] * 6), "viewer-large", True)
+
+
+class ApngMeasurementTests(unittest.TestCase):
+    """Require backend-specific profiling and all-frame identity per observation."""
+
+    @staticmethod
+    def record(backend: str) -> dict:
+        """Construct three independently complete ten-frame observations."""
+        stages = ("glycin-frame-advance",) if backend == "Glycin" else (
+            "sandbox-launch", "worker-operation", "output-read")
+        return {
+            "animation_all_sha256": "a" * 64, "fixture_sha256": "b" * 64,
+            "samples": [{"animation_all_sha256": "a" * 64,
+                         "animation_frame_backends": [backend] * 10,
+                         "wall_seconds": 1.0,
+                         "phases": {stage: {"events": 10, "us": 100} for stage in stages}}
+                        for _ in range(3)],
+        }
+
+    def test_native_apng_needs_no_glycin_events(self) -> None:
+        """Native APNG frames qualify using native worker profiles."""
+        result = summarize_apng("animation-apng-10", self.record("apng-native"), 3)
+        self.assertEqual(result["frame_backends"], ["apng-native"] * 10)
+        self.assertEqual(result["stages"]["glycin-frame-advance"]["median_events"], 0)
+
+    def test_glycin_apng_uses_frame_advance(self) -> None:
+        """Fallback APNG frames require actual advancement profiles."""
+        result = summarize_apng("animation-apng-10", self.record("Glycin"), 3)
+        self.assertEqual(result["frame_backends"], ["Glycin"] * 10)
+
+    def test_missing_profile_in_one_sample_is_rejected(self) -> None:
+        """A median event count cannot conceal an incomplete independent run."""
+        record = self.record("apng-native")
+        record["samples"][1]["phases"]["worker-operation"]["events"] = 9
+        with self.assertRaisesRegex(RuntimeError, "worker-operation"):
+            summarize_apng("animation-apng-10", record, 3)
+
+    def test_incomplete_frame_routes_or_fingerprint_rejected(self) -> None:
+        """Partial frame evidence and changed decoded pixels cannot qualify."""
+        record = self.record("apng-native")
+        record["samples"][1]["animation_frame_backends"].pop()
+        with self.assertRaisesRegex(RuntimeError, "frame evidence"):
+            summarize_apng("animation-apng-10", record, 3)
+        record = self.record("apng-native")
+        record["samples"][1]["animation_all_sha256"] = "c" * 64
+        with self.assertRaisesRegex(RuntimeError, "frame evidence"):
+            summarize_apng("animation-apng-10", record, 3)
 
 
 class ConsumerMeasurementTests(unittest.TestCase):
@@ -567,24 +675,13 @@ class PerformanceComparisonTests(unittest.TestCase):
         """A changed collector cannot retain a supposedly identical benchmark ID."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            sources = (
-                "tests/release/collect_performance.py",
-                "tests/benchmarks/run_benchmarks.py",
-                "tests/benchmarks/benchmark.vala",
-                "tests/benchmarks/benchmark-scheduler.vala",
-                "tests/benchmarks/benchmark-viewer-lifecycle.vala",
-                "tests/benchmarks/benchmark-presentation.c",
-                "tests/benchmarks/meson.build",
-                "tests/meson.build",
-                "tests/support/make_apng_benchmarks.py",
-                "tests/support/make-fixtures.c",
-            ) + RASTER_HARNESS_FILES
+            sources = HARNESS_FILES
             for name in sources:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("baseline", encoding="utf-8")
             baseline = benchmark_harness_hash(root)
-            (root / sources[0]).write_text("modified", encoding="utf-8")
+            (root / "tests/release/collect_performance.py").write_text("modified", encoding="utf-8")
             self.assertNotEqual(baseline, benchmark_harness_hash(root))
 
 

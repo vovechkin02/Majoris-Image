@@ -95,6 +95,8 @@ namespace ImageKit {
         internal const uint32 ANIMATION_MAGIC = 0x49415331;
         /** Private APNG staging signature carrying exact rational frame delays. */
         internal const uint32 APNG_ANIMATION_MAGIC = 0x49415332;
+        /** Private timed record with separate 32-bit numerator and denominator. */
+        internal const uint32 FRACTION_ANIMATION_MAGIC = 0x49415333;
 
         /** Stable identifier accepted by EncoderSettings.format. */
         internal string id;
@@ -342,13 +344,9 @@ namespace ImageKit {
                 (hdr ? options.color_profile () == (items ? EncoderColorProfile.REC2020 : EncoderColorProfile.LINEAR_SRGB) :
                     options.color_profile () in sequence_sdr_profiles (true));
             var advanced = EncoderLayouts.uses_advanced_collection (this, options, hdr);
-            var geometry = EncoderLayouts.texture_layout_name (this, options);
             if ((options.measures_hdr_light () && !(items && hdr && is_direct_hdr (options))) ||
                 !uses_collection_writer () ||
                 (kind == ImageFormat.OPEN_EXR && options.compression == "source-channels") ||
-                (geometry in new string[] { "mip-chain", "cube-mip-chain", "mip-array",
-                    "cube-array-mip-chain" } &&
-                    (options.width != 0 || options.height != 0 || options.scale != 1)) ||
                 (options.metadata_mode () != ExportMetadataMode.REMOVE_ALL && !(items && options.metadata_mode () == ExportMetadataMode.COMPATIBLE)) ||
                 (!EncoderLayouts.uses_icon_collection_profile (this, options) && options.compression in new string[] {
                     "dib", "mono", "jp2", "indexed1", "indexed4",
@@ -459,6 +457,7 @@ namespace ImageKit {
                 (hdr && !pages && !is_direct_hdr (options)) ||
                 !profile_allowed ||
                 (options.metadata_mode () != ExportMetadataMode.REMOVE_ALL && !(pages && options.retain_page_metadata) &&
+                    !(!pages && preserves_sequence_hdr (options, hdr)) &&
                     !(!pages && supports_animation_metadata () && options.metadata_mode () in new ExportMetadataMode[] {
                     ExportMetadataMode.COMPATIBLE,
                     ExportMetadataMode.REMOVE_GPS,
@@ -478,6 +477,16 @@ namespace ImageKit {
             }
             // Resolve the actual range now; preserve must not hide incompatible precision.
             resolve (options, source_hdr);
+        }
+#endif
+
+#if CORE_WORKER_CLIENT || WORKER_PROCESS
+        /** Enables automatic static HDR retention only for ordinary direct sequence conversion. */
+        internal bool preserves_sequence_hdr (EncoderSettings options, bool hdr) {
+            return hdr && is_direct_hdr (options) &&
+                kind in new ImageFormat[] { ImageFormat.PNG, ImageFormat.HEIF, ImageFormat.AVIF } &&
+                options.metadata_mode () == ExportMetadataMode.COMPATIBLE &&
+                !options.has_hdr_metadata () && !options.retain_hdr_mastering;
         }
 #endif
 
@@ -516,7 +525,8 @@ namespace ImageKit {
             still.lossless = false;
             // Animation metadata is global; only independent HEIF/AVIF items and native
             // TIFF pages carry descriptive tags in their own staged raster.
-            if (!still.retain_page_metadata && !(pages && (kind == ImageFormat.HEIF ||
+            if (!still.retain_page_metadata && !(!pages && preserves_sequence_hdr (settings, resolved.hdr)) &&
+                !(pages && (kind == ImageFormat.HEIF ||
                 kind == ImageFormat.AVIF) && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE)) {
                 still.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
             }
@@ -584,11 +594,52 @@ namespace ImageKit {
             return duration_ms;
         }
 
+#if CORE_WORKER_CLIENT || WORKER_PROCESS
+        /** Whether the ordinary sequence codec can negotiate a shared rational clock. */
+        internal bool uses_fraction_timing () {
+            return kind == ImageFormat.JPEG_XL || kind == ImageFormat.HEIF ||
+                kind == ImageFormat.AVIF;
+        }
+
+        /** Chooses the private timed stream signature for the destination. */
+        internal uint32 sequence_magic () {
+            if (uses_fraction_timing ()) {
+                return FRACTION_ANIMATION_MAGIC;
+            }
+            return kind == ImageFormat.PNG ? APNG_ANIMATION_MAGIC : ANIMATION_MAGIC;
+        }
+#endif
+
+        /** Returns a reduced positive delay without rounding known source fractions. */
+        internal void sequence_fraction (int64 duration_us, int numerator, int denominator,
+                                         out uint32 reduced_numerator,
+                                         out uint32 reduced_denominator) throws Error {
+            if (numerator < 0 || denominator < 0 || (denominator == 0 && numerator != 0)) {
+                throw new ImageError.EXPORT ("Invalid source rational frame delay");
+            }
+            int64 top = denominator != 0 ? numerator : duration_us;
+            int64 bottom = denominator != 0 ? denominator : 1000000;
+            if (top <= 0 || top > 16777215000L || top * 1000 > bottom * 16777215L) {
+                throw new ImageError.EXPORT ("Frame duration exceeds the sequence timebase");
+            }
+            int64 divisor = top;
+            int64 remainder = bottom;
+            while (remainder != 0) {
+                var next = divisor % remainder;
+                divisor = remainder;
+                remainder = next;
+            }
+            if (top / divisor > int.MAX || bottom / divisor > int.MAX) {
+                throw new ImageError.EXPORT ("Frame delay exceeds the rational transport domain");
+            }
+            reduced_numerator = (uint32) (top / divisor);
+            reduced_denominator = (uint32) (bottom / divisor);
+        }
+
         /** Encodes an exact frame delay for the destination staging contract. */
         internal uint32 sequence_delay_record (int64 duration_us, int numerator = 0,
                                                int denominator = 0) throws Error {
-            if (numerator < 0 || numerator > 65535 || denominator < 0 ||
-                denominator > 65535 || (denominator == 0 && numerator != 0)) {
+            if (numerator < 0 || denominator < 0 || (denominator == 0 && numerator != 0)) {
                 throw new ImageError.EXPORT ("Invalid source rational frame delay");
             }
             if (kind != ImageFormat.PNG) {
@@ -606,6 +657,14 @@ namespace ImageKit {
             if (denominator != 0) {
                 if (numerator == 0) {
                     throw new ImageError.EXPORT ("Zero-duration frames are not supported");
+                }
+                if (numerator > 65535 || denominator > 65535) {
+                    uint32 top, bottom;
+                    sequence_fraction (duration_us, numerator, denominator, out top, out bottom);
+                    if (top > 65535 || bottom > 65535) {
+                        throw new ImageError.EXPORT ("APNG cannot represent the source delay exactly");
+                    }
+                    return (top << 16) | bottom;
                 }
                 return ((uint32) numerator << 16) | (uint32) denominator;
             }
@@ -730,11 +789,6 @@ namespace ImageKit {
                 options.compression in new string[] { "grayscale", "tiled-grayscale" }) {
                 return false;
             }
-            if (options != null && EncoderLayouts.uses_portable_samples (this, options)) {
-                return kind == ImageFormat.PAM && (options.compression.has_prefix ("maxval-") ||
-                    options.compression.has_prefix ("gray-alpha-maxval-") ||
-                    options.compression == "blackandwhite-alpha");
-            }
             if (options != null && EncoderLayouts.uses_precision_layout (this, options)) {
                 var layout = EncoderLayouts.precision_layout (this, options);
                 return layout == "rgba" || layout == "grayscale-alpha" ||
@@ -834,7 +888,7 @@ namespace ImageKit {
                 throw new ImageError.EXPORT (_("The selected format cannot encode this range."));
             }
             if (!hdr && (options.representation_mode () != HdrRepresentation.LEGACY ||
-                options.has_hdr_metadata () || options.gamut_mode () != HdrGamutMode.REJECT)) {
+                options.has_hdr_metadata ())) {
                 throw new ImageError.EXPORT (_("HDR representation requires HDR output."));
             }
             if (options.retain_hdr_mastering && (!hdr || !is_direct_hdr (options) ||
@@ -896,14 +950,14 @@ namespace ImageKit {
                     ExportMetadataMode.REMOVE_IDENTIFYING
                 }) ||
                             !supports_descriptive_metadata (options, hdr))) || options.has_hdr_metadata () ||
-                    options.gamut_mode () != HdrGamutMode.REJECT || options.compression != "deflate") {
+                    options.compression != "deflate") {
                     throw new ImageError.EXPORT ("Invalid gain-map export settings");
                 }
                 return;
             }
             if (hdr && ((representation (options) == HdrRepresentation.GAIN_MAP) != uses_gain_map () ||
                 (representation (options) == HdrRepresentation.LINEAR && kind == ImageFormat.PNG) ||
-                options.has_hdr_metadata () || options.gamut_mode () != HdrGamutMode.REJECT)) {
+                options.has_hdr_metadata ())) {
                 throw new ImageError.EXPORT (
                     _("Unsupported HDR representation or luminance policy."));
             }
@@ -943,8 +997,7 @@ namespace ImageKit {
             }
             if (options.range_mode () == ExportRangeMode.FIDELITY_SDR &&
                 (options.representation_mode () != HdrRepresentation.LEGACY || options.retain_hdr_mastering ||
-                    options.has_hdr_metadata () ||
-                    options.gamut_mode () != HdrGamutMode.REJECT)) {
+                    options.has_hdr_metadata ())) {
                 throw new ImageError.EXPORT ("Explicit SDR conversion cannot request HDR output settings");
             }
         }
@@ -1030,7 +1083,8 @@ namespace ImageKit {
                 // Keep the descriptive policy separate from the encoder's clean raster.
                 // Global animation tags and independent item tags use separate paths.
                 if (settings.retain_page_metadata || (sequence &&
-                    ((!pages && target.supports_animation_metadata ()) ||
+                    ((!pages && (target.supports_animation_metadata () ||
+                        target.preserves_sequence_hdr (settings, hdr))) ||
                      (pages && (target.kind == ImageFormat.HEIF || target.kind == ImageFormat.AVIF))))) {
                     settings.set_metadata_mode (ExportMetadataMode.COMPATIBLE);
                 } else if (!sequence && !media &&
@@ -1511,17 +1565,10 @@ namespace ImageKit {
             root.set_boolean_member ("bptc-all-mode-decode", true);
             root.set_boolean_member ("advanced-texture-collections",
                 ImageNative.collection_available ("advanced-dds-array-none") &&
-                ImageNative.collection_available ("advanced-ktx-mip-array-bc7-mode6") &&
-                ImageNative.collection_available ("advanced-ktx2-cube-array-mip-chain-none"));
+                ImageNative.collection_available ("advanced-ktx-array-bc7-mode6") &&
+                ImageNative.collection_available ("advanced-ktx2-array-none"));
             root.set_boolean_member ("bc-data-textures", true);
             root.set_boolean_member ("bc-signed-textures", true);
-            root.set_boolean_member ("texture-layouts",
-                ImageNative.collection_available ("dds-cubemap") &&
-                ImageNative.collection_available ("ktx-cubemap") &&
-                ImageNative.collection_available ("ktx2-cubemap") &&
-                ImageNative.collection_available ("dds-mip-chain") &&
-                ImageNative.collection_available ("ktx-mip-chain") &&
-                ImageNative.collection_available ("ktx2-mip-chain"));
             root.set_boolean_member ("generated-mipmaps", false);
             root.set_boolean_member ("priority2-parity-closure",
                 ImageNative.collection_available ("advanced-ktx2-array-bc7-linear"));
@@ -1549,14 +1596,6 @@ namespace ImageKit {
                 ImageNative.collection_available ("ktx2-bc1-zlib") &&
                 ImageNative.collection_available ("ktx2-bc3-zstd") &&
                 ImageNative.collection_available ("ktx2-bc5-snorm-zstd"));
-            root.set_boolean_member ("texture-cube-arrays",
-                ImageNative.collection_available ("dds-cube-array-bc5-snorm") &&
-                ImageNative.collection_available ("ktx-cube-array-bc3") &&
-                ImageNative.collection_available ("ktx2-cube-array-bc1"));
-            root.set_boolean_member ("texture-layouts-v2",
-                ImageNative.collection_available ("dds-cube-mip-chain-bc5-snorm") &&
-                ImageNative.collection_available ("ktx-cube-mip-chain-bc3") &&
-                ImageNative.collection_available ("ktx2-cube-mip-chain-bc1"));
             root.set_boolean_member ("tiff-packbits", ImageNative.encoder_available ("tiff-packbits"));
             root.set_boolean_member ("tiff-zstd", ImageNative.encoder_available ("tiff-zstd"));
             root.set_boolean_member ("ktx2-bc", ImageNative.raster_available ("ktx2-bc1") &&

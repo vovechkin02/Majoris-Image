@@ -11,8 +11,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+from collect_performance import benchmark_harness_hash, verify_measurement_identity
 from compare_performance import compare
-from package_evidence import command, verify as verify_packages
+from package_evidence import command, valid_digest, verify as verify_packages
+from qualify import verify_recorded_software_logs
 from source_release import source_digest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
@@ -149,10 +151,16 @@ def prepare(root: Path, software_path: Path, directory: Path, *,
     """Create a fresh target worksheet and independently generated reference patches."""
     software = read_json(software_path)
     digest = verify_software(root, software, candidate=candidate)
+    logs = verify_recorded_software_logs(software_path.parent, software, candidate=candidate)
     require(not directory.is_relative_to(root), "Use an evidence directory outside the source")
     directory.mkdir(parents=True, exist_ok=False)
     software_copy = directory / "software-evidence.json"
     software_copy.write_bytes(software_path.read_bytes())
+    copied_logs = directory / "software-logs"
+    copied_logs.mkdir()
+    for path in logs:
+        (copied_logs / path.name).write_bytes(path.read_bytes())
+    verify_recorded_software_logs(copied_logs, read_json(software_copy), candidate=candidate)
     generate(directory / "patches")
     patches = read_json(directory / "patches/reference.json")["patches"]
     record = {
@@ -174,9 +182,9 @@ def mapped_imagekit_libraries(name: str, maps: str) -> dict[str, str]:
     libraries = {}
     mapped = [line.split(maxsplit=5) for line in maps.splitlines()
               if len(line.split(maxsplit=5)) == 6]
-    for package, library in (("libmajoris-image4", "libmajoris-image.so.4"),
-                             ("libmajoris-image-gtk4-4", "libmajoris-image-gtk4.so.4")):
-        if name == "media" and package == "libmajoris-image-gtk4-4":
+    for package, library in (("libmajoris-image5", "libmajoris-image.so.5"),
+                             ("libmajoris-image-gtk4-5", "libmajoris-image-gtk4.so.5")):
+        if name == "media" and package == "libmajoris-image-gtk4-5":
             continue
         candidates = [Path(path) for path in command("dpkg-query", "-L", package).splitlines()
                       if Path(path).name == library]
@@ -202,7 +210,9 @@ def capture_application(root: Path, directory: Path, name: str, pid: int,
     require(name in APPLICATION_CASES and pid > 0 and text(revision),
             "Provide a supported application, positive PID and build revision")
     software_path = directory / "software-evidence.json"
-    digest = verify_software(root, read_json(software_path), candidate=candidate)
+    software = read_json(software_path)
+    digest = verify_software(root, software, candidate=candidate)
+    verify_recorded_software_logs(directory / "software-logs", software, candidate=candidate)
     record_path = directory / "target-record.json"
     record = read_json(record_path)
     require(record.get("profile") == ("candidate" if candidate else "release")
@@ -256,7 +266,8 @@ def attachment(directory: Path, name: object, hashes: dict) -> Path:
                         if part != directory and part.is_relative_to(directory))
             and path.stat().st_size > 0, f"Invalid evidence attachment: {name}")
     require(relative.as_posix() not in ("target-record.json", "target-evidence.json", "software-evidence.json", "candidate-integration-evidence.json")
-            and relative.parts[0] != "patches", f"Not observational evidence: {name}")
+            and relative.parts[0] not in ("patches", "software-logs"),
+            f"Not observational evidence: {name}")
     hashes[relative.as_posix()] = sha256(path)
     return path
 
@@ -330,9 +341,9 @@ def verify_applications(record: dict, digest: str, directory: Path, hashes: dict
         require(text(app.get("revision")) and isinstance(binary, str) and len(binary) == 64
                 and all(char in "0123456789abcdef" for char in binary), f"Missing application identity: {name}")
         runtime = read_json(attachment(directory, app.get("runtime_evidence"), hashes))
-        required_libraries = {"libmajoris-image.so.4"}
+        required_libraries = {"libmajoris-image.so.5"}
         if name != "media":
-            required_libraries.add("libmajoris-image-gtk4.so.4")
+            required_libraries.add("libmajoris-image-gtk4.so.5")
         require(runtime.get("application") == name and runtime.get("revision") == app["revision"]
                 and runtime.get("binary_sha256") == binary
                 and runtime.get("source_sha256") == digest
@@ -353,6 +364,7 @@ def validate(root: Path, directory: Path, *, candidate: bool = False) -> dict:
     software_path = directory / "software-evidence.json"
     software = read_json(software_path)
     digest = verify_software(root, software, candidate=candidate)
+    verify_recorded_software_logs(directory / "software-logs", software, candidate=candidate)
     record_path = directory / "target-record.json"
     record = read_json(record_path)
     require(record.get("profile") == ("candidate" if candidate else "release")
@@ -398,7 +410,15 @@ def validate(root: Path, directory: Path, *, candidate: bool = False) -> dict:
     require(matched.get("measurement_sha256") == {
         "baseline": sha256(baseline), "candidate": sha256(current)},
         "Matched measurement attachments differ from the qualification run")
-    require(compare(read_json(baseline), read_json(current))["status"] == "passed",
+    earlier = read_json(baseline)
+    candidate_measurements = read_json(current)
+    harness = benchmark_harness_hash(root)
+    reference_digest = matched.get("reference_release_source_sha256")
+    require(valid_digest(reference_digest) and matched.get("harness_sha256") == harness,
+            "Matched reference identity or harness is missing or stale")
+    verify_measurement_identity(earlier, reference_digest, harness)
+    verify_measurement_identity(candidate_measurements, digest, harness)
+    require(compare(earlier, candidate_measurements)["status"] == "passed",
             "Raw matched performance comparison did not pass")
     require(source_digest(root) == digest, "Source changed during target evidence validation")
     return {"status": "recorded_target_checks_passed", "source_sha256": digest,

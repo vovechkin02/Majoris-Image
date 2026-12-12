@@ -136,7 +136,8 @@ private void verify_encoder_wire_validation () {
         "{\"quality\":90.5}", "{\"lossless\":1}", "{\"scale\":true}",
         "{\"format\":null}", "{\"sequence-loop-count\":0}",
         "{\"sequence-timing\":\"nearest\"}", "{\"sequence-duration-ms\":75}",
-        "{\"reference-white-nits\":203}", "{\"peak-luminance-nits\":1000}"
+        "{\"reference-white-nits\":203}", "{\"peak-luminance-nits\":1000}",
+        "{\"hdr-gamut-policy\":\"compress\"}", "{\"hdr-gamut-policy\":\"reject\"}"
     }) {
         try {
             WorkerRequest.deserialize ("{\"version\":1,\"export-options\":" + fields + "}");
@@ -344,7 +345,6 @@ private void verify_extended_hdr_round_trip () {
         options.format = "png";
         options.dynamic_range = "hdr";
         options.hdr_representation = "hlg";
-        options.hdr_gamut_policy = "compress";
         options.mastering_display = "display-p3";
         options.mastering_min_nits = 0.0005;
         options.mastering_max_nits = 1000;
@@ -353,7 +353,6 @@ private void verify_extended_hdr_round_trip () {
         options.metadata = "remove-all";
         var parsed = WorkerRequest.deserialize (request.serialize ());
         assert (parsed.version == 8);
-        assert (parsed.export_options.hdr_gamut_policy == "compress");
         assert (parsed.export_options.mastering_display == "display-p3");
         assert (parsed.export_options.max_fall_nits == 150);
         var parser = new Json.Parser ();
@@ -883,12 +882,21 @@ private void verify_layout_compatibility () {
         var ktx2 = EncoderFormat.lookup ("ktx2");
         var astc = EncoderFormat.lookup ("astc");
         var options = new EncoderSettings ();
-        options.compression = "cube-array-mip-chain-bc3-zstd";
-        assert (EncoderLayouts.texture_layout_name (ktx2, options) == "cube-array-mip-chain");
+        foreach (var retired in new string[] { "cubemap", "mip-chain", "cube-array-bc3",
+            "mip-array-basis-uastc", "cube-array-mip-chain-bc3-zstd" }) {
+            options.compression = retired;
+            try {
+                EncoderLayouts.validate_compression (ktx2, options, false);
+                assert_not_reached ();
+            } catch (ImageError.EXPORT error) {
+                // Collection geometry cannot be authored through conversion settings.
+            }
+        }
+        options.compression = "bc3-zstd";
         assert (EncoderLayouts.texture_outer_compression (ktx2, options) == "-zstd");
         assert (EncoderLayouts.texture_compression (ktx2, options) == "bc3");
         assert (EncoderLayouts.advanced_collection_id (ktx2, options) ==
-            "advanced-ktx2-cube-array-mip-chain-bc3-zstd");
+            "advanced-ktx2-array-bc3-zstd");
         options.compression = "basis-uastc-zstd";
         assert (EncoderLayouts.uses_basis (ktx2, options));
         assert (EncoderLayouts.texture_outer_compression (ktx2, options) == "");
@@ -916,10 +924,18 @@ private void verify_layout_compatibility () {
                 // Retired authoring cannot enter the encoder.
             }
         }
-        options.compression = "gray-maxval-1023";
-        assert (EncoderLayouts.uses_portable_samples (EncoderFormat.lookup ("pam"), options));
-        options.compression = "gray-maxval-01023";
-        assert (!EncoderLayouts.uses_portable_samples (EncoderFormat.lookup ("pam"), options));
+        foreach (var id in new string[] { "pgm", "ppm", "pam" }) {
+            foreach (var retired in new string[] { "maxval-31", "maxval-1023",
+                "gray-maxval-1023", "gray-alpha-maxval-1023", "blackandwhite-alpha" }) {
+                options.compression = retired;
+                try {
+                    EncoderLayouts.validate_compression (EncoderFormat.lookup (id), options, false);
+                    assert_not_reached ();
+                } catch (ImageError.EXPORT error) {
+                    // Retired storage authoring cannot enter the encoder.
+                }
+            }
+        }
         options.compression = "deflate";
         options.format = "png";
         options.validate ();
@@ -974,14 +990,14 @@ private void verify_catalog_capabilities () {
         var catalog = parser.get_root ().get_object ();
         assert (!catalog.get_boolean_member ("png-gain-map-pair"));
         assert (!catalog.get_boolean_member ("png-gain-map-pair-icc"));
-        assert (!catalog.get_boolean_member ("texture-layouts-v2"));
+        assert (!catalog.has_member ("texture-layouts-v2"));
         source.set_boolean_member ("png-gain-map", true);
         source.set_boolean_member ("texture-layouts", true);
         parser.load_from_data (EncoderCatalog.describe (Json.to_string (node, false)));
         var enabled = parser.get_root ().get_object ();
         assert (!enabled.get_boolean_member ("png-gain-map-pair"));
         assert (!enabled.get_boolean_member ("png-gain-map-pair-icc"));
-        assert (enabled.get_boolean_member ("texture-layouts-v2"));
+        assert (!enabled.has_member ("texture-layouts-v2"));
         source.set_boolean_member ("png-gain-map", false);
         foreach (var key in new string[] { "bc-signed-textures", "priority2-final-layouts",
             "heif-sequence-static-hdr", "png-gain-map-pair-icc", "jxl-gain-map-pair-primaries",
@@ -1063,20 +1079,6 @@ private void verify_typed_policy_round_trip () {
     invalid_hdr_representation.hdr_representation = "invalid-policy";
     representation_mode_settings = EncoderSettings.from_legacy (invalid_hdr_representation);
     assert (representation_mode_settings.representation_mode () == HdrRepresentation.INVALID);
-    var gamut_mode_settings = new EncoderSettings ();
-    foreach (var token in new string[] {
-        "reject", "clip", "compress"
-    }) {
-        var mode = HdrGamutMode.from_token (token);
-        assert (mode != HdrGamutMode.INVALID && mode.token () == token);
-        gamut_mode_settings.set_gamut_mode (mode);
-        assert (gamut_mode_settings.to_legacy ().hdr_gamut_policy == token);
-        assert (gamut_mode_settings.gamut_mode () == mode);
-    }
-    var invalid_hdr_gamut_policy = new ExportOptions ();
-    invalid_hdr_gamut_policy.hdr_gamut_policy = "invalid-policy";
-    gamut_mode_settings = EncoderSettings.from_legacy (invalid_hdr_gamut_policy);
-    assert (gamut_mode_settings.gamut_mode () == HdrGamutMode.INVALID);
     var mastering_mode_settings = new EncoderSettings ();
     foreach (var token in new string[] {
         "none", "rec2020", "display-p3", "srgb"
@@ -1135,8 +1137,6 @@ private void verify_decode_settings_snapshot () {
         legacy.preview_size = 321;
         legacy.raw_preview_first = false;
         legacy.raw_preview_only = true;
-        legacy.raw_quality = 0;
-        legacy.camera_white_balance = false;
         legacy.sdr_presentation = true;
         legacy.sequence_frames = 7;
         legacy.source_hdr = 1;

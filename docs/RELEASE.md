@@ -2,7 +2,7 @@
 
 ImageKit is a reusable image display, conversion, crop and mutable canvas component. Its existing
 viewing and conversion format inventory and native codecs are retained.
-The current matched library and worker contract uses ABI 4. Specialist legacy authoring interfaces
+The current matched library and worker contract uses ABI 5. Specialist legacy authoring interfaces
 are removed from the public API or remain private implementation work; see [product scope](product-scope.md) and
 [format coverage](format-scope.md).
 
@@ -45,7 +45,7 @@ The package gate creates a clean POSIX source tarball and matching ZIP from the 
 verifies modes and source identity after extraction, builds all five Debian
 packages without diagnostic or nocheck profiles, and runs both installation
 cycles with the C, Vala, GI, Files, Photos, mutable canvas, typed pixel export,
-HDR gain-map, thumbnail and concurrent consumer checks. Both cycles also run the entire public conversion matrix against the installed libraries and inspect the installed ABI 4 C header, VAPI and GIR scope. All five candidate
+HDR gain-map, thumbnail and concurrent consumer checks. Both cycles also run the entire public conversion matrix against the installed libraries and inspect the installed ABI 5 C header, VAPI and GIR scope. All five candidate
 package versions must match the source changelog before installation. It verifies installed payloads against the produced package
 checksum inventories after **each** installation cycle, requires identical package identities between cycles, and requires all mandatory native, GTK, security,
 interoperability and extended tests, ABI comparisons and performance workload
@@ -57,14 +57,14 @@ The build's `meson-logs` directory contains fresh test logs, `debian-package.log
 `installed-cycle-1.log`, `installed-cycle-2.log`, `package-cycle-1.json`, `package-evidence.json` and,
 only after successful software qualification, `release-evidence.json`.
 The latter identifies the source SHA-256, installed package payload inventories,
-package archive hashes, required test count, exact qualification and performance log hashes, benchmark identities and raw raster and thumbnail observations, both installed-cycle log hashes and
+package archive hashes, required test count, exact qualification and performance log hashes, benchmark identities and raw raster observations, both installed-cycle log hashes and
 outstanding qualification categories.
 The exact candidate package files, source tarball and source ZIP are copied into
 `release-artifacts` as soon as package compilation succeeds, even if later
 qualification fails. Artifact presence alone does not establish qualification;
 require fresh `release-evidence.json`. The protected release CI uploads these
 alongside logs.
-The performance gate requires every registered performance benchmark to execute successfully, including three isolated samples of each new raster workload. It removes stale log candidates and fingerprints the fresh Meson JSON log. Publication checks that log again and reconstructs the nine raster and four thumbnail phase measurements (three observations each). A successful benchmark run is not a matched performance acceptance decision. The required consumer codec matrix exercises all 34 still encoder
+The performance gate requires every registered performance benchmark to execute successfully, including three isolated samples of each new raster workload. It removes stale log candidates and fingerprints the fresh Meson JSON log. Publication checks that log again and reconstructs the nine raster phase measurements (three observations each). A successful benchmark run is not a matched performance acceptance decision. The required consumer codec matrix exercises all 34 still encoder
 identifiers in the full profile. Matched performance must include fingerprinted
 ordinary preview, crop, thumbnail and GIF traversal requests in addition to
 the existing scaling and lifecycle workloads. See [testing](TESTING.md).
@@ -84,7 +84,7 @@ sh tests/release/qualify-debian.sh --candidate candidate-build
 
 This mode runs all selected unit, integration, security and extended suites,
 requires the existing mandatory tests except the two external-corpus tests,
-checks ABI 4, runs both installed package cycles with the full public
+checks ABI 5, runs both installed package cycles with the full public
 conversion matrix, and executes every registered performance benchmark.
 Interoperability (licensed corpus) and physical platform checks are not
 included in this candidate profile. It checks the same full codec feature
@@ -120,7 +120,7 @@ This is not formal target or publication evidence. Formal target validation
 now recomputes the 41-workload comparison from both hash-bound measurement
 files; retain those files together with the matched report. The installed
 consumer runner requires matching Core and GTK pkg-config API versions of at
-least 4.2.0. Runtime package dependencies prevent mixed Core/GTK/worker/
+least 5.0.0. Runtime package dependencies prevent mixed Core/GTK/worker/
 thumbnailer versions during ordinary Debian package installation.
 
 ## Clean source packaging
@@ -209,3 +209,16 @@ See [physical authoring retirement](authoring-retirement.md).
 Requalify the updated exact APNG staging transport and source-aware parameter
 queries, including installed conversion and introspection regressions. The
 0.1.34 compiled evidence does not qualify 0.1.35 or 0.1.36.
+
+
+## 0.1.43 candidate and target evidence
+
+Run both candidate package cycles and the complete existing public conversion and
+editable-metadata regressions. Transfer `candidate-evidence.json` (or formal
+`release-evidence.json`) together with its original Meson qualification log,
+performance qualification log and both installed-cycle logs. The target tool
+copies and revalidates them before any application capture. Rerun matched
+collection with the synchronized current harness: older raw measurements lacking
+source identity are not eligible for target acceptance. See
+[production qualification](production-qualification.md) and
+[target qualification](target-qualification.md).

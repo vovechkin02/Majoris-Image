@@ -33,9 +33,6 @@ bool image_texture_write_bc_layer(FILE *file, uint32_t width, uint32_t height,
 /** Writes a single top-down RGBA8 texture using the specified container. */
 bool image_texture_write(const char *path, const char *format, uint32_t width,
                          uint32_t height, const uint8_t *pixels);
-/** Writes a generated RGBA8 or BC mip chain; data channels use normalized area filtering. */
-bool image_texture_generate_mipmaps(const char *path, const char *format, uint32_t width,
-                                    uint32_t height, const uint8_t *pixels);
 /** Decodes an LDR ASTC surface using its validated block dimensions. */
 bool image_texture_astc_decode(uint32_t width, uint32_t height, unsigned block_x,
                                unsigned block_y, const uint8_t *blocks, size_t size,

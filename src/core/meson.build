@@ -20,8 +20,6 @@ remote_publication_sources = files('export/non-native-publication.vala', 'operat
 core_sources = files(
   'format-registry.vala',
   'image-source.vala',
-  'interop/media-frame.vala',
-  'interop/media-frame-source.vala',
   'decoding/source-sniff-stream.vala',
   'mutable-pixel-buffer.vala',
   'pixel-buffer.vala',
@@ -44,8 +42,6 @@ core_sources = files(
   'export/conversion-options.vala',
   'export/image-converter.vala',
   'thumbnail/thumbnail-generator.vala',
-  'thumbnail/thumbnail-service.vala',
-  'preload-manager.vala',
   'execution/job-scheduler.vala',
   'execution/worker-client.vala',
   'execution/worker-output-reader.c',
@@ -57,7 +53,7 @@ core_dependencies = [gio, gee, json, math, dependency('zlib')]
 core_vala_args = [
   # Worker-only contract methods remain available to the worker and protocol tests.
   '--define=CORE_WORKER_CLIENT',
-  '--shared-library=libmajoris-image.so.4',
+  '--shared-library=libmajoris-image.so.5',
   '--hide-internal',
 ]
 if glycin.found()
@@ -74,14 +70,14 @@ core_library = shared_library(
   core_sources,
   dependencies: core_dependencies,
   include_directories: include_directories('../..', '../../native', 'execution', 'export'),
-  # ABI 4 is the scope-reduced development interface.
+  # ABI 5 is the scope-reduced development interface.
   version: abi_library_version,
-  soversion: '4',
+  soversion: '5',
   install: true,
   vala_args: core_vala_args,
   vala_header: 'majoris-image.h',
   vala_vapi: 'majoris-image-1.vapi',
-  vala_gir: 'ImageKit-4.0.gir',
+  vala_gir: 'ImageKit-5.0.gir',
   install_dir: [
     get_option('libdir'),
     false,
@@ -93,8 +89,8 @@ core_gir_dir = meson.current_build_dir()
 if gir_compiler.found()
   core_typelib = custom_target(
     'ImageKit typelib',
-    output: 'ImageKit-4.0.typelib',
-    command: [gir_compiler, '-o', '@OUTPUT@', core_gir_dir / 'ImageKit-4.0.gir'],
+    output: 'ImageKit-5.0.typelib',
+    command: [gir_compiler, '-o', '@OUTPUT@', core_gir_dir / 'ImageKit-5.0.gir'],
     depends: core_library,
     install: true,
     install_dir: get_option('libdir') / 'girepository-1.0',

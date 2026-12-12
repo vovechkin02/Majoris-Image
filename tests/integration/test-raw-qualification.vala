@@ -86,13 +86,6 @@ async void verify_raw_manifest_samples (string directory, string manifest) throw
             assert (preview.bit_depth == 8 || preview.bit_depth == 16);
             assert (preview.pixel_buffer_bit_depth == 32);
             assert (preview.metadata.json.contains ("\"embedded-preview\":true"));
-            if (previews == 0) {
-                var preloader = new PreloadManager.with_registry (registry);
-                yield preloader.preload ({ source }, options);
-                var cached = yield preloader.open (source, options);
-                assert (cached.raw_state == RawState.RAW_PREVIEW_AVAILABLE &&
-                    cached.decoder == preview.decoder && cached == (yield preloader.open (source, options)));
-            }
             previews++;
         } catch (Error error) {
             if (probe.embedded_preview) {
@@ -107,12 +100,7 @@ async void verify_raw_manifest_samples (string directory, string manifest) throw
         assert (rgb.width == int.parse (fields[3]) && rgb.height == int.parse (fields[4]));
         assert (rgb.preview.bytes.get_size () == rgb.preview.stride * rgb.preview.height);
         yield verify_raw_conversion (registry, rgb);
-        options.camera_white_balance = false;
-        options.raw_quality = 0;
-        var neutral = yield registry.open (source, options);
-        assert (neutral.width == rgb.width && neutral.height == rgb.height);
-        assert (neutral.metadata.json.contains ("\"camera-white-balance\":false"));
-        var thumbnail = yield new ThumbnailService ().generate (source, 128);
+        var thumbnail = yield new ThumbnailGenerator ().generate (source, 128);
         assert (thumbnail.get_size () > 45);
         assert (before == (yield compute_fixture_sha256 (file)));
         stdout.printf ("%s developed %dx%d, source precision %d\n", name, rgb.width, rgb.height,

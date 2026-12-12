@@ -1,3 +1,5 @@
+> Historical implementation notes. The private selectors described below are not the current ordinary conversion API. Version 0.1.40 retires custom cube and mip collection requests and the manual gamut selector; ordinary arrays and existing source decoding remain. See [authoring retirement](authoring-retirement.md) and [standard conversion options](standard-conversion-options.md).
+
 # Independent image collection encoding
 
 Cycle 3, Priority 5 extends `EncoderRegistry.encode_multipage()` without changing

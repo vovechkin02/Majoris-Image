@@ -22,10 +22,9 @@ namespace ImageKit {
         internal const int FOREGROUND_PRIORITY = 0;
         internal const int TILE_PRIORITY = 1;
         internal const int THUMBNAIL_PRIORITY = 2;
-        internal const int PRELOAD_PRIORITY = 3;
         private static JobScheduler? instance;
         private Mutex mutex;
-        // A heap avoids re-sorting every queued thumbnail or prefetch request.
+        // A heap avoids re-sorting every queued background request.
         // An explicit ordinal preserves FIFO for tickets with identical priority.
         private Gee.PriorityQueue<JobTicket> queue = new Gee.PriorityQueue<JobTicket> ((a, b) => {
             if (a.priority != b.priority) {

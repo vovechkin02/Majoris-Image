@@ -360,48 +360,6 @@ namespace ImageKit {
 #endif
     }
 
-    /** Closed internal hdr gamut policy choices. */
-    internal enum HdrGamutMode {
-        /** Invalid external token; never a valid processing choice. */
-        INVALID,
-        /** Existing reject policy. */
-        REJECT,
-        /** Existing clip policy. */
-        CLIP,
-        /** Existing compress policy. */
-        COMPRESS;
-
-#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
-        /** Parses a legacy token at the compatibility boundary. */
-        internal static HdrGamutMode from_token (string token) {
-            switch (token) {
-                case "reject":
-                    return REJECT;
-                case "clip":
-                    return CLIP;
-                case "compress":
-                    return COMPRESS;
-                default:
-                    return INVALID;
-            }
-        }
-#endif
-
-        /** Encodes a validated choice using the original wire token. */
-        internal string token () {
-            switch (this) {
-                case REJECT:
-                    return "reject";
-                case CLIP:
-                    return "clip";
-                case COMPRESS:
-                    return "compress";
-                default:
-                    return "";
-            }
-        }
-    }
-
     /** Closed internal mastering display choices. */
     internal enum MasteringDisplay {
         /** Invalid external token; never a valid processing choice. */

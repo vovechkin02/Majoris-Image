@@ -33,8 +33,6 @@ namespace ImageKit {
         public string dynamic_range { get; set; default = "legacy"; }
         /** HDR representation, including JPEG XL scalar and RGB gain-map profiles. */
         public string hdr_representation { get; set; default = "legacy"; }
-        /** Direct HDR gamut and highlight policy: reject, clip, or compress. */
-        public string hdr_gamut_policy { get; set; default = "reject"; }
         /** Mastering-display primaries preset (D65), or none to omit static metadata. */
         public string mastering_display { get; set; default = "none"; }
         /** Minimum mastering-display luminance in nits. */

@@ -49,14 +49,13 @@ namespace ImageKit {
          */
         internal async string run (File? source, string operation, RenderOptions? transform,
                                    Cancellable cancel, int size = 0, DecodeOptions? options = null,
-                                   EncoderSettings? encoding = null, bool preload = false,
+                                   EncoderSettings? encoding = null,
                                    void* protected_source = null,
                                    ExportSelection export_selection = ExportSelection.NONE, File? metadata_source = null) throws Error {
             if (size < 0 || size > 4096) {
                 throw new IOError.INVALID_ARGUMENT ("Image output edge must be at most 4096 pixels");
             }
-            int priority = preload ? JobScheduler.PRELOAD_PRIORITY
-                : operation == "thumbnail" ? JobScheduler.THUMBNAIL_PRIORITY
+            int priority = operation == "thumbnail" ? JobScheduler.THUMBNAIL_PRIORITY
                 : operation == "tile" ? JobScheduler.TILE_PRIORITY
                 : JobScheduler.FOREGROUND_PRIORITY;
             var scheduler = JobScheduler.shared ();

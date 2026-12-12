@@ -259,7 +259,7 @@ final_layout_test = executable(
   'test-final-layouts.c',
   dependencies: native_api,
 )
-test('Explicit sample grids, icon collections and HDR gray profiles', final_layout_test, suite: 'unit')
+test('JPEG 2000 components, icon collections and HDR gray profiles', final_layout_test, suite: 'unit')
 
 specialist_codec_test = executable(
   'test-specialist-codecs',
@@ -271,7 +271,7 @@ test('Specialist JPEG, Basis and OpenEXR layouts', specialist_codec_test, suite:
 advanced_texture_test = executable(
   'test-advanced-texture',
   'test-advanced-texture.c',
-  dependencies: native_fixture_api,
+  dependencies: native_api,
 )
 test('Advanced float and BPTC texture profiles', advanced_texture_test, suite: 'unit')
 
@@ -303,12 +303,12 @@ texture_layout_test = executable(
 )
 test('Texture mip chains, cubemaps and signed data blocks', texture_layout_test, suite: 'unit')
 
-generated_mipmap_test = executable(
-  'test-generated-mipmaps',
-  'test-generated-mipmaps.c',
-  dependencies: native_fixture_api,
+texture_mip_decoding_test = executable(
+  'test-texture-mip-decoding',
+  'test-texture-mip-decoding.c',
+  dependencies: native_api,
 )
-test('Generated texture mip chains', generated_mipmap_test, suite: 'unit')
+test('Existing texture mip chain decoding', texture_mip_decoding_test, suite: 'unit')
 
 raster_sample_layout_test = executable(
   'test-raster-sample-layouts',

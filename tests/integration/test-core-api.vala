@@ -236,7 +236,6 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
             hdr_pages.profile = "rec2020";
             hdr_pages.metadata = "remove-all";
             hdr_pages.bit_depth = 16;
-            hdr_pages.hdr_gamut_policy = "compress";
             yield encoder.encode_multipage (first, destination, 0, 2, hdr_pages);
             var hdr_collection = yield registry.open (new ImageSource (destination));
             assert (hdr_collection.hdr && !hdr_collection.animated && hdr_collection.page_count == 2);
@@ -534,163 +533,6 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
     }
 }
 
-/** Exercises still decoding with trailing motion data and canonical raster publication. */
-private async void verify_media_interop (DecoderRegistry registry, ImageDocument document)
-                                         throws Error {
-    var directory = File.new_for_path (DirUtils.make_tmp ("imagekit-motion-test-XXXXXX"));
-    var jpeg = directory.get_child ("primary.jpg");
-    var encoded = directory.get_child ("frame.tiff");
-    var motion = directory.get_child ("motion.jpg");
-    var encoder = new EncoderRegistry ();
-    // This is a structural BMFF fixture, not a playable video. Playback validation is Media's job.
-    uint8[] companion = {
-        0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0,
-        0, 0, 0, 9, 'm', 'o', 'o', 'v', 0,
-        0, 0, 0, 9, 'm', 'd', 'a', 't', 0
-    };
-    try {
-        var settings = new ExportOptions ();
-        settings.format = "jpeg";
-        settings.bit_depth = 8;
-        settings.dynamic_range = "sdr";
-        settings.profile = "srgb";
-        settings.metadata = "remove-all";
-        yield encoder.encode_document (document, jpeg, settings);
-        var original = yield jpeg.load_bytes_async (null, null);
-        unowned uint8[] jpeg_bytes = original.get_data ();
-        string xml = "<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#' " +
-            "xmlns:c='http://ns.google.com/photos/1.0/camera/'>" +
-            "<rdf:Description c:MicroVideo='1' c:MicroVideoOffset='34' " +
-            "c:MicroVideoPresentationTimestampUs='42000'/></rdf:RDF>";
-        var packet = new ByteArray ();
-        packet.append ("http://ns.adobe.com/xap/1.0/".data);
-        packet.append ({ 0 });
-        packet.append (xml.data);
-        var length = packet.len + 2;
-        var container = new ByteArray ();
-        container.append ({ 0xff, 0xd8, 0xff, 0xe1, (uint8) (length >> 8), (uint8) length });
-        container.append (packet.data);
-        container.append (jpeg_bytes[2:jpeg_bytes.length]);
-        container.append (companion);
-        motion.replace_contents (container.data, null, false, FileCreateFlags.PRIVATE,
-            null, null);
-        var still = yield registry.open (new ImageSource (motion));
-        assert (still.width == document.width && still.height == document.height);
-        // Full-resolution canonical HDR samples survive the render/export handoff.
-        float[] samples = { 2.0f, 1.0f, 0.5f, 1.0f, 3.0f, 0.5f, 0.25f, 1.0f };
-        var pixels = new uint8[32];
-        Memory.copy (pixels, samples, 32);
-        var frame = new MediaFrame (new PixelBuffer (2, 1, new Bytes (pixels)), true,
-            42000, 33000);
-        var recipe = new RenderOptions ();
-        recipe.turns = 1;
-        var rendered = yield registry.render_media_frame (frame, recipe);
-        assert (rendered.hdr && rendered.timestamp_us == 42000 && rendered.duration_us == 33000);
-        assert (rendered.pixels.width == 1 && rendered.pixels.height == 2);
-        assert (Math.fabs (sample (rendered.pixels, 0, 0, 0) - 2.0) < 0.001);
-        settings.format = "tiff";
-        settings.bit_depth = 32;
-        settings.profile = "linear-srgb";
-        settings.dynamic_range = "preserve";
-        settings.hdr_representation = "linear";
-        yield encoder.encode_media_frame (frame, encoded, settings, recipe);
-        var restored = yield registry.open (new ImageSource (encoded));
-        assert (restored.hdr && restored.width == 1 && restored.height == 2);
-        assert (Math.fabs (sample (restored.preview, 0, 0, 0) - 2.0) < 0.001);
-        var rows = new MemoryInputStream.from_bytes (new Bytes (pixels));
-        var large_source = yield MediaFrameSource.from_stream (rows, 2, 1, true, 42000, 33000);
-        assert (!rows.is_closed () && large_source.width == 2 && large_source.height == 1);
-        var file_preview = yield registry.render_media_source (large_source, recipe, 32);
-        assert (file_preview.hdr && file_preview.timestamp_us == 42000);
-        assert (file_preview.pixels.width == 1 && file_preview.pixels.height == 2);
-        assert (file_preview.pixels.bytes.compare (rendered.pixels.bytes) == 0);
-        yield encoder.encode_media_source (large_source, encoded, settings, recipe);
-        var file_export = yield registry.open (new ImageSource (encoded));
-        assert (file_export.hdr && file_export.width == 1 && file_export.height == 2);
-        assert (Math.fabs (sample (file_export.preview, 0, 0, 0) - 2.0) < 0.001);
-        foreach (var invalid_length in new int[] { 31, 33 }) {
-            var malformed = new MemoryInputStream.from_bytes (new Bytes (new uint8[invalid_length]));
-            try {
-                yield MediaFrameSource.from_stream (malformed, 2, 1, false);
-                assert_not_reached ();
-            } catch (IOError.INVALID_DATA error) {
-                assert (!malformed.is_closed ());
-            }
-        }
-        var stop = new Cancellable ();
-        stop.cancel ();
-        try {
-            yield MediaFrameSource.from_stream (new MemoryInputStream (), 2, 1, false, -1, -1, stop);
-            assert_not_reached ();
-        } catch (IOError.CANCELLED error) {
-            // Canceled staging never creates an externally visible frame.
-        }
-        settings.metadata = "preserve";
-        try {
-            yield encoder.encode_media_frame (frame, encoded, settings);
-            assert_not_reached ();
-        } catch (ImageError.EXPORT error) {
-            // The frame has no original image metadata to preserve.
-        }
-        samples[3] = 1.5f;
-        Memory.copy (pixels, samples, 32);
-        var invalid = new MediaFrame (new PixelBuffer (2, 1, new Bytes (pixels)), true);
-        try {
-            yield registry.render_media_frame (invalid, new RenderOptions ());
-            assert_not_reached ();
-        } catch (ImageError.CORRUPT error) {
-            // Untrusted frame values are rejected by the worker before image processing.
-        }
-    } finally {
-        foreach (var file in new File[] { jpeg, encoded, motion }) {
-            FileUtils.unlink (file.get_path ());
-        }
-        DirUtils.remove (directory.get_path ());
-    }
-}
-
-/** Exercises all explicit PNG gain-map profiles through the public worker API. */
-private async void verify_png_gain_maps (DecoderRegistry registry) throws Error {
-    var encoder = new EncoderRegistry ();
-    var parser = new Json.Parser ();
-    parser.load_from_data (yield encoder.installed_encoders ());
-    assert (parser.get_root ().get_object ().get_boolean_member ("png-gain-map"));
-    float[] values = { 0.5f, 1.25f, 2.0f, 0.5f, 0.125f, 0.25f, 0.5f, 1.0f };
-    var bytes = new uint8[32];
-    Memory.copy (bytes, values, 32);
-    var frame = new MediaFrame (new PixelBuffer (2, 1, new Bytes (bytes)), true);
-    var directory = DirUtils.make_tmp ("imagekit-png-gain-XXXXXX");
-    var target = File.new_for_path (Path.build_filename (directory, "gain.png"));
-    try {
-        foreach (var mode in new string[] { "gain-map", "gain-map-rgb", "gain-map-hdr-base",
-            "gain-map-hdr-base-rgb", "gain-map-hlg-base", "gain-map-hlg-base-rgb" }) {
-            var options = new ExportOptions ();
-            options.format = "png";
-            options.dynamic_range = "hdr";
-            options.hdr_representation = mode;
-            options.metadata = "remove-all";
-            options.bit_depth = 0;
-            options.quality = 90;
-            options.compression = "deflate";
-            options.profile = "source";
-            options.alpha_mode = "preserve";
-            yield encoder.encode_media_frame (frame, target, options);
-            var decoded = yield registry.open (new ImageSource (target));
-            assert (decoded.hdr && decoded.width == 2 && decoded.height == 1);
-            assert (decoded.decoder == "png-gain-map-native");
-            for (var x = 0; x < 2; x++) {
-                for (var channel = 0; channel < 4; channel++) {
-                    assert (Math.fabs (sample (decoded.preview, x, 0, channel) -
-                        values[x * 4 + channel]) < 0.003);
-                }
-            }
-        }
-    } finally {
-        FileUtils.unlink (target.get_path ());
-        DirUtils.remove (directory);
-    }
-}
-
 /** Preserves each TIFF page's independent source ICC through typed complete conversion. */
 private async void verify_independent_page_profiles (string directory) throws Error {
     var decoder = new DecoderRegistry ();
@@ -780,37 +622,10 @@ async void verify_headless_core_api (string directory, string large_path) throws
     var rgb8 = yield registry.open (new ImageSource (File.new_for_path (Path.build_filename (directory, "rgb8.png"))));
     assert (rgb8.bit_depth == 8);
     yield verify_direct_rendering (registry, source, document.preview);
-    yield verify_media_interop (registry, document);
-    yield verify_png_gain_maps (registry);
     yield verify_source_replacement (registry, source, rgb8.source);
     var pixels = yield document.render_region (0, 0, 1, 1, 1);
     assert (pixels.width == 1 && pixels.height == 1 && pixels.bytes.get_size () == 16);
-    // Hold the expired entry open while the actual cache maintenance runs.
-    var cache_path = Path.build_filename (Environment.get_user_cache_dir (), "majoris-image",
-        "thumbnails-v2");
-    assert (DirUtils.create_with_parents (cache_path, 0700) == 0);
-    var expired = File.new_for_path (Path.build_filename (cache_path, string.nfill (64, '0') + ".png"));
-    var expired_pixels = yield source.file.load_bytes_async (null, null);
-    unowned uint8[] original_png = expired_pixels.get_data ();
-    expired.replace_contents (original_png, null, false, FileCreateFlags.PRIVATE, null, null);
-    uint64 old_time = (uint64) (new DateTime.now_utc ().to_unix () - 31 * 86400);
-    expired.set_attribute_uint64 (FileAttribute.TIME_MODIFIED, old_time, FileQueryInfoFlags.NONE, null);
-    var active_reader = yield expired.read_async ();
-    var output = yield new ThumbnailService ().generate (source, 64);
-    int64 eviction_deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
-    while (expired.query_exists () && get_monotonic_time () < eviction_deadline) {
-        yield wait_for_eviction ();
-    }
-    if (expired.query_exists ()) {
-        throw new IOError.TIMED_OUT ("Expired thumbnail was not evicted");
-    }
-    uint8[] saved_pixels = new uint8[original_png.length];
-    size_t read;
-    assert (active_reader.read_all (saved_pixels, out read, null) && read == original_png.length);
-    assert (expired_pixels.compare (new Bytes (saved_pixels)) == 0);
-    yield active_reader.close_async ();
-    var cached = yield new ThumbnailService ().generate (source, 64);
-    assert (cached.compare (output) == 0);
+    var output = yield new ThumbnailGenerator ().generate (source, 64);
     unowned uint8[] png = output.get_data ();
     assert (png[0] == 137 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G');
 
@@ -911,55 +726,6 @@ async void verify_headless_core_api (string directory, string large_path) throws
         // The fixture or requested operation may be unsupported.
     }
 
-    var preloader = new PreloadManager.with_registry (registry);
-    var smaller = new DecodeOptions ();
-    smaller.preview_size = 8;
-    yield preloader.preload ({ corrupt, source, multipart, vector, rgb8.source });
-    var prefetched = yield preloader.open (source);
-    assert (prefetched.decoder == "pngload" && prefetched == (yield preloader.open (source)));
-    var prefetched_exr = yield preloader.open (multipart);
-    assert (prefetched_exr.decoder == exr.decoder && prefetched_exr == (yield preloader.open (multipart)));
-    yield preloader.preload ({ source, multipart });
-    assert (prefetched == (yield preloader.open (source)));
-    assert (prefetched_exr == (yield preloader.open (multipart)));
-    assert ((yield preloader.open (vector)) != (yield preloader.open (vector)));
-    assert ((yield preloader.open (rgb8.source)) != (yield preloader.open (rgb8.source)));
-    var reduced = yield preloader.open (source, smaller);
-    assert (reduced != prefetched && reduced.preview.width == 8);
-
-    var separate = new PreloadManager ();
-    yield separate.preload ({ source }, smaller);
-    assert ((yield separate.open (source, smaller)) != reduced);
-    assert (prefetched == (yield preloader.open (source)));
-
-    var changing_stream = yield source.file.read_async ();
-    var changing = yield ImageSource.from_stream (changing_stream);
-    yield changing_stream.close_async ();
-    yield preloader.preload ({ changing });
-    var cached_source = yield preloader.open (changing);
-    assert (cached_source.bit_depth == 16 && cached_source == (yield preloader.open (changing)));
-    yield rgb8.source.file.copy_async (changing.file, FileCopyFlags.OVERWRITE, Priority.DEFAULT, null);
-    var changed = yield preloader.open (changing);
-    assert (changed != cached_source && changed.bit_depth == 8);
-
-    var superseded = false;
-    preloader.preload.begin ({ large_source }, null, (obj, reply) => {
-        preloader.preload.end (reply);
-        superseded = true;
-    });
-    yield preloader.preload ({ source, multipart });
-    assert (superseded);
-    assert ((yield preloader.open (large_source)) != (yield preloader.open (large_source)));
-    var foreground = yield preloader.open (source);
-    assert (foreground == (yield preloader.open (source)));
-
-    var heavy = new DecodeOptions ();
-    heavy.preview_size = 3000;
-    yield preloader.preload ({ large_source }, heavy);
-    var too_large = yield preloader.open (large_source, heavy);
-    assert (too_large.preview.bytes.get_size () > 64 * 1024 * 1024);
-    assert (too_large != (yield preloader.open (large_source, heavy)));
-    preloader.clear ();
     var temp = DirUtils.make_tmp ("majoris-export-test-XXXXXX");
     var target = File.new_for_path (Path.build_filename (temp, "export.png"));
     try {
@@ -1405,6 +1171,31 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
             assert (automatic_details.get_double_member ("hdr-max-fall-nits") > 0);
             assert (automatic_details.get_double_member ("hdr-max-fall-nits") <=
                 automatic_details.get_double_member ("hdr-max-cll-nits"));
+            var editable_source = directory.get_child ("editable-hdr-source.png");
+            try {
+                yield hdr_png.copy_async (editable_source, FileCopyFlags.OVERWRITE);
+                var editable_document = yield registry.open (new ImageSource (editable_source));
+                var editable = yield MutablePixelBuffer.from_document (editable_document,
+                    PixelFormat.RGBA32F);
+                assert (FileUtils.unlink (editable_source.get_path ()) == 0);
+                editable.set_pixel (0, 0, PixelColor (1.5f, 0.5f, 0.25f));
+                yield converter.convert_mutable (editable, automatic_png, ordinary);
+                var edited = yield registry.open (new ImageSource (automatic_png));
+                parser.load_from_data (edited.metadata.json);
+                var edited_details = parser.get_root ().get_object ().get_object_member ("image-details");
+                assert (edited.hdr && edited_details.get_double_member ("hdr-mastering-max-nits") == 1000);
+                assert (edited_details.get_double_member ("hdr-max-cll-nits") > 0);
+                ordinary.metadata_policy = MetadataPolicy.REMOVE;
+                yield converter.convert_mutable (editable, automatic_png, ordinary);
+                edited = yield registry.open (new ImageSource (automatic_png));
+                parser.load_from_data (edited.metadata.json);
+                edited_details = parser.get_root ().get_object ().get_object_member ("image-details");
+                assert (edited.hdr && !edited_details.has_member ("hdr-mastering-max-nits") &&
+                    !edited_details.has_member ("hdr-max-cll-nits"));
+                ordinary.metadata_policy = MetadataPolicy.PRESERVE;
+            } finally {
+                FileUtils.unlink (editable_source.get_path ());
+            }
             ordinary.metadata_policy = MetadataPolicy.REMOVE;
             yield converter.convert_document (tagged, automatic_png, ordinary);
             var stripped = yield registry.open (new ImageSource (automatic_png));
@@ -1548,12 +1339,12 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
         }
         var positive_pixels = new PixelBuffer (original.width, original.height,
             new Bytes (positive_bytes));
-        var positive_frame = new MediaFrame (positive_pixels, true, 0, 1);
         foreach (var file in new File[] { rgbe, pfm }) {
             var radiance = file.equal (rgbe);
             settings.format = radiance ? "hdr" : "pfm";
             if (radiance) {
-                yield encoder.encode_media_frame (positive_frame, file, settings);
+                yield new ImageConverter ().convert_pixels (positive_pixels,
+                    ImageDynamicRange.HDR, file, new ConversionOptions (ImageFormat.RADIANCE_HDR));
             } else {
                 yield encoder.encode (source, file, settings);
             }
@@ -1574,13 +1365,6 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
     }
 }
 
-private async void wait_for_eviction () {
-    Timeout.add (10, () => {
-        wait_for_eviction.callback ();
-        return Source.REMOVE;
-    });
-    yield;
-}
 
 private float sample (PixelBuffer pixels, int x, int y, int channel) {
     unowned uint8[] data = pixels.bytes.get_data ();

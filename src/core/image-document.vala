@@ -377,7 +377,7 @@ namespace ImageKit {
                 try {
                     var opened = yield GlycinFallback.open (source, requested, stop,
                         new ImageError.CODEC_MISSING ("APNG frame decoding requires Glycin"),
-                        120, probe, null, false, current_glycin_cursor ());
+                        120, probe, null, current_glycin_cursor ());
                     // The first fallback frame may originate from a native APNG
                     // preview. Publish only the newest initiated successful request;
                     // a later rewind takes precedence over older in-flight frames.
@@ -413,7 +413,7 @@ namespace ImageKit {
                     return cached;
                 }
             }
-            var opened = yield DecoderRegistry.open_with (worker, source, requested, stop, false,
+            var opened = yield DecoderRegistry.open_with (worker, source, requested, stop,
                 identity == "" ? null : identity);
             stop.set_error_if_cancelled ();
             if (cacheable) {
@@ -436,6 +436,8 @@ namespace ImageKit {
             }
             var requested = options.to_legacy ();
             requested.sdr_presentation = true;
+            requested.source_hdr = 1;
+            requested.page = 0;
             return yield new WorkerClient ().render_pixels (preview, null, 0, requested, stop);
         }
 

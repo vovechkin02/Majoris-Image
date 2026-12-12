@@ -1,5 +1,13 @@
 using ImageKit;
 
+/** Returns the kernel resource-accounting high-water observation for this process. */
+[CCode (cname = "viewer_self_peak_rss_kib", cheader_filename = "viewer-memory.h")]
+private extern int64 self_peak_rss_kib ();
+
+/** Probes reclaimable allocator residency outside the timed acceptance workload. */
+[CCode (cname = "viewer_probe_allocator_trim", cheader_filename = "viewer-memory.h")]
+private extern int probe_allocator_trim ();
+
 /** Returns the number of children in a GSK container node. */
 [CCode (cname = "gsk_container_node_get_n_children", cheader_filename = "gtk/gtk.h")]
 private extern uint container_size (Gsk.RenderNode node);
@@ -137,14 +145,18 @@ private int64 memory_field (string contents, string field) throws Error {
     throw new IOError.NOT_FOUND ("Missing Linux memory counter %s", field);
 }
 
-/** Reads resident and high-water RSS from the same Linux status snapshot. */
+/** Reads resident RSS and two independent kernel peak observations. */
 private int64[] memory_pair () throws Error {
     string contents;
     FileUtils.get_contents ("/proc/self/status", out contents);
     int64[] counters = {
         memory_field (contents, "VmRSS"),
         memory_field (contents, "VmHWM"),
+        self_peak_rss_kib (),
     };
+    if (counters[0] <= 0 || counters[1] <= 0 || counters[2] <= 0) {
+        throw new IOError.FAILED ("Linux viewer memory accounting unavailable");
+    }
     return counters;
 }
 
@@ -216,6 +228,8 @@ private async void measure_lifecycle (File file, int cycles, int viewers_per_cyc
     int64[] initial_counters = memory_pair ();
     int64 initial = initial_counters[0];
     stdout.printf ("Viewer-memory initial_rss_kib=%" + int64.FORMAT + "\n", initial);
+    stdout.printf ("Viewer-peak stage=initial cycle=0 vmhwm_kib=%" + int64.FORMAT +
+        " rusage_kib=%" + int64.FORMAT + "\n", initial_counters[1], initial_counters[2]);
     if (diagnostics) {
         report_memory_diagnostics ("initial", 0, 0);
     }
@@ -258,8 +272,13 @@ private async void measure_lifecycle (File file, int cycles, int viewers_per_cyc
         yield quiesce ();
         int64[] settled_counters = memory_pair ();
         int64 current = settled_counters[0];
-        int64 peak = live_counters[1] > settled_counters[1]
-            ? live_counters[1] : settled_counters[1];
+        int64 peak = int64.max (live_counters[1], settled_counters[1]);
+        stdout.printf ("Viewer-peak stage=live cycle=%d vmhwm_kib=%" + int64.FORMAT +
+            " rusage_kib=%" + int64.FORMAT + "\n", cycle + 1,
+            live_counters[1], live_counters[2]);
+        stdout.printf ("Viewer-peak stage=settled cycle=%d vmhwm_kib=%" + int64.FORMAT +
+            " rusage_kib=%" + int64.FORMAT + "\n", cycle + 1,
+            settled_counters[1], settled_counters[2]);
         if (diagnostics) {
             report_memory_diagnostics ("settled", cycle + 1, 0);
             if (peak < live || peak < current) {
@@ -277,8 +296,19 @@ private async void measure_lifecycle (File file, int cycles, int viewers_per_cyc
     if (diagnostics) {
         report_memory_diagnostics ("final", cycles, 0);
     }
+    stdout.printf ("Viewer-peak stage=final cycle=%d vmhwm_kib=%" + int64.FORMAT +
+        " rusage_kib=%" + int64.FORMAT + "\n", cycles,
+        final_counters[1], final_counters[2]);
     stdout.printf ("Viewer-memory final_rss_kib=%" + int64.FORMAT +
         " retained_delta_kib=%" + int64.FORMAT + "\n", settled, settled - initial);
+    if (diagnostics && Environment.get_variable ("IMAGEKIT_ALLOCATOR_TRIM_PROBE") == "1") {
+        var reclaimed = probe_allocator_trim ();
+        yield quiesce ();
+        int64[] after = memory_pair ();
+        stdout.printf ("Viewer-allocator-trim supported=%d reclaimed=%d before_rss_kib=%" +
+            int64.FORMAT + " after_rss_kib=%" + int64.FORMAT + "\n",
+            reclaimed >= 0 ? 1 : 0, reclaimed > 0 ? 1 : 0, settled, after[0]);
+    }
 }
 
 /** Runs the GTK viewer-lifecycle benchmark; physical GPU memory is measured separately. */

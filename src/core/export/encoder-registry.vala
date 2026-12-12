@@ -122,13 +122,13 @@ namespace ImageKit {
                 "majoris-image-export-pixels-XXXXXX", out storage));
             try {
                 var document = yield GlycinFallback.open (staged, request, stop, original,
-                    120, animation, recipe, false, cursor, storage.output_stream);
+                    120, animation, recipe, cursor, storage.output_stream);
                 verify_source_color_policy (document, settings);
                 yield storage.close_async (Priority.DEFAULT, stop);
                 var buffer_options = new DecodeOptions ();
                 buffer_options.source_hdr = document.hdr ? 1 : 0;
                 var output = yield worker.run (pixels.file, "export-staged", remaining, stop, 0,
-                    buffer_options, settings, false, null, ExportSelection.NONE, staged.file);
+                    buffer_options, settings, null, ExportSelection.NONE, staged.file);
                 decoded = document;
                 return output;
             } finally {
@@ -140,23 +140,6 @@ namespace ImageKit {
                     }
                 }
             }
-        }
-#endif
-
-#if PRIVATE_CODEC_TESTS
-        /**
-         * Encodes a decoded media frame using the same isolated still-image pipeline.
-         * Media supplies canonical linear pixels, not an encoded video or source metadata.
-         * Requires explicit metadata removal and the 203-nit working reference-white contract.
-         * Video timing is not written to the still; the caller retains the frame descriptor.
-         * Omitted options infer a fidelity-first format from the destination basename.
-         */
-        public async void encode_media_frame (MediaFrame frame, File destination,
-                                             ExportOptions? options = null, RenderOptions? transform = null,
-                                             Cancellable? cancel = null) throws Error {
-            yield encode_pixels (frame.pixels, frame.hdr, destination,
-                options != null ? EncoderSettings.from_legacy (options) :
-                    EncoderSettings.for_destination (destination), transform, cancel);
         }
 #endif
 
@@ -175,12 +158,12 @@ namespace ImageKit {
                 settings = settings.descriptor ().plan_conversion (settings,
                     hdr, false, false, EncoderColorProfile.SRGB, true, true);
             }
-            var recipe = validate_media_export (settings, transform, metadata != null);
+            var recipe = validate_pixel_export (settings, transform, metadata != null);
             var stop = cancel ?? new Cancellable ();
             stop.set_error_if_cancelled ();
             yield require_export_profile (settings, stop);
             var input = yield WorkerClient.stage_pixels (pixels, stop);
-            yield encode_media_input (input, hdr, destination, settings, recipe, stop, false, metadata);
+            yield encode_pixel_input (input, hdr, destination, settings, recipe, stop, metadata);
         }
 
         /** Encodes a bounded file-backed snapshot of a mutable raster or rectangle. */
@@ -193,11 +176,11 @@ namespace ImageKit {
                 settings.color_profile () == EncoderColorProfile.SOURCE);
             var metadata = buffer.editable_metadata;
             settings = plan_editable (settings, hdr, metadata);
-            var recipe = validate_media_export (settings, null, metadata != null);
+            var recipe = validate_pixel_export (settings, null, metadata != null);
             var stop = cancel ?? new Cancellable ();
             var input = yield WorkerClient.stage_mutable_pixels (buffer, region, stop);
             yield require_export_profile (settings, stop);
-            yield encode_media_input (input, hdr, destination, settings, recipe, stop, true, metadata);
+            yield encode_pixel_input (input, hdr, destination, settings, recipe, stop, metadata);
         }
 
         /** Resolves ordinary editable conversion without claiming metadata on fresh pixels. */
@@ -211,44 +194,23 @@ namespace ImageKit {
                 settings = settings.descriptor ().plan_conversion (settings, hdr, false, false,
                     metadata != null ? metadata.profile : EncoderColorProfile.SRGB, metadata == null, true);
             }
-            // Only the existing verified descriptive adapters may receive imported tags.
-            if (metadata == null || !metadata.has_tags ||
-                settings.metadata_mode () != ExportMetadataMode.COMPATIBLE ||
-                !settings.descriptor ().supports_descriptive_metadata (settings, settings.output_hdr (hdr))) {
+            // Retain only compatible immutable source metadata, including static HDR context.
+            var capability = settings.descriptor ();
+            var output_hdr = settings.output_hdr (hdr);
+            var retain_hdr = metadata != null && metadata.has_hdr_metadata && hdr && output_hdr &&
+                capability.is_direct_hdr (settings) && capability.kind in new ImageFormat[] {
+                    ImageFormat.PNG, ImageFormat.TIFF, ImageFormat.HEIF, ImageFormat.AVIF
+                };
+            if (metadata == null || settings.metadata_mode () != ExportMetadataMode.COMPATIBLE ||
+                (!(metadata.has_tags && capability.supports_descriptive_metadata (settings, output_hdr)) &&
+                    !retain_hdr)) {
                 settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
             }
             return settings;
         }
 
-#if PRIVATE_CODEC_TESTS
-        /** Encodes a file-backed canonical frame; omitted options infer a fidelity-first format. */
-        public async void encode_media_source (MediaFrameSource frame, File destination,
-                                               ExportOptions? options = null, RenderOptions? transform = null,
-                                               Cancellable? cancel = null) throws Error {
-            yield encode_media_source_typed (frame, destination,
-                options != null ? EncoderSettings.from_legacy (options) : null, transform, cancel);
-        }
-#endif
-
-        /** Executes the encode media source operation using typed processing settings. */
-        internal async void encode_media_source_typed (MediaFrameSource frame, File destination,
-                                               EncoderSettings? options = null, RenderOptions? transform = null,
-                                               Cancellable? cancel = null) throws Error {
-            var settings = (options ?? EncoderSettings.for_destination (destination)).snapshot ();
-            if (settings.uses_conversion_policy ()) {
-                settings.validate ();
-                settings = settings.descriptor ().plan_conversion (settings,
-                    frame.hdr, false, false, EncoderColorProfile.SRGB, true, true);
-            }
-            var recipe = validate_media_export (settings, transform);
-            var stop = cancel ?? new Cancellable ();
-            yield require_export_profile (settings, stop);
-            yield encode_media_input (frame.source, frame.hdr, destination, settings, recipe,
-                stop, true);
-        }
-
-        /** Freezes and validates the common media still-export policy before staging. */
-        private static RenderOptions validate_media_export (EncoderSettings settings,
+        /** Freezes and validates the canonical pixel export policy before staging. */
+        private static RenderOptions validate_pixel_export (EncoderSettings settings,
                                                             RenderOptions? transform, bool editable = false) throws Error {
             settings.validate ();
             var capability = settings.descriptor ();
@@ -256,16 +218,16 @@ namespace ImageKit {
                 !(editable && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE)) ||
                 capability.is_coefficient_export (settings)) {
                 throw new ImageError.EXPORT (
-                    "Media-frame export requires compatible metadata and ordinary raster encoding");
+                    "Pixel export requires compatible metadata and ordinary raster encoding");
             }
             transform?.validate ();
             return (transform ?? new RenderOptions ()).copy ();
         }
 
-        /** Publishes a validated in-memory or file-backed media transport through the worker. */
-        private async void encode_media_input (ImageSource input, bool hdr, File destination,
+        /** Publishes a validated canonical raster transport through the worker. */
+        private async void encode_pixel_input (ImageSource input, bool hdr, File destination,
                                                 EncoderSettings settings, RenderOptions recipe,
-                                                Cancellable stop, bool staged,
+                                                Cancellable stop,
                                                 EditableMetadata? metadata = null) throws Error {
             var request = new DecodeOptions ();
             request.source_hdr = hdr ? 1 : 0;
@@ -284,8 +246,8 @@ namespace ImageKit {
                         metadata.payload.get_size ());
                 }
                 output = yield worker.run (input.file, metadata_source != null ? "export-editable" :
-                    staged ? "export-media-source" : "export-media-frame", recipe, stop, 0,
-                    request, settings, false, protected_source, ExportSelection.NONE,
+                    "export-buffer", recipe, stop, 0,
+                    request, settings, protected_source, ExportSelection.NONE,
                     metadata_source != null ? metadata_source.file : null);
                 var extension = settings.output_extension ();
                 var payload = yield ExportTransaction.transfer_output (output + "." + extension, destination,
@@ -622,7 +584,9 @@ namespace ImageKit {
                 if (settings.metadata_mode () != ExportMetadataMode.COMPATIBLE) {
                     throw new ImageError.EXPORT ("Source has no verified animation metadata scope");
                 }
-                settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
+                if (!capability.preserves_sequence_hdr (settings, settings.output_hdr (document.hdr))) {
+                    settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
+                }
             }
             return settings;
         }
@@ -675,15 +639,6 @@ namespace ImageKit {
             var capability = settings.descriptor ();
             if (pages) {
                 capability.validate_collection (settings, document.hdr);
-                var layout = EncoderLayouts.texture_layout_name (capability, settings);
-                if ((layout == "cubemap" && count != 6) ||
-                    (layout == "mip-chain" && (count < 2 || count > 15)) ||
-                    (layout == "cube-mip-chain" && (count < 12 || count > 90 || count % 6 != 0)) ||
-                    (layout == "cube-array" && (count < 12 || count > 126 || count % 6 != 0)) ||
-                    (layout == "mip-array" && count < 4) ||
-                    (layout == "cube-array-mip-chain" && (count < 24 || count % 6 != 0))) {
-                    throw new ImageError.EXPORT ("Invalid texture layout image count");
-                }
             } else {
                 capability.validate_animation (settings, document.hdr);
             }
@@ -775,7 +730,6 @@ namespace ImageKit {
                 if (resolved.hdr && !linear_pages) {
                     normalized.set_representation_mode (capability.representation (settings));
 
-                    normalized.set_gamut_mode (settings.gamut_mode ());
                     if (!tiff_items) {
                         normalized.set_mastering_mode (settings.mastering_mode ());
                         normalized.mastering_min_nits = settings.mastering_min_nits;
@@ -789,12 +743,15 @@ namespace ImageKit {
                 var selection = collection ? ExportSelection.COLLECTION :
                     capability.uses_sequence_writer () ? ExportSelection.SEQUENCE : ExportSelection.ANIMATION;
                 var global_metadata = !pages && capability.supports_animation_metadata () &&
-                    normalized.metadata_mode () != ExportMetadataMode.REMOVE_ALL;
+                    normalized.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
+                    document.mime_type in new string[] {
+                        "image/apng", "image/png", "image/gif", "image/webp", "image/jxl"
+                    };
                 // Keep the original pinned inode as the primary input. The private IAS1
                 // stream is separately bound; no unpinned original path or extra copy is used.
                 output = yield worker.run (global_metadata ? document.source.file :
                     File.new_for_path (staging), "export-animation", null, stop, 0, null,
-                    normalized, false, global_metadata ? protected_source : null, selection,
+                    normalized, global_metadata ? protected_source : null, selection,
                     global_metadata ? File.new_for_path (staging) : null);
                 yield document.verify_export_source (stop);
                 sequence_progress (destination, count, count, "publishing");
@@ -838,9 +795,6 @@ namespace ImageKit {
         private async void require_export_profile (EncoderSettings settings, Cancellable stop)
                                                     throws Error {
             var format = settings.descriptor ();
-            if (EncoderLayouts.is_texture_layout (format, settings)) {
-                throw new ImageError.EXPORT ("Texture layouts require collection export");
-            }
             var tiff_metadata = format.kind == ImageFormat.TIFF &&
                 (settings.has_hdr_metadata () || settings.retain_hdr_mastering);
 
@@ -1000,21 +954,9 @@ namespace ImageKit {
                 !root.get_boolean_member_with_default ("advanced-texture-collections", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for advanced texture collections");
             }
-            if (pages && EncoderLayouts.is_texture_layout (format, settings) &&
-                !root.get_boolean_member_with_default ("texture-layouts", false)) {
-                throw new ImageError.CODEC_MISSING ("Update the worker for texture layouts");
-            }
             if (pages && EncoderLayouts.supercompressed_block (format, settings) != "" &&
                 !root.get_boolean_member_with_default ("ktx2-bc-supercompression", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for BC supercompression");
-            }
-            if (pages && EncoderLayouts.texture_layout_name (format, settings) == "cube-array" &&
-                !root.get_boolean_member_with_default ("texture-cube-arrays", false)) {
-                throw new ImageError.CODEC_MISSING ("Update the worker for cube arrays");
-            }
-            if (pages && EncoderLayouts.is_extended_texture_layout (format, settings) &&
-                !root.get_boolean_member_with_default ("texture-layouts-v2", false)) {
-                throw new ImageError.CODEC_MISSING ("Update the worker for compressed texture layouts");
             }
             if (pages && settings.compression in new string[] { "bc4-snorm", "bc5-snorm" } &&
                 !root.get_boolean_member_with_default ("bc-signed-textures", false)) {
@@ -1070,7 +1012,7 @@ namespace ImageKit {
             request.sequence_frames = count;
             request.source_hdr = document.hdr ? 1 : 0;
             var path = yield worker.run (document.source.file, "export-apng-range", recipe,
-                stop, 0, request, settings, false, protected_source, ExportSelection.RANGE);
+                stop, 0, request, settings, protected_source, ExportSelection.RANGE);
             try {
                 var parser = new Json.Parser ();
                 parser.load_from_data (yield WorkerClient.read_text (path + ".json", stop));
@@ -1130,8 +1072,8 @@ namespace ImageKit {
                     staged = yield snapshot_source (input, stop);
                     yield document.verify_export_source (stop);
                 }
-                stream.put_uint32 (!pages && capability.kind == ImageFormat.PNG ?
-                    EncoderFormat.APNG_ANIMATION_MAGIC : EncoderFormat.ANIMATION_MAGIC, stop);
+                stream.put_uint32 (pages ? EncoderFormat.ANIMATION_MAGIC :
+                    capability.sequence_magic (), stop);
                 stream.put_uint32 ((uint32) count, stop);
                 stream.put_uint32 ((uint32) loops, stop);
                 for (var offset = 0; offset < count; offset++) {
@@ -1158,7 +1100,7 @@ namespace ImageKit {
                         } else {
                             var input = staged != null ? staged.file : document.source.file;
                             frame_output = yield worker.run (input, "export-sequence-frame", recipe,
-                                stop, 0, request, still, false, protected_source,
+                                stop, 0, request, still, protected_source,
                                 document.animated ? ExportSelection.FRAME : ExportSelection.PAGE);
                             probe = ImageProbe.deserialize (yield WorkerClient.read_text (
                                 frame_output, stop));
@@ -1172,8 +1114,23 @@ namespace ImageKit {
                         }
                         int64 duration_us = probe.frame_duration_us > 0 ? probe.frame_duration_us :
                             (int64) probe.frame_duration_ms * 1000;
-                        uint32 delay_record = pages ? 0 : capability.sequence_delay_record (duration_us,
-                            probe.delay_numerator, probe.delay_denominator);
+                        if (!pages && probe.delay_denominator == 0 && probe.loader in new string[] {
+                            "apng-native", "jxl-sequence-native", "libheif-sequence", "libavif-sequence"
+                        }) {
+                            throw new ImageError.EXPORT ("Native source delay exceeds the rational transport domain");
+                        }
+                        uint32 delay_record = 0;
+                        var fraction = !pages && capability.uses_fraction_timing ();
+                        if (fraction) {
+                            uint32 numerator;
+                            capability.sequence_fraction (duration_us, probe.delay_numerator,
+                                probe.delay_denominator, out numerator, out delay_record);
+                            stream.put_uint32 (numerator, stop);
+                            total_bytes += 4;
+                        } else if (!pages) {
+                            delay_record = capability.sequence_delay_record (duration_us,
+                                probe.delay_numerator, probe.delay_denominator);
+                        }
                         int64 frame_pixels = (int64) probe.width * probe.height;
                         total_pixels += frame_pixels;
                         if (frame_pixels > (pages ? EncoderFormat.MAX_ANIMATION_PIXELS :
@@ -1279,7 +1236,7 @@ namespace ImageKit {
                 }
                 try {
                     output = yield worker.run (source.file, "export", recipe, stop, 0, request,
-                        settings, false, protected_source, selection_kind);
+                        settings, protected_source, selection_kind);
                 } catch (Error error) {
                     if (!(error is ExportSourceError.CODEC_MISSING) &&
                         !(error is ExportSourceError.UNSUPPORTED)) {

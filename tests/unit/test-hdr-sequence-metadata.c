@@ -212,6 +212,36 @@ static void check_source_mastering(const char *first, const char *second, const 
     assert(!fclose(record));
 }
 
+/** Checks automatic APNG metadata without caller-supplied mastering or measurements. */
+static void check_automatic_apng(const char *first, const char *second, const char *stage,
+                                 const char *target, int transfer)
+{
+    write_frame(first, transfer, "display-p3");
+    write_frame(second, transfer, "display-p3");
+    write_stage(first, second, stage);
+    ImageHdrPngMetadata original, actual;
+    assert(image_codec_hdr_png_metadata(first, &original));
+    assert(image_sequence_write_automatic_hdr(stage, target, "png", 16, transfer, 90,
+                                              true, "deflate"));
+    assert(image_codec_hdr_png_metadata(target, &actual));
+    assert(actual.has_mdcv && !memcmp(actual.mdcv, original.mdcv, sizeof(actual.mdcv)));
+    assert(actual.has_clli && memcmp(actual.clli, original.clli, sizeof(actual.clli)));
+    write_frame(second, transfer, "rec2020");
+    write_stage(first, second, stage);
+    assert(image_sequence_write_automatic_hdr(stage, target, "png", 16, transfer, 90,
+                                              true, "deflate"));
+    assert(image_codec_hdr_png_metadata(target, &actual));
+    assert(!actual.has_mdcv && actual.has_clli);
+    write_frame(first, transfer, NULL);
+    write_frame(second, transfer, NULL);
+    write_stage(first, second, stage);
+    assert(image_sequence_write_automatic_hdr(stage, target, "png", 16, transfer, 90,
+                                              true, "deflate"));
+    assert(image_codec_hdr_png_metadata(target, &actual));
+    assert(actual.has_cicp && !actual.has_mdcv && !actual.has_clli);
+    assert(!unlink(target));
+}
+
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
 /** Verifies independent AVIF mastering descriptions and measured frame light. */
 static void check_avif_frames(const char *first, const char *second, const char *stage,
@@ -428,6 +458,8 @@ int main(void)
     check_sequence(source, stage, target, 18);
     check_source_mastering(source, second, stage, target, 16);
     check_source_mastering(source, second, stage, target, 18);
+    check_automatic_apng(source, second, stage, target, 16);
+    check_automatic_apng(source, second, stage, target, 18);
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
     check_avif_sequence(source, stage, target, 16);
     check_avif_sequence(source, stage, target, 18);

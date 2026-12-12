@@ -83,11 +83,69 @@ static void check_stage(void)
     }
 }
 
+/** Writes two independently specified fraction records and optional trailing data. */
+static FILE *fraction_stage(uint32_t n1, uint32_t d1, uint32_t n2, uint32_t d2,
+                            size_t final_payload, bool trailing)
+{
+    FILE *file = tmpfile();
+    assert(file);
+    uint32_t records[][3] = {{n1, d1, 8}, {n2, d2, 8}};
+    uint8_t payload[8] = {0};
+    for (unsigned index = 0; index < 2; index++) {
+        for (unsigned field = 0; field < 3; field++) {
+            uint8_t bytes[4];
+            image_write_be32(bytes, records[index][field]);
+            assert(fwrite(bytes, 1, sizeof(bytes), file) == sizeof(bytes));
+        }
+        size_t length = index == 0 ? sizeof(payload) : final_payload;
+        assert(fwrite(payload, 1, length, file) == length);
+    }
+    if (trailing) {
+        assert(fputc(1, file) != EOF);
+    }
+    rewind(file);
+    return file;
+}
+
+/** Checks exact clocks and rejects malformed, oversized or incomplete staged inputs. */
+static void check_fraction_timing(void)
+{
+    uint32_t clock, delays[2], numerator, denominator;
+    assert(image_timing_fraction(200, 12000, &numerator, &denominator));
+    assert(numerator == 1 && denominator == 60);
+    assert(!image_timing_fraction(0, 60, &numerator, &denominator));
+    assert(!image_timing_fraction(1, UINT64_MAX, &numerator, &denominator));
+    FILE *file = fraction_stage(1, 60, 1, 2000, 8, false);
+    assert(image_stage_read_timebase(file, 2, 8, 52, &clock, delays));
+    assert(clock == 6000 && delays[0] == 100 && delays[1] == 3 && ftell(file) == 0);
+    assert(!image_stage_read_timebase(file, 2, 8, 51, &clock, delays));
+    fclose(file);
+    file = fraction_stage(50, 1000, 75, 1000, 8, false);
+    assert(image_stage_read_timebase(file, 2, 8, 52, &clock, delays));
+    assert(clock == 1000 && delays[0] == 50 && delays[1] == 75);
+    fclose(file);
+    const uint32_t invalid[][4] = {{0, 60, 1, 2000}, {1, 0, 1, 2000},
+        {1, 65537, 1, 65539}, {16000, 1, 1, 1000000}};
+    for (unsigned index = 0; index < sizeof(invalid) / sizeof(invalid[0]); index++) {
+        file = fraction_stage(invalid[index][0], invalid[index][1],
+                              invalid[index][2], invalid[index][3], 8, false);
+        assert(!image_stage_read_timebase(file, 2, 8, 52, &clock, delays));
+        fclose(file);
+    }
+    file = fraction_stage(1, 60, 1, 2000, 7, false);
+    assert(!image_stage_read_timebase(file, 2, 8, 52, &clock, delays));
+    fclose(file);
+    file = fraction_stage(1, 60, 1, 2000, 8, true);
+    assert(!image_stage_read_timebase(file, 2, 8, 53, &clock, delays));
+    fclose(file);
+}
+
 /** Executes the shared bounded parsing regressions. */
 int main(void)
 {
     check_binary_fields();
     check_stage();
-    puts("Shared binary fields and IAS1 staging: passed");
+    check_fraction_timing();
+    puts("Shared binary fields, IAS1 and IAS3 staging: passed");
     return 0;
 }

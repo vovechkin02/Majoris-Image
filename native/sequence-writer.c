@@ -869,6 +869,7 @@ static bool avif_frame(avifEncoder *encoder, const Raster *raster, int depth,
 /** Independently decodes the AVIF output and checks every frame's timing and signal. */
 static bool verify_avif(const char *path, uint32_t width, uint32_t height, int depth,
                         int transfer, uint32_t count, uint32_t loops, const uint32_t *delays,
+                        uint32_t timescale,
                         const ImageHdrPngMetadata *metadata)
 {
     avifDecoder *decoder = avifDecoderCreate();
@@ -895,9 +896,9 @@ static bool verify_avif(const char *path, uint32_t width, uint32_t height, int d
              (!metadata || (decoder->image->clli.maxCLL == image_read_be32(metadata->clli) / 10000 &&
                             decoder->image->clli.maxPALL == image_read_be32(metadata->clli + 4) / 10000)) &&
              decoder->imageTiming.timescale > 0 &&
-             decoder->imageTiming.durationInTimescales <= UINT64_MAX / 1000 &&
+             decoder->imageTiming.durationInTimescales <= UINT64_MAX / timescale &&
              decoder->imageTiming.timescale <= UINT64_MAX / delays[index] &&
-             decoder->imageTiming.durationInTimescales * 1000 ==
+             decoder->imageTiming.durationInTimescales * timescale ==
                  decoder->imageTiming.timescale * delays[index];
     }
     avifDecoderDestroy(decoder);
@@ -962,6 +963,46 @@ static bool measure_frame(const Raster *raster, int depth, int transfer,
     }
     metadata->has_clli = cll != 0;
     return true;
+}
+
+/** Validates optional static metadata on an ordinary normalized HDR staging record. */
+static bool read_automatic_metadata(FILE *input, uint32_t length, int transfer,
+                                    ImageHdrPngMetadata *frame)
+{
+    const uint8_t color[] = {9, (uint8_t)transfer, 0, 1};
+    return image_codec_hdr_png_metadata_record(input, length, frame) && frame->has_cicp &&
+        !memcmp(frame->cicp, color, sizeof(color)) &&
+        (!frame->has_mdcv || image_codec_hdr_valid_mastering(frame->mdcv)) &&
+        (!frame->has_clli || image_codec_hdr_valid_content_light(frame->clli));
+}
+
+/** Finds mastering common to every APNG frame and whether light measurement is warranted. */
+static bool inspect_apng_metadata(FILE *input, uint32_t count, int transfer,
+                                 ImageHdrPngMetadata *metadata, bool *measure)
+{
+    off_t start = ftello(input);
+    uint64_t bytes = 12;
+    bool ok = start >= 0, common = true;
+    *measure = false;
+    for (uint32_t index = 0; ok && index < count; index++) {
+        uint32_t delay, length;
+        ImageHdrPngMetadata frame = {0};
+        ok = image_stage_read_record(input, true, 8, MAX_FRAME_BYTES, MAX_INCREMENTAL_BYTES,
+                                     &bytes, &delay, &length) &&
+             read_automatic_metadata(input, length, transfer, &frame);
+        if (ok) {
+            *measure |= frame.has_clli;
+            if (index == 0 && frame.has_mdcv) {
+                memcpy(metadata->mdcv, frame.mdcv, sizeof(frame.mdcv));
+            }
+            common = common && frame.has_mdcv &&
+                !memcmp(metadata->mdcv, frame.mdcv, sizeof(frame.mdcv));
+            ok = fseeko(input, (off_t)length, SEEK_CUR) == 0;
+        }
+    }
+    metadata->has_mdcv = common;
+    // The ordinary encoding pass still checks each complete payload and the final EOF.
+    return start >= 0 && fseeko(input, start, SEEK_SET) == 0 && ok;
 }
 
 /** Measures every staged APNG frame before its sequence-wide header is committed. */
@@ -1031,16 +1072,23 @@ static int png_compression_level(const char *compression)
 static bool write_sequence(const char *source, const char *target, const char *format,
                            int depth, int transfer, int quality, bool lossless,
                            const char *compression, bool retain_metadata,
-                           const ImageHdrPngMetadata *metadata, bool retain_mastering, bool measure)
+                           const ImageHdrPngMetadata *metadata, bool retain_mastering, bool measure,
+                           bool automatic_hdr)
 {
     bool apng = !strcmp(format, "png"), tiff = !strcmp(format, "tiff");
     bool jxl = !strcmp(format, "jxl"), heif = !strcmp(format, "heif");
     bool avif = !strcmp(format, "avif");
-    bool independent = metadata && (heif || (avif && (metadata->has_mdcv || retain_mastering || measure)));
+    bool independent = (automatic_hdr && (heif || avif)) ||
+        (metadata && (heif || (avif && (metadata->has_mdcv || retain_mastering || measure))));
+#if defined(IMAGE_CODEC_HEIF_SEQUENCE) || defined(IMAGE_CODEC_AVIF_SEQUENCE)
+    bool any_optional = false;
+#endif
     const char *tiff_layout = tiff && tiff_explicit_layout(compression) ? compression : NULL;
     uint16_t tiff_method = tiff ?
         image_tiff_compression_from_name(tiff_layout ? "deflate" : compression) : 0;
-    if ((tiff_layout && retain_metadata) || (tiff && !tiff_method) ||
+    if ((automatic_hdr && ((transfer != 16 && transfer != 18) ||
+        (!apng && !heif && !avif) || retain_metadata || metadata || retain_mastering || measure)) ||
+        (tiff_layout && retain_metadata) || (tiff && !tiff_method) ||
         (apng && png_compression_level(compression) < 0) || !image_sequence_writer_available(format) ||
         (retain_metadata && !tiff) ||
         (metadata && ((transfer == 13 || transfer == 14) || (!apng && !avif && !heif))) ||
@@ -1058,7 +1106,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
         return false;
     }
     ImageHdrPngMetadata retained = {0};
-    if ((retain_mastering || measure) && apng) {
+    if ((retain_mastering || measure || automatic_hdr) && apng) {
         if (metadata) {
             retained = *metadata;
         }
@@ -1092,13 +1140,34 @@ static bool write_sequence(const char *source, const char *target, const char *f
     // AVIF, JPEG XL and HEIF may retain codec state until final assembly.
     uint32_t frame_limit = apng || tiff ? MAX_INCREMENTAL_FRAMES : MAX_FRAMES;
     uint64_t byte_limit = apng || tiff ? MAX_INCREMENTAL_BYTES : MAX_STREAM_BYTES;
-    bool rational = false;
-    bool ok = apng ? read_apng_stage_header(input, frame_limit, &count, &loops, &rational) :
-        image_stage_read_header(input, frame_limit, !tiff, &count, &loops);
+    bool rational = false, fraction = false;
+    uint32_t timescale = 1000;
+    bool ok;
+    if (jxl || heif || avif) {
+        uint32_t magic;
+        ok = input && image_read_stream_be32(input, &magic);
+        if (ok && magic == 0x49415333) {
+            fraction = true;
+            ok = image_read_stream_be32(input, &count) && count >= 2 && count <= frame_limit &&
+                image_read_stream_be32(input, &loops) && loops <= 65535 &&
+                image_stage_read_timebase(input, count, MAX_FRAME_BYTES, byte_limit,
+                                          &timescale, delays);
+        } else if (ok) {
+            ok = fseek(input, 0, SEEK_SET) == 0 &&
+                image_stage_read_header(input, frame_limit, true, &count, &loops);
+        }
+    } else {
+        ok = apng ? read_apng_stage_header(input, frame_limit, &count, &loops, &rational) :
+            image_stage_read_header(input, frame_limit, !tiff, &count, &loops);
+    }
     if (!ok) {
         goto done;
     }
     if (apng) {
+        if (automatic_hdr && !inspect_apng_metadata(input, count, transfer, &retained, &measure)) {
+            ok = false;
+            goto done;
+        }
         if (measure && !measure_apng(input, count, transfer, &retained)) {
             ok = false;
             goto done;
@@ -1115,7 +1184,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
         if (ok) {
             encoder->maxThreads = 2;
             encoder->speed = 6;
-            encoder->timescale = 1000;
+            encoder->timescale = timescale;
             encoder->repetitionCount = loops ? (int)loops - 1 : AVIF_REPETITION_COUNT_INFINITE;
             encoder->quality = lossless ? 100 : quality;
             encoder->qualityAlpha = 100;
@@ -1129,8 +1198,15 @@ static bool write_sequence(const char *source, const char *target, const char *f
     }
     for (uint32_t index = 0; index < count && ok; index++) {
         uint32_t length;
-        ok = image_stage_read_record(input, !tiff, 8, MAX_FRAME_BYTES, byte_limit,
-                                     &total_bytes, &delays[index], &length);
+        if (fraction) {
+            uint32_t numerator, denominator;
+            ok = image_stage_read_fraction(input, MAX_FRAME_BYTES, byte_limit, &total_bytes,
+                                          &numerator, &denominator, &length) &&
+                (uint64_t)numerator * timescale == (uint64_t)delays[index] * denominator;
+        } else {
+            ok = image_stage_read_record(input, !tiff, 8, MAX_FRAME_BYTES, byte_limit,
+                                         &total_bytes, &delays[index], &length);
+        }
         if (!ok) {
             ok = false;
             break;
@@ -1150,9 +1226,13 @@ static bool write_sequence(const char *source, const char *target, const char *f
         } else {
 #if defined(IMAGE_CODEC_HEIF_SEQUENCE) || defined(IMAGE_CODEC_AVIF_SEQUENCE)
             if (independent) {
-                ok = image_codec_hdr_png_metadata_record(input, length, &sample_frames[index]) &&
-                    image_codec_hdr_match_item_metadata(&sample_frames[index], metadata,
-                        transfer, retain_mastering);
+                if (automatic_hdr) {
+                    ok = read_automatic_metadata(input, length, transfer, &sample_frames[index]);
+                } else {
+                    ok = image_codec_hdr_png_metadata_record(input, length, &sample_frames[index]) &&
+                        image_codec_hdr_match_item_metadata(&sample_frames[index], metadata,
+                            transfer, retain_mastering);
+                }
             }
 #endif
             unsigned char *bytes = g_try_malloc(length);
@@ -1169,15 +1249,19 @@ static bool write_sequence(const char *source, const char *target, const char *f
                 }
                 ok = ok && raster.width == width && raster.height == height;
 #if defined(IMAGE_CODEC_HEIF_SEQUENCE) || defined(IMAGE_CODEC_AVIF_SEQUENCE)
-                if (ok && independent && measure) {
+                if (ok && independent && (measure ||
+                    (automatic_hdr && sample_frames[index].has_clli))) {
                     ok = measure_frame(&raster, depth, transfer, &sample_frames[index]);
+                }
+                if (ok && independent && automatic_hdr) {
+                    any_optional |= sample_frames[index].has_mdcv || sample_frames[index].has_clli;
                 }
 #endif
                 if (ok && jxl) {
 #ifdef IMAGE_CODEC_JXL_SEQUENCE
                     if (!jxl_writer) {
                         jxl_writer = image_jxl_sequence_create(width, height, depth, transfer,
-                            loops, quality, lossless);
+                            loops, quality, lossless, timescale);
                     }
                     ok = jxl_writer && image_jxl_sequence_add(jxl_writer, raster.pixels,
                                                               delays[index]);
@@ -1188,7 +1272,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
 #ifdef IMAGE_CODEC_HEIF_SEQUENCE
                     if (!heif_writer) {
                         heif_writer = image_heif_sequence_create(width, height, depth, transfer,
-                                                                 loops, quality);
+                                                                 loops, quality, timescale);
                     }
                     ok = heif_writer && image_heif_sequence_add(heif_writer, raster.pixels,
                                                                 delays[index]);
@@ -1248,8 +1332,9 @@ static bool write_sequence(const char *source, const char *target, const char *f
             }
         }
     }
-    if (ok && avif && independent) {
-        ok = image_heif_sequence_metadata_write(target, count, sample_frames, NULL);
+    if (ok && avif && independent && (!automatic_hdr || any_optional)) {
+        ok = image_sequence_avif_hdr_available() &&
+            image_heif_sequence_metadata_write(target, count, sample_frames, NULL);
         for (unsigned i = 0; ok && i < count; i++) {
             ImageHdrPngMetadata actual = {0};
             const ImageHdrPngMetadata *expected = &sample_frames[i];
@@ -1268,7 +1353,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
 #ifdef IMAGE_CODEC_HEIF_SEQUENCE
     if (ok && heif) {
         ok = heif_writer && image_heif_sequence_finish(heif_writer, target, count, delays,
-            metadata ? sample_frames : NULL);
+            (metadata || (automatic_hdr && any_optional)) ? sample_frames : NULL);
     }
 #endif
     if (ok) {
@@ -1286,7 +1371,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
         } else if (!jxl && !heif) {
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
             ok = verify_avif(target, width, height, depth, transfer, count, loops, delays,
-                independent ? NULL : metadata);
+                timescale, independent ? NULL : metadata);
 #endif
         }
     }
@@ -1312,13 +1397,22 @@ done:
     return ok;
 }
 
+/** Automatically preserves only verified source-derived optional sequence metadata. */
+bool image_sequence_write_automatic_hdr(const char *source, const char *target,
+    const char *format, int depth, int transfer, int quality, bool lossless,
+    const char *compression)
+{
+    return write_sequence(source, target, format, depth, transfer, quality, lossless,
+                          compression, false, NULL, false, false, true);
+}
+
 /** Preserves the existing sequence writer with optional TIFF descriptive metadata. */
 bool image_sequence_write_metadata(const char *source, const char *target, const char *format,
                                    int depth, int transfer, int quality, bool lossless,
                                    const char *compression, bool retain_metadata)
 {
     return write_sequence(source, target, format, depth, transfer, quality, lossless,
-                          compression, retain_metadata, NULL, false, false);
+                          compression, retain_metadata, NULL, false, false, false);
 }
 
 /** Writes caller-supplied sequence-wide mastering and content-light metadata. */
@@ -1342,7 +1436,7 @@ bool image_sequence_write_apng_hdr(const char *source, const char *target, int t
     metadata.has_mdcv = strcmp(display, "none") != 0;
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "png", 16, transfer, 100, false,
-                          compression, false, &metadata, false, measure);
+                          compression, false, &metadata, false, measure, false);
 }
 
 /** Checks the opt-in qualification gate and actual AVIF codec availability. */
@@ -1367,7 +1461,7 @@ bool image_sequence_write_avif_hdr(const char *source, const char *target, int d
     }
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "avif", depth, transfer, quality, false,
-                          "deflate", false, &metadata, false, false);
+                          "deflate", false, &metadata, false, false, false);
 }
 
 /** Writes explicit or independently retained mastering metadata for each AVIF sample. */
@@ -1388,7 +1482,7 @@ bool image_sequence_write_avif_frames_hdr(const char *source, const char *target
     metadata.has_mdcv = strcmp(display, "none") != 0;
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "avif", depth, transfer, quality, false,
-        "deflate", false, &metadata, retain_mastering, measure);
+        "deflate", false, &metadata, retain_mastering, measure, false);
 }
 
 /** Writes explicit or independently retained mastering metadata for each HEIF sample. */
@@ -1409,7 +1503,7 @@ bool image_sequence_write_heif_hdr(const char *source, const char *target, int d
     metadata.has_mdcv = strcmp(display, "none") != 0;
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "heif", depth, transfer, quality, false,
-        "deflate", false, &metadata, retain_mastering, measure);
+        "deflate", false, &metadata, retain_mastering, measure, false);
 }
 
 /** Assembles HDR APNG retaining exact mastering bytes, never source content-light values. */
@@ -1429,7 +1523,7 @@ bool image_sequence_write_apng_retaining_mastering(const char *source, const cha
     }
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "png", 16, transfer, 100, false,
-                          compression, false, &metadata, true, measure);
+                          compression, false, &metadata, true, measure, false);
 }
 
 /** Preserves the original sequence writer contract with descriptive metadata removed. */

@@ -1,4 +1,4 @@
-# Physical authoring retirement (0.1.31–0.1.35)
+# Physical authoring retirement (0.1.31–0.1.40)
 
 ## Scope
 
@@ -59,17 +59,42 @@ setups, so decoding assertions do not depend on the retired production writers.
 The remaining ordinary encoding and sequence tests are retained. These native
 and Vala tests require the full compiler and dependency environment.
 
+## 0.1.40: portable samples, textures and gamut selection
+
+The baseline is the nested Codex-qualified 0.1.39 source archive.
+
+- Deleted the custom portable-sample writer and its header, native build entry,
+  and private arbitrary MAXVAL and binary PAM authoring selectors. Ordinary
+  portable image encoding remains. Existing portable source decoding is not
+  removed; independent PGM/PPM sources exercise nonstandard sample maxima.
+- Deleted both native generated-mipmap algorithms, including their sampling
+  helpers and entry points. Fixed per-level texture fixtures replace generated
+  output regressions. Existing levels and block decoding remain supported.
+- Removed custom cube/mip geometry requests from the Vala planner, worker
+  capability catalog and native collection bridge. Ordinary equal-size array
+  encoding and source decoding remain. Native staged geometry routines are
+  still used by the low-level texture fixture tests.
+- Removed the manually selectable HDR gamut policy from the typed settings,
+  test adapter and serialized requests. The production encoder uses the
+  existing reject policy. Older requests carrying the field are rejected;
+  native low-level gamut alternatives remain outside this selector path.
+- Migrated the external-image crop regression to installed public API types and
+  stopped recompiling two native texture units for fixture-only authoring.
+
+No public parameters or format identities were added or removed. Use matching
+library and worker packages. Compiled regression and ABI verification are
+required; Python policy and source-documentation checks alone cannot certify
+codec behavior.
+
 ## Remaining physical scope reduction
 
-Manual mastering-display and content-light settings and manual HDR gamut
-choices still exist in the private conversion and native paths. Their removal
-requires preserving and testing automatic source metadata and measured output
-light independently. Other remaining private storage selectors include source
-channel copying, custom texture block and cube/array layouts, portable sample
-maxima and specialist TIFF layouts. The remaining native source-channel copy
+Manual mastering-display and content-light settings remain in private
+conversion and native paths. Their removal requires separating automatic
+source metadata and output measurements from explicit authoring. Native
+fixture geometry writers, block selectors, specialist TIFF layouts, and some
+independent gain-map fixture authoring remain. The native source-channel copy
 is a source-preservation path, not the deleted named-plane assembly writer.
-The non-installed duplicate Core test target and test-only ExportOptions
-adapter are still needed by the retained private regression callers. Further
-removal is outstanding. No new public parameters have been introduced. All 34
-encoder identities remain registered; the ABI 4 public inventory is unchanged
-in source. Full compiled verification is required before release.
+The non-installed duplicate Core target and test-only ExportOptions adapter
+are still used by private regression callers. This release does not claim
+complete physical removal of those paths. All 34 encoder identities remain
+registered and the source ABI 4 inventory is unchanged.

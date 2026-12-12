@@ -24,20 +24,10 @@ namespace ImageKit {
         EXPORT_BUFFER,
         /** Encodes canonical editable pixels with private retained metadata. */
         EXPORT_EDITABLE,
-        /** The export-jxl-pair worker operation. */
-        EXPORT_JXL_PAIR,
-        /** The export-media-frame worker operation. */
-        EXPORT_MEDIA_FRAME,
-        /** The export-media-source worker operation. */
-        EXPORT_MEDIA_SOURCE,
-        /** The export-png-pair worker operation. */
-        EXPORT_PNG_PAIR,
         /** The export-sequence-frame worker operation. */
         EXPORT_SEQUENCE_FRAME,
         /** The export-staged worker operation. */
         EXPORT_STAGED,
-        /** The export-ultra-pair worker operation. */
-        EXPORT_ULTRA_PAIR,
         /** The frame-timing worker operation. */
         FRAME_TIMING,
         /** The frame-timing-heif worker operation. */
@@ -48,10 +38,6 @@ namespace ImageKit {
         PROBE,
         /** The render-buffer worker operation. */
         RENDER_BUFFER,
-        /** The render-media-frame worker operation. */
-        RENDER_MEDIA_FRAME,
-        /** The render-media-source worker operation. */
-        RENDER_MEDIA_SOURCE,
         /** The thumbnail worker operation. */
         THUMBNAIL,
         /** The tile worker operation. */
@@ -80,20 +66,10 @@ namespace ImageKit {
                     return EXPORT_BUFFER;
                 case "export-editable":
                     return EXPORT_EDITABLE;
-                case "export-jxl-pair":
-                    return EXPORT_JXL_PAIR;
-                case "export-media-frame":
-                    return EXPORT_MEDIA_FRAME;
-                case "export-media-source":
-                    return EXPORT_MEDIA_SOURCE;
-                case "export-png-pair":
-                    return EXPORT_PNG_PAIR;
                 case "export-sequence-frame":
                     return EXPORT_SEQUENCE_FRAME;
                 case "export-staged":
                     return EXPORT_STAGED;
-                case "export-ultra-pair":
-                    return EXPORT_ULTRA_PAIR;
                 case "frame-timing":
                     return FRAME_TIMING;
                 case "frame-timing-heif":
@@ -104,10 +80,6 @@ namespace ImageKit {
                     return PROBE;
                 case "render-buffer":
                     return RENDER_BUFFER;
-                case "render-media-frame":
-                    return RENDER_MEDIA_FRAME;
-                case "render-media-source":
-                    return RENDER_MEDIA_SOURCE;
                 case "thumbnail":
                     return THUMBNAIL;
                 case "tile":
@@ -117,10 +89,6 @@ namespace ImageKit {
             }
         }
 
-        /** Rejects retired independent HDR rendition authoring operations. */
-        internal bool is_retired_pair () {
-            return this == EXPORT_JXL_PAIR || this == EXPORT_PNG_PAIR || this == EXPORT_ULTRA_PAIR;
-        }
 
 #if !WORKER_PROCESS
         /** Identifies source operations that can apply an ICC.2 environment. */
@@ -133,7 +101,7 @@ namespace ImageKit {
         /** Identifies operations that can produce an independently encoded still. */
         internal bool supports_still_export () {
             return this == EXPORT || this == EXPORT_BUFFER || this == EXPORT_STAGED ||
-                this == EXPORT_MEDIA_FRAME || this == EXPORT_MEDIA_SOURCE || this == EXPORT_EDITABLE;
+                this == EXPORT_EDITABLE;
         }
 
         /** Identifies operations whose errors use the export failure category. */
@@ -145,12 +113,7 @@ namespace ImageKit {
                 case EXPORT_ANIMATION:
                 case EXPORT_STAGED:
                 case EXPORT_SEQUENCE_FRAME:
-                case EXPORT_MEDIA_FRAME:
-                case EXPORT_MEDIA_SOURCE:
                 case EXPORT_APNG_RANGE:
-                case EXPORT_JXL_PAIR:
-                case EXPORT_PNG_PAIR:
-                case EXPORT_ULTRA_PAIR:
                     return true;
                 default:
                     return false;

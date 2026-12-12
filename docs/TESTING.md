@@ -625,7 +625,14 @@ implementation on the same Debian machine**, using an identical copied
 benchmark harness. Do not use historical measurements from another machine
 or older instrumentation as the baseline. The earlier archive is never edited;
 `prepare_baseline.py` creates a separate reference source tree and records the
-source SHA-256 values. Runtime C/C++/Vala implementations are not substituted.
+source SHA-256 values. Runtime C/C++/Vala algorithms are not substituted.
+For the audited Codex 0.1.34 or 0.1.39 archives only, explicitly pass
+`--repair-disabled-glycin` to enable the existing private rotation helper in
+the Glycin-disabled reference Core build. The helper body is unchanged; the
+repair is restricted to known file SHA-256 preimages, and both pre/post hashes
+are recorded. The candidate includes the same guard correction. Without the
+flag, no production source in the reference is altered. Use the correctly
+packaged nested source ZIP, not the outer Windows qualification archive.
 
 From a clean checkout, on Debian 13 with all required native development
 packages installed, run:
@@ -642,7 +649,7 @@ python3 tests/release/qualify_matched.py \
 The command builds Core, GTK and tests with **Glycin enabled and disabled**,
 runs their registered tests, runs the Glycin-enabled performance suite,
 captures separate 10/50/100-frame APNG, scheduler and multi-viewer memory
-measurements, and enforces schema-3 regression comparison. It records the
+measurements, and enforces schema-3 regression comparison against the new complete harness fingerprint. It records the
 source and archive fingerprints, command logs, measurement files, and explicit
 status for both native build profiles. Its final `passed_cpu_only` status
 requires successful matched CPU/RSS comparisons; this is **not** GPU or RAW
@@ -1172,11 +1179,11 @@ export tests cover the new selectors and capability flags.
 
 `test-precision-layouts` uses OpenJPEG and libtiff to reopen output and compare
 component depth, exact integer samples, alpha, plane organization, tile edges
-and invalid inputs. The expanded `test-generated-mipmaps` checks all seven BC
-selectors across DDS, KTX and KTX2, including data-channel filtering,
-one-pixel chains and failed-output cleanup. Public encoder-catalog and
-cross-format cases exercise capability negotiation, source precision, TIFF
-planar/tiled output and generated BC3 chains in a complete build.
+and invalid inputs. Version 0.1.40 replaces the retired generated mipmap test with
+`test-texture-mip-decoding`, which checks fixed source mip surfaces across DDS,
+KTX and KTX2, including all seven BC profiles and out-of-range page rejection.
+The catalog and protocol regressions check rejection of retired geometry
+selectors. The generated BC3 authoring path is no longer present.
 
 The existing native texture collection suite now exercises 96 layout/profile
 combinations, including 24 single-level cube arrays. It additionally tests 28

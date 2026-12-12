@@ -57,7 +57,7 @@ namespace ImageKit {
         }
 #endif
 
-#if WORKER_PROCESS || HAVE_GLYCIN || RENDER_OPTIONS_TEST
+#if WORKER_PROCESS || CORE_WORKER_CLIENT || HAVE_GLYCIN || RENDER_OPTIONS_TEST
         /** Normalizes legacy signed turn counts to the existing typed orthogonal rotation. */
         internal CropRotation rotation () {
             return (CropRotation) (((turns % 4) + 4) % 4);

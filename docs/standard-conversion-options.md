@@ -110,3 +110,17 @@ still query, and adds source-aware parameter queries through `ImageConverter`. A
 positive native rational frame delays through staging and verifies the exact encoded control
 fields. Millisecond-only writers retain exact-duration validation. See
 [conversion correctness](conversion-correctness.md) for the remaining timebase limits.
+
+Version 0.1.40 retires custom portable sample maxima and binary PAM authoring,
+manual gamut selection, native generated mipmaps and custom cube/mip collection
+requests. Ordinary compatible portable output, texture arrays and source
+decoding remain. See [physical authoring retirement](authoring-retirement.md)
+for the remaining private implementation limitations.
+
+## Timed HEIF geometry
+
+With the provisioned libheif x265 sequence plugin, a 32-pixel frame can decode
+as a padded 64-pixel frame without an effective crop. The export verifies the
+reopened dimensions and rejects that output before publication. The exact
+1/60-second and 1/2000-second HEIF timing regression uses 64-pixel frames to
+exercise the timebase within the plugin's supported geometry.

@@ -66,9 +66,8 @@ void image_codec_annotate_heif(VipsImage *image, const char *source)
     heif_context_free(context);
 }
 
-/** Develops a RAW source using the requested quality and camera white balance settings. */
-gboolean image_codec_develop_raw_options(const char *source, const char *target, int quality,
-                                         gboolean camera_wb, GError **error)
+/** Develops the original raster with automatic camera white balance. */
+gboolean image_codec_develop_raw(const char *source, const char *target, GError **error)
 {
     libraw_data_t *raw = libraw_init(0);
     if (!raw) {
@@ -76,9 +75,9 @@ gboolean image_codec_develop_raw_options(const char *source, const char *target,
         return FALSE;
     }
     raw->params.output_bps = 16;
-    raw->params.use_camera_wb = camera_wb;
+    raw->params.use_camera_wb = 1;
     raw->params.output_color = 1;
-    raw->params.user_qual = quality == 0 ? 0 : 3;
+    raw->params.user_qual = 3;
     raw->params.highlight = 2;
     raw->params.no_auto_bright = 1;
     raw->params.gamm[0] = 1.0;
@@ -99,10 +98,4 @@ gboolean image_codec_develop_raw_options(const char *source, const char *target,
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, libraw_strerror(result));
     }
     return result == 0;
-}
-
-/** Develops a RAW source using the default RAW conversion settings. */
-gboolean image_codec_develop_raw(const char *source, const char *target, GError **error)
-{
-    return image_codec_develop_raw_options(source, target, 1, TRUE, error);
 }

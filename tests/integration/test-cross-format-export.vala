@@ -431,14 +431,15 @@ private async void verify_fidelity_conversion () throws Error {
     }
     var bytes = new uint8[samples.length * 4];
     Memory.copy (bytes, samples, bytes.length);
-    var frame = new MediaFrame (new PixelBuffer (16, 16, new Bytes (bytes)), true);
+    var pixels = new PixelBuffer (16, 16, new Bytes (bytes));
     var request = ExportOptions.for_conversion ("png");
     var legacy = new ExportOptions ();
     assert (legacy.dynamic_range == "legacy" && legacy.bit_depth == 16 && !legacy.hdr);
     assert (request.dynamic_range == "fidelity" && request.bit_depth == 0 &&
         request.alpha_mode == "preserve" && request.metadata == "compatible");
     try {
-        yield encoder.encode_media_frame (frame, png);
+        yield new ImageConverter ().convert_pixels (pixels, ImageDynamicRange.HDR, png,
+            new ConversionOptions (ImageFormat.PNG));
         var source = yield decoder.open (new ImageSource (png));
         assert (source.hdr && source.has_alpha && source.bit_depth == 16);
         assert (Math.fabs (sample_channel (source.preview, 0) - 2.0) < 0.025);

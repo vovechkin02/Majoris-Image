@@ -10,6 +10,29 @@ namespace ImageKit {
             write_with_source (input, target, options, source_hdr, null);
         }
 
+        /** Identifies valid positive source measurements without inventing absent metadata. */
+        internal static bool has_source_light (Vips.Image input) {
+            double cll = 0;
+            double fall = 0;
+            return input.get_double ("hdr-max-cll-nits", out cll) == 0 &&
+                input.get_double ("hdr-max-fall-nits", out fall) == 0 &&
+                cll.is_finite () && fall.is_finite () && fall > 0 && cll >= fall && cll <= 10000;
+        }
+
+        /** Stages one HDR frame with only verified mastering and regenerated light metadata. */
+        internal static void write_automatic_hdr_stage (Vips.Image input, Vips.Image rendered,
+                                                         string target, EncoderSettings options,
+                                                         bool hdr) throws Error {
+            var settings = options.snapshot ();
+            settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
+            settings.retain_hdr_mastering = ImageNative.has_mastering_payload (input);
+            if (has_source_light (input)) {
+                settings.max_cll_nits = settings.max_fall_nits = -1;
+            }
+            write_with_source (rendered, target, settings, hdr, null, -1,
+                settings.retain_hdr_mastering ? input : null);
+        }
+
         /** Encodes with a trusted original source path only for explicit mastering retention. */
         internal static void write_with_source (Vips.Image input, string target,
             EncoderSettings options, bool source_hdr, string? mastering_source, int mastering_page = -1,
@@ -18,9 +41,6 @@ namespace ImageKit {
             var capability = options.descriptor ();
             if (options.format == "exr" && options.compression == "source-channels") {
                 throw new ImageError.EXPORT ("OpenEXR source-channel copy requires the original source");
-            }
-            if (EncoderLayouts.is_texture_layout (capability, options)) {
-                throw new ImageError.EXPORT ("Texture layouts require collection export");
             }
             var settings = capability.resolve (options, source_hdr);
             if (settings.metadata_mode () in new ExportMetadataMode[] {
@@ -115,7 +135,7 @@ namespace ImageKit {
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 WorkingColor.REFERENCE_WHITE_NITS, capability.direct_peak (settings),
                                 settings.quality, direct_compression_selector (capability, settings),
-                                settings.lossless, settings.gamut_mode ().token (), mastering_frame,
+                                settings.lossless, "reject", mastering_frame,
                                 settings.max_cll_nits, settings.max_fall_nits);
                             return;
                         }
@@ -125,7 +145,7 @@ namespace ImageKit {
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 WorkingColor.REFERENCE_WHITE_NITS, capability.direct_peak (settings),
                                 settings.quality, direct_compression_selector (capability, settings),
-                                settings.lossless, settings.gamut_mode ().token (), mastering_source,
+                                settings.lossless, "reject", mastering_source,
                                 mastering_page, settings.max_cll_nits, settings.max_fall_nits);
                             return;
                         }
@@ -135,7 +155,7 @@ namespace ImageKit {
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 WorkingColor.REFERENCE_WHITE_NITS, capability.direct_peak (settings),
                                 settings.quality, direct_compression_selector (capability, settings),
-                                settings.lossless, settings.gamut_mode ().token (), mastering_source,
+                                settings.lossless, "reject", mastering_source,
                                 settings.max_cll_nits, settings.max_fall_nits);
                             return;
                         }
@@ -145,7 +165,7 @@ namespace ImageKit {
                             WorkingColor.REFERENCE_WHITE_NITS, capability.direct_peak (settings),
                             settings.quality, direct_compression_selector (capability, settings),
                             settings.lossless,
-                            settings.gamut_mode ().token (), settings.mastering_mode ().token (),
+                            "reject", settings.mastering_mode ().token (),
                             settings.mastering_min_nits, settings.mastering_max_nits,
                             settings.max_cll_nits, settings.max_fall_nits);
                     } catch (Error error) {

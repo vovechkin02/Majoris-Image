@@ -1,3 +1,37 @@
+majoris-image (1:0.1.43) unstable; urgency=medium
+
+  * Qualify automatic editable HDR metadata through installed public consumers.
+  * Bind raw matched measurements to their configured build and source identity.
+  * Reject substituted source and harness evidence during target qualification.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 19:00:00 +1100
+
+majoris-image (1:0.1.42) unstable; urgency=medium
+
+  * Preserve bounded rational sequence clocks in JPEG XL, HEIF and AVIF.
+  * Retain validated static HDR metadata automatically in complete sequences.
+  * Carry immutable HDR source context through editable raster exports.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 18:00:00 +1100
+
+majoris-image (1:0.1.41) unstable; urgency=medium
+
+  * Fix Glycin-disabled Core rotation-helper availability.
+  * Synchronize and fingerprint matched benchmark dependencies and record opt-in
+    historical build repairs.
+  * Validate APNG backend-specific profiles and viewer kernel RSS measurements.
+  * Synchronize timed canvas completion and add optional allocator diagnostics.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 17:30:00 +1100
+
+majoris-image (1:0.1.40) unstable; urgency=medium
+
+  * Remove custom portable sample authoring and native mip generation.
+  * Retire manual gamut and custom texture collection layout requests.
+  * Retain source decoding fixtures and migrate external crops to the public API.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 17:11:00 +1100
+
 majoris-image (1:0.1.39) unstable; urgency=medium
 
   * Record actual application candidate integration separately from publication.

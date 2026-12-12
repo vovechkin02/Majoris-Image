@@ -293,16 +293,9 @@ def measure(
         raise RuntimeError(f"{operation} left temporary files or job directories")
     shutil.rmtree(cache)
     shutil.rmtree(staging)
-    measured = next(
-        (
-            float(line.split()[1])
-            for line in output.splitlines()
-            if line.startswith("Warm-open-seconds ")
-        ),
-        None,
-    )
     phases = {}
     fallback_metadata = {}
+    animation_backends = []
     for line in output.splitlines():
         if line.startswith("ImageKit-profile "):
             _, stage, elapsed, quantity = line.split()
@@ -314,12 +307,21 @@ def measure(
             fallback_metadata["output_sha256"] = line.split()[1]
         if line.startswith("Fallback-color "):
             fallback_metadata["color_diagnostic"] = line.removeprefix("Fallback-color ")
+        if line.startswith("Animation-frame-backend "):
+            _, index, backend = line.split(maxsplit=2)
+            if int(index) != len(animation_backends) or not backend:
+                raise RuntimeError(f"Invalid APNG frame-backend sequence: {operation}")
+            animation_backends.append(backend)
         if line.startswith("Animation-all-sha256 "):
+            if "animation_all_sha256" in fallback_metadata:
+                raise RuntimeError(f"Duplicate APNG fingerprint: {operation}")
             fallback_metadata["animation_all_sha256"] = line.split()[1]
         if line.startswith("Consumer-output-sha256 "):
             if "consumer_output_sha256" in fallback_metadata:
                 raise RuntimeError(f"Duplicate consumer output fingerprint: {operation}")
             fallback_metadata["consumer_output_sha256"] = line.split()[1]
+    if animation_backends:
+        fallback_metadata["animation_frame_backends"] = animation_backends
     worker_launches = len(starts.read_text().splitlines())
     if operation == "cancel" and worker_launches != 1:
         raise RuntimeError("Worker cancellation requires exactly one sandbox launch")
@@ -336,7 +338,6 @@ def measure(
         "completed_worker_peak_rss_kib": max(completed_worker_peaks, default=None),
         "completed_worker_peak_rss_samples_kib": completed_worker_peaks,
         "wall_seconds": wall,
-        "warm_open_seconds": measured,
         "cpu_seconds_process_and_waited_children": usage.ru_utime + usage.ru_stime,
         "wait4_peak_rss_kib": usage.ru_maxrss,
         "sampled_host_peak_kib": host_peak or None,
@@ -543,13 +544,10 @@ def main() -> int:
                     )
                     for _ in range(args.samples)
                 ]
-            key = "warm_open_seconds" if mode == "warm" else "wall_seconds"
             phase = "fallback-open" if mode == "fallback16" else "workload"
             durations = sorted(
-                sample[key]
-                if mode == "warm"
-                else sample["phases"].get(phase, {}).get("us", 0) / 1e6
-                or sample[key]
+                sample["phases"].get(phase, {}).get("us", 0) / 1e6
+                or sample["wall_seconds"]
                 for sample in samples
             )
             median = statistics.median(durations)
@@ -574,7 +572,9 @@ def main() -> int:
             }
             if mode.startswith("animation-apng-"):
                 fingerprints = {sample.get("animation_all_sha256") for sample in samples}
-                if None in fingerprints or len(fingerprints) != 1:
+                if (None in fingerprints or len(fingerprints) != 1 or
+                        any(not re.fullmatch(r"[0-9a-f]{64}", value)
+                            for value in fingerprints if value is not None)):
                     raise RuntimeError(f"APNG output changed between samples: {mode}")
                 stats["animation_all_sha256"] = fingerprints.pop()
             if mode in {"open", "jpeg", "render", "thumbnail", "animation"}:

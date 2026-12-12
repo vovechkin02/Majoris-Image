@@ -98,10 +98,6 @@ float *image_advanced_texture_read(const char *path, const char *family, unsigne
 bool image_advanced_texture_write(const char *path, const char *family,
                                   ImageAdvancedTextureFormat format, uint32_t width,
                                   uint32_t height, unsigned bands, const float *samples);
-/** Writes a still or complete generated mip chain in the selected advanced representation. */
-bool image_advanced_texture_write_levels(const char *path, const char *family,
-    ImageAdvancedTextureFormat format, uint32_t width, uint32_t height, unsigned bands,
-    const float *samples, bool generate);
 /** Checks whether the exact advanced texture collection selector is implemented. */
 bool image_advanced_collection_available(const char *id);
 /** Assembles bounded preencoded advanced surfaces without a second quantization pass. */

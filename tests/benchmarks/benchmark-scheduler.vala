@@ -16,7 +16,7 @@ private async void measure_burst (int total, int cancel_percent) throws Error {
     var cancellations = new Gee.ArrayList<Cancellable> ();
     int64 started = get_monotonic_time ();
     for (int index = 0; index < total; index++) {
-        int priority = index % (JobScheduler.PRELOAD_PRIORITY + 1);
+        int priority = index % (JobScheduler.THUMBNAIL_PRIORITY + 1);
         var token = new Cancellable ();
         bool cancel_ticket = (index * 17 % 100) < cancel_percent;
         scheduler.acquire.begin (priority, token, (source, result) => {

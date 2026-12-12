@@ -59,7 +59,7 @@ tar -xzf "$work/source.tar.gz" -C "$work/source"
     cat "$build/meson-logs/debian-package.log" >&2
     exit 1
 }
-set -- "$work"/libmajoris-image4_*.deb "$work"/libmajoris-image-gtk4-4_*.deb \
+set -- "$work"/libmajoris-image5_*.deb "$work"/libmajoris-image-gtk4-5_*.deb \
     "$work"/libmajoris-image-dev_*.deb "$work"/majoris-image-worker_*.deb \
     "$work"/majoris-image-thumbnailer_*.deb
 [ "$#" -eq 5 ]
@@ -78,8 +78,8 @@ cp "$work/source.tar.gz" "$work/source.zip" "$@" "$build/release-artifacts/"
 meson compile -C "$build"
 for cycle in 1 2; do
     installed=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' \
-        libmajoris-image-dev libmajoris-image-gtk4-4 majoris-image-thumbnailer \
-        libmajoris-image4 majoris-image-worker 2>/dev/null | awk '$1 == "installed" { print $2 }')
+        libmajoris-image-dev libmajoris-image-gtk4-5 majoris-image-thumbnailer \
+        libmajoris-image5 majoris-image-worker 2>/dev/null | awk '$1 == "installed" { print $2 }')
     if [ -n "$installed" ]; then
         # dpkg-query emits one fixed Debian package name per line.
         sudo apt-get remove -y $installed

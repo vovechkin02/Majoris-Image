@@ -1,4 +1,4 @@
-"""Check ABI 4 SONAMEs, dependencies and the approved symbol baseline."""
+"""Check ABI 5 SONAMEs, dependencies and the approved symbol baseline."""
 
 import argparse
 import re
@@ -54,12 +54,12 @@ def check_public_bindings(prefix: Path) -> None:
         ("majoris-image-1", "ImageKit", {"ConversionOptions", "ImageConverter", "DecodeOptions"}),
         ("majoris-image-gtk4-1", "ImageKitGtk", {"ImageView", "ImageCropView", "ImageCanvas"}),
     ):
-        gir = prefix / "share/gir-1.0" / f"{namespace}-4.0.gir"
+        gir = prefix / "share/gir-1.0" / f"{namespace}-5.0.gir"
         vapi = prefix / "share/vala/vapi" / f"{stem}.vapi"
         header = prefix / "include" / stem / f"{stem.removesuffix('-1')}.h"
         root = ET.parse(gir).getroot()
         ns = root.find("{http://www.gtk.org/introspection/core/1.0}namespace")
-        if ns is None or ns.get("name") != namespace or ns.get("version") != "4.0":
+        if ns is None or ns.get("name") != namespace or ns.get("version") != "5.0":
             raise ValueError(f"Incorrect installed GIR namespace: {gir}")
         names = {node.get("name") for node in ns}
         if not required <= names or names & PRIVATE_TYPES:
@@ -78,7 +78,7 @@ def check_public_bindings(prefix: Path) -> None:
         header_types = set(re.findall(r"\bImageKit(?:Gtk)?([A-Z]\w*)\b", header.read_text()))
         if header_types & PRIVATE_TYPES:
             raise ValueError(f"Private type in public C header: {header}")
-    print("Installed ABI 4 GIR, VAPI and C header scope verified")
+    print("Installed ABI 5 GIR, VAPI and C header scope verified")
 
 
 def command(*args: str | Path) -> str:
@@ -107,7 +107,7 @@ def check(
         raise SystemExit(f"Empty ABI baseline: {baseline}")
     if missing := expected - actual:
         raise SystemExit(
-            f"{library}: missing ABI 4 exports: {', '.join(sorted(missing))}"
+            f"{library}: missing ABI 5 exports: {', '.join(sorted(missing))}"
         )
     if unexpected := {name for name in actual if name.startswith(RETIRED_PREFIXES)}:
         raise SystemExit(f"{library}: retired exports present: {', '.join(sorted(unexpected))}")
@@ -125,9 +125,9 @@ def main() -> int:
     parser.add_argument("--bindings-prefix", type=Path)
     args = parser.parse_args()
     tests = Path(__file__).resolve().parent
-    core_soname = "libmajoris-image.so.4"
+    core_soname = "libmajoris-image.so.5"
     optional = GLYCIN_ONLY if args.without_glycin else frozenset()
-    dependencies = check(args.core, core_soname, tests / "abi4-core.symbols", optional)
+    dependencies = check(args.core, core_soname, tests / "abi5-core.symbols", optional)
     if args.without_glycin and any(
         name.startswith("libglycin") for name in dependencies
     ):
@@ -136,10 +136,10 @@ def main() -> int:
         raise SystemExit("GTK or GDK leaked into the headless library")
     if args.gtk:
         needed = check(
-            args.gtk, "libmajoris-image-gtk4.so.4", tests / "abi4-gtk.symbols"
+            args.gtk, "libmajoris-image-gtk4.so.5", tests / "abi5-gtk.symbols"
         )
         if core_soname not in needed:
-            raise SystemExit("The GTK4 library does not link ABI 4 of the core")
+            raise SystemExit("The GTK4 library does not link ABI 5 of the core")
     if args.bindings_prefix is not None:
         check_public_bindings(args.bindings_prefix)
     return 0

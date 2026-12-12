@@ -31,73 +31,6 @@ namespace ImageKit {
             return selectors;
         }
 
-        /** Returns the geometry selector for a supported texture layout, or an empty string. */
-        internal static string texture_layout_name (EncoderFormat format, EncoderSettings options) {
-            if (!(format.kind in new ImageFormat[] { ImageFormat.DDS, ImageFormat.KTX,
-                ImageFormat.KTX2 })) {
-                return "";
-            }
-            var token = texture_selector_without_outer (format, options);
-            foreach (var layout in new string[] { "cubemap", "mip-chain", "cube-mip-chain",
-                "cube-array", "mip-array", "cube-array-mip-chain" }) {
-                if (token == layout || token == layout + "-none") {
-                    return layout;
-                }
-                foreach (var block in sdr_bc_compressions ()) {
-                    if (token == layout + "-" + block) {
-                        return layout;
-                    }
-                }
-                foreach (var block in astc_sdr_compressions (format)) {
-                    if (token == layout + "-" + block) {
-                        return layout;
-                    }
-                }
-                if (format.kind == ImageFormat.KTX2) {
-                    foreach (var block in new string[] { "basis-etc1s", "basis-uastc", "basis-uastc-zstd" }) {
-                        if (token == layout + "-" + block) {
-                            return layout;
-                        }
-                    }
-                }
-                foreach (var block in hdr_texture_compressions (format)) {
-                    if (block != "none" && token == layout + "-" + block) {
-                        return layout;
-                    }
-                }
-            }
-            return "";
-        }
-
-        /** Recognizes bounded canonical portable-image sample-grid selectors. */
-        internal static bool uses_portable_samples (EncoderFormat format, EncoderSettings options) {
-            if (!(format.kind in new ImageFormat[] { ImageFormat.PGM, ImageFormat.PPM, ImageFormat.PAM })) {
-                return false;
-            }
-            var token = options.compression;
-            if (format.kind == ImageFormat.PAM && token in new string[] { "blackandwhite",
-                "blackandwhite-alpha" }) {
-                return true;
-            }
-            var prefix = token.has_prefix ("maxval-") ? "maxval-" :
-                format.kind == ImageFormat.PAM && token.has_prefix ("gray-maxval-") ? "gray-maxval-" :
-                format.kind == ImageFormat.PAM && token.has_prefix ("gray-alpha-maxval-") ?
-                    "gray-alpha-maxval-" : "";
-            if (prefix == "") {
-                return false;
-            }
-            var number = token.substring (prefix.length);
-            if (number.length == 0 || number.length > 5 || number[0] == '0') {
-                return false;
-            }
-            for (var index = 0; index < number.length; index++) {
-                if (number[index] < '0' || number[index] > '9') {
-                    return false;
-                }
-            }
-            return int.parse (number) <= 65535;
-        }
-
         /** Identifies the explicit JPEG 2000 signed or subsampled component layouts. */
         internal static bool uses_jp2_components (EncoderFormat format, EncoderSettings options) {
             return format.kind in new ImageFormat[] { ImageFormat.JPEG_2000, ImageFormat.JPEG_2000_CODESTREAM } &&
@@ -117,7 +50,7 @@ namespace ImageKit {
 #if CORE_WORKER_CLIENT
         /** Gates the added sample and collection representations on the matching worker. */
         internal static bool needs_final_layouts (EncoderFormat format, EncoderSettings options, bool pages = false) {
-            return uses_portable_samples (format, options) || uses_jp2_components (format, options) ||
+            return uses_jp2_components (format, options) ||
                 (texture_outer_compression (format, options) != "" && supercompressed_block (format, options) == "") ||
                 (pages && uses_icon_collection_profile (format, options)) ||
                 (format.kind == ImageFormat.TIFF && format.is_direct_hdr (options) &&
@@ -127,7 +60,7 @@ namespace ImageKit {
 
         /** Identifies explicit TIFF and JPEG 2000 sample layouts. */
         internal static bool uses_precision_layout (EncoderFormat format, EncoderSettings options) {
-            if (uses_portable_samples (format, options) || uses_jp2_components (format, options)) {
+            if (uses_jp2_components (format, options)) {
                 return true;
             }
             if (format.kind == ImageFormat.TIFF) {
@@ -141,7 +74,7 @@ namespace ImageKit {
 
         /** Returns the component arrangement for a selected precision profile. */
         internal static string precision_layout (EncoderFormat format, EncoderSettings options) {
-            return uses_portable_samples (format, options) || uses_jp2_components (format, options) ||
+            return uses_jp2_components (format, options) ||
                 options.compression in new string[] { "grayscale", "grayscale-alpha", "rgba",
                     "planar", "tiled" } ? options.compression : "rgb";
         }
@@ -236,18 +169,12 @@ namespace ImageKit {
 #endif
 
 #if !CORE_WORKER_CLIENT
-        /** Builds the exact private collection mode from the chosen geometry and codec. */
+        /** Builds the private equal-size array mode for a complete texture collection. */
         internal static string advanced_collection_id (EncoderFormat format, EncoderSettings options) {
-            var layout = texture_layout_name (format, options);
-            return "advanced-" + format.id + "-" + (layout == "" ? "array" : layout) + "-" +
-                texture_compression (format, options) + texture_outer_compression (format, options);
+            return "advanced-" + format.id + "-array-" + texture_compression (format, options) +
+                texture_outer_compression (format, options);
         }
 #endif
-
-        /** Identifies explicit collection-only GPU texture layouts. */
-        internal static bool is_texture_layout (EncoderFormat format, EncoderSettings options) {
-            return texture_layout_name (format, options) != "";
-        }
 
 #if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Resolves an exact KTX2 block plus lossless supercompression option. */
@@ -265,23 +192,10 @@ namespace ImageKit {
         }
 #endif
 
-        /** Returns the block codec independently of the selected texture geometry. */
+        /** Returns the block codec without optional outer lossless compression. */
         internal static string texture_compression (EncoderFormat format, EncoderSettings options) {
-            var token = texture_selector_without_outer (format, options);
-            var layout = texture_layout_name (format, options);
-            if (layout == "") {
-                return token;
-            }
-            return token == layout ? "none" : token.substring (layout.length + 1);
+            return texture_selector_without_outer (format, options);
         }
-
-#if CORE_WORKER_CLIENT
-        /** Identifies layout modes that require a worker with the expanded writer. */
-        internal static bool is_extended_texture_layout (EncoderFormat format, EncoderSettings options) {
-            return is_texture_layout (format, options) &&
-                !(options.compression in new string[] { "cubemap", "mip-chain" });
-        }
-#endif
 
         /** Distinguishes explicit sample encoding from the existing JPEG coefficient path. */
         internal static bool uses_extended_jpeg (EncoderFormat format, EncoderSettings options) {
@@ -298,9 +212,7 @@ namespace ImageKit {
                 (format.kind == ImageFormat.OPEN_EXR && !(options.compression in
                     new string[] { "none", "deflate", "lzw", "scanline-none", "scanline-zip",
                         "scanline-rle", "scanline-piz" })) ||
-                (format.kind == ImageFormat.PFM && options.compression == "grayscale") ||
-                (texture_layout_name (format, options) in new string[] { "mip-array", "cube-array-mip-chain" } &&
-                    !uses_advanced_collection (format, options, options.output_hdr (false)));
+                (format.kind == ImageFormat.PFM && options.compression == "grayscale");
         }
 #endif
 
@@ -363,13 +275,10 @@ namespace ImageKit {
                 return { "none", "deflate", "lzw", "grayscale", "signed-rgb", "signed-gray" };
             }
             if (format.kind == ImageFormat.PGM || format.kind == ImageFormat.PPM) {
-                return { "none", "deflate", "lzw", "maxval-15", "maxval-31", "maxval-100",
-                    "maxval-1023", "maxval-4095", "maxval-10000" };
+                return { "none", "deflate", "lzw" };
             }
             if (format.kind == ImageFormat.PAM) {
-                return { "none", "grayscale", "grayscale-alpha", "blackandwhite",
-                    "blackandwhite-alpha", "maxval-1023", "maxval-4095", "gray-maxval-1023",
-                    "gray-alpha-maxval-1023" };
+                return { "none", "grayscale", "grayscale-alpha" };
             }
             if (format.kind == ImageFormat.BMP) {
                 return { "none", "rgb565", "indexed1", "indexed4", "indexed8", "rle4", "rle8",
@@ -471,9 +380,7 @@ namespace ImageKit {
             if (uses_astc_profile (format, options) && options.lossless) {
                 throw new ImageError.EXPORT ("ASTC block compression is lossy");
             }
-            if (!is_texture_layout (format, options) &&
-                !uses_portable_samples (format, options) &&
-                !uses_astc_profile (format, options) &&
+            if (!uses_astc_profile (format, options) &&
                 !legacy_compression && (compression.length > 0 ?
                 !(texture_selector_without_outer (format, options) in compression) :
                 !(options.compression in new string[] { "none", "deflate", "lzw" }))) {

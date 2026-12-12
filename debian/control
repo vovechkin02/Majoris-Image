@@ -16,7 +16,7 @@ Build-Depends: debhelper-compat (= 13), meson (>= 1.4), ninja-build, valac, pkgc
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 
-Package: libmajoris-image4
+Package: libmajoris-image5
 Architecture: any
 Multi-Arch: same
 Depends: ${shlibs:Depends}, ${misc:Depends}, majoris-image-worker (= ${binary:Version}), glycin-loaders
@@ -26,10 +26,10 @@ Description: shared sandboxed image processing library
  Majoris Image provides asynchronous image opening, metadata, floating-point
  image data, region rendering, export and headless PNG thumbnail generation.
 
-Package: libmajoris-image-gtk4-4
+Package: libmajoris-image-gtk4-5
 Architecture: any
 Multi-Arch: same
-Depends: ${shlibs:Depends}, ${misc:Depends}, libmajoris-image4 (= ${binary:Version})
+Depends: ${shlibs:Depends}, ${misc:Depends}, libmajoris-image5 (= ${binary:Version})
 Breaks: libmajoris-image-gtk4-1 (>= 2.0.0~)
 Replaces: libmajoris-image-gtk4-1 (>= 2.0.0~)
 Recommends: glycin-loaders
@@ -41,7 +41,8 @@ Description: reusable Majoris Image GTK4 controls
 Package: majoris-image-worker
 Architecture: any
 Multi-Arch: foreign
-Breaks: libmajoris-image2, libmajoris-image-gtk4-2, libmajoris-image3, libmajoris-image-gtk4-3
+Breaks: libmajoris-image2, libmajoris-image-gtk4-2, libmajoris-image3, libmajoris-image-gtk4-3,
+ libmajoris-image4, libmajoris-image-gtk4-4
 Depends: ${shlibs:Depends}, ${misc:Depends}, bubblewrap (>= 0.10.0),
  libheif-plugin-libde265, libheif-plugin-dav1d, libheif-plugin-x265, libheif-plugin-aomenc
 Suggests: gvfs-backends
@@ -52,7 +53,7 @@ Description: isolated Majoris Image decoding worker
 Package: majoris-image-thumbnailer
 Section: graphics
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}, libmajoris-image4 (= ${binary:Version})
+Depends: ${shlibs:Depends}, ${misc:Depends}, libmajoris-image5 (= ${binary:Version})
 Suggests: glycin-loaders, libheif-plugin-libde265, libheif-plugin-dav1d
 Description: desktop thumbnail generator using Majoris Image
  Generates color-managed PNG thumbnails for supported image formats using
@@ -62,8 +63,8 @@ Package: libmajoris-image-dev
 Section: libdevel
 Architecture: any
 Multi-Arch: same
-Depends: ${misc:Depends}, libmajoris-image4 (= ${binary:Version}),
- libmajoris-image-gtk4-4 (= ${binary:Version}), libglib2.0-dev, libgtk-4-dev (>= 4.16)
+Depends: ${misc:Depends}, libmajoris-image5 (= ${binary:Version}),
+ libmajoris-image-gtk4-5 (= ${binary:Version}), libglib2.0-dev, libgtk-4-dev (>= 4.16)
 Description: Majoris Image public development interfaces
  C headers, Vala bindings, pkg-config metadata and examples for the Majoris
  Image core and GTK4 libraries.

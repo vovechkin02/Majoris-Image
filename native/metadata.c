@@ -358,6 +358,28 @@ gboolean image_codec_has_mastering_payload(VipsImage *image)
         size == 24 && image_codec_hdr_valid_mastering(payload);
 }
 
+/** Captures only a validated source mastering payload, as fixed-length base64. */
+char *image_codec_capture_editable_mastering(VipsImage *image)
+{
+    const void *payload = NULL;
+    size_t size = 0;
+    if (!image_codec_has_mastering_payload(image) ||
+        vips_image_get_blob(image, "majoris-image-mastering-payload", &payload, &size)) {
+        return g_strdup("");
+    }
+    return g_base64_encode(payload, size);
+}
+
+/** Revalidates and restores an immutable mastering payload on the private pixel transport. */
+gboolean image_codec_restore_editable_mastering(VipsImage *image, const guint8 *bytes, size_t size)
+{
+    if (!image || !bytes || size != 24 || !image_codec_hdr_valid_mastering(bytes)) {
+        return FALSE;
+    }
+    vips_image_set_blob_copy(image, "majoris-image-mastering-payload", bytes, size);
+    return TRUE;
+}
+
 /** Transfers verified descriptive fields from the exact selected TIFF directory. */
 gboolean image_codec_transfer_tiff_metadata(const char *source, int page, const char *target,
                                              const char *policy, GError **error)

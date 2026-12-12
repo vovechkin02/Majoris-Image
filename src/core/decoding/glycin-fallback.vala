@@ -118,11 +118,10 @@ namespace ImageKit {
 
         /** Extracts color provenance and profile diagnostics from Glycin metadata. */
         private static async Json.Object color_metadata (ImageSource source, Cancellable stop,
-            bool preload, bool strict = false) throws Error {
+            bool strict = false) throws Error {
             string? path = null;
             try {
-                path = yield new WorkerClient ().run (source.file, "colour-probe", null, stop, 0,
-                    null, null, preload);
+                path = yield new WorkerClient ().run (source.file, "colour-probe", null, stop);
                 var parser = new Json.Parser ();
                 parser.load_from_data (yield WorkerClient.read_text (path, stop));
                 var root = parser.get_root ();
@@ -147,8 +146,8 @@ namespace ImageKit {
         }
 
         /** Reads a bounded leading signature for format detection. */
-        private static async string sniff (File source, Cancellable stop, bool preload) throws Error {
-            int priority = preload ? Priority.LOW : Priority.DEFAULT;
+        private static async string sniff (File source, Cancellable stop) throws Error {
+            int priority = Priority.DEFAULT;
             var stream = yield source.read_async (priority, stop);
             int64 started = OperationProfile.begin ();
             var prefix = yield read_sniff_stream (stream, 4096, priority, stop);
@@ -186,7 +185,6 @@ namespace ImageKit {
                                                    Error original, uint seconds = 120,
                                                        ImageProbe? animation = null,
                                                        RenderOptions? crop = null,
-                                                       bool preload = false,
                                                        GlycinFrameCursor? cursor = null,
                                                        OutputStream? export_storage = null,
                                                        OutputStream? geometry_storage = null) throws Error {
@@ -203,7 +201,7 @@ namespace ImageKit {
             int64 profile_started = OperationProfile.begin ();
             var identity = yield source.stamp (stop);
             OperationProfile.record ("glycin-source-stamp", profile_started);
-            var mime = animation != null ? animation.mime : yield sniff (source.file, stop, preload);
+            var mime = animation != null ? animation.mime : yield sniff (source.file, stop);
             if (mime == "") {
                 throw original;
             }
@@ -232,7 +230,7 @@ namespace ImageKit {
             var completed = false;
             try {
                 profile_started = OperationProfile.begin ();
-                var color = yield color_metadata (source, job, preload, export_storage != null);
+                var color = yield color_metadata (source, job, export_storage != null);
                 OperationProfile.record ("glycin-color-probe", profile_started);
                 var tagged = color.get_boolean_member_with_default ("icc", false);
                 if (color.get_boolean_member_with_default ("icc-invalid", false)) {
@@ -267,8 +265,7 @@ namespace ImageKit {
                 }
 
                 profile_started = OperationProfile.begin ();
-                yield scheduler.acquire (preload ? JobScheduler.PRELOAD_PRIORITY :
-                    JobScheduler.FOREGROUND_PRIORITY, job);
+                yield scheduler.acquire (JobScheduler.FOREGROUND_PRIORITY, job);
                 OperationProfile.record ("glycin-scheduler-admission", profile_started);
                 admitted = true;
                 Gly.Image image;
@@ -506,7 +503,7 @@ namespace ImageKit {
             PixelColorProvenance provenance = PixelColorProvenance.UNKNOWN;
             try {
                 var decoded = yield open (source, requested, stop, original, seconds, animation, edits,
-                    false, null, null, storage.output_stream);
+                    null, null, storage.output_stream);
                 provenance = decoded.preview.color_provenance;
                 yield storage.close_async (Priority.DEFAULT, stop);
             } finally {
@@ -523,7 +520,7 @@ namespace ImageKit {
             var buffer_options = new DecodeOptions ();
             buffer_options.source_hdr = 0;
             var output = yield new WorkerClient (null, seconds).run (pixels.file,
-                "render-media-source", edits, stop, edge, buffer_options);
+                "render-buffer", edits, stop, edge, buffer_options);
             try {
                 var result = yield WorkerClient.read_pixels (output, stop);
                 stop.set_error_if_cancelled ();

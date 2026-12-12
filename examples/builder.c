@@ -64,8 +64,8 @@ static void thumbnail_ready(GObject *object, GAsyncResult *result, gpointer data
 {
     Example *example = data;
     g_autoptr(GError) error = NULL;
-    g_autoptr(GBytes) png = image_kit_thumbnail_service_generate_finish(
-        IMAGE_KIT_THUMBNAIL_SERVICE(object), result, &error);
+    g_autoptr(GBytes) png = image_kit_thumbnail_generator_generate_finish(
+        IMAGE_KIT_THUMBNAIL_GENERATOR(object), result, &error);
     if (!png) {
         fail(example, error);
         return;
@@ -106,7 +106,7 @@ int main(int argc, char **argv)
     g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
     g_autoptr(GFile) file = g_file_new_for_commandline_arg(argv[1]);
     g_autoptr(ImageKitImageSource) source = image_kit_image_source_new(file);
-    g_autoptr(ImageKitThumbnailService) thumbnails = image_kit_thumbnail_service_new();
+    g_autoptr(ImageKitThumbnailGenerator) thumbnails = image_kit_thumbnail_generator_new();
     Example example = {loop, 0};
     GtkWindow *window = GTK_WINDOW(gtk_window_new());
     gtk_window_set_title(window, "GtkBuilder image viewer");
@@ -117,7 +117,7 @@ int main(int argc, char **argv)
                                    &example);
     g_main_loop_run(loop);
     if (!example.status) {
-        image_kit_thumbnail_service_generate(thumbnails, source, 128, NULL, thumbnail_ready,
+        image_kit_thumbnail_generator_generate(thumbnails, source, 128, NULL, thumbnail_ready,
                                              &example);
         g_main_loop_run(loop);
     }

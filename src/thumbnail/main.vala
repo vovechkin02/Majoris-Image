@@ -16,9 +16,9 @@ int main (string[] args) {
         return Source.REMOVE;
     });
     sigterm.attach (null);
-    service.generate_uncached.begin (source, edge, stop, (obj, response) => {
+    service.generate.begin (source, edge, stop, (obj, response) => {
         try {
-            var bytes = service.generate_uncached.end (response);
+            var bytes = service.generate.end (response);
             FileUtils.set_data (args[2], bytes.get_data ());
             result = 0;
         } catch (Error e) {

@@ -1,4 +1,4 @@
-[CCode (gir_namespace = "ImageKitGtk", gir_version = "4.0")]
+[CCode (gir_namespace = "ImageKitGtk", gir_version = "5.0")]
 namespace ImageKit {
     /** Contact and hover phases delivered in original raster coordinates. */
     public enum CanvasPointerPhase {

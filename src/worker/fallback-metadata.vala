@@ -117,6 +117,13 @@ namespace ImageKit {
             var prefix = input.read_bytes (12);
             input.close ();
             unowned uint8[] bytes = prefix.get_data ();
+            if (bytes.length == 12 && bytes[4] == 'f' && bytes[5] == 't' &&
+                bytes[6] == 'y' && bytes[7] == 'p') {
+                if (policy == ExportMetadataMode.COMPATIBLE) {
+                    return new FallbackMetadata ();
+                }
+                throw new ImageError.EXPORT ("Timed item metadata association is not verified");
+            }
             if (bytes.length != 12 || bytes[0] != 'R' || bytes[1] != 'I' ||
                 bytes[2] != 'F' || bytes[3] != 'F' || bytes[8] != 'W' ||
                 bytes[9] != 'E' || bytes[10] != 'B' || bytes[11] != 'P') {
@@ -191,11 +198,15 @@ namespace ImageKit {
             return read (source, policy);
         }
 
-        /** Serializes allowlisted source tags and compatible ICC bytes into a bounded envelope. */
-        internal void save_editable (string path, string icc) throws Error {
+        /** Serializes allowlisted tags, compatible ICC, and immutable HDR context. */
+        internal void save_editable (string path, string icc, string mastering = "",
+                                     bool light = false) throws Error {
             var envelope = new Json.Object ();
             envelope.set_object_member ("tags", tags);
             envelope.set_string_member ("icc", icc);
+            envelope.set_string_member ("hdr-mastering", mastering);
+            // The old measurements are not retained, only the fact that they existed.
+            envelope.set_boolean_member ("hdr-light", light);
             var node = new Json.Node (Json.NodeType.OBJECT);
             node.set_object (envelope);
             var generator = new Json.Generator ();
@@ -208,8 +219,11 @@ namespace ImageKit {
         }
 
         /** Revalidates a private snapshot before any tag or ICC bytes reach an encoder. */
-        internal static FallbackMetadata load_editable (string path, out string icc) throws Error {
+        internal static FallbackMetadata load_editable (string path, out string icc,
+                                                        out string mastering, out bool light) throws Error {
             icc = "";
+            mastering = "";
+            light = false;
             var info = File.new_for_path (path).query_info ("standard::type,standard::size", FileQueryInfoFlags.NOFOLLOW_SYMLINKS);
             if (info.get_file_type () != FileType.REGULAR || info.get_size () > 12 * 1024 * 1024) {
                 throw new ImageError.EXPORT ("Invalid editable metadata file");
@@ -234,6 +248,16 @@ namespace ImageKit {
                 icc_node.get_value_type () != typeof (string)) {
                 throw new ImageError.EXPORT ("Invalid editable metadata fields");
             }
+            var mastering_node = envelope.get_member ("hdr-mastering");
+            var light_node = envelope.get_member ("hdr-light");
+            if (mastering_node == null || mastering_node.get_node_type () != Json.NodeType.VALUE ||
+                mastering_node.get_value_type () != typeof (string) || light_node == null ||
+                light_node.get_node_type () != Json.NodeType.VALUE || light_node.get_value_type () != typeof (bool) ||
+                !(mastering_node.get_string ().length in new int[] { 0, 32 })) {
+                throw new ImageError.EXPORT ("Invalid editable HDR metadata fields");
+            }
+            mastering = mastering_node.get_string ();
+            light = light_node.get_boolean ();
             icc = icc_node.get_string ();
             if (icc.length > ((4 * 1024 * 1024 + 2) / 3) * 4) {
                 throw new ImageError.EXPORT ("Editable ICC exceeds its snapshot budget");

@@ -172,31 +172,6 @@ private async ImageSource stage_stream (File file) throws Error {
     return staged;
 }
 
-private async void measure_preloading (string mode, ImageSource source,
-    DecoderRegistry registry, DecodeOptions options) throws Error {
-    var preload = new PreloadManager.with_registry (registry);
-    var neighbor = new ImageSource (source.file.get_parent ().get_child ("multipart.exr"));
-    var neighbors = mode == "warm" ? new ImageSource[] { source }
-        : new ImageSource[] { source, neighbor };
-    yield preload.preload (neighbors, options);
-    var warmed = yield preload.open (source, options);
-    if (mode == "warm") {
-        int64 started = get_monotonic_time ();
-        for (int request = 0; request < 20; request++) {
-            assert (warmed == (yield preload.open (source, options)));
-        }
-        stdout.printf ("Warm-open-seconds %.9f\n",
-            (get_monotonic_time () - started) / 20000000.0);
-    } else {
-        assert (warmed == (yield preload.open (source, options)));
-    }
-    if (mode == "navigate") {
-        for (int i = 0; i < 12; i++) {
-            yield preload.open (i % 2 == 0 ? source : neighbor, options);
-        }
-    }
-}
-
 /** Adds geometry and the canonical linear RGBA bytes to a reproducible digest. */
 private void hash_pixels (Checksum digest, PixelBuffer pixels) {
     var geometry = "%d:%d:%d:".printf (pixels.width, pixels.height, pixels.stride);
@@ -233,7 +208,7 @@ private async void measure (string mode, ImageSource source, File? remote) throw
         report_pixels (pixels);
         return;
     } else if (mode == "thumbnail") {
-        var png = yield new ThumbnailService ().generate (source, 256);
+        var png = yield new ThumbnailGenerator ().generate (source, 256);
         record_phase ("workload", began);
         stdout.printf ("PNG bytes %zu\n", png.get_size ());
         // PNG metadata includes the source URI and modification time. Hash the
@@ -286,11 +261,6 @@ private async void measure (string mode, ImageSource source, File? remote) throw
         }
         stdout.printf ("%s %d × %d\n", document.decoder, document.width, document.height);
         switch (mode) {
-            case "warm":
-            case "preload":
-            case "navigate":
-                yield measure_preloading (mode, source, registry, options);
-                break;
             case "animation":
                 assert (document.frame_count > 1);
                 var animation_digest = new Checksum (ChecksumType.SHA256);
@@ -325,6 +295,7 @@ private async void measure (string mode, ImageSource source, File? remote) throw
                     if (frame > 0) {
                         decoded = yield document.open_frame (frame);
                     }
+                    stdout.printf ("Animation-frame-backend %d %s\n", frame, decoded.decoder);
                     var header = "%d:%d:%d:%d:%" + int64.FORMAT + ":%" + int64.FORMAT + ":";
                     var description = header.printf (frame, decoded.preview.width,
                         decoded.preview.height, decoded.preview.stride,

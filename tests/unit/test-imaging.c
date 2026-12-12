@@ -1223,19 +1223,19 @@ static void pixel_transport_validation(void)
     g_byte_array_append(bytes, (const guint8 *)pixel, sizeof(pixel));
     g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
     g_assert_no_error(error);
-    g_assert_cmpint(image_media_validate_pixels(path), ==, 1);
+    g_assert_cmpint(image_validate_canonical_pixels(path), ==, 1);
     bytes->data[3] = '2';
     g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
     g_assert_no_error(error);
-    g_assert_cmpint(image_media_validate_staged_pixels(path), ==, 1);
-    g_assert_cmpint(image_media_validate_pixels(path), ==, 0);
+    g_assert_cmpint(image_validate_staged_pixels(path), ==, 1);
+    g_assert_cmpint(image_validate_canonical_pixels(path), ==, 0);
     bytes->data[3] = '1';
 
     pixel[3] = NAN;
     memcpy(bytes->data + sizeof(pixel_header), pixel, sizeof(pixel));
     g_assert_true(g_file_set_contents(path, (const char *)bytes->data, bytes->len, &error));
     g_assert_no_error(error);
-    g_assert_cmpint(image_media_validate_pixels(path), ==, 0);
+    g_assert_cmpint(image_validate_canonical_pixels(path), ==, 0);
     g_unlink(path);
     g_rmdir(directory);
 }

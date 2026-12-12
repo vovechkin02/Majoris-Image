@@ -269,7 +269,6 @@ native_sources = files(
   'png-gain-map-adapter.c',
   'png-gain-map.c',
   'portable-codecs.c',
-  'portable-samples.c',
   'profiles.c',
   'raster-codecs.c',
   'raster-variants.c',
@@ -305,14 +304,12 @@ native_api = declare_dependency(
 # tests, never to the worker or thumbnailer. Recompile only the affected units.
 if get_option('tests')
   fixture_sources = files(
-    'advanced-texture.c',
     'gain-map.c',
     'hdr-icc-pair.c',
     'hdr-icc-transform.c',
     'jxl-gain-map.c',
     'png-gain-map-adapter.c',
     'png-gain-map.c',
-    'texture-codecs.c',
   )
   fixture_sources += uhdr.found() ? files('ultra.c') : files('ultra-unavailable.c')
   native_fixture_bridge = static_library(

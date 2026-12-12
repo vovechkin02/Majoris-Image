@@ -38,8 +38,8 @@ continue to be retained where the destination can represent them. When the
 selected raster has both valid positive content-light measurements, the
 worker measures the export-ready, quantized samples with the existing native
 measurement routine rather than copying stale MaxCLL/MaxFALL. Zero or absent
-source measurements do not fabricate a new source metadata claim. Explicit
-metadata removal, SDR output, and staged sequence frames do not activate this
+source measurements do not fabricate a new source metadata claim. In 0.1.37, explicit
+metadata removal, SDR output, and staged sequence frames did not activate this
 automatic measurement. These changes use existing encoder settings internally;
 no authoring control is exposed.
 
@@ -69,7 +69,32 @@ Full per-frame ICC preservation in destination sequences is still unavailable:
 selected frame ICC transforms are used, but output sequence writers negotiate a
 common profile. General timed HEIF/AVIF descriptive metadata track association,
 fragmented tracks, arbitrary edit lists, and unverified Glycin ICC conversion
-remain unsupported for independent retention. Complete-sequence and editable
-HDR content-light regeneration beyond the existing explicit internal paths
-also remain outstanding. Do not infer or fabricate missing metadata. The
+remain unsupported for independent retention. Complete-sequence and editable HDR regeneration are extended in 0.1.42
+as described below. Do not infer or fabricate missing metadata. The
 remaining physical authoring retirement from Priority 1 is unchanged.
+
+## Complete sequences and editable context (0.1.42)
+
+For compatible direct HDR sequences, each staged frame carries validated
+source mastering metadata and a regenerated content-light payload only when
+source light information is valid and positive. APNG retains a common mastering
+payload only when every frame agrees, and measures the sequence maximum and
+maximum frame-average luminance when source light information is present.
+HEIF and AVIF use independently associated sample descriptions for compatible
+optional static metadata; the existing AVIF static HDR feature gate remains
+required. The sequence-wide negotiated color representation is unchanged.
+Absent optional metadata is not fabricated. Explicit metadata removal bypasses
+optional HDR retention without removing required HDR color signaling.
+
+Editable native HDR imports retain the validated 24-byte mastering payload and
+a boolean indicating valid source light information in the bounded immutable
+metadata envelope. Export restores only compatible mastering information and
+measures the edited raster instead of restoring stale numeric light values.
+The sidecar is not a public authoring interface. Metadata removal does not
+mutate the retained context. Unattested fallback HDR metadata, general timed
+HEIF/AVIF descriptive metadata association, and independent output-frame ICC
+profiles remain unsupported. Fragmented tracks and arbitrary edit-list
+mapping remain limited by the existing source reader.
+
+Native sequence and public editable conversion regressions are extended;
+complete native execution and installed qualification remain required.

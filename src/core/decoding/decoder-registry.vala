@@ -29,7 +29,7 @@ namespace ImageKit {
 
         /** Selects and configures the worker backend matching source signature and capabilities. */
         private async WorkerClient select (ImageSource source, ImageCapabilities required,
-            Cancellable stop, bool preload = false) throws Error {
+            Cancellable stop) throws Error {
             int64 started = OperationProfile.begin ();
             DecoderBackend[] snapshot;
             lock (custom_workers) {
@@ -37,7 +37,7 @@ namespace ImageKit {
             }
             if (snapshot.length > 0) {
                 yield source.validate_regular (stop);
-                int priority = preload ? Priority.LOW : Priority.DEFAULT;
+                int priority = Priority.DEFAULT;
                 var stream = yield source.file.read_async (priority, stop);
                 int64 header_read = OperationProfile.begin ();
                 var bytes = yield read_sniff_stream (stream, 65536, priority, stop);
@@ -126,18 +126,17 @@ namespace ImageKit {
         public async ImageProbe inspect (ImageSource source, Cancellable? cancel = null) throws Error {
             int64 started = OperationProfile.begin ();
             try {
-                return yield inspect_internal (source, cancel ?? new Cancellable (), false);
+                return yield inspect_internal (source, cancel ?? new Cancellable ());
             } finally {
                 OperationProfile.record ("source-inspection", started);
             }
         }
 
         /** Runs the selected native inspection operation with fallback policy. */
-        private async ImageProbe inspect_internal (ImageSource source, Cancellable stop,
-            bool preload) throws Error {
-            var worker = yield select (source, ImageCapabilities.METADATA, stop, preload);
+        private async ImageProbe inspect_internal (ImageSource source, Cancellable stop) throws Error {
+            var worker = yield select (source, ImageCapabilities.METADATA, stop);
             try {
-                var output = yield worker.run (source.file, "probe", null, stop, 0, null, null, preload);
+                var output = yield worker.run (source.file, "probe", null, stop);
                 try {
                     return ImageProbe.deserialize (yield WorkerClient.read_text (output, stop));
                 } finally {
@@ -149,8 +148,7 @@ namespace ImageKit {
                 }
                 var options = new DecodeOptions ();
                 options.preview_size = 1;
-                return (yield GlycinFallback.open (source, options, stop, error, timeout_seconds,
-                    null, null, preload)).probe;
+                return (yield GlycinFallback.open (source, options, stop, error, timeout_seconds)).probe;
             }
         }
 
@@ -163,21 +161,21 @@ namespace ImageKit {
             int64 started = OperationProfile.begin ();
             try {
                 return yield open_internal (source, (options ?? new DecodeOptions ()).copy (),
-                    cancel ?? new Cancellable (), false);
+                    cancel ?? new Cancellable ());
             } finally {
                 OperationProfile.record ("image-open", started);
             }
         }
 
         /** Opens the image with native decoding and allowed Glycin recovery. */
-        internal async ImageDocument open_internal (ImageSource source, DecodeOptions request,
-                                                     Cancellable stop, bool preload) throws Error {
+        private async ImageDocument open_internal (ImageSource source, DecodeOptions request,
+                                                     Cancellable stop) throws Error {
             if (request.preview_size < 1 || request.preview_size > 4096) {
                 throw new IOError.INVALID_ARGUMENT ("Preview edge must be between 1 and 4096");
             }
-            var worker = yield select (source, request.required_capabilities, stop, preload);
+            var worker = yield select (source, request.required_capabilities, stop);
             try {
-                return yield open_with (worker, source, request, stop, preload);
+                return yield open_with (worker, source, request, stop);
             } catch (Error error) {
                 if (!GlycinFallback.eligible (error)) {
                     throw error;
@@ -185,7 +183,7 @@ namespace ImageKit {
                 ImageProbe? animation = null;
                 if (request.page > 0) {
                     try {
-                        var header = yield inspect_internal (source, stop, preload);
+                        var header = yield inspect_internal (source, stop);
                         if (header.animated && header.mime == "image/apng") {
                             if (request.page >= header.pages) {
                                 throw new IOError.INVALID_ARGUMENT ("Frame is outside the animation");
@@ -199,20 +197,20 @@ namespace ImageKit {
                     }
                 }
                 return yield GlycinFallback.open (source, request, stop, error, timeout_seconds,
-                    animation, null, preload);
+                    animation);
             }
         }
 
         /** Constructs an image document from validated worker probe and preview output. */
         internal static async ImageDocument open_with (WorkerClient worker, ImageSource source,
-            DecodeOptions request, Cancellable stop, bool preload = false,
+            DecodeOptions request, Cancellable stop,
             string? verified_identity = null) throws Error {
             if (request.preview_size < 1 || request.preview_size > 4096) {
                 throw new IOError.INVALID_ARGUMENT ("Preview edge must be between 1 and 4096");
             }
             var identity = verified_identity ?? (yield source.stamp (stop));
             var output = yield worker.run (source.file, "decode", null, stop,
-                request.preview_size, request, null, preload);
+                request.preview_size, request);
             try {
                 var manifest = Path.build_filename (Path.get_dirname (output), "image.json");
                 var probe = ImageProbe.deserialize (yield WorkerClient.read_text (manifest, stop));
@@ -233,74 +231,6 @@ namespace ImageKit {
             }
         }
 
-        /**
-         * Processes an individual decoded media frame in isolation, keeping timing and the
-         * declared dynamic range. An SDR presentation explicitly tone-maps an HDR input.
-         * A zero edge requests original dimensions, subject to the PixelBuffer size budget.
-         */
-#if PRIVATE_CODEC_TESTS
-        /** Private geometry operation used by the component and codec regression tests. */
-        public async MediaFrame render_media_frame (MediaFrame frame, RenderOptions transform,
-                                                    int edge = 0, bool sdr = false,
-                                                    Cancellable? cancel = null) throws Error {
-            if (edge < 0 || edge > 4096) {
-                throw new IOError.INVALID_ARGUMENT ("Invalid media frame output edge");
-            }
-            transform.validate ();
-            var recipe = transform.copy ();
-            var stop = cancel ?? new Cancellable ();
-            var options = new DecodeOptions ();
-            options.source_hdr = frame.hdr ? 1 : 0;
-            options.sdr_presentation = sdr && frame.hdr;
-            var staged = yield WorkerClient.stage_pixels (frame.pixels, stop);
-            var output = yield new WorkerClient ().run (staged.file, "render-media-frame",
-                recipe, stop, edge, options);
-            try {
-                var pixels = yield WorkerClient.read_pixels (output, stop);
-                if (edge != 0 && (pixels.width > edge || pixels.height > edge)) {
-                    throw new ImageError.INVALID_RESPONSE ("Media frame exceeded render edge");
-                }
-                stop.set_error_if_cancelled ();
-                pixels.record_color_provenance (frame.pixels.color_provenance);
-                return new MediaFrame (pixels, frame.hdr && !sdr,
-                    frame.timestamp_us, frame.duration_us);
-            } finally {
-                WorkerClient.cleanup (output);
-            }
-        }
-#endif
-
-        /** Renders a file-backed media frame to a bounded in-memory preview, retaining timing. */
-#if PRIVATE_CODEC_TESTS
-        /** Private geometry operation used by the component and codec regression tests. */
-        public async MediaFrame render_media_source (MediaFrameSource frame,
-                                                     RenderOptions transform, int edge = 4096,
-                                                     bool sdr = false,
-                                                     Cancellable? cancel = null) throws Error {
-            if (edge < 1 || edge > 4096) {
-                throw new IOError.INVALID_ARGUMENT ("Invalid media preview edge");
-            }
-            transform.validate ();
-            var recipe = transform.copy ();
-            var stop = cancel ?? new Cancellable ();
-            var options = new DecodeOptions ();
-            options.source_hdr = frame.hdr ? 1 : 0;
-            options.sdr_presentation = sdr && frame.hdr;
-            var output = yield new WorkerClient ().run (frame.source.file,
-                "render-media-source", recipe, stop, edge, options);
-            try {
-                var pixels = yield WorkerClient.read_pixels (output, stop);
-                if (pixels.width > edge || pixels.height > edge) {
-                    throw new ImageError.INVALID_RESPONSE ("Media frame exceeded render edge");
-                }
-                stop.set_error_if_cancelled ();
-                return new MediaFrame (pixels, frame.hdr && !sdr,
-                    frame.timestamp_us, frame.duration_us);
-            } finally {
-                WorkerClient.cleanup (output);
-            }
-        }
-#endif
 
         /** Render a transformed source without modifying it. */
 #if PRIVATE_CODEC_TESTS

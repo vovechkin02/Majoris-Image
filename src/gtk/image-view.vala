@@ -1,4 +1,4 @@
-[CCode (gir_namespace = "ImageKitGtk", gir_version = "4.0")]
+[CCode (gir_namespace = "ImageKitGtk", gir_version = "5.0")]
 namespace ImageKit {
     /** Reusable GTK4 image widget for loading, presentation, navigation and gestures. */
     [CCode (cname = "ImageKitView")]

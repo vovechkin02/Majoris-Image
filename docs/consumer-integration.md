@@ -100,3 +100,16 @@ measured latency and host-memory budgets. It does not qualify publication,
 physical display or GPU performance. Rebuild and repeat the required target
 checks against the exact formal release packages after publication inputs
 change the source fingerprint. Do not copy successful records between profiles.
+
+## 0.1.43 installed HDR and evidence closure
+
+Both installation cycles compile the public editable metadata regression with
+JSON-GLib and use an independently encoded Rec.2020 PQ PNG carrying static HDR
+metadata. The test imports pixels, deletes the source, edits the raster and
+checks mastering retention, recalculated light measurements, optional metadata
+removal, subsequent preservation and required HDR signaling. The existing
+installed matrix includes the rational APNG/JXL/HEIF/AVIF timing round trip.
+The candidate worksheet additionally retains and revalidates the original
+software qualification and installation logs. Actual app repositories and
+physical target observations remain required; installed examples are not a
+substitute for integration.

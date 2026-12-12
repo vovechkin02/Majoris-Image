@@ -86,3 +86,15 @@ reader. Timed HEIF/AVIF does not inherit unrelated primary-item tags; WebP and
 JPEG XL use their global animation metadata adapters. Independently decoded
 frame ICCs participate in the actual color transform, but ordinary complete
 HEIF/AVIF sequence output still uses a negotiated common profile.
+
+## Immutable HDR source context (0.1.42)
+
+Native HDR imports can carry a bounded, validated source mastering payload
+and a positive-content-light marker in the existing sidecar. A compatible
+HDR export retains that mastering payload and remeasures the converted
+samples; the original light measurements are not copied. Explicit removal
+omits optional static HDR information while retaining required color signaling.
+The context survives editing and source deletion, is not exposed for manual
+authoring, and is ignored for SDR export. Unverified fallback HDR metadata is
+not retained. The Core API regression exercises a mutable HDR export after
+source deletion and metadata removal. Full compiled verification is pending.

@@ -87,8 +87,8 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
         var collection = find_format (entries, id).get_object_member ("multipage");
         assert (collection.get_boolean_member ("hdr-available"));
         assert (collection.get_boolean_member ("advanced-texture-collections"));
-        assert (collection.get_boolean_member ("mip-array"));
-        assert (collection.get_boolean_member ("cube-array-mip-chain"));
+        assert (!collection.has_member ("mip-array"));
+        assert (!collection.has_member ("cube-array-mip-chain"));
     }
     foreach (var id in new string[] { "jpeg", "png", "tiff", "webp", "avif", "heif",
         "jxl", "gif", "jp2", "bmp", "ico", "qoi", "tga", "dds", "pbm", "pgm", "ppm",
@@ -115,10 +115,10 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
         .get_int_member ("bc2-alpha-bits") == 4);
     assert (icns.get_array_member ("compression-options").get_length () == 5);
     assert (root.get_boolean_member ("icns-indexed"));
-    assert (root.get_boolean_member ("texture-layouts-v2"));
+    assert (!root.has_member ("texture-layouts-v2"));
     assert (root.get_boolean_member ("priority2-parity-closure"));
     assert (root.get_boolean_member ("priority2-advanced-profiles"));
-    assert (root.get_boolean_member ("texture-cube-arrays"));
+    assert (!root.has_member ("texture-cube-arrays"));
     assert (root.get_boolean_member ("ktx2-bc-supercompression"));
     assert (find_format (entries, "ktx2").get_object_member ("multipage")
         .get_boolean_member ("bc-supercompression"));
@@ -134,12 +134,9 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
     assert (root.get_boolean_member ("pam-gray"));
     foreach (var id in new string[] { "dds", "ktx", "ktx2" }) {
         var layout = find_format (entries, id).get_object_member ("multipage");
-        assert (layout.get_boolean_member ("cube-mip-chain"));
-        assert (layout.get_boolean_member ("cube-array"));
-        var layout_compression = layout.get_array_member ("layout-compression-options");
-        assert (layout_compression.get_length () == (id == "ktx2" ? 42 : id == "ktx" ? 39 : 11));
-        assert (layout_compression.get_string_element (layout_compression.get_length () - 1) ==
-            "bc7-linear");
+        assert (!layout.has_member ("cube-mip-chain"));
+        assert (!layout.has_member ("cube-array"));
+        assert (!layout.has_member ("layout-compression-options"));
     }
     assert (find_format (entries, "bmp").get_object_member ("sdr")
         .get_array_member ("compression-options").get_length () == 9);

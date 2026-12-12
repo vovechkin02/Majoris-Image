@@ -2,6 +2,7 @@
 #include "hdr-icc-transform.h"
 #include "hdr-image-metadata.h"
 #include "heif-sequence-metadata.h"
+#include "staged-input.h"
 
 #include <math.h>
 
@@ -140,6 +141,16 @@ static gboolean set_color(VipsImage *image, const void *profile, size_t size, in
     return TRUE;
 }
 
+/** Retains the selected native frame delay as a reduced fraction when representable. */
+static void set_fraction(VipsImage *image, uint64_t numerator, uint64_t denominator)
+{
+    uint32_t top, bottom;
+    if (image_timing_fraction(numerator, denominator, &top, &bottom)) {
+        vips_image_set_int(image, "majoris-image-delay-numerator", (int)top);
+        vips_image_set_int(image, "majoris-image-delay-denominator", (int)bottom);
+    }
+}
+
 /** Attaches sequence presentation timestamps and frame duration metadata. */
 static void set_timing(VipsImage *image, const char *loader, int count, int loops, double timestamp,
                        double duration)
@@ -272,6 +283,8 @@ static VipsImage *load_avif(const char *path, int frame, GError **error)
                                                               : MIN(repeats, G_MAXINT - 1) + 1;
         set_timing(image, "libavif-sequence", decoder->imageCount, loops, decoder->imageTiming.pts,
                    decoder->imageTiming.duration);
+        set_fraction(image, decoder->imageTiming.durationInTimescales,
+                     decoder->imageTiming.timescale);
     }
     goto done;
 
@@ -716,6 +729,8 @@ static VipsImage *load_heif(const char *path, int frame, int known_count, GError
                (double)(frames->len ? edited.start : timestamp) / timescale,
                (double)(frames->len ? edited.duration : heif_image_get_duration(decoded)) /
                    timescale);
+    set_fraction(image, frames->len ? edited.duration : heif_image_get_duration(decoded),
+                 timescale);
     goto done;
 
 failed:

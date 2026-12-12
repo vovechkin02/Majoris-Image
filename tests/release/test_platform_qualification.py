@@ -7,8 +7,12 @@ import struct
 import zlib
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
+from prepare_baseline import (FIXED_ROTATION_GUARD, HARNESS_FILES, NEW_SUPPORT_FILES,
+                              ROTATION_GUARD, ROTATION_SOURCE, prepare, repair_rotation_guard)
 from qualify_matched import project_source_digest
 from verify_raw_fixtures import verify
 
@@ -105,6 +109,47 @@ class SourceEvidenceTests(unittest.TestCase):
             earlier = project_source_digest(root)
             path.write_text("int value = 2;\n", encoding="utf-8")
             self.assertNotEqual(earlier, project_source_digest(root))
+
+
+class BaselinePreparationTests(unittest.TestCase):
+    """Ensure baseline measurement support is complete and runtime repairs are explicit."""
+
+    def test_synchronized_imports_and_runtime_identity(self) -> None:
+        """Import all synchronized collectors from an earlier minimal archive."""
+        candidate = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "earlier.zip"
+            with zipfile.ZipFile(archive, "w", strict_timestamps=False) as source:
+                for name in HARNESS_FILES:
+                    if name not in NEW_SUPPORT_FILES:
+                        source.write(candidate / name, name)
+                source.writestr(ROTATION_SOURCE, ROTATION_GUARD)
+            baseline = root / "reference"
+            report = prepare(archive, candidate, baseline)
+            self.assertEqual(report["production_build_repairs"], [])
+            self.assertEqual((baseline / ROTATION_SOURCE).read_bytes(), ROTATION_GUARD)
+            self.assertEqual(set(report["harness_sha256"]), set(HARNESS_FILES))
+            self.assertEqual((baseline / "tests/release/qualify.py").read_bytes(),
+                             (candidate / "tests/release/qualify.py").read_bytes())
+
+    def test_only_recognized_rotation_source_may_be_repaired(self) -> None:
+        """Unknown runtime files remain untouched; the known patch is hash-recorded."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / ROTATION_SOURCE
+            target.parent.mkdir(parents=True)
+            target.write_bytes(ROTATION_GUARD)
+            with self.assertRaisesRegex(ValueError, "Unrecognized"):
+                repair_rotation_guard(root)
+            self.assertEqual(target.read_bytes(), ROTATION_GUARD)
+            digest = hashlib.sha256(ROTATION_GUARD).hexdigest()
+            with patch("prepare_baseline.ROTATION_PREIMAGES", frozenset({digest})):
+                record = repair_rotation_guard(root)
+            self.assertEqual(target.read_bytes(), FIXED_ROTATION_GUARD)
+            self.assertEqual(record["before_sha256"], digest)
+            self.assertEqual(record["after_sha256"],
+                             hashlib.sha256(FIXED_ROTATION_GUARD).hexdigest())
 
 
 class DisplayPatchTests(unittest.TestCase):

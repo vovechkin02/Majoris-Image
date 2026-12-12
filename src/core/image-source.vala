@@ -1,7 +1,25 @@
-[CCode (gir_namespace = "ImageKit", gir_version = "4.0")]
+[CCode (gir_namespace = "ImageKit", gir_version = "5.0")]
 namespace ImageKit {
     /** The original file or GVfs URI. The decoder receives a read-only mount. */
     public sealed class ImageSource : Object {
+        internal const string STAMP_ATTRIBUTES = "standard::type,standard::size,etag::value,id::file,time::modified,time::modified-usec,time::changed,time::changed-usec";
+
+        /** Retrieves the source identity used to detect changes. */
+        internal string identity (FileInfo info) {
+            if (info.get_file_type () != FileType.REGULAR ||
+                (info.get_etag () == null && !info.has_attribute (FileAttribute.TIME_MODIFIED))) {
+                return "";
+            }
+            return "%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s".printf (
+                file.get_uri (), info.get_etag () ?? "",
+                    info.get_attribute_string (FileAttribute.ID_FILE) ?? "",
+                info.get_size ().to_string (),
+                    info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED).to_string (),
+                info.get_attribute_uint32 (FileAttribute.TIME_MODIFIED_USEC).to_string (),
+                info.get_attribute_uint64 (FileAttribute.TIME_CHANGED).to_string (),
+                info.get_attribute_uint32 (FileAttribute.TIME_CHANGED_USEC).to_string ());
+        }
+
         /** Underlying GIO file identifying the image source. */
         public File file { get; construct; }
         // The last ImageSource reference releases storage owned by stream and memory sources.
@@ -66,11 +84,6 @@ namespace ImageKit {
             return yield from_stream (new MemoryInputStream.from_bytes (bytes), cancel);
         }
 
-        /** Reports whether this source is backed by library-owned temporary storage. */
-        internal bool is_temporary () {
-            return remove_after_use;
-        }
-
         /** Rejects files that are unsuitable for safe native decoder access. */
         internal async void validate_regular (Cancellable stop) throws Error {
             yield query_regular_info (FileAttribute.STANDARD_TYPE, stop);
@@ -78,15 +91,15 @@ namespace ImageKit {
 
         /** Returns a source-identity stamp for detecting changes during operations. */
         internal async string stamp (Cancellable stop) throws Error {
-            var info = yield query_regular_info (ThumbnailService.STAMP_ATTRIBUTES, stop);
+            var info = yield query_regular_info (STAMP_ATTRIBUTES, stop);
             int64 started = OperationProfile.begin ();
-            var stamp = ThumbnailService.source_stamp (file, info);
+            var stamp = identity (info);
             OperationProfile.record ("source-stamp", started);
             return stamp;
         }
 
         /** Queries regular-file identity and type for source validation. */
-        private async FileInfo query_regular_info (string attributes, Cancellable stop)
+        internal async FileInfo query_regular_info (string attributes, Cancellable stop)
             throws Error {
             int64 started = OperationProfile.begin ();
             FileInfo info = null;

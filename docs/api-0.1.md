@@ -1,7 +1,7 @@
 # Majoris-Image 0.1 public API
 
 The Vala namespace is `ImageKit`, including the GTK widgets. Core remains
-headless and exposes GI `ImageKit-4.0`; GTK exposes `ImageKitGtk-4.0`. The
+headless and exposes GI `ImageKit-5.0`; GTK exposes `ImageKitGtk-5.0`. The
 installed pkg-config and VAPI names are unchanged, but SONAME 4 is an intentional incompatible migration. Rebuild consumers; see [scope](abi4-scope.md).
 
 ## Typed conversion
@@ -66,7 +66,6 @@ throw errors, and publish through the existing protected encoder transaction:
 | `convert_crop(document, destination, options, region, cancel)` | Original-image pixel rectangle, no viewport transform |
 | `convert_source(source, destination, options, scope, cancel)` | Explicit selected or complete source; complete probes before export |
 | `convert_pixels(pixels, dynamic_range, destination, options, cancel)` | Immutable canonical pixels; compatible editable snapshot metadata when present |
-| `convert_media_source(frame, destination, options, cancel)` | Bounded file-backed canonical media raster |
 | `plan(document, options, scope)` | Synchronous source-dependent policy inspection; no I/O or publication |
 
 Options are translated into an independent request before the first yield.
@@ -138,24 +137,11 @@ still exists. No new worker operation or wire protocol is introduced.
 
 ## Thumbnailing
 
-`ThumbnailGenerator.generate(source, edge, cancel)` returns a cached PNG for
-arbitrary edges 1–1024. `generate_desktop(source, size, cancel)` produces an
-uncached color-managed PNG at the standard bounding edge (`NORMAL=128`,
-`LARGE=256`, `EXTRA_LARGE=512`, `DOUBLE_EXTRA_LARGE=1024`).
-`generate_uncached(source, edge, cancel)` supports the desktop command's
-arbitrary requested size. Invalid sizes fail. PNG bytes are immutable and
-source changes are checked using available source stamps before returning.
-
-The desktop command and direct API use the same `ThumbnailService` worker
-and fallback implementation. `get_desktop(source, size, cancel)` additionally
-reuses or publishes standard desktop cache entries. Exact hits take precedence;
-larger valid entries may be reused unchanged or reduced by the sandboxed worker.
-`lookup_desktop()` returns nullable `Bytes` from the exact tier without generating
-on a miss. Hosts that own the cache may
-continue using the uncached routes. See [desktop cache integration](desktop-cache.md).
-No new cache service is introduced. Existing private cache generation remains
-for arbitrary application previews. `ImageView`
-serves full-resolution previews and native HDR rather than SDR thumbnails.
+The library and desktop thumbnailer use the same bounded generation path.
+`ThumbnailGenerator.generate(source, edge, cancel)` returns a color-managed PNG
+for an edge between 1 and 1024 pixels. Source identity is checked before returning
+the result. The calling application or desktop service owns cache lookup and
+publication.
 
 ## Mutable pixel storage (Priority 7)
 

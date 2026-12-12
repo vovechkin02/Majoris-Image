@@ -1764,65 +1764,10 @@ static bool write_surface(FILE *file, const TextureProfile *profile, uint32_t wi
     return valid;
 }
 
-#ifdef IMAGE_CODEC_TEST_FIXTURES
-/** Reduces an advanced surface with alpha-weighted, exact-footprint area filtering. */
-static float *reduce_surface(const float *source, uint32_t width, uint32_t height,
-                             unsigned bands, uint32_t next_width, uint32_t next_height,
-                             bool srgb)
-{
-    float *output = g_try_malloc((size_t)next_width * next_height * bands * sizeof(float));
-    if (!output) {
-        return NULL;
-    }
-    for (uint32_t y = 0; y < next_height; y++) {
-        uint64_t top = (uint64_t)y * height, bottom = (uint64_t)(y + 1) * height;
-        for (uint32_t x = 0; x < next_width; x++) {
-            uint64_t left = (uint64_t)x * width, right = (uint64_t)(x + 1) * width;
-            double sum[4] = {0};
-            for (uint32_t sy = (uint32_t)(top / next_height);
-                 sy < (bottom + next_height - 1) / next_height; sy++) {
-                uint64_t y0 = (uint64_t)sy * next_height, y1 = y0 + next_height;
-                uint64_t wy = (bottom < y1 ? bottom : y1) - (top > y0 ? top : y0);
-                for (uint32_t sx = (uint32_t)(left / next_width);
-                     sx < (right + next_width - 1) / next_width; sx++) {
-                    uint64_t x0 = (uint64_t)sx * next_width, x1 = x0 + next_width;
-                    uint64_t wx = (right < x1 ? right : x1) - (left > x0 ? left : x0);
-                    const float *sample = source + ((size_t)sy * width + sx) * bands;
-                    double weight = (double)wx * wy * (bands == 4 ? sample[3] : 1);
-                    sum[3] += weight;
-                    for (unsigned c = 0; c < 3; c++) {
-                        double value = sample[c];
-                        if (srgb) {
-                            value = value <= 0.04045 ? value / 12.92 :
-                                pow((value + 0.055) / 1.055, 2.4);
-                        }
-                        sum[c] += value * weight;
-                    }
-                }
-            }
-            float *sample = output + ((size_t)y * next_width + x) * bands;
-            for (unsigned c = 0; c < 3; c++) {
-                double value = sum[3] ? sum[c] / sum[3] : 0;
-                if (srgb) {
-                    value = value <= 0.0031308 ? value * 12.92 :
-                        1.055 * pow(value, 1.0 / 2.4) - 0.055;
-                    value = fmax(0, fmin(1, value));
-                }
-                sample[c] = (float)value;
-            }
-            if (bands == 4) {
-                sample[3] = (float)(sum[3] / ((double)width * height));
-            }
-        }
-    }
-    return output;
-}
-#endif
-
-/** Writes a bounded still or generated full mip chain without intermediate file staging. */
-bool image_advanced_texture_write_levels(const char *path, const char *family,
+/** Writes a bounded single surface without intermediate file staging. */
+bool image_advanced_texture_write(const char *path, const char *family,
     ImageAdvancedTextureFormat format, uint32_t width, uint32_t height, unsigned bands,
-    const float *samples, bool generate)
+    const float *samples)
 {
     const TextureProfile *profile = NULL;
     for (unsigned index = 0; index < sizeof(profiles) / sizeof(profiles[0]); index++) {
@@ -1832,23 +1777,12 @@ bool image_advanced_texture_write_levels(const char *path, const char *family,
     }
     TextureLayout layout = {.width = width, .height = height, .layers = 1, .faces = 1,
         .levels = 1, .profile = profile};
-#ifdef IMAGE_CODEC_TEST_FIXTURES
-    if (generate && width && height) {
-        while (edge(width, layout.levels - 1) > 1 || edge(height, layout.levels - 1) > 1) {
-            layout.levels++;
-        }
-    }
-#else
-    if (generate) {
-        return false;
-    }
-#endif
     if (!profile || !samples || (bands != 3 && bands != 4) || !valid_layout(&layout) ||
         (strcmp(family, "dds") && strcmp(family, "ktx") && strcmp(family, "ktx2") &&
             strcmp(family, "astc")) ||
         (!strcmp(family, "dds") && !profile->dxgi) ||
         (!strcmp(family, "ktx") && !profile->gl) ||
-        (!strcmp(family, "astc") && (generate || profile->model != 162 ||
+        (!strcmp(family, "astc") && (profile->model != 162 ||
             image_advanced_texture_is_linear_sdr(format)))) {
         return false;
     }
@@ -1860,29 +1794,8 @@ bool image_advanced_texture_write_levels(const char *path, const char *family,
     FILE *file = fopen(path, "wb");
     long offsets[ADVANCED_SURFACE_LIMIT];
     bool valid = file && write_layout_header(file, family, &layout, offsets);
-#ifdef IMAGE_CODEC_TEST_FIXTURES
-    float *owned = NULL;
-    const float *current = samples;
-    for (unsigned level = 0; valid && level < layout.levels; level++) {
-        valid = !fseek(file, offsets[level], SEEK_SET) &&
-            write_surface(file, profile, width, height, bands, current);
-        if (valid && level + 1 < layout.levels) {
-            uint32_t next_width = edge(width, 1), next_height = edge(height, 1);
-            float *next = reduce_surface(current, width, height, bands, next_width, next_height,
-                image_advanced_texture_is_sdr(format));
-            g_free(owned);
-            owned = next;
-            current = next;
-            width = next_width;
-            height = next_height;
-            valid = next != NULL;
-        }
-    }
-    g_free(owned);
-#else
     valid = valid && !fseek(file, offsets[0], SEEK_SET) &&
         write_surface(file, profile, width, height, bands, samples);
-#endif
     if (file) {
         valid = fclose(file) == 0 && valid;
         if (valid && !strcmp(family, "astc")) {
@@ -1894,15 +1807,6 @@ bool image_advanced_texture_write_levels(const char *path, const char *family,
         }
     }
     return valid;
-}
-
-/** Preserves the established single-surface writer interface. */
-bool image_advanced_texture_write(const char *path, const char *family,
-                                  ImageAdvancedTextureFormat format, uint32_t width,
-                                  uint32_t height, unsigned bands, const float *samples)
-{
-    return image_advanced_texture_write_levels(path, family, format, width, height, bands,
-        samples, false);
 }
 
 /** Identifies the arrangement of an explicitly staged advanced texture collection. */

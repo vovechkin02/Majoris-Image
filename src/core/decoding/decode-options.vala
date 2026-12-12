@@ -15,10 +15,6 @@ namespace ImageKit {
         public bool raw_preview_first { get; set; default = true; }
         /** Whether RAW decoding must stop at an embedded preview. */
         public bool raw_preview_only { get; set; }
-        /** Quality/pipeline selection for RAW development, as understood by the decoder. */
-        public int raw_quality { get; set; default = 1; }
-        /** Whether RAW development uses camera-supplied white balance. */
-        public bool camera_white_balance { get; set; default = true; }
         /** Typed SDR presentation tone curve. */
         public ToneMappingMode tone_policy { get; set; default = ToneMappingMode.AUTOMATIC; }
         /** Whether decoding should target an SDR presentation. */
@@ -52,8 +48,7 @@ namespace ImageKit {
             copy.allow_regions = allow_regions;
             copy.raw_preview_first = raw_preview_first;
             copy.raw_preview_only = raw_preview_only;
-            copy.raw_quality = raw_quality;
-            copy.camera_white_balance = camera_white_balance;
+
             copy.tone_policy = tone_policy;
             copy.sdr_presentation = sdr_presentation;
             copy.source_hdr = source_hdr;
@@ -76,10 +71,6 @@ namespace ImageKit {
         internal bool raw_preview_first = true;
         /** Stop at an embedded RAW preview. */
         internal bool raw_preview_only;
-        /** Native RAW quality identifier, validated by the worker wire contract. */
-        internal int raw_quality = 1;
-        /** Use source camera white balance. */
-        internal bool camera_white_balance = true;
         /** Effective typed tone policy. */
         private ToneMappingMode tone_value = ToneMappingMode.AUTOMATIC;
         /** Map decoded HDR samples to SDR for presentation only. */
@@ -99,8 +90,7 @@ namespace ImageKit {
             settings.preview_size = legacy.preview_size;
             settings.raw_preview_first = legacy.raw_preview_first;
             settings.raw_preview_only = legacy.raw_preview_only;
-            settings.raw_quality = legacy.raw_quality;
-            settings.camera_white_balance = legacy.camera_white_balance;
+
             settings.tone_value = legacy.tone_mapping ();
             settings.sdr_presentation = legacy.sdr_presentation;
             settings.sequence_frames = legacy.sequence_frames;
@@ -123,8 +113,7 @@ namespace ImageKit {
             legacy.preview_size = preview_size;
             legacy.raw_preview_first = raw_preview_first;
             legacy.raw_preview_only = raw_preview_only;
-            legacy.raw_quality = raw_quality;
-            legacy.camera_white_balance = camera_white_balance;
+
             legacy.tone_policy = tone_value;
             legacy.sdr_presentation = sdr_presentation;
             legacy.sequence_frames = sequence_frames;

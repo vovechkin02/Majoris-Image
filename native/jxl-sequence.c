@@ -1,6 +1,7 @@
 #include "sequence-codecs.h"
 #include "hdr-transfer.h"
 #include "bridge.h"
+#include "staged-input.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -27,6 +28,7 @@ struct JxlSequenceWriter {
     JxlEncoder *encoder;
     JxlEncoderFrameSettings *settings;
     unsigned width, height, depth, transfer, loops;
+    uint32_t timescale;
 };
 
 /** Returns the checked byte length of one canonical RGBA canvas. */
@@ -122,7 +124,7 @@ static bool decode_profile(JxlDecoder *decoder, const JxlBasicInfo *info, ImageS
 /** Decodes the coalesced displayed frames and optionally verifies every expected delay. */
 static int decode_animation(const char *path, unsigned index, ImageSequenceFrame *frame,
                              unsigned expected_count, const uint32_t *delays, unsigned known_count,
-                             uint64_t *timing, unsigned timing_capacity)
+                             uint64_t *timing, unsigned timing_capacity, uint32_t expected_scale)
 {
     memset(frame, 0, sizeof(*frame));
     FILE *file = fopen(path, "rb");
@@ -214,7 +216,10 @@ static int decode_animation(const char *path, unsigned index, ImageSequenceFrame
                 break;
             }
             if (expected_count && (count >= expected_count ||
-                duration != (uint64_t)delays[count] * 1000)) {
+                (uint64_t)header.duration * info.animation.tps_denominator >
+                    UINT64_MAX / expected_scale ||
+                (uint64_t)header.duration * info.animation.tps_denominator * expected_scale !=
+                    (uint64_t)delays[count] * info.animation.tps_numerator)) {
                 break;
             }
             if (timing) {
@@ -249,6 +254,12 @@ static int decode_animation(const char *path, unsigned index, ImageSequenceFrame
                 pixels = NULL;
                 frame->timestamp_us = timestamp;
                 frame->duration_us = duration;
+                uint32_t numerator, denominator;
+                if (image_timing_fraction((uint64_t)header.duration * info.animation.tps_denominator,
+                    info.animation.tps_numerator, &numerator, &denominator)) {
+                    frame->delay_numerator = numerator;
+                    frame->delay_denominator = denominator;
+                }
             }
             ticks += header.duration;
             count++;
@@ -297,7 +308,7 @@ done:
 /** Exposes one fully coalesced frame without treating an unsupported animation as a still. */
 int image_sequence_read_jxl(const char *path, unsigned index, ImageSequenceFrame *frame)
 {
-    return decode_animation(path, index, frame, 0, NULL, 0, NULL, 0);
+    return decode_animation(path, index, frame, 0, NULL, 0, NULL, 0, 0);
 }
 
 /** Reopens an indexed frame from a previously validated, unchanged animation. */
@@ -307,7 +318,7 @@ int image_sequence_read_jxl_known(const char *path, unsigned index, unsigned cou
     if (count < 2 || count > JXL_SEQUENCE_MAX_FRAMES || index >= count) {
         return -1;
     }
-    return decode_animation(path, index, frame, 0, NULL, count, NULL, 0);
+    return decode_animation(path, index, frame, 0, NULL, count, NULL, 0, 0);
 }
 
 /** Collects the displayed frame header durations without a full-canvas output buffer. */
@@ -317,17 +328,17 @@ unsigned image_sequence_jxl_timing(const char *path, uint64_t *durations, unsign
     if (!durations || capacity < 2) {
         return 0;
     }
-    return decode_animation(path, 0, &frame, 0, NULL, 0, durations, capacity) == 1 ?
+    return decode_animation(path, 0, &frame, 0, NULL, 0, durations, capacity, 0) == 1 ?
         frame.count : 0;
 }
 
 /** Initializes one image-native animation with the normalized staging color contract. */
 JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, unsigned depth,
-    unsigned transfer, unsigned loops, int quality, bool lossless)
+    unsigned transfer, unsigned loops, int quality, bool lossless, uint32_t timescale)
 {
     double target = transfer == 16 ? IMAGE_PQ_PEAK_NITS : transfer == 18 ? IMAGE_HLG_PEAK_NITS :
         IMAGE_WORKING_WHITE_NITS;
-    if (!canvas_size(width, height, depth) || loops > 65535 || quality < 1 || quality > 100 ||
+    if (!timescale || !canvas_size(width, height, depth) || loops > 65535 || quality < 1 || quality > 100 ||
         (transfer != 13 && transfer != 14 && transfer != 16 && transfer != 18) ||
         ((transfer == 16 || transfer == 18) && depth != 16)) {
         return NULL;
@@ -341,6 +352,7 @@ JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, un
     writer->depth = depth;
     writer->transfer = transfer;
     writer->loops = loops;
+    writer->timescale = timescale;
     writer->encoder = JxlEncoderCreate(NULL);
     if (!writer->encoder) {
         goto fail;
@@ -355,7 +367,7 @@ JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, un
     info.alpha_bits = depth;
     info.uses_original_profile = JXL_TRUE;
     info.have_animation = JXL_TRUE;
-    info.animation.tps_numerator = 1000;
+    info.animation.tps_numerator = timescale;
     info.animation.tps_denominator = 1;
     info.animation.num_loops = loops;
     info.intensity_target = target;
@@ -403,17 +415,17 @@ fail:
 
 /** Encodes one full replacement frame, without changing its timing or alpha policy. */
 bool image_jxl_sequence_add(JxlSequenceWriter *writer, const unsigned char *pixels,
-                            uint32_t delay_ms)
+                            uint32_t delay_ticks)
 {
     if (!writer || !pixels) {
         return false;
     }
     JxlFrameHeader header;
     JxlEncoderInitFrameHeader(&header);
-    header.duration = delay_ms;
+    header.duration = delay_ticks;
     JxlPixelFormat format = {4, writer->depth == 16 ? JXL_TYPE_UINT16 : JXL_TYPE_UINT8,
                              JXL_BIG_ENDIAN, 0};
-    return delay_ms && JxlEncoderSetFrameHeader(writer->settings, &header) == JXL_ENC_SUCCESS &&
+    return delay_ticks && JxlEncoderSetFrameHeader(writer->settings, &header) == JXL_ENC_SUCCESS &&
         JxlEncoderAddImageFrame(writer->settings, &format, pixels,
             canvas_size(writer->width, writer->height, writer->depth)) == JXL_ENC_SUCCESS;
 }
@@ -445,7 +457,7 @@ bool image_jxl_sequence_finish(JxlSequenceWriter *writer, const char *path, unsi
     ok = fclose(file) == 0 && ok && status == JXL_ENC_SUCCESS;
     if (ok) {
         ImageSequenceFrame actual;
-        ok = decode_animation(path, 0, &actual, count, delays, 0, NULL, 0) == 1 &&
+        ok = decode_animation(path, 0, &actual, count, delays, 0, NULL, 0, writer->timescale) == 1 &&
             actual.width == writer->width && actual.height == writer->height &&
             actual.depth == writer->depth && actual.transfer == writer->transfer &&
             actual.primaries == (writer->transfer == 13 ? 1u : 9u) &&

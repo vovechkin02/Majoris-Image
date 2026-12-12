@@ -18,15 +18,15 @@ bool image_sequence_rec2020_profile_matches(const void *data, size_t size);
 /** Owns a JPEG XL encoder and its shared animation settings. */
 typedef struct JxlSequenceWriter JxlSequenceWriter;
 
-/** Creates a timed JPEG XL encoder with a millisecond clock. */
+/** Creates a timed JPEG XL encoder with a negotiated integer clock. */
 JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, unsigned depth,
                                              unsigned transfer, unsigned loops, int quality,
-                                             bool lossless);
+                                             bool lossless, uint32_t timescale);
 
 
 /** Appends a full-canvas big-endian RGBA raster and its duration. */
 bool image_jxl_sequence_add(JxlSequenceWriter *writer, const unsigned char *pixels,
-                            uint32_t delay_ms);
+                            uint32_t delay_ticks);
 
 /** Writes and independently decodes the resulting animation to verify its timeline. */
 bool image_jxl_sequence_finish(JxlSequenceWriter *writer, const char *path, unsigned count,
@@ -54,11 +54,12 @@ bool image_heif_sequence_available(void);
 
 /** Creates an image-only HEIF track with explicit color signaling and loop count. */
 HeifSequenceWriter *image_heif_sequence_create(unsigned width, unsigned height, unsigned depth,
-                                               unsigned transfer, unsigned loops, int quality);
+                                               unsigned transfer, unsigned loops, int quality,
+                                               uint32_t timescale);
 
-/** Adds one normalized RGBA frame and exact millisecond duration. */
+/** Adds one normalized RGBA frame and exact duration in the negotiated timebase. */
 bool image_heif_sequence_add(HeifSequenceWriter *writer, const unsigned char *pixels,
-                             uint32_t delay_ms);
+                             uint32_t delay_ticks);
 
 /** Writes and reopens the image track to validate timing, geometry, color and depth. */
 bool image_heif_sequence_finish(HeifSequenceWriter *writer, const char *path, unsigned count,

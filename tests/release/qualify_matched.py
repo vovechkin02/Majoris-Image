@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from collect_performance import benchmark_harness_hash, verify_measurement_identity
 from prepare_baseline import prepare
 from qualify_performance import qualify
 
@@ -30,7 +31,8 @@ def project_source_digest(root: Path) -> str:
 
 
 def run_matched(archive: Path, source: Path, workdir: Path, samples: int,
-                raw_fixtures: Path | None, require_gpu: bool) -> dict:
+                raw_fixtures: Path | None, require_gpu: bool,
+                repair_disabled_glycin: bool = False) -> dict:
     """Build and compare two sources, retaining explicit coverage status per stage."""
     from source_release import source_digest
 
@@ -45,8 +47,13 @@ def run_matched(archive: Path, source: Path, workdir: Path, samples: int,
         "physical_gpu_qualification": "not_measured",
     }
     base = workdir / "reference-source"
-    result["baseline_preparation"] = prepare(archive, source, base)
+    result["baseline_preparation"] = prepare(archive, source, base, repair_disabled_glycin)
     result["reference_source_sha256"] = project_source_digest(base)
+    result["reference_release_source_sha256"] = source_digest(base)
+    harness = benchmark_harness_hash(source)
+    if benchmark_harness_hash(base) != harness:
+        raise ValueError("Prepared reference harness differs from candidate")
+    result["harness_sha256"] = harness
     if result["candidate_source_sha256"] == result["reference_source_sha256"]:
         result["comparison_note"] = "No executable source delta: regression check only"
 
@@ -56,22 +63,33 @@ def run_matched(archive: Path, source: Path, workdir: Path, samples: int,
                         raw_manifest=source / "tests/fixtures/raw-qualification.tsv")
     result["reference"] = reference
     result["raw_qualification"] = reference.get("raw_qualification", "not_measured")
-    if reference["status"] != "baseline_recorded":
-        result["reason"] = "Reference native qualification did not complete"
-        return result
-
-    current = qualify(source, workdir / "candidate-build", evidence, None, samples,
+    # Candidate native evidence is useful even when the historical reference fails.
+    reference_ready = reference["status"] == "baseline_recorded"
+    current = qualify(source, workdir / "candidate-build",
+                      evidence if reference_ready else None, None, samples,
                       raw_fixtures=raw_fixtures)
     result["candidate"] = current
     result["raw_qualification"] = current.get("raw_qualification", "not_measured")
     result["cpu_performance_qualification"] = current.get(
         "performance_status", "not_measured"
     )
+    if not reference_ready:
+        result["reason"] = "Reference native qualification did not complete; candidate recorded separately"
+        return result
     if current["status"] != "passed":
         result["reason"] = "Current native build, tests, or matched comparison failed"
         result["status"] = "failed" if current["status"] == "failed" else "blocked"
         return result
 
+    # Bind the raw reports to the complete prepared source trees, not just the
+    # containing report. Recheck both trees before recording acceptance.
+    for label, tree, stage in (("reference", base, reference),
+                               ("candidate", source, current)):
+        digest = result[f"{label}_release_source_sha256"]
+        if source_digest(tree) != digest or benchmark_harness_hash(tree) != harness:
+            raise ValueError(f"{label} source or harness changed during qualification")
+        raw = json.loads(Path(stage["measurement_file"]).read_text(encoding="utf-8"))
+        verify_measurement_identity(raw, digest, harness)
     # Retain hashes of the exact raw inputs for independent target revalidation.
     result["measurement_sha256"] = {
         label: hashlib.sha256(Path(stage["measurement_file"]).read_bytes()).hexdigest()
@@ -103,33 +121,34 @@ def qualify_gpu(result: dict, benchmark: Path, fixture: Path, output: Path) -> N
 
 
 def qualify_viewer_diagnostics(result: dict, build: Path, workdir: Path,
-                               cycles: int) -> None:
+                               cycles: int, label: str) -> None:
     """Record optional long-cycle GTK evidence without calling it a leak test."""
     from collect_performance import artifact
 
     benchmark = artifact(build, "benchmark-viewer-lifecycle")
     fixture = build / "tests/large.tiff"
-    output = workdir / "viewer-memory-diagnosis.json"
+    output = workdir / f"{label}-viewer-memory-diagnosis.json"
+    worker = artifact(build, "majoris-image-worker")
     command = [
         sys.executable,
         str(Path(__file__).resolve().parents[1] /
             "benchmarks/diagnose_viewer_memory.py"),
         str(benchmark), str(fixture), "--cycles", str(cycles),
-        "--viewers", "8", "--mode", "tiled", "--xvfb",
+        "--viewers", "8", "--mode", "tiled", "--xvfb", "--worker", str(worker),
+        "--allocator-trim-probe",
         "--output", str(output),
-        "--log", str(workdir / "viewer-memory-diagnosis.log"),
+        "--log", str(workdir / f"{label}-viewer-memory-diagnosis.log"),
         "--timeout-seconds", "2400",
     ]
     completed = subprocess.run(
         command, capture_output=True, text=True, check=False, timeout=2500,
     )
+    diagnoses = result.setdefault("viewer_memory_diagnosis", {})
     if output.exists():
-        result["viewer_memory_diagnosis"] = json.loads(output.read_text())
+        diagnoses[label] = json.loads(output.read_text())
     else:
-        result["viewer_memory_diagnosis"] = {
-            "status": "blocked", "reason": completed.stderr.strip(),
-        }
-    if completed.returncode != 0:
+        diagnoses[label] = {"status": "blocked", "reason": completed.stderr.strip()}
+    if completed.returncode != 0 and result["status"] in ("passed_cpu_only", "passed_cpu_and_gpu"):
         result["status"] = "blocked"
         result["reason"] = "Requested long-cycle viewer diagnosis is incomplete"
 
@@ -143,6 +162,8 @@ def main() -> int:
     parser.add_argument("--workdir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--samples", type=int, default=7)
+    parser.add_argument("--repair-disabled-glycin", action="store_true",
+                        help="Record and apply the known historical rotation-helper build fix")
     parser.add_argument("--raw-fixtures", type=Path,
                         help="Licensed RAW samples matching raw-qualification.tsv")
     parser.add_argument("--gpu-executable", type=Path,
@@ -173,7 +194,7 @@ def main() -> int:
         result = run_matched(
             archive, source, workdir, args.samples,
             args.raw_fixtures.resolve() if args.raw_fixtures else None,
-            args.require_gpu,
+            args.require_gpu, args.repair_disabled_glycin,
         )
         if result["status"] == "passed_cpu_only":
             benchmark = args.gpu_executable.resolve() if args.gpu_executable else None
@@ -188,12 +209,25 @@ def main() -> int:
                 qualify_gpu(result, benchmark, fixture, workdir / "gpu-telemetry.json")
                 # Explicit binaries are useful for diagnostics but have no build provenance.
                 result["gpu_candidate_build"] = args.gpu_executable is None
-        if (args.diagnose_viewer_memory and
-                result["status"] in ("passed_cpu_only", "passed_cpu_and_gpu")):
-            qualify_viewer_diagnostics(
-                result, workdir / "candidate-build/build-glycin-enabled",
-                workdir, args.diagnostic_cycles,
-            )
+        if args.diagnose_viewer_memory:
+            for label, key in (("reference", "reference"), ("candidate", "candidate")):
+                profile = result.get(key, {}).get("profiles", {}).get("enabled", {})
+                stages = profile.get("stages", [])
+                if len(stages) >= 2 and all(stage.get("status") == "passed"
+                                            for stage in stages[:2]):
+                    try:
+                        qualify_viewer_diagnostics(
+                            result, Path(profile["build_directory"]), workdir,
+                            args.diagnostic_cycles, label)
+                    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                        result.setdefault("viewer_memory_diagnosis", {})[label] = {
+                            "status": "blocked", "reason": str(error)}
+                        if result["status"] in ("passed_cpu_only", "passed_cpu_and_gpu"):
+                            result["status"] = "blocked"
+                            result["reason"] = "Requested long-cycle viewer diagnosis is incomplete"
+                else:
+                    result.setdefault("viewer_memory_diagnosis", {})[label] = {
+                        "status": "not_measured", "reason": "Native compilation did not complete"}
         from source_release import source_digest
 
         if result["candidate_release_source_sha256"] != source_digest(source):
@@ -201,7 +235,7 @@ def main() -> int:
         if args.require_gpu and result["status"] != "passed_cpu_and_gpu":
             result["status"] = "blocked"
             result["reason"] = "Physical GPU telemetry unavailable or not qualified"
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired,
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError,
             json.JSONDecodeError) as error:
         result = {"status": "blocked", "reason": str(error),
                   "baseline_archive": str(archive), "source": str(source)}

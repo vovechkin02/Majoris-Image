@@ -40,8 +40,7 @@ namespace ImageKit {
                             manifest.set_int_member ("source-count", source_count);
                             manifest.set_int_member ("source-loops", source_loops);
                             manifest.set_boolean_member ("source-hdr", source_hdr);
-                            stream.put_uint32 (capability.kind == ImageFormat.PNG ?
-                                EncoderFormat.APNG_ANIMATION_MAGIC : EncoderFormat.ANIMATION_MAGIC);
+                            stream.put_uint32 (capability.sequence_magic ());
                             stream.put_uint32 ((uint32) request.sequence_frames);
                             stream.put_uint32 ((uint32) source_loops);
                         }
@@ -57,13 +56,26 @@ namespace ImageKit {
                         if (numerator_status != 0 || denominator_status != 0) {
                             throw new ImageError.CORRUPT ("Missing native APNG delay");
                         }
-                        var delay = capability.sequence_delay_record (duration_us, numerator, denominator);
+                        uint32 delay;
+                        if (capability.uses_fraction_timing ()) {
+                            uint32 top;
+                            capability.sequence_fraction (duration_us, numerator, denominator,
+                                out top, out delay);
+                            stream.put_uint32 (top);
+                            total_bytes += 4;
+                        } else {
+                            delay = capability.sequence_delay_record (duration_us, numerator, denominator);
+                        }
                         var image = ImageProcessor.render_image (input, request.transform, 0);
                         foreach (var field in new string[] { "n-pages", "page-height", "delay",
                             "loop", "gif-delay", "gif-loop" }) {
                             image.remove (field);
                         }
-                        ExportEngine.write (image, path, still, hdr);
+                        if (capability.preserves_sequence_hdr (settings, hdr)) {
+                            ExportEngine.write_automatic_hdr_stage (input, image, path, still, hdr);
+                        } else {
+                            ExportEngine.write (image, path, still, hdr);
+                        }
                         var file = File.new_for_path (path);
                         var info = file.query_info ("standard::size,standard::type",
                             FileQueryInfoFlags.NOFOLLOW_SYMLINKS);

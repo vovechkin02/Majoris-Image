@@ -30,8 +30,8 @@ static int64_t file_length(FILE *file)
     return info.st_size;
 }
 
-/** Validates either media transport without allocating a second full frame. */
-static int validate_media_pixels(const char *path, int staged)
+/** Validates a canonical raster without allocating a second full copy. */
+static int validate_pixels(const char *path, int staged)
 {
     FILE *file = g_fopen(path, "rb");
     if (!file) {
@@ -68,14 +68,14 @@ static int validate_media_pixels(const char *path, int staged)
     return ok;
 }
 
-/** Validates the existing in-memory media frame transport. */
-int image_media_validate_pixels(const char *path)
+/** Validates the in-memory canonical pixel transport. */
+int image_validate_canonical_pixels(const char *path)
 {
-    return validate_media_pixels(path, 0);
+    return validate_pixels(path, 0);
 }
 
-/** Validates the bounded file-backed media frame transport. */
-int image_media_validate_staged_pixels(const char *path)
+/** Validates the bounded file-backed canonical pixel transport. */
+int image_validate_staged_pixels(const char *path)
 {
-    return validate_media_pixels(path, 1);
+    return validate_pixels(path, 1);
 }

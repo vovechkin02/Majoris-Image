@@ -185,7 +185,7 @@ test(
 )
 if get_option('image_corpus') != ''
   external_image_test = executable(
-    'test-external-image', 'test-external-image.vala', dependencies: private_core_api,
+    'test-external-image', 'test-external-image.vala', dependencies: [core_api, math],
   )
   test(
     'Real-world still-image fidelity',
@@ -464,7 +464,8 @@ if get_option('gtk')
 endif
 
 editable_metadata_test = executable(
-  'test-editable-metadata', 'test-editable-metadata.vala', dependencies: [core_api, gexiv, math],
+  'test-editable-metadata', 'test-editable-metadata.vala',
+  dependencies: [core_api, gexiv, json, math],
 )
 test('Editable metadata retention through public conversion', python, suite: 'integration',
   args: isolated + [editable_metadata_test], depends: worker, env: worker_env, timeout: 90)

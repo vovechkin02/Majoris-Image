@@ -8,35 +8,20 @@ private async void verify_photos_export_workflow (ImageView view, File large, Fi
     options.preview_size = 800;
     var source = new ImageSource (large);
     var next_source = new ImageSource (next);
-    var thumbnails = new ThumbnailService ();
-    var preload = yield thumbnails.generate (next_source, 128);
-    assert (preload.get_size () > 45);
+    var thumbnails = new ThumbnailGenerator ();
+    var thumbnail = yield thumbnails.generate (next_source, 128);
+    assert (thumbnail.get_size () > 45);
 
-    var navigation = new PreloadManager.with_registry (registry);
-    ImageSource[] neighbors = {source, next_source};
     foreach (var path in extra) {
-        if (path.has_suffix (".jpg")) {
-            var first = yield navigation.open (new ImageSource (File.new_for_path (path)), options);
-            view.set_document (first);
-        } else if (path.has_suffix (".qoi")) {
-            var mimes = yield registry.thumbnail_mime_types ();
-            if ("image/qoi" in mimes || "image/x-qoi" in mimes) {
-                neighbors += new ImageSource (File.new_for_path (path));
-            }
+        if (path.has_suffix (".jpg") || path.has_suffix (".qoi")) {
+            var image = yield registry.open (new ImageSource (File.new_for_path (path)), options);
+            view.set_document (image);
         }
     }
-    yield navigation.preload (neighbors, options);
-    if (neighbors.length > 2) {
-        var qoi = yield navigation.open (neighbors[2], options);
-        assert (qoi == (yield navigation.open (neighbors[2], options)));
-        view.set_document (qoi);
-    }
-
-    var document = yield navigation.open (source, options);
-    assert (document == (yield navigation.open (source, options)));
+    var document = yield registry.open (source, options);
     var small = options.copy ();
     small.preview_size = 128;
-    assert ((yield navigation.open (source, small)) != document);
+    assert ((yield registry.open (source, small)).preview.width <= 128);
     assert (document.supports_regions && document.width > 10000 && document.bit_depth >= 16);
     assert (view.scroll_zoom_mode == ScrollZoomMode.ALWAYS);
     view.set_document (document);

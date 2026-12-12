@@ -67,9 +67,9 @@ namespace ImageKit {
         public int64 frame_timestamp_us { get; set; }
         /** Duration of the timed-sequence frame in microseconds. */
         public int64 frame_duration_us { get; set; }
-        /** Exact APNG source delay numerator when available. */
+        /** Exact native source delay numerator when available. */
         internal int delay_numerator;
-        /** Effective APNG source delay denominator; zero denotes unavailable. */
+        /** Effective native source delay denominator; zero denotes unavailable. */
         internal int delay_denominator;
         /** Whether the source is vector-based rather than solely raster pixels. */
         public bool vector { get; set; }
@@ -158,7 +158,7 @@ namespace ImageKit {
                 if (num == null || den == null || num.get_node_type () != Json.NodeType.VALUE ||
                     den.get_node_type () != Json.NodeType.VALUE || num.get_value_type () != typeof (int64) ||
                     den.get_value_type () != typeof (int64) || num.get_int () < 0 ||
-                    num.get_int () > 65535 || den.get_int () < 1 || den.get_int () > 65535) {
+                    num.get_int () > int.MAX || den.get_int () < 1 || den.get_int () > int.MAX) {
                     throw new ImageError.INVALID_RESPONSE ("Invalid source rational frame delay");
                 }
                 numerator = (int) num.get_int ();
@@ -193,9 +193,19 @@ namespace ImageKit {
                     result.depth > 64 || result.loader == "") {
                 throw new ImageError.INVALID_RESPONSE ("Invalid image dimensions, page count, precision or decoder");
             }
-            if (denominator != 0 && (result.loader != "apng-native" ||
-                result.frame_duration_us != ((int64) numerator * 1000000 + denominator / 2) / denominator)) {
-                throw new ImageError.INVALID_RESPONSE ("Inconsistent source rational frame delay");
+            if (denominator != 0) {
+                var rounded = ((int64) numerator * 1000000 + denominator / 2) / denominator;
+                // JPEG XL derives the presentation duration from two rounded boundaries.
+                // Its exact fraction is independent of that one-microsecond difference.
+                var tolerance = result.loader == "apng-native" ? 0 : 1;
+                if (!(result.loader in new string[] { "apng-native", "libheif-sequence",
+                    "libavif-sequence", "jxl-sequence-native" }) ||
+                    (result.loader == "apng-native" && (numerator > 65535 || denominator > 65535)) ||
+                    (result.loader != "apng-native" && numerator == 0) ||
+                    result.frame_duration_us < rounded - tolerance ||
+                    result.frame_duration_us > rounded + tolerance) {
+                    throw new ImageError.INVALID_RESPONSE ("Inconsistent source rational frame delay");
+                }
             }
             result.delay_numerator = numerator;
             result.delay_denominator = denominator;

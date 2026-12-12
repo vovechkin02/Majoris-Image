@@ -7,11 +7,11 @@ namespace ImageNative {
     [CCode (cname = "image_hdr_icc_multiplex_configure", cheader_filename = "hdr-icc-multiplex.h")]
     public bool configure_icc_visualization ([CCode (array_length_type = "size_t")] uint8[] profile);
     /** Validates the geometry, finite samples and alpha of a transported media frame. */
-    [CCode (cname = "image_media_validate_pixels", cheader_filename = "pixel-transport-validation.h")]
-    public int media_validate_pixels (string path);
+    [CCode (cname = "image_validate_canonical_pixels", cheader_filename = "pixel-transport-validation.h")]
+    public int validate_canonical_pixels (string path);
     /** Validates file-backed media samples without materializing a second raster. */
-    [CCode (cname = "image_media_validate_staged_pixels", cheader_filename = "pixel-transport-validation.h")]
-    public int media_validate_staged_pixels (string path);
+    [CCode (cname = "image_validate_staged_pixels", cheader_filename = "pixel-transport-validation.h")]
+    public int validate_staged_pixels (string path);
     [CCode (cname = "image_codec_exr_image")]
     public Vips.Image exr_image (string path, int page) throws GLib.Error;
     /** Copies the selected original EXR part with all channels and windows intact. */
@@ -235,9 +235,6 @@ namespace ImageNative {
     [CCode (cname = "image_codec_tone_map_for_profile")]
     public Vips.Image tone_map_for_profile (Vips.Image image, int mode, string profile)
         throws GLib.Error;
-    [CCode (cname = "image_codec_develop_raw_options")]
-    public bool develop_raw_options (string source, string target, int quality,
-        bool camera_wb) throws GLib.Error;
     [CCode (cname = "image_codec_raw_info")]
     public string raw_info (string source);
     [CCode (cname = "image_codec_raw_preview")]
@@ -292,6 +289,13 @@ namespace ImageNative {
     /** Checks the selected decoded raster for validated mastering metadata. */
     [CCode (cname = "image_codec_has_mastering_payload")]
     public bool has_mastering_payload (Vips.Image image);
+    /** Captures validated source mastering bytes without exposing an authoring control. */
+    [CCode (cname = "image_codec_capture_editable_mastering")]
+    public string capture_editable_mastering (Vips.Image image);
+    /** Restores validated mastering bytes on the isolated editable transport. */
+    [CCode (cname = "image_codec_restore_editable_mastering")]
+    public bool restore_editable_mastering (Vips.Image image,
+        [CCode (array_length_type = "size_t")] uint8[] payload);
     /** Transfers selected TIFF page-local descriptive metadata. */
     [CCode (cname = "image_codec_transfer_tiff_metadata")]
     public bool transfer_tiff_metadata (string source, int page, string target, string policy)
@@ -318,7 +322,8 @@ namespace ImageNative {
     /** Assembles a sequence with optional TIFF page-local metadata. */
     [CCode (cname = "image_codec_write_sequence_metadata")]
     public bool write_sequence_metadata (string source, string target, string format, int depth,
-        int transfer, int quality, bool lossless, string compression, bool retain_metadata)
+        int transfer, int quality, bool lossless, string compression, bool retain_metadata,
+        bool automatic_hdr)
         throws GLib.Error;
     /** Writes explicit global static metadata into the final direct HDR APNG container. */
     [CCode (cname = "image_codec_write_apng_hdr")]

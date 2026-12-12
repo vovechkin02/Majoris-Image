@@ -20,7 +20,6 @@
 #include "collection-writer.h"
 #include "jp2-codestream.h"
 #include "jp2-precision.h"
-#include "portable-samples.h"
 #include "sequence-codecs.h"
 #include "texture-codecs.h"
 #include "tiff-compression.h"
@@ -537,13 +536,11 @@ gboolean image_codec_precision_write_quality(VipsImage *image, const char *targe
 {
     gboolean tiff = !strcmp(format, "tiff");
     gboolean raw = !strcmp(format, "j2k");
-    gboolean portable = !strcmp(format, "pgm") || !strcmp(format, "ppm") ||
-        !strcmp(format, "pam");
     gboolean wide = image->BandFmt == VIPS_FORMAT_USHORT;
     gboolean floating = tiff && image->BandFmt == VIPS_FORMAT_FLOAT;
     unsigned input_depth = floating ? 32 : wide ? 16 : 8;
     guint64 pixel_limit = (floating ? 16ULL : tiff ? 32ULL : 8ULL) * 1024 * 1024;
-    if ((!tiff && !raw && !portable && strcmp(format, "jp2")) || image->Xsize <= 0 || image->Ysize <= 0 ||
+    if ((!tiff && !raw && strcmp(format, "jp2")) || image->Xsize <= 0 || image->Ysize <= 0 ||
         (guint64)image->Xsize * image->Ysize > pixel_limit ||
         (image->Bands != 3 && image->Bands != 4) ||
         (!wide && !floating && image->BandFmt != VIPS_FORMAT_UCHAR) || depth <= 0 ||
@@ -563,9 +560,6 @@ gboolean image_codec_precision_write_quality(VipsImage *image, const char *targe
                                                        &icc_size);
             valid = icc && image_tiff_write_layout(target, image->Xsize, image->Ysize,
                 image->Bands, input_depth, pixels, layout, icc, icc_size);
-        } else if (portable) {
-            valid = image_portable_write_samples(target, format, layout, image->Xsize,
-                image->Ysize, image->Bands, input_depth, pixels, lossless);
         } else {
             valid = image_jp2_write_samples_quality(target, image->Xsize, image->Ysize,
                 image->Bands, input_depth, pixels, depth, layout, raw, lossless, quality);
@@ -698,10 +692,14 @@ gboolean image_codec_write_sequence(const char *source, const char *target, cons
 /** Assembles TIFF pages with optional verified page-local metadata. */
 gboolean image_codec_write_sequence_metadata(const char *source, const char *target,
     const char *format, int depth, int transfer, int quality, gboolean lossless,
-    const char *compression, gboolean retain_metadata, GError **error)
+    const char *compression, gboolean retain_metadata, gboolean automatic_hdr, GError **error)
 {
-    if (!image_sequence_write_metadata(source, target, format, depth, transfer, quality,
-                                      lossless, compression, retain_metadata)) {
+    gboolean ok = automatic_hdr && !retain_metadata ?
+        image_sequence_write_automatic_hdr(source, target, format, depth, transfer, quality,
+                                           lossless, compression) :
+        !automatic_hdr && image_sequence_write_metadata(source, target, format, depth, transfer,
+                                      quality, lossless, compression, retain_metadata);
+    if (!ok) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                     "Sequence encoding or verification failed: %s, depth %d, transfer %d",
                     format, depth, transfer);
@@ -791,14 +789,24 @@ gboolean image_codec_write_apng_retaining_mastering(const char *source, const ch
 /** Checks the independent collection encoder and required normalized staging backend. */
 gboolean image_codec_collection_available(const char *format)
 {
-    if (image_advanced_collection_available(format)) {
-        return TRUE;
+    if (g_str_has_prefix(format, "advanced-")) {
+        return (g_str_has_prefix(format, "advanced-dds-array-") ||
+            g_str_has_prefix(format, "advanced-ktx-array-") ||
+            g_str_has_prefix(format, "advanced-ktx2-array-")) &&
+            image_advanced_collection_available(format);
     }
     char payload[24];
     bool cube, mip;
     bool zstd;
-    const char *codec = image_collection_texture_layout(format, payload, &cube, &mip) ||
-        image_texture_supercompressed_bc(format, payload, &zstd) ? payload : format;
+    if (image_collection_texture_layout(format, payload, &cube, &mip) ||
+        g_str_has_prefix(format, "ktx2-cubemap-") ||
+        g_str_has_prefix(format, "ktx2-mip-chain-") ||
+        g_str_has_prefix(format, "ktx2-cube-mip-chain-") ||
+        g_str_has_prefix(format, "ktx2-cube-array-") ||
+        g_str_has_prefix(format, "ktx2-mip-array-")) {
+        return FALSE;
+    }
+    const char *codec = image_texture_supercompressed_bc(format, payload, &zstd) ? payload : format;
     return image_collection_available(format) &&
         ((strncmp(codec, "dds-bc", 6) && strncmp(codec, "ktx-bc", 6) &&
           strncmp(codec, "ktx2-bc", 7)) || image_codec_raster_available(codec)) &&

@@ -249,6 +249,8 @@ namespace ImageKit {
                         probe.frame_timestamp_us = (int64) Math.round (start * 1000000);
                         probe.frame_duration_us = (int64) Math.round (duration * 1000000);
                         probe.frame_duration_ms = int.max (1, (int) Math.round (duration * 1000));
+                        frame.get_int ("majoris-image-delay-numerator", out probe.delay_numerator);
+                        frame.get_int ("majoris-image-delay-denominator", out probe.delay_denominator);
                         return probe;
                     }
                     if (page > 0) {
@@ -401,6 +403,8 @@ namespace ImageKit {
                     probe.frame_timestamp_us = (int64) Math.round (start * 1000000);
                     probe.frame_duration_us = (int64) Math.round (duration * 1000000);
                     probe.frame_duration_ms = int.max (1, (int) Math.round (duration * 1000));
+                    frame.get_int ("majoris-image-delay-numerator", out probe.delay_numerator);
+                    frame.get_int ("majoris-image-delay-denominator", out probe.delay_denominator);
                     return probe;
                 }
                 if (page != 0) {
@@ -639,8 +643,7 @@ namespace ImageKit {
                     ImageNative.raw_preview (source, "/job/embedded-preview.jpg");
                     source = "/job/embedded-preview.jpg";
                 } else {
-                    ImageNative.develop_raw_options (source, "/job/developed.tif",
-                                                     options.raw_quality, options.camera_white_balance);
+                    ImageNative.develop_raw (source, "/job/developed.tif");
                     source = "/job/developed.tif";
                 }
             }

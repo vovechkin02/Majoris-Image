@@ -1077,13 +1077,8 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         assert (sample_float_channel (mirrored, 0, channel) ==
             sample_float_channel (rotated, 1, channel));
     }
-    // The registered test worker forces the native-missing path. Cache
-    // identity distinguishes a successful preload from a foreground retry.
-    var preloader = new PreloadManager.with_registry (registry);
-    yield preloader.preload ({ qoi });
-    var preloaded_qoi = yield preloader.open (qoi);
-    assert (preloaded_qoi.decoder == "Glycin");
-    assert (preloaded_qoi == (yield preloader.open (qoi)));
+    // The registered test worker forces the native-missing path.
+    assert ((yield registry.open (qoi)).decoder == "Glycin");
     var strict = new DecodeOptions ();
     strict.required_capabilities |= ImageCapabilities.COLOR_MANAGED;
     assert ((yield registry.open (qoi, strict)).color_managed);
@@ -1100,15 +1095,6 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
     }
     var probe = yield registry.inspect (qoi);
     assert (probe.loader == first.decoder && probe.depth == first.bit_depth);
-    yield preloader.preload ({ linear_qoi, qoi }, strict);
-    try {
-        yield preloader.open (linear_qoi, strict);
-        assert_not_reached ();
-    } catch (ImageError.COLOR_PROFILE error) {
-        // Strict color handling must reject this profile.
-    }
-    var verified_qoi = yield preloader.open (qoi, strict);
-    assert (verified_qoi.color_managed && verified_qoi == (yield preloader.open (qoi, strict)));
     var options = new DecodeOptions ();
     options.required_capabilities = ImageCapabilities.HDR;
     try {
@@ -1127,7 +1113,7 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
     } catch (IOError.CANCELLED error) {
         // Cancellation is the expected result for this request.
     }
-    var thumbnail = yield new ThumbnailService ().generate (qoi, 16);
+    var thumbnail = yield new ThumbnailGenerator ().generate (qoi, 16);
     assert (thumbnail.get_size () > 45);
 
     var second = yield animation.open_frame (1);

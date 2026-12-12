@@ -112,8 +112,8 @@ def check_headless(env: dict[str, str]) -> None:
         env,
         sys.executable,
         RELEASE / "check_abi.py",
-        core_libdir / "libmajoris-image.so.4",
-        gtk_libdir / "libmajoris-image-gtk4.so.4",
+        core_libdir / "libmajoris-image.so.5",
+        gtk_libdir / "libmajoris-image-gtk4.so.5",
         "--bindings-prefix", prefix,
     )
     run(
@@ -146,20 +146,13 @@ def check_headless(env: dict[str, str]) -> None:
     run(env, SYSTEM_PYTHON, TESTS / "support/verify_raster_worker.py", "./large-raster-check",
         timeout=LARGE_RASTER_TIMEOUT_SECONDS)
     run(
-        env, "valac", "--pkg", CORE_PACKAGE, "--pkg=posix",
-        TESTS / "security/test-desktop-thumbnail-client.vala", "-o", "desktop-cache-check",
-    )
-    run(
-        env, sys.executable, TESTS / "security/desktop_cache.py",
-        "./desktop-cache-check", FIXTURES / "rgb16.png", timeout=WORKFLOW_TIMEOUT_SECONDS,
-    )
-    run(
         env, "valac", "--pkg", CORE_PACKAGE, "--pkg", "json-glib-1.0", "-X", "-lm",
         TESTS / "integration/test-consumer-conversion-matrix.vala", "-o", "conversion-check",
     )
     run(env, "./conversion-check", "enabled", timeout=CONVERSION_MATRIX_TIMEOUT_SECONDS)
     run(
-        env, "valac", "--pkg", CORE_PACKAGE, "--pkg", "gexiv2", "-X", "-lm",
+        env, "valac", "--pkg", CORE_PACKAGE, "--pkg", "gexiv2",
+        "--pkg", "json-glib-1.0", "-X", "-lm",
         TESTS / "integration/test-editable-metadata.vala", "-o", "editable-metadata-check",
     )
     run(env, "./editable-metadata-check", timeout=WORKFLOW_TIMEOUT_SECONDS)
@@ -418,7 +411,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 "Installed headless, Vala GTK, C GtkBuilder, introspection, "
                 "Photos export, large raster, canvas, conversion matrix, PNG levels "
-                "editable metadata and desktop cache consumers passed"
+                "editable metadata and thumbnail consumers passed"
             )
     except subprocess.CalledProcessError as error:
         if error.output:

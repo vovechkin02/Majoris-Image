@@ -10,6 +10,7 @@
 #include <MagickWand/MagickWand.h>
 #include <png.h>
 
+#include "bridge.h"
 #include "collection-writer.h"
 #include "ktx-basis.h"
 #include "texture-codecs.h"
@@ -272,8 +273,12 @@ static void verify_basis_collection(const char *source, const char *target,
 }
 
 /** Runs all supported container, geometry, and block profiles on actual staged PNGs. */
-int main(void)
+int main(int argc, char **argv)
 {
+    (void)argc;
+    if (VIPS_INIT(argv[0])) {
+        return 1;
+    }
     MagickWandGenesis();
     char source[] = "/tmp/image-texture-stage-XXXXXX";
     char target[] = "/tmp/image-texture-output-XXXXXX";
@@ -308,10 +313,15 @@ int main(void)
         verify_basis_collection(source, target, "mip-array-", profile, 1, 4, 2);
         verify_basis_collection(source, target, "cube-array-mip-chain-", profile, 6, 3, 2);
     }
+    assert(image_codec_collection_available("dds"));
+    assert(!image_codec_collection_available("dds-cubemap"));
+    assert(!image_codec_collection_available("ktx2-cube-array-mip-chain-basis-uastc"));
+    assert(!image_codec_collection_available("advanced-ktx2-cubemap-bc7-mode6"));
     assert(!image_collection_available("ktx2-bc9-zlib"));
     assert(!image_collection_available("dds-cube-mip-chain-bc9"));
     assert(!image_collection_available("ktx-cubemap-bc4-extra"));
     assert(!unlink(source));
     MagickWandTerminus();
+    vips_shutdown();
     return 0;
 }

@@ -203,14 +203,6 @@ namespace ImageKit {
                 dynamic_range == ImageDynamicRange.HDR, destination, settings, null, cancel, true);
         }
 
-        /** Encodes a validated file-backed canonical media frame without a full memory snapshot. */
-        public async void convert_media_source (MediaFrameSource frame, File destination,
-            ConversionOptions options, Cancellable? cancel = null) throws Error {
-            var settings = options.to_encoder_options ();
-            settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
-            yield new EncoderRegistry ().encode_media_source_typed (frame, destination, settings, null, cancel);
-        }
-
         /** Exports a mutable raster without materializing a full canonical PixelBuffer. */
         public async void convert_mutable (MutablePixelBuffer buffer, File destination,
                                            ConversionOptions options, Cancellable? cancel = null)

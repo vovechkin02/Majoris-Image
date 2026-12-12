@@ -48,7 +48,7 @@ private async void verify_orientation (DecoderRegistry decoder, EncoderRegistry 
 }
 
 /** Makes an asymmetric image with precision, color and alpha changes across the crop. */
-private MediaFrame pattern (bool hdr) throws Error {
+private PixelBuffer pattern (bool hdr) throws Error {
     var values = new float[17 * 13 * 4];
     for (var y = 0; y < 13; y++) {
         for (var x = 0; x < 17; x++) {
@@ -61,16 +61,17 @@ private MediaFrame pattern (bool hdr) throws Error {
     }
     var bytes = new uint8[values.length * 4];
     Memory.copy (bytes, values, bytes.length);
-    return new MediaFrame (new PixelBuffer (17, 13, new Bytes (bytes)), hdr);
+    return new PixelBuffer (17, 13, new Bytes (bytes));
 }
 
 /** Checks that tiny source previews cannot lower the precision of an exported crop. */
-private async void verify_precision (DecoderRegistry decoder, EncoderRegistry encoder,
+private async void verify_precision (DecoderRegistry decoder,
     File input, File output, bool hdr) throws Error {
-    var frame = pattern (hdr);
-    var options = ExportOptions.for_conversion ("png");
-    options.bit_depth = 16;
-    yield encoder.encode_media_frame (frame, input, options);
+    var options = new ConversionOptions (ImageFormat.PNG);
+    options.sample_depth = SampleDepth.BIT_16;
+    var input_pixels = pattern (hdr);
+    yield new ImageConverter ().convert_pixels (input_pixels,
+        hdr ? ImageDynamicRange.HDR : ImageDynamicRange.SDR, input, options);
     var request = new DecodeOptions ();
     request.preview_size = 3;
     var document = yield decoder.open (new ImageSource (input), request);
@@ -126,7 +127,7 @@ private async void verify_precision (DecoderRegistry decoder, EncoderRegistry en
     for (var y = 0; y < 5; y++) {
         for (var x = 0; x < 6; x++) {
             for (var channel = 0; channel < 4; channel++) {
-                var expected = sample (frame.pixels, 12 + y, 7 + x, channel);
+                var expected = sample (input_pixels, 12 + y, 7 + x, channel);
                 var actual = sample (rendered, x, y, channel);
                 var exported = sample (restored.preview, x, y, channel);
                 if (Math.fabs (actual - expected) >= (hdr ? 0.004 : 0.0002) ||
@@ -209,8 +210,8 @@ private async void verify_exact_crop (DecoderRegistry decoder, File input, File 
 }
 
 /** Verifies quarter-turn and mirror geometry preserve HDR samples and straight alpha. */
-private async void verify_rotation (DecoderRegistry decoder, EncoderRegistry encoder,
-    File output) throws Error {
+private async void verify_rotation (DecoderRegistry decoder,
+    File input, File output) throws Error {
     var values = new float[23 * 17 * 4];
     for (var y = 0; y < 17; y++) {
         for (var x = 0; x < 23; x++) {
@@ -222,36 +223,35 @@ private async void verify_rotation (DecoderRegistry decoder, EncoderRegistry enc
     }
     var bytes = new uint8[values.length * 4];
     Memory.copy (bytes, values, bytes.length);
-    var frame = new MediaFrame (new PixelBuffer (23, 17, new Bytes (bytes)), true);
-    var recipe = new RenderOptions ();
-    recipe.turns = 1;
-    recipe.flip_x = true;
-    recipe.crop_x = 1.0 / 23;
-    recipe.crop_width = 21.0 / 23;
-    recipe.crop_y = 1.0 / 17;
-    recipe.crop_height = 15.0 / 17;
-    var result = yield decoder.render_media_frame (frame, recipe);
-    assert (result.pixels.width == 15 && result.pixels.height == 21);
-    for (var y = 0; y < result.pixels.height; y++) {
-        for (var x = 0; x < result.pixels.width; x++) {
-            var alpha = sample (result.pixels, x, y, 3);
+    var options = new ConversionOptions (ImageFormat.TIFF);
+    options.sample_depth = SampleDepth.BIT_32;
+    yield new ImageConverter ().convert_pixels (new PixelBuffer (23, 17, new Bytes (bytes)),
+        ImageDynamicRange.HDR, input, options);
+    var source = yield decoder.open (new ImageSource (input));
+    var crop = new ImageCrop (source, PixelRegion (1, 1, 21, 15),
+        CropRotation.CLOCKWISE_90, true);
+    var result = yield crop.render_pixels ();
+    assert (result.width == 15 && result.height == 21);
+    for (var y = 0; y < result.height; y++) {
+        for (var x = 0; x < result.width; x++) {
+            var alpha = sample (result, x, y, 3);
             var visible = y < 10;
             assert (Math.fabs (alpha - (visible ? 0.5 : 0.0)) < 0.001);
             if (visible) {
-                assert (Math.fabs (sample (result.pixels, x, y, 0) - 2) < 0.001);
-                assert (Math.fabs (sample (result.pixels, x, y, 2)) < 0.001);
+                assert (Math.fabs (sample (result, x, y, 0) - 2) < 0.001);
+                assert (Math.fabs (sample (result, x, y, 2)) < 0.001);
             }
         }
     }
-    yield encoder.encode_media_frame (frame, output, ExportOptions.for_conversion ("tiff"), recipe);
+    yield crop.export_to (output, options);
     var restored = yield decoder.open (new ImageSource (output));
-    assert (restored.hdr && restored.has_alpha && restored.width == result.pixels.width &&
-        restored.height == result.pixels.height);
+    assert (restored.hdr && restored.has_alpha && restored.width == result.width &&
+        restored.height == result.height);
     for (var y = 0; y < restored.height; y++) {
         for (var x = 0; x < restored.width; x++) {
             for (var c = 0; c < 4; c++) {
                 assert (Math.fabs (sample (restored.preview, x, y, c) -
-                    sample (result.pixels, x, y, c)) < 0.001);
+                    sample (result, x, y, c)) < 0.001);
             }
         }
     }
@@ -306,10 +306,10 @@ private async void verify (string fixture) throws Error {
     var oriented = directory.get_child ("geometry-oriented.png");
     try {
         yield verify_orientation (decoder, encoder, Path.get_dirname (fixture), oriented);
-        yield verify_precision (decoder, encoder, input, output, false);
-        yield verify_precision (decoder, encoder, input, output, true);
+        yield verify_precision (decoder, input, output, false);
+        yield verify_precision (decoder, input, output, true);
         yield verify_exact_crop (decoder, input, output);
-        yield verify_rotation (decoder, encoder, output);
+        yield verify_rotation (decoder, input, output);
         yield verify_import_codecs (decoder, directory);
     } finally {
         foreach (var file in new File[] { input, output, oriented }) {

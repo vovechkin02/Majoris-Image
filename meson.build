@@ -1,14 +1,14 @@
 project(
   'majoris-image',
   ['c', 'cpp', 'vala'],
-  version: '0.1.34',
+  version: '0.1.43',
   license: 'GPL-3.0-or-later',
   meson_version: '>=1.4',
   default_options: ['c_std=gnu11', 'cpp_std=c++17', 'warning_level=1'],
 )
 
-# ABI 4 deliberately retires specialist interfaces from the 0.1 development line.
-abi_library_version = '4.1.0'
+# ABI 5 deliberately retires specialist interfaces from the 0.1 development line.
+abi_library_version = '5.0.0'
 pkg = import('pkgconfig')
 c_compiler = meson.get_compiler('c')
 add_project_arguments('-DGETTEXT_PACKAGE="majoris-image"', language: 'c')

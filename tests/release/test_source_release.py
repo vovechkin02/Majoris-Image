@@ -44,7 +44,7 @@ class SourceReleaseTests(unittest.TestCase):
     def test_clean_reproducible_archive(self) -> None:
         """Exclude historical builds and caches, preserving source bytes and modes."""
         baseline = source_digest(self.root)
-        for name in ("build-old/test.log", "tests/__pycache__/test.pyc", "debian/tmp/output", "debian/libmajoris-image4/usr/lib/output"):
+        for name in ("build-old/test.log", "tests/__pycache__/test.pyc", "debian/tmp/output", "debian/libmajoris-image5/usr/lib/output"):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("generated", encoding="utf-8")

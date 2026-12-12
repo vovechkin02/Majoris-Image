@@ -19,23 +19,18 @@ import sys
 from pathlib import Path
 
 from installed_consumers import verify_png_diagnostic
+from prepare_baseline import HARNESS_FILES
 from qualify import RASTER_BENCHMARKS, parse_raster_phases
+from source_release import source_digest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
+from diagnose_viewer_memory import parse_kernel_peaks  # noqa: E402
 from run_benchmarks import worker_memory_samples  # noqa: E402
 
 
 RASTER_TIMINGS = tuple(phase for phases in RASTER_BENCHMARKS.values() for phase in phases)
 PNG_TIMINGS = tuple(f"png-level-{level}" for level in (0, 1, 3, 6, 9))
 RASTER_MEMORY = ("raster-host-peak-rss", "raster-worker-peak-rss", "canvas-host-peak-rss")
-RASTER_HARNESS_FILES = (
-    "tests/integration/test-large-mutable-pixels.vala",
-    "tests/integration/test-image-canvas.vala",
-    "tests/support/raster-measurement.vala",
-    "tests/support/run_isolated.py",
-    "tests/support/verify_raster_worker.py",
-)
-
 SCHEDULER_PHASE = re.compile(r"ImageKit-profile scheduler-(queue|cancel|drain) (\d+) 1")
 VIEWER_FINAL = re.compile(
     r"Viewer-memory final_rss_kib=(\d+) retained_delta_kib=(-?\d+)"
@@ -44,33 +39,18 @@ VIEWER_CYCLE = re.compile(
     r"Viewer-memory cycle=(\d+) live_rss_kib=(\d+) "
     r"settled_rss_kib=(\d+) peak_rss_kib=(\d+)"
 )
-VIEWER_TILES = re.compile(r"Viewer-tiles cycle=\d+ ready_viewers=(\d+)")
-VIEWER_RELEASED = re.compile(r"Viewer-lifetime cycle=\d+ released_viewers=(\d+)")
+VIEWER_TILES = re.compile(r"Viewer-tiles cycle=(\d+) ready_viewers=(\d+)")
+VIEWER_RELEASED = re.compile(r"Viewer-lifetime cycle=(\d+) released_viewers=(\d+)")
+VIEWER_INITIAL = re.compile(r"Viewer-memory initial_rss_kib=(\d+)")
+
 
 
 def benchmark_harness_hash(root: Path) -> str:
     """Bind comparisons to collectors, workload sources and fixture definitions."""
-    paths = (
-        "tests/release/collect_performance.py",
-        "tests/benchmarks/run_benchmarks.py",
-        "tests/benchmarks/benchmark.vala",
-        "tests/benchmarks/benchmark-scheduler.vala",
-        "tests/benchmarks/benchmark-viewer-lifecycle.vala",
-        "tests/benchmarks/benchmark-presentation.c",
-        "tests/benchmarks/meson.build",
-        "tests/meson.build",
-        "tests/support/make_apng_benchmarks.py",
-        "tests/support/make-fixtures.c",
-    ) + RASTER_HARNESS_FILES
     sha = hashlib.sha256()
-    for filename in paths:
+    for filename in sorted(HARNESS_FILES):
         sha.update(filename.encode("utf-8"))
         sha.update((root / filename).read_bytes())
-    # These parsers run from the current tooling for both baseline and candidate.
-    # Bind the evidence to their actual bytes rather than to the older runtime tree.
-    for filename in ("qualify.py", "installed_consumers.py"):
-        sha.update(filename.encode("utf-8"))
-        sha.update(Path(__file__).with_name(filename).read_bytes())
     return sha.hexdigest()
 
 
@@ -165,6 +145,64 @@ def summarize_consumer(name: str, record: dict, expected_samples: int) -> dict:
     return result
 
 
+def summarize_apng(name: str, record: dict, expected_samples: int) -> dict:
+    """Validate all frames, actual decoder routes and per-sample backend profiling."""
+    output = record.get("animation_all_sha256")
+    fixture = record.get("fixture_sha256")
+    samples = record.get("samples")
+    if (not isinstance(output, str) or not re.fullmatch(r"[0-9a-f]{64}", output) or
+            not isinstance(fixture, str) or not re.fullmatch(r"[0-9a-f]{64}", fixture) or
+            not isinstance(samples, list) or len(samples) != expected_samples):
+        raise RuntimeError(f"Incomplete APNG evidence for {name}")
+    count = 24 if name.endswith("-composite") else int(name.rsplit("-", 1)[1])
+    stage_names = (
+        "glycin-source-stamp", "glycin-loader-discovery", "glycin-color-probe",
+        "glycin-scheduler-admission", "glycin-frame-advance", "glycin-pixel-conversion",
+        "glycin-final-source-stamp", "sandbox-launch", "sandbox-runtime",
+        "worker-operation", "output-read",
+    )
+    routes = []
+    values = []
+    for sample in samples:
+        backends = sample.get("animation_frame_backends")
+        phases = sample.get("phases", {})
+        if (not isinstance(backends, list) or len(backends) != count or
+                any(backend not in ("Glycin", "apng-native") for backend in backends) or
+                sample.get("animation_all_sha256") != output):
+            raise RuntimeError(f"Missing or invalid APNG frame evidence for {name}")
+        glycin = backends.count("Glycin")
+        native = count - glycin
+        required = []
+        if glycin:
+            required.append(("glycin-frame-advance", glycin))
+        if native:
+            required.extend((stage, native) for stage in
+                            ("sandbox-launch", "worker-operation", "output-read"))
+        for stage, minimum in required:
+            phase = phases.get(stage, {})
+            if (type(phase.get("events")) is not int or phase["events"] < minimum or
+                    type(phase.get("us")) is not int or phase["us"] <= 0):
+                raise RuntimeError(f"Missing {stage} profiles for {name}")
+        routes.append(backends)
+        value = sample.get("wall_seconds")
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise RuntimeError(f"Invalid APNG wall time for {name}")
+        values.append(float(value))
+    if any(route != routes[0] for route in routes[1:]):
+        raise RuntimeError(f"APNG decoder routing changed between samples for {name}")
+    result = summarize(values, fixture, output)
+    result.update(fixture_sha256=fixture, unit="seconds", frame_backends=routes[0])
+    result["stages"] = {
+        stage: {
+            "median_us": statistics.median(sample.get("phases", {}).get(stage, {}).get("us", 0)
+                                            for sample in samples),
+            "median_events": statistics.median(sample.get("phases", {}).get(stage, {}).get("events", 0)
+                                                for sample in samples),
+        } for stage in stage_names
+    }
+    return result
+
+
 def record_image_workloads(
     root: Path, build: Path, workdir: Path, samples: int
 ) -> tuple[dict, dict]:
@@ -203,39 +241,7 @@ def record_image_workloads(
         "animation-apng-10", "animation-apng-50", "animation-apng-100",
         "animation-apng-composite",
     ):
-        record = source["workloads"][name]
-        if not record.get("animation_all_sha256"):
-            raise RuntimeError(f"Missing all-frame APNG fingerprint for {name}")
-        stages = {}
-        for stage in (
-            "glycin-source-stamp", "glycin-loader-discovery", "glycin-color-probe",
-            "glycin-scheduler-admission", "glycin-frame-advance",
-            "glycin-pixel-conversion",
-            "glycin-final-source-stamp",
-        ):
-            totals = [sample.get("phases", {}).get(stage, {}).get("us", 0)
-                      for sample in record["samples"]]
-            events = [sample.get("phases", {}).get(stage, {}).get("events", 0)
-                      for sample in record["samples"]]
-            stages[stage] = {"median_us": statistics.median(totals),
-                             "median_events": statistics.median(events)}
-        if not stages["glycin-frame-advance"]["median_events"]:
-            raise RuntimeError(f"Missing frame-advancement profiles for {name}")
-        values = [float(sample["wall_seconds"]) for sample in record["samples"]]
-        if any(value <= 0 for value in values):
-            raise RuntimeError(f"Invalid APNG wall time for {name}")
-        results[name] = summarize(values, record["fixture_sha256"],
-                                  record["animation_all_sha256"])
-        results[name]["fixture_sha256"] = record["fixture_sha256"]
-        results[name]["stages"] = stages
-        setup_us = sum(stages[stage]["median_us"] for stage in (
-            "glycin-source-stamp", "glycin-loader-discovery", "glycin-color-probe",
-        ))
-        results[name]["metadata_setup_median_us"] = setup_us
-        results[name]["metadata_setup_percent_of_wall"] = round(
-            100 * setup_us / (statistics.median(values) * 1e6), 2
-        )
-        results[name]["unit"] = "seconds"
+        results[name] = summarize_apng(name, source["workloads"][name], samples)
     return results, source
 
 
@@ -272,44 +278,39 @@ def record_scheduler(root: Path, build: Path, workdir: Path, samples: int) -> di
 def parse_viewer_report(
     stdout: str, label: str, tiled: bool
 ) -> tuple[float, float, float]:
-    """Validate six viewer cycles and return retained, live, and VmHWM KiB.
+    """Validate six cycles and independent self-RSS high-water observations.
 
-    VmHWM is a process-lifetime high-water mark, not the largest sampled
-    live RSS. Requiring monotonic, internally consistent observations also
-    catches truncated benchmark output and malformed peak-memory evidence.
+    Linux batched VmHWM accounting can decline. Keep raw counters, require the
+    RUSAGE_SELF observations for every boundary, and use the maximum observed
+    kernel peak, not a fabricated peak derived from the live RSS samples.
     """
-    final = VIEWER_FINAL.search(stdout)
-    if final is None:
-        raise RuntimeError(f"Missing post-release GTK memory report for {label}")
-    cycles = [tuple(int(value) for value in entry)
-              for entry in VIEWER_CYCLE.findall(stdout)]
+    initial = VIEWER_INITIAL.findall(stdout)
+    final = VIEWER_FINAL.findall(stdout)
+    if len(initial) != 1 or len(final) != 1:
+        raise RuntimeError(f"Missing or duplicate viewer RSS boundaries for {label}")
+    initial_rss = int(initial[0])
+    final_rss, delta = map(int, final[0])
+    if min(initial_rss, final_rss) <= 0 or final_rss - initial_rss != delta:
+        raise RuntimeError(f"Inconsistent viewer RSS delta for {label}")
+    cycles = [tuple(map(int, entry)) for entry in VIEWER_CYCLE.findall(stdout)]
     if len(cycles) != 6 or [item[0] for item in cycles] != list(range(1, 7)):
         raise RuntimeError(f"Expected six ordered viewer-memory cycles for {label}")
-    for index, (_, live_rss, settled_rss, high_water) in enumerate(cycles):
-        if (min(live_rss, settled_rss, high_water) <= 0 or
-                high_water < max(live_rss, settled_rss) or
-                (index > 0 and high_water < cycles[index - 1][3])):
-            raise RuntimeError(f"Inconsistent Linux VmHWM/VmRSS for {label}")
-    released_counts = [int(value) for value in VIEWER_RELEASED.findall(stdout)]
-    if released_counts != [8] * 6:
-        raise RuntimeError(
-            "Not all ImageView objects were finalized after normal release"
-        )
-    tiled_counts = [int(value) for value in VIEWER_TILES.findall(stdout)]
-    if tiled and tiled_counts != [8] * 6:
+    expected = [(cycle, 8) for cycle in range(1, 7)]
+    if [tuple(map(int, row)) for row in VIEWER_RELEASED.findall(stdout)] != expected:
+        raise RuntimeError("Not all ImageView objects were finalized after normal release")
+    if tiled and [tuple(map(int, row)) for row in VIEWER_TILES.findall(stdout)] != expected:
         raise RuntimeError("Large-image workload did not render tiles in all viewers")
-    retained = float(max(0, int(final.group(2))))
-    live = float(max(cycle[1] for cycle in cycles))
-    peak = float(cycles[-1][3])
-    return retained, live, peak
+    accounting = parse_kernel_peaks(stdout, cycles, initial_rss, final_rss)
+    return (float(max(0, delta)), float(max(row[1] for row in cycles)),
+            float(accounting["observed_peak_rss_kib"]))
 
 
 def record_viewers(root: Path, build: Path, workdir: Path, samples: int) -> dict:
     """Compare preview/tiled live, retained and process-high-water RSS.
 
     Each independent benchmark subprocess reports six lifecycle cycles. Linux
-    VmHWM retains transient decoding peaks that may vanish before VmRSS is
-    sampled. The subprocess's final high-water value forms one sample.
+    Independent VmHWM and RUSAGE_SELF observations retain transient peaks;
+    the maximum observed kernel peak forms one sample.
     """
     xvfb = shutil.which("xvfb-run")
     if not xvfb:
@@ -342,7 +343,7 @@ def record_viewers(root: Path, build: Path, workdir: Path, samples: int) -> dict
             peak.append(high_water)
         source_sha = hashlib.sha256(fixture.read_bytes()).hexdigest()
         mode = "tiled" if tiled else "preview"
-        config = f"simultaneous-8-viewers:6-cycles:{mode}:{source_sha}"
+        config = f"simultaneous-8-viewers:6-cycles:self-kernel-peak-v2:{mode}:{source_sha}"
         for suffix, measures in (
             ("retained-rss", retained), ("live-rss", live), ("peak-rss", peak),
         ):
@@ -416,12 +417,32 @@ def record_raster_workloads(root: Path, build: Path, workdir: Path, samples: int
     return result
 
 
+def verify_build_source(root: Path, build: Path) -> str:
+    """Require the configured source and build paths and return the project version."""
+    info = build / "meson-info"
+    configured = json.loads((info / "meson-info.json").read_text(encoding="utf-8"))
+    directories = configured["directories"]
+    if (Path(directories["source"]).resolve() != root.resolve() or
+            Path(directories["build"]).resolve() != build.resolve()):
+        raise ValueError("Measurement build belongs to a different source or build directory")
+    project = json.loads((info / "intro-projectinfo.json").read_text(encoding="utf-8"))
+    version = project["version"]
+    if not isinstance(version, str) or not version.strip():
+        raise ValueError("Measurement build has no project version")
+    return version
+
+
 def collect(root: Path, build: Path, workdir: Path, samples: int) -> dict:
     """Combine matching hardware and build metadata with all required measurements."""
+    version = verify_build_source(root, build)
+    digest = source_digest(root)
+    harness = benchmark_harness_hash(root)
     images, source = record_image_workloads(root, build, workdir, samples)
+    if source["version"] != version:
+        raise ValueError("Benchmark project version changed during measurement")
     result = {
-        "schema": 3, "version": source["version"],
-        "harness_sha256": benchmark_harness_hash(root),
+        "schema": 3, "version": version, "source_sha256": digest,
+        "harness_sha256": harness,
         "environment": {
             "system": source["environment"]["system"],
             "machine": source["environment"]["cpu"],
@@ -437,7 +458,16 @@ def collect(root: Path, build: Path, workdir: Path, samples: int) -> dict:
     result["workloads"].update(record_scheduler(root, build, workdir, samples))
     result["workloads"].update(record_viewers(root, build, workdir, samples))
     result["workloads"].update(record_raster_workloads(root, build, workdir, samples))
+    if (source_digest(root) != digest or benchmark_harness_hash(root) != harness or
+            verify_build_source(root, build) != version):
+        raise ValueError("Source, harness or configured build changed during measurement")
     return result
+
+
+def verify_measurement_identity(report: dict, digest: str, harness: str) -> None:
+    """Reject a raw report from a different source or measurement harness."""
+    if (report.get("source_sha256") != digest or report.get("harness_sha256") != harness):
+        raise ValueError("Raw measurement source or harness identity differs")
 
 
 def main() -> int:

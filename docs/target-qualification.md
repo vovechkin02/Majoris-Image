@@ -21,7 +21,11 @@ python3 tests/release/target_qualification.py prepare /tmp/imagekit-target \
 
 The command verifies the full source fingerprint and the installed package
 payload identities. It requires a new directory outside the source tree and
-copies the software evidence there. It creates `target-record.json` with
+copies the software evidence and its exact test, performance and two installation
+cycle logs into the worksheet. Keep all four logs next to the input software
+evidence; a status-only JSON is insufficient. Preparation, live capture and
+final checking revalidate the copied logs and required profile. It creates
+`target-record.json` with
 unchecked application scenarios and measurement slots, plus the 18 generated
 reference PNGs in `patches/`. Blank records are not successful tests. Preserve
 the evidence directory outside the source archive.
@@ -176,9 +180,11 @@ raw measurement JSON files listed in `reference.measurement_file` and
 `candidate.measurement_file` in that report to separate local files in the
 target evidence directory. Set `matched_baseline_measurements` and
 `matched_candidate_measurements` to their relative paths. Keep the raw
-measurement directories and logs as well. The matched runner records the
-SHA-256 of both JSON inputs; the target validator checks those hashes and
-reruns the existing comparison over all 41 mandatory workloads. A status-only
+measurement directories and logs as well. The matched runner records the complete prepared reference and candidate source
+fingerprints, the shared harness fingerprint and the SHA-256 of both JSON inputs; the target validator checks those hashes and
+reruns the existing comparison over all 41 mandatory workloads. Each raw report
+must also identify the matching source and current harness. Older diagnostic
+reports without these bindings must be collected again. A status-only
 report, missing workload or changed raw measurement cannot pass. The report must identify the
 current complete source digest, pass the existing matched CPU acceptance
 policy and have nonzero measured candidate-process GPU residency. This is

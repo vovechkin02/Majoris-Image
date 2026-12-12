@@ -6,10 +6,15 @@
 /** Checks whether the compiled sequence writer has the requested codec. */
 bool image_sequence_writer_available(const char *format);
 
-/** Encodes a bounded IAS1 or APNG IAS2 stream and validates the completed container. */
+/** Encodes a bounded IAS1, IAS2 or IAS3 stream and validates the completed container. */
 bool image_sequence_write(const char *source, const char *target, const char *format,
                           int depth, int transfer, int quality, bool lossless,
                           const char *compression);
+
+/** Automatically retains compatible static metadata from verified staged HDR records. */
+bool image_sequence_write_automatic_hdr(const char *source, const char *target,
+    const char *format, int depth, int transfer, int quality, bool lossless,
+    const char *compression);
 
 /** Assembles normalized images with optional TIFF page-local descriptive metadata. */
 bool image_sequence_write_metadata(const char *source, const char *target, const char *format,

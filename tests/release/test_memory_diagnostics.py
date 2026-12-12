@@ -67,6 +67,24 @@ class MemoryDiagnosticTests(unittest.TestCase):
         self.assertFalse(result["high_water_consistent"])
         self.assertIn("cannot be accepted", result["high_water_note"])
 
+    def test_allocator_trim_is_separate_from_normal_retention(self) -> None:
+        """The probe does not replace the unmodified final RSS observation."""
+        output = example() + (
+            "\nViewer-allocator-trim supported=1 reclaimed=1 "
+            "before_rss_kib=1020 after_rss_kib=900"
+        )
+        result = parse_diagnostics(output, 20, 8, True)
+        self.assertEqual(result["retained_delta_kib"], 20)
+        self.assertEqual(result["allocator_trim_probe"]["rss_reduction_kib"], 120)
+
+    def test_invalid_allocator_trim_evidence_is_rejected(self) -> None:
+        """A probe must start from the verified final lifecycle reading."""
+        output = example() + (
+            "\nViewer-allocator-trim supported=1 reclaimed=1 "
+            "before_rss_kib=900 after_rss_kib=800"
+        )
+        self.assertEqual(parse_diagnostics(output, 20, 8, True)["status"], "inconclusive")
+
     def test_missing_viewer_release_is_inconclusive(self) -> None:
         """A missing normal finalization is not a complete diagnosis."""
         output = example().replace(

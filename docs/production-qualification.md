@@ -202,3 +202,34 @@ are unavailable; the consuming application repositories and external release
 prerequisites were not supplied. Previously compiled 0.1.34 evidence is
 historical and does not qualify this release. Remaining scope and fidelity
 limitations from prior priorities are unchanged.
+
+
+## 0.1.43: installed HDR regression and source-bound qualification
+
+The existing public editable metadata test now exercises independent HDR source
+metadata, post-deletion editing, automatic light measurement and preserve/remove/
+preserve exports. Both installed cycles run it as well as the existing public
+rational-clock conversion matrix. No production processing or public ABI changes
+are made by this release.
+
+Raw matched measurements now include the complete source digest and the shared
+harness digest. The collector checks the configured Meson source and build paths
+before and after collection. The matched runner verifies both prepared trees and
+both raw measurement identities. Target qualification rejects source/harness
+substitution even if the attachment has been rehashed. This binds the recorded
+software inputs; it does not cryptographically attest physical measurements.
+
+Candidate and release target worksheets now copy and validate the original
+software test, benchmark and two installation-cycle logs. The same recorded-log
+validator is used at publication, with the candidate profile excluding only the
+existing external fixture suites. No mandatory threshold has been changed.
+
+Run the candidate profile from [release instructions](RELEASE.md), then run the
+matched procedure with an earlier source archive and the synchronized harness.
+The 0.1.39 Codex results remain historical. Local validation is limited to Python
+policy tests, source documentation, independent PNG fixture validation and
+archive reproducibility. Native build and installed tests, all 41 matched
+measurements, retained viewer memory diagnosis, actual application integration,
+licensed corpus, authorized maintainer and physical target tests remain unverified.
+Earlier physical scope and metadata limitations remain documented in their
+respective guides. No publication evidence is produced by this source pass.

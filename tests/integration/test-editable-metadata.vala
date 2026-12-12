@@ -63,6 +63,56 @@ private async void verify_editable_metadata (File tagged, File directory) throws
     }
 }
 
+/** Verifies automatic HDR retention on edited samples using an independent PQ PNG fixture. */
+private async void verify_editable_hdr (File directory) throws Error {
+    // 8x6 opaque Rec.2020 PQ, constant 406-nit RGB, 1000-nit mastering,
+    // and deliberately different source content-light measurements (800/200 nits).
+    var bytes = new Bytes (Base64.decode (
+        "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGEAIAAAAh95TvAAAABGNJQ1AJEAABTSMj/gAAABhtRENW" +
+        "ikg5CCE0m6oZlgj8PRNAQgCYloAAAAAFmDGlxwAAAAhjTExJAHoSAAAehICsFd0tAAAAEElEQVR4" +
+        "nGNYXk4aZBiJGgB0qqDhczPRgAAAAABJRU5ErkJggg=="));
+    var source = directory.get_child ("editable-hdr.png");
+    var output = directory.get_child ("editable-hdr-result.png");
+    var decoder = new DecoderRegistry ();
+    var converter = new ImageConverter ();
+    var parser = new Json.Parser ();
+    try {
+        FileUtils.set_data (source.get_path (), bytes.get_data ());
+        var document = yield decoder.open (new ImageSource (source));
+        assert (document.hdr && document.width == 8 && document.height == 6);
+        parser.load_from_data (document.metadata.json);
+        var details = parser.get_root ().get_object ().get_object_member ("image-details");
+        assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
+        assert (details.get_double_member ("hdr-max-cll-nits") == 800);
+        var buffer = yield MutablePixelBuffer.from_document (document, PixelFormat.RGBA32F);
+        assert (FileUtils.unlink (source.get_path ()) == 0);
+        buffer.fill_region (PixelRegion (0, 0, 8, 6), PixelColor (1.5f, 1.5f, 1.5f));
+        var options = new ConversionOptions (ImageFormat.PNG);
+        foreach (var preserve in new bool[] { true, false, true }) {
+            options.metadata_policy = preserve ? MetadataPolicy.PRESERVE : MetadataPolicy.REMOVE;
+            yield converter.convert_mutable (buffer, output, options);
+            var reopened = yield decoder.open (new ImageSource (output));
+            assert (reopened.hdr && reopened.width == 8 && reopened.height == 6);
+            var pixel = reopened.preview.get_pixel (0, 0);
+            assert (Math.fabs (pixel.red - 1.5) < 0.02);
+            parser.load_from_data (reopened.metadata.json);
+            var metadata = parser.get_root ().get_object ().get_object_member ("image-details");
+            assert (metadata.has_member ("hdr-mastering-max-nits") == preserve);
+            assert (metadata.has_member ("hdr-max-cll-nits") == preserve);
+            assert (metadata.has_member ("hdr-max-fall-nits") == preserve);
+            if (preserve) {
+                assert (metadata.get_double_member ("hdr-mastering-max-nits") == 1000);
+                // Neutral 1.5 x 203 nits is approximately 304.5 nits after the edit.
+                assert (Math.fabs (metadata.get_double_member ("hdr-max-cll-nits") - 304.5) < 5);
+                assert (Math.fabs (metadata.get_double_member ("hdr-max-fall-nits") - 304.5) < 5);
+            }
+        }
+    } finally {
+        FileUtils.unlink (source.get_path ());
+        FileUtils.unlink (output.get_path ());
+    }
+}
+
 /** Creates a tagged ordinary JPEG through the public API and runs the editable round trip. */
 private async void check () throws Error {
     var directory = File.new_for_path (DirUtils.make_tmp ("imagekit-editable-XXXXXX"));
@@ -79,6 +129,7 @@ private async void check () throws Error {
         assert (metadata.try_set_tag_string ("Exif.Photo.DateTimeOriginal", "2026:01:01 12:00:00"));
         assert (metadata.save_file (tagged.get_path ()));
         yield verify_editable_metadata (tagged, directory);
+        yield verify_editable_hdr (directory);
     } finally {
         FileUtils.unlink (tagged.get_path ());
         DirUtils.remove (directory.get_path ());

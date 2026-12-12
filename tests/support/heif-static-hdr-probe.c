@@ -28,7 +28,7 @@ int main(void)
     const uint32_t delays[] = {50, 75};
     frames[0].has_mdcv = frames[0].has_clli = true;
     frames[1].has_mdcv = frames[1].has_clli = true;
-    HeifSequenceWriter *writer = image_heif_sequence_create(64, 64, 10, 16, 2, 90);
+    HeifSequenceWriter *writer = image_heif_sequence_create(64, 64, 10, 16, 2, 90, 1000);
     bool ok = writer && image_codec_hdr_metadata_pack("display-p3", .005, 1000,
         800, 200, frames[0].mdcv, frames[0].clli) &&
         image_codec_hdr_metadata_pack("rec2020", .001, 2000, 1200, 400,

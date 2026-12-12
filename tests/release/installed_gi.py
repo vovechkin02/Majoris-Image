@@ -8,8 +8,8 @@ import gi
 def check_builder() -> None:
     """Creates a GtkBuilder image widget through installed GObject Introspection."""
     gi.require_version("Gtk", "4.0")
-    gi.require_version("ImageKit", "4.0")
-    gi.require_version("ImageKitGtk", "4.0")
+    gi.require_version("ImageKit", "5.0")
+    gi.require_version("ImageKitGtk", "5.0")
     from gi.repository import Gio, Gtk, ImageKit, ImageKitGtk
 
     Gtk.init()
@@ -32,6 +32,9 @@ def check_builder() -> None:
     assert not hasattr(ImageKit.ImageDocument, "render_edit")
     assert not hasattr(ImageKit.DecoderRegistry, "render_media_frame")
     assert not hasattr(ImageKit.DecoderRegistry, "render_media_source")
+    assert not hasattr(ImageKit.ImageConverter, "convert_media_source")
+    for retired in ("PreloadManager", "ThumbnailService", "MediaFrame", "MediaFrameSource"):
+        assert not hasattr(ImageKit, retired), retired
     assert not hasattr(ImageKit.DecoderRegistry, "render")
     assert not hasattr(decode.props, "icc_environment")
     assert not hasattr(decode.props, "icc_visualization_profile")
@@ -121,11 +124,6 @@ def check_builder() -> None:
     assert callable(ImageKit.ImageConverter.convert_pixels)
     assert callable(ImageKit.ImageConverter.convert_pixels_finish)
     assert callable(ImageKitGtk.ImageCropView.capture_crop)
-    assert callable(ImageKit.ThumbnailGenerator.generate_desktop)
-    assert callable(ImageKit.ThumbnailGenerator.get_desktop)
-    assert callable(ImageKit.ThumbnailGenerator.get_desktop_finish)
-    assert callable(ImageKit.ThumbnailGenerator.lookup_desktop)
-    assert callable(ImageKit.ThumbnailGenerator.lookup_desktop_finish)
     assert ImageKit.PixelFormat.RGBA8
     assert len(ImageKit.FormatRegistry().output_formats()) == 34
 

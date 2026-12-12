@@ -351,7 +351,7 @@ static bool write_textures(CollectionInput *input, const char *target, const cha
 bool image_collection_available(const char *format)
 {
     if (image_advanced_collection_available(format) || image_basis_available(format) ||
-        image_icon_collection_available(format) || image_exr_channels_available(format)) {
+        image_icon_collection_available(format)) {
         return true;
     }
     if (!strcmp(format, "avif") || !strcmp(format, "heif")) {
@@ -391,10 +391,6 @@ bool image_collection_write(const char *source, const char *target, const char *
     if (image_advanced_collection_available(format)) {
         return quality >= 1 && quality <= 100 &&
             image_advanced_collection_write(source, target, format, depth, transfer, lossless);
-    }
-    if (image_exr_channels_available(format)) {
-        return depth == 32 && transfer == 13 && lossless && quality >= 1 && quality <= 100 &&
-            image_exr_channels_write(source, target, format);
     }
     bool heif = !strcmp(format, "heif") || !strcmp(format, "avif");
     bool exr = !strcmp(format, "exr");

@@ -280,7 +280,7 @@ gboolean image_codec_encoder_available(const char *extension);
 gboolean image_codec_animation_encoder_available(const char *extension);
 /**
  * image_codec_write_sequence:
- * @source: Private bounded IAS1 input stream.
+ * @source: Private bounded sequence input stream.
  * @target: Worker-owned output path.
  * @format: Canonical PNG, AVIF, or TIFF identifier.
  * @depth: Requested encoded sample depth.
@@ -485,15 +485,7 @@ gboolean image_codec_jxl_direct_encode(VipsImage *image, const char *path, int t
 /** Attaches native JPEG XL luminance metadata without changing decoded color or pixels. */
 gboolean image_codec_annotate_jxl_tone(VipsImage *image, const char *path);
 
-/** Encodes direct JPEG XL with explicit native tone metadata. */
-gboolean image_codec_jxl_direct_encode_tone(VipsImage *image, const char *path, int transfer,
-    double white_nits, double peak_nits, int quality, gboolean lossless, const char *policy,
-    double minimum, double threshold, gboolean relative, GError **error);
 
-/** Writes direct JPEG XL and verifies geometry, transfer and explicit tone metadata. */
-gboolean image_codec_direct_jxl_write_tone(VipsImage *image, const char *path, int depth,
-    int transfer, double white_nits, double peak_nits, int quality, gboolean lossless,
-    const char *policy, double minimum, double threshold, gboolean relative, GError **error);
 /**
  * image_codec_jxl_direct_read:
  * @path: Source JPEG XL file.
@@ -615,9 +607,6 @@ VipsImage *image_codec_jpeg_precision_read(const char *path, GError **error);
 /** Writes explicit high-precision or predictive lossless JPEG. */
 gboolean image_codec_jpeg_precision_write(VipsImage *image, const char *path, int depth,
                                             int quality, gboolean lossless, GError **error);
-/** Writes an OpenEXR layout with the selected standard whiteLuminance attribute. */
-gboolean image_codec_exr_encode_layout_white(VipsImage *image, const char *path, int depth,
-    const char *layout, double white_nits, GError **error);
 /** Writes explicit tiled or grayscale OpenEXR layouts from normalized pixels. */
 gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int depth,
                                         const char *layout, GError **error);
@@ -756,9 +745,6 @@ gboolean image_codec_jxl_gain_map_write_pair_primaries(VipsImage *sdr, VipsImage
  */
 gboolean image_codec_jxl_encode(VipsImage *image, const char *path, int depth, int quality,
                                 gboolean lossless, GError **error);
-/** Encodes floating-point JPEG XL and verifies explicit native tone metadata. */
-gboolean image_codec_jxl_encode_tone(VipsImage *image, const char *path, int depth, int quality,
-    gboolean lossless, double minimum, double threshold, gboolean relative, GError **error);
 /**
  * image_codec_svg_region:
  * @path: Filesystem path to the source, temporary output or target resource.

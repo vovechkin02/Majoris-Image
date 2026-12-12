@@ -38,6 +38,11 @@ HARNESS_FILES = (
     "tests/support/make_apng_benchmarks.py",
     "tests/support/make-fixtures.c",
     "tests/release/collect_performance.py",
+    "tests/integration/test-large-mutable-pixels.vala",
+    "tests/integration/test-image-canvas.vala",
+    "tests/support/raster-measurement.vala",
+    "tests/support/run_isolated.py",
+    "tests/support/verify_raster_worker.py",
 ) + NEW_SUPPORT_FILES
 
 

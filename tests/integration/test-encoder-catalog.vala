@@ -168,7 +168,8 @@ private async void verify_catalog (bool gain_map, bool containers, bool avif_seq
         assert (animation.get_boolean_member ("available") ==
             (id == "avif" ? avif_sequences : id == "heif" ? heif_sequences : true));
         assert (animation.get_boolean_member ("required-baseline"));
-        assert (animation.get_int_member ("delay-quantum-ms") == (id == "gif" ? 10 : 1));
+        assert (animation.get_int_member ("delay-quantum-ms") == (id == "png" ? 0 : id == "gif" ? 10 : 1));
+        assert (animation.get_boolean_member ("rational-delays") == (id == "png"));
         assert (animation.get_int_member ("max-frames") == (id == "png" ? 1024 : 128));
         assert (animation.get_int_member ("max-frame-pixels") ==
             (id == "heif" ? 16777216 : 33554432));
@@ -357,12 +358,6 @@ private void verify_policy_validation () {
     options.format = "avif";
     options.hdr_representation = "hlg";
     options.metadata = "remove-all";
-    options.peak_luminance_nits = 2000;
-    assert_invalid (options);
-    options.peak_luminance_nits = 1000;
-    options.reference_white_nits = 1200;
-    assert_invalid (options);
-    options.reference_white_nits = 203;
     options.bit_depth = 10;
     try {
         options.validate ();
@@ -497,8 +492,8 @@ int main (string[] args) {
     check_options ("ktx", false, 8, true, "astc-linear-5x4");
     check_options ("ktx2", false, 8, true, "astc-srgb-12x10");
     check_options ("ktx", true, 16, false, "astc-hdr-4x4");
-    check_options ("exr", true, 32, true, "tiled-mipmaps", true);
-    check_options ("exr", true, 32, true, "tiled-ripmaps", true);
+    check_options ("exr", true, 32, false, "tiled-mipmaps", true);
+    check_options ("exr", true, 32, false, "tiled-ripmaps", true);
     check_options ("ktx2", true, 16, true, "astc-hdr-4x4");
     check_options ("ktx2", true, 16, true, "astc-hdr-12x12");
     check_options ("dds", true, 16, false, "astc-hdr-4x4");

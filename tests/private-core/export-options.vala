@@ -33,10 +33,6 @@ namespace ImageKit {
         public string dynamic_range { get; set; default = "legacy"; }
         /** HDR representation, including JPEG XL scalar and RGB gain-map profiles. */
         public string hdr_representation { get; set; default = "legacy"; }
-        /** Absolute luminance assigned to one working reference-white unit. */
-        public double reference_white_nits { get; set; default = WorkingColor.REFERENCE_WHITE_NITS; }
-        /** Maximum permitted direct-HDR channel luminance; zero selects the transfer default. */
-        public double peak_luminance_nits { get; set; }
         /** Direct HDR gamut and highlight policy: reject, clip, or compress. */
         public string hdr_gamut_policy { get; set; default = "reject"; }
         /** Mastering-display primaries preset (D65), or none to omit static metadata. */

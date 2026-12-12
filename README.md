@@ -1,10 +1,10 @@
 # Majoris-Image
 
-**Product version:** 0.1.34 · **Installed API/ABI:** 4 (library version 4.1.0)  
+**Product version:** 0.1.39 · **Installed API/ABI:** 4 (library version 4.2.0)  
 **Platform:** Debian 13 (Trixie) / Majoris OS · **License:** GPL-3.0-or-later  
-**Status:** Production qualification candidate; the Codex-tested 0.1.30 baseline (102 Meson regressions, 117 source-policy tests and 45 benchmarks) must be requalified after these changes.
+**Status:** Production qualification candidate; the Codex-tested 0.1.34 baseline (103 Meson regressions, 123 source-policy tests and 45 benchmarks) must be requalified after these changes.
 
-Version 0.1.34 adds independent candidate qualification and installed public metadata, PNG compression and introspection checks. Version 0.1.33 retains the 0.1.32 typed conversion parameters and adds bounded canvas scheduling improvements, avoids unused editable metadata staging, and extends optional worker memory diagnostics. See [performance and fidelity closure](docs/performance-fidelity.md) and [standard conversion options](docs/standard-conversion-options.md).
+Version 0.1.39 separates candidate application integration from publication, validates live library identities, and rechecks the raw matched performance evidence at final target qualification. See [consumer integration](docs/consumer-integration.md) and [target qualification](docs/target-qualification.md). Version 0.1.38 optimizes mutable snapshot transfer, native raster ownership and canvas dirty-tile scheduling, and expands matched performance qualification. See [performance and fidelity closure](docs/performance-fidelity.md). Version 0.1.37 improves selected-frame color and metadata fidelity. See [automatic fidelity](docs/automatic-fidelity.md). Version 0.1.36 preserves native APNG rational delays and provides source-aware ordinary parameter discovery using the actual conversion planner. See [conversion correctness](docs/conversion-correctness.md). Version 0.1.35 removes native JPEG XL tone authoring, configurable output luminance, and OpenEXR named-plane and generated resolution-level authoring. See [physical authoring retirement](docs/authoring-retirement.md). Version 0.1.34 adds independent candidate qualification and installed public metadata, PNG compression and introspection checks. Version 0.1.33 retains the 0.1.32 typed conversion parameters and adds bounded canvas scheduling improvements, avoids unused editable metadata staging, and extends optional worker memory diagnostics. See [performance and fidelity closure](docs/performance-fidelity.md) and [standard conversion options](docs/standard-conversion-options.md).
 
 Majoris-Image is a reusable GTK4 image component with a headless GLib/GObject
 core. It is intended for Photos, Files, Paintbrush, and other consumers that
@@ -206,8 +206,8 @@ meson compile -C build-headless
 dpkg-buildpackage -us -uc -b
 ```
 
-Debian uses epoch `1:0.1.34` so upgrades from the reference 2.0.1 package remain
-monotonic. The source product version is `0.1.34`. The packages include `libmajoris-image4`, `libmajoris-image-gtk4-4`,
+Debian uses epoch `1:0.1.39` so upgrades from the reference 2.0.1 package remain
+monotonic. The source product version is `0.1.39`. The packages include `libmajoris-image4`, `libmajoris-image-gtk4-4`,
 `libmajoris-image-dev`, `majoris-image-worker` and
 `majoris-image-thumbnailer`. The full profile needs a Majoris-provided or compatible Debian 13 backport
 of libuhdr >= 2.0.2, built with HEIF/AVIF support; the Debian package index

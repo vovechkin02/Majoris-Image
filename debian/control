@@ -29,7 +29,7 @@ Description: shared sandboxed image processing library
 Package: libmajoris-image-gtk4-4
 Architecture: any
 Multi-Arch: same
-Depends: ${shlibs:Depends}, ${misc:Depends}
+Depends: ${shlibs:Depends}, ${misc:Depends}, libmajoris-image4 (= ${binary:Version})
 Breaks: libmajoris-image-gtk4-1 (>= 2.0.0~)
 Replaces: libmajoris-image-gtk4-1 (>= 2.0.0~)
 Recommends: glycin-loaders
@@ -52,7 +52,7 @@ Description: isolated Majoris Image decoding worker
 Package: majoris-image-thumbnailer
 Section: graphics
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}
+Depends: ${shlibs:Depends}, ${misc:Depends}, libmajoris-image4 (= ${binary:Version})
 Suggests: glycin-loaders, libheif-plugin-libde265, libheif-plugin-dav1d
 Description: desktop thumbnail generator using Majoris Image
  Generates color-managed PNG thumbnails for supported image formats using

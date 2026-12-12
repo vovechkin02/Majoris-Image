@@ -67,6 +67,10 @@ namespace ImageKit {
         public int64 frame_timestamp_us { get; set; }
         /** Duration of the timed-sequence frame in microseconds. */
         public int64 frame_duration_us { get; set; }
+        /** Exact APNG source delay numerator when available. */
+        internal int delay_numerator;
+        /** Effective APNG source delay denominator; zero denotes unavailable. */
+        internal int delay_denominator;
         /** Whether the source is vector-based rather than solely raster pixels. */
         public bool vector { get; set; }
         /** Whether the backend supports decoding a region of the source. */
@@ -116,6 +120,10 @@ namespace ImageKit {
             var node = Json.gobject_serialize (this);
             var object = node.get_object ();
             object.set_int_member ("protocol-version", 1);
+            if (delay_denominator != 0) {
+                object.set_int_member ("delay-numerator", delay_numerator);
+                object.set_int_member ("delay-denominator", delay_denominator);
+            }
             rename_json_member (object, PROPERTY_MANAGED, WIRE_MANAGED);
             rename_json_member (object, PROPERTY_DIAGNOSTIC, WIRE_DIAGNOSTIC);
             var generator = new Json.Generator ();
@@ -141,6 +149,22 @@ namespace ImageKit {
             var version = object.get_member ("protocol-version");
             if (version == null || version.get_value_type () != typeof (int64) || version.get_int () != 1) {
                 throw new ImageError.INVALID_RESPONSE ("Unsupported decoder manifest version");
+            }
+            int numerator = 0;
+            int denominator = 0;
+            if (object.has_member ("delay-numerator") || object.has_member ("delay-denominator")) {
+                var num = object.get_member ("delay-numerator");
+                var den = object.get_member ("delay-denominator");
+                if (num == null || den == null || num.get_node_type () != Json.NodeType.VALUE ||
+                    den.get_node_type () != Json.NodeType.VALUE || num.get_value_type () != typeof (int64) ||
+                    den.get_value_type () != typeof (int64) || num.get_int () < 0 ||
+                    num.get_int () > 65535 || den.get_int () < 1 || den.get_int () > 65535) {
+                    throw new ImageError.INVALID_RESPONSE ("Invalid source rational frame delay");
+                }
+                numerator = (int) num.get_int ();
+                denominator = (int) den.get_int ();
+                object.remove_member ("delay-numerator");
+                object.remove_member ("delay-denominator");
             }
             object.remove_member ("protocol-version");
             object.remove_member ("capabilities");
@@ -169,6 +193,12 @@ namespace ImageKit {
                     result.depth > 64 || result.loader == "") {
                 throw new ImageError.INVALID_RESPONSE ("Invalid image dimensions, page count, precision or decoder");
             }
+            if (denominator != 0 && (result.loader != "apng-native" ||
+                result.frame_duration_us != ((int64) numerator * 1000000 + denominator / 2) / denominator)) {
+                throw new ImageError.INVALID_RESPONSE ("Inconsistent source rational frame delay");
+            }
+            result.delay_numerator = numerator;
+            result.delay_denominator = denominator;
             return result;
         }
 #endif

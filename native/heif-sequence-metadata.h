@@ -11,4 +11,8 @@ bool image_heif_sequence_metadata_write(const char *path, unsigned count,
 bool image_heif_sequence_metadata_read(const char *path, unsigned count, unsigned index,
     ImageHdrPngMetadata *metadata);
 
+/** Reads a bounded, unedited source track with ordinary shared sample descriptions. */
+bool image_heif_sequence_source_metadata_read(const char *path, unsigned count, unsigned index,
+    ImageHdrPngMetadata *metadata);
+
 #endif

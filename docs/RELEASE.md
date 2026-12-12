@@ -1,4 +1,4 @@
-# Release readiness — Majoris-Image 0.1.34
+# Release readiness — Majoris-Image 0.1.39
 
 ImageKit is a reusable image display, conversion, crop and mutable canvas component. Its existing
 viewing and conversion format inventory and native codecs are retained.
@@ -108,7 +108,20 @@ because the logs are shared. Candidate mode does not relax the formal release
 or publication requirements; rerun the full release gate once its external
 inputs are available. The existing 39 mandatory performance observations are
 unchanged. The PNG diagnostic is additional correctness evidence, not a new
-latency acceptance threshold.
+latency acceptance threshold in candidate qualification. The separate matched
+performance gate in 0.1.38 additionally requires 41 workloads, including nine
+raster/canvas phases, three separate process RSS peaks, and five PNG-level
+timings with decoded pixel fingerprints and encoded sizes. See
+[performance and fidelity closure](performance-fidelity.md#0138-matched-performance-and-consolidation-pass).
+
+The candidate packages may also be used for independent actual application
+integration recording; see [candidate application integration](target-qualification.md#candidate-application-integration).
+This is not formal target or publication evidence. Formal target validation
+now recomputes the 41-workload comparison from both hash-bound measurement
+files; retain those files together with the matched report. The installed
+consumer runner requires matching Core and GTK pkg-config API versions of at
+least 4.2.0. Runtime package dependencies prevent mixed Core/GTK/worker/
+thumbnailer versions during ordinary Debian package installation.
 
 ## Clean source packaging
 
@@ -182,3 +195,17 @@ The release owner must retain the complete original evidence, verify its
 provenance, approve the remaining documented format limits, and publish the
 exact checked artifacts using the organization's distribution/signing process.
 No final evidence has been fabricated for this source archive.
+
+## 0.1.35 candidate status
+
+The 0.1.34 Codex candidate software qualification applies to the previous source
+revision, not this release. Repeat native compilation, the complete candidate
+qualification and installed regressions for the revised worker and native
+codecs. Source-policy and archive checks alone do not establish native success.
+See [physical authoring retirement](authoring-retirement.md).
+
+## 0.1.36 candidate status
+
+Requalify the updated exact APNG staging transport and source-aware parameter
+queries, including installed conversion and introspection regressions. The
+0.1.34 compiled evidence does not qualify 0.1.35 or 0.1.36.

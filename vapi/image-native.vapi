@@ -61,10 +61,6 @@ namespace ImageNative {
     [CCode (cname = "image_codec_jpeg_precision_write")]
     public bool jpeg_precision_write (Vips.Image image, string path, int depth,
         int quality, bool lossless) throws GLib.Error;
-    /** Writes an OpenEXR layout with an explicit reference-white luminance. */
-    [CCode (cname = "image_codec_exr_encode_layout_white")]
-    public bool exr_encode_layout_white (Vips.Image image, string path, int depth,
-        string layout, double white_nits) throws GLib.Error;
     /** Writes an explicit OpenEXR sample and storage layout. */
     [CCode (cname = "image_codec_exr_encode_layout")]
     public bool exr_encode_layout (Vips.Image image, string path, int depth,

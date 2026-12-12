@@ -368,14 +368,35 @@ private async void verify_other_compression (ImageConverter converter, DecoderRe
     }
 }
 
+/** Extracts an exact frame delay from the output's APNG control records. */
+private uint32 apng_delay_record (Bytes bytes, int frame) {
+    unowned uint8[] data = bytes.get_data ();
+    var index = 0;
+    for (var offset = 8; offset <= data.length - 12;) {
+        var length = tiff_uint (data, offset, 4, false);
+        assert (length <= data.length - offset - 12);
+        if (data[offset + 4] == 'f' && data[offset + 5] == 'c' &&
+            data[offset + 6] == 'T' && data[offset + 7] == 'L') {
+            assert (length == 26);
+            if (index == frame) {
+                return tiff_uint (data, offset + 28, 4, false);
+            }
+            index++;
+        }
+        offset += (int) length + 12;
+    }
+    assert_not_reached ();
+}
+
 /** Verifies that the final APNG writer applies the requested level and preserves frame timing. */
 private async void verify_apng_compression (ImageConverter converter, DecoderRegistry decoder,
                                             File directory) throws Error {
+    // Independently encoded delays are 1/60 and 1/2000 second, not whole milliseconds.
     var bytes = new Bytes (Base64.decode (
         "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAACGFjVEwAAAACAAAAA2qEwsoAAAAa" +
-        "ZmNUTAAAAAAAAAAgAAAAIAAAAAAAAAAAAGQD6AAAcyZw9wAAAENJREFUeJzt1KENAEAMQlH2X5rb" +
+        "ZmNUTAAAAAAAAAAgAAAAIAAAAAAAAAAAAAEAPAAAusG6yAAAAENJREFUeJzt1KENAEAMQlH2X5rb" +
         "gIpegugXOEieQpKc4iEf9gAAAKgDcsdD9nsAAAD0AfUjAgAAQB2QOxeeEACA44AHQbX4agv1IRcA" +
-        "AAAaZmNUTAAAAAEAAAAgAAAAIAAAAAAAAAAAAJYD6AAA2qGZHgAAAEdmZEFUAAAAAnic7dSxDQAA" +
+        "AAAaZmNUTAAAAAEAAAAgAAAAIAAAAAAAAAAAAAEH0AAAHJ1BYQAAAEdmZEFUAAAAAnic7dSxDQAA" +
         "CAJB9l8aN8DCQhO/oJN4FbLkFDWZ9gUAAIADADul+zHtAwAA4AIgX3xYQgAAAKwPEQAAAHYBBQV1" +
         "+GoxIB07AAAAAElFTkSuQmCC"));
     var source = yield decoder.open (yield ImageSource.from_bytes (bytes));
@@ -389,6 +410,8 @@ private async void verify_apng_compression (ImageConverter converter, DecoderReg
             options.compression_level = level;
             yield converter.convert_complete_document (source, target, options);
             var encoded = yield target.load_bytes_async (null, null);
+            assert (apng_delay_record (encoded, 0) == ((1u << 16) | 60u));
+            assert (apng_delay_record (encoded, 1) == ((1u << 16) | 2000u));
             if (level == 0) {
                 plain_size = encoded.get_size ();
             } else {
@@ -403,6 +426,18 @@ private async void verify_apng_compression (ImageConverter converter, DecoderReg
                 assert (expected.preview.bytes.compare (actual.preview.bytes) == 0);
             }
         }
+        var incompatible = directory.get_child ("fractional-delay.webp");
+        var before = yield target.load_bytes_async (null, null);
+        try {
+            yield converter.convert_complete_document (source, incompatible,
+                new ConversionOptions (ImageFormat.WEBP));
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            assert (error.message.length > 0);
+        }
+        assert (!incompatible.query_exists ());
+        var after = yield target.load_bytes_async (null, null);
+        assert (before.compare (after) == 0);
     } finally {
         FileUtils.unlink (target.get_path ());
     }
@@ -599,6 +634,16 @@ private async void verify_matrix (bool require_gain_map) throws Error {
         var hdr_source = new ImageSource (hdr_file);
         var hdr = yield decoder.open (hdr_source, decode);
         assert (hdr.width == 128 && hdr.height == 128 && hdr.hdr && hdr.preview.width < 128);
+        var jxl = new ConversionOptions (ImageFormat.JPEG_XL);
+        var depths = converter.supported_sample_depths (hdr, jxl);
+        assert (SampleDepth.BIT_16 in depths && !(SampleDepth.BIT_32 in depths));
+        assert (jxl.sample_depth == SampleDepth.AUTOMATIC);
+        assert (converter.supports_quality (hdr, jxl));
+        assert (!(ConversionColorSpace.SRGB in converter.supported_color_spaces (hdr, jxl)));
+        var sdr_jxl = new ConversionOptions (ImageFormat.JPEG_XL);
+        sdr_jxl.compression = CompressionPolicy.LOSSLESS;
+        assert (!converter.supports_quality (sdr, sdr_jxl));
+        assert (CompressionPolicy.LOSSLESS in converter.supported_compression_policies (sdr, sdr_jxl));
         var hdr_before = yield hdr_file.load_bytes_async (null, null);
         yield verify_rejected_conversion (converter, hdr, directory);
         var outputs = yield new FormatRegistry ().installed_outputs ();

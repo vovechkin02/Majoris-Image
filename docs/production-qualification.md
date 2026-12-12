@@ -173,3 +173,32 @@ Actual application repositories, licensed corpus, authorized maintainer,
 matched performance measurements and physical HDR/GPU/stylus qualification
 remain outstanding. Remaining private specialist paths are outside this
 qualification-focused change and remain documented in authoring-retirement.md.
+
+
+## 0.1.39: actual application integration readiness
+
+Candidate software evidence can now initialize an explicitly candidate-only
+application worksheet. The same four application identity, scenario and
+performance validators are used as in formal target qualification. Candidate
+checks neither require nor claim calibrated physical display or matched GPU
+measurements and never emit formal target evidence. Live library capture
+checks mapped device and inode against installed files, rather than trusting
+path strings alone. Recapture clears prior observations for the affected app.
+
+The matched runner fingerprints the raw reference and candidate measurements.
+Formal target validation checks both attached files and repeats the existing
+41-workload comparison; no regression thresholds have been relaxed. Debian
+GTK and thumbnailer runtime dependencies now require the exact Core package
+version, complementing the existing exact worker and development dependencies.
+Installed consumers require compatible, matching 4.2.0-or-newer API versions.
+
+Local verification: 130 Python release-policy tests pass, including new
+candidate profile separation, incomplete/tampered matched evidence rejection,
+and mixed installed API version rejection. Declaration documentation and
+source packaging checks pass. No native build, installed-package execution,
+real application integration, matched performance or physical hardware
+measurement was performed locally. Meson, valac and the development stack
+are unavailable; the consuming application repositories and external release
+prerequisites were not supplied. Previously compiled 0.1.34 evidence is
+historical and does not qualify this release. Remaining scope and fidelity
+limitations from prior priorities are unchanged.

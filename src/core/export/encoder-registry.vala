@@ -254,9 +254,9 @@ namespace ImageKit {
             var capability = settings.descriptor ();
             if ((settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
                 !(editable && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE)) ||
-                capability.is_coefficient_export (settings) || settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS) {
+                capability.is_coefficient_export (settings)) {
                 throw new ImageError.EXPORT (
-                    "Media-frame export requires removed metadata and 203-nit reference white");
+                    "Media-frame export requires compatible metadata and ordinary raster encoding");
             }
             transform?.validate ();
             return (transform ?? new RenderOptions ()).copy ();
@@ -675,11 +675,6 @@ namespace ImageKit {
             var capability = settings.descriptor ();
             if (pages) {
                 capability.validate_collection (settings, document.hdr);
-                if (EncoderLayouts.uses_named_exr_channels (capability, settings) &&
-                    (count != EncoderLayouts.named_exr_channel_count (capability, settings) ||
-                        (transform != null && !transform.is_default ()))) {
-                    throw new ImageError.EXPORT ("Named OpenEXR requires one unedited source page per channel");
-                }
                 var layout = EncoderLayouts.texture_layout_name (capability, settings);
                 if ((layout == "cubemap" && count != 6) ||
                     (layout == "mip-chain" && (count < 2 || count > 15)) ||
@@ -779,8 +774,7 @@ namespace ImageKit {
                 normalized.compression = settings.compression;
                 if (resolved.hdr && !linear_pages) {
                     normalized.set_representation_mode (capability.representation (settings));
-                    normalized.reference_white_nits = settings.reference_white_nits;
-                    normalized.peak_luminance_nits = settings.peak_luminance_nits;
+
                     normalized.set_gamut_mode (settings.gamut_mode ());
                     if (!tiff_items) {
                         normalized.set_mastering_mode (settings.mastering_mode ());
@@ -844,13 +838,12 @@ namespace ImageKit {
         private async void require_export_profile (EncoderSettings settings, Cancellable stop)
                                                     throws Error {
             var format = settings.descriptor ();
-            if (EncoderLayouts.is_texture_layout (format, settings) ||
-                EncoderLayouts.uses_named_exr_channels (format, settings)) {
-                throw new ImageError.EXPORT ("Texture layouts and named channels require collection export");
+            if (EncoderLayouts.is_texture_layout (format, settings)) {
+                throw new ImageError.EXPORT ("Texture layouts require collection export");
             }
             var tiff_metadata = format.kind == ImageFormat.TIFF &&
                 (settings.has_hdr_metadata () || settings.retain_hdr_mastering);
-            var exr_white = format.kind == ImageFormat.OPEN_EXR && settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS;
+
             var advanced_texture = EncoderLayouts.supports_advanced_textures (format) &&
                 (settings.compression == "bc7-mode6" || settings.output_hdr (false) ||
                     settings.range_mode () == ExportRangeMode.PRESERVE);
@@ -881,7 +874,7 @@ namespace ImageKit {
                 tiff_extended || bc_data || bc_signed || ktx2_bc || bmp_rle ||
                 bc_supercompression || icns_indexed || settings.measures_hdr_light () ||
                 settings.uses_extended_gain_map_profile () || format.is_png_gain_map (settings);
-            if (!needs_variant && !tiff_metadata && !exr_white) {
+            if (!needs_variant && !tiff_metadata) {
                 return;
             }
             var parser = new Json.Parser ();
@@ -889,9 +882,6 @@ namespace ImageKit {
             var root = parser.get_root ().get_object ();
             if (tiff_metadata && !root.get_boolean_member_with_default ("tiff-icc-static-hdr", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for TIFF HDR metadata");
-            }
-            if (exr_white && !root.get_boolean_member_with_default ("exr-reference-white", false)) {
-                throw new ImageError.CODEC_MISSING ("Update the worker for OpenEXR reference white");
             }
             if (!needs_variant) {
                 return;
@@ -937,13 +927,9 @@ namespace ImageKit {
                 !root.get_boolean_member_with_default ("webp-animation-metadata", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for WebP animation metadata");
             }
-            if (pages && id == "exr" && settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS &&
-                !root.get_boolean_member_with_default ("exr-reference-white", false)) {
-                throw new ImageError.CODEC_MISSING ("Update the worker for OpenEXR reference white");
-            }
             if (pages && EncoderLayouts.needs_parity_closure (format, settings) &&
                 !root.get_boolean_member_with_default ("priority2-parity-closure", false)) {
-                throw new ImageError.CODEC_MISSING ("Update the worker for named channels and linear BC7");
+                throw new ImageError.CODEC_MISSING ("Update the worker for linear BC7");
             }
             if (pages && EncoderLayouts.needs_final_layouts (format, settings, true) &&
                 !root.get_boolean_member_with_default ("priority2-final-layouts", false)) {
@@ -1115,7 +1101,7 @@ namespace ImageKit {
             }
         }
 
-        /** Writes a bounded IAS1 stream of normalized PNG, TIFF, or OpenEXR images. */
+        /** Writes a bounded IAS1 or IAS2 stream of normalized PNG, TIFF, or OpenEXR images. */
         private async void stage_animation (ImageDocument document, int first, int count,
                                             string path, EncoderSettings settings,
                                             EncoderSettings resolved, RenderOptions recipe,
@@ -1144,7 +1130,8 @@ namespace ImageKit {
                     staged = yield snapshot_source (input, stop);
                     yield document.verify_export_source (stop);
                 }
-                stream.put_uint32 (EncoderFormat.ANIMATION_MAGIC, stop);
+                stream.put_uint32 (!pages && capability.kind == ImageFormat.PNG ?
+                    EncoderFormat.APNG_ANIMATION_MAGIC : EncoderFormat.ANIMATION_MAGIC, stop);
                 stream.put_uint32 ((uint32) count, stop);
                 stream.put_uint32 ((uint32) loops, stop);
                 for (var offset = 0; offset < count; offset++) {
@@ -1185,8 +1172,8 @@ namespace ImageKit {
                         }
                         int64 duration_us = probe.frame_duration_us > 0 ? probe.frame_duration_us :
                             (int64) probe.frame_duration_ms * 1000;
-                        int64 duration_ms = pages ? 0 :
-                            capability.sequence_delay (duration_us);
+                        uint32 delay_record = pages ? 0 : capability.sequence_delay_record (duration_us,
+                            probe.delay_numerator, probe.delay_denominator);
                         int64 frame_pixels = (int64) probe.width * probe.height;
                         total_pixels += frame_pixels;
                         if (frame_pixels > (pages ? EncoderFormat.MAX_ANIMATION_PIXELS :
@@ -1200,7 +1187,7 @@ namespace ImageKit {
                             capability.sequence_byte_limit () - total_bytes - 8);
                         total_bytes += 8 + (yield WorkerClient.append_sequence_frame (
                             frame_output + "." + still.format, stream, limit,
-                            (uint32) duration_ms, stop));
+                            delay_record, stop));
                     } finally {
                         if (frame_output != null) {
                             WorkerClient.cleanup (frame_output);

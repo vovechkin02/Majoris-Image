@@ -547,7 +547,7 @@ namespace ImageKit {
                             var token = original.get_string_element (option);
                             if (token.contains ("astc-srgb-") || token.contains ("astc-linear-") ||
                                 token.has_suffix ("-balanced") ||
-                                token in new string[] { "source-channels", "tiled-mipmaps", "tiled-ripmaps" }) {
+                                token == "source-channels") {
                                 continue;
                             }
                             filtered.add_string_element (token);
@@ -674,7 +674,6 @@ namespace ImageKit {
             catalog.set_boolean_member ("jxl-gain-map", jxl_gain_map);
             catalog.set_boolean_member ("jxl-gain-map-profiles", supports_jxl_profiles);
             catalog.set_boolean_member ("jxl-gain-map-hlg", supports_jxl_hlg);
-            catalog.set_boolean_member ("exr-reference-white", read_capability (object, "exr-reference-white"));
             catalog.set_boolean_member ("source-metadata", source_metadata);
             catalog.set_array_member ("encoders", result);
             var node = new Json.Node (Json.NodeType.OBJECT);

@@ -196,12 +196,14 @@ namespace ImageKit {
         }
 #endif
 
+#if !CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Tests whether normalized recipe parameters equal the unedited defaults. */
         internal bool is_default () {
             // The comparison runs on a validated copy after crop and sampling are normalized.
             return version == 2 && turns == 0 && !nearest_neighbor && !flip_x && !flip_y &&
                 crop_x == 0 && crop_y == 0 && crop_width == 1 && crop_height == 1;
         }
+#endif
 
 #if CORE_WORKER_CLIENT || WORKER_PROCESS || RENDER_OPTIONS_TEST || RENDER_OPTIONS_BENCHMARK
         /** Preserves JSON-GLib default-equivalence when copying a float adjustment. */

@@ -32,20 +32,6 @@ static gboolean read_basic_info(const char *path, JxlBasicInfo *info)
     return ok;
 }
 
-/** Verifies explicitly authored tone metadata using the actual encoded basic header. */
-static gboolean verify_tone(const char *path, const JxlBasicInfo *expected)
-{
-    JxlBasicInfo actual = {0};
-    return read_basic_info(path, &actual) && actual.xsize == expected->xsize &&
-        actual.ysize == expected->ysize && actual.bits_per_sample == expected->bits_per_sample &&
-        actual.exponent_bits_per_sample == expected->exponent_bits_per_sample &&
-        image_codec_jxl_tone_matches(expected->intensity_target, actual.intensity_target) &&
-        image_codec_jxl_tone_matches(expected->min_nits, actual.min_nits) &&
-        actual.min_nits <= expected->min_nits &&
-        image_codec_jxl_tone_matches(expected->linear_below, actual.linear_below) &&
-        expected->relative_to_max_display == actual.relative_to_max_display;
-}
-
 /** Attaches native luminance metadata to a decoded still without asserting its color state. */
 gboolean image_codec_annotate_jxl_tone(VipsImage *image, const char *path)
 {
@@ -64,9 +50,9 @@ gboolean image_codec_annotate_jxl_tone(VipsImage *image, const char *path)
     return TRUE;
 }
 
-/** Encodes floating-point JPEG XL with optional native tone-mapping metadata. */
-gboolean image_codec_jxl_encode_tone(VipsImage *image, const char *path, int depth, int quality,
-    gboolean lossless, double minimum, double threshold, gboolean relative, GError **error)
+/** Encodes floating-point JPEG XL with automatically derived intensity metadata. */
+gboolean image_codec_jxl_encode(VipsImage *image, const char *path, int depth, int quality,
+    gboolean lossless, GError **error)
 {
     if (!image || !path) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
@@ -122,22 +108,9 @@ gboolean image_codec_jxl_encode_tone(VipsImage *image, const char *path, int dep
     }
     info.uses_original_profile = JXL_TRUE;
     info.intensity_target = IMAGE_WORKING_WHITE_NITS * peak;
-    if ((minimum > 0 && (!lossless || depth != 32)) ||
-        !image_codec_jxl_tone_valid(info.intensity_target, minimum, threshold, relative)) {
+    if (!isfinite(info.intensity_target) || info.intensity_target <= 0) {
         goto fail;
     }
-    if (minimum > 0) {
-        for (size_t i = 0; i < size / sizeof(float); i += linear->Bands) {
-            double light = IMAGE_WORKING_WHITE_NITS * (.2126 * samples[i] + .7152 * samples[i + 1] +
-                .0722 * samples[i + 2]);
-            if (light < minimum) {
-                goto fail;
-            }
-        }
-    }
-    info.min_nits = minimum;
-    info.linear_below = threshold;
-    info.relative_to_max_display = relative;
     if (JxlEncoderSetBasicInfo(encoder, &info) != JXL_ENC_SUCCESS) {
         goto fail;
     }
@@ -188,11 +161,6 @@ done:
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
                             "JPEG XL output could not be closed");
     }
-    if (ok && (minimum != 0 || threshold != 0 || relative) && !verify_tone(path, &info)) {
-        ok = FALSE;
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                            "JPEG XL tone-mapping metadata changed during encoding");
-    }
     if (encoder) {
         JxlEncoderDestroy(encoder);
     }
@@ -201,28 +169,19 @@ done:
     return ok;
 }
 
-/** Preserves the original floating-point encoder and its default metadata. */
-gboolean image_codec_jxl_encode(VipsImage *image, const char *path, int depth, int quality,
-                                gboolean lossless, GError **error)
-{
-    return image_codec_jxl_encode_tone(image, path, depth, quality, lossless, 0, 0, FALSE, error);
-}
-
-/** Encodes transfer-coded JPEG XL with optional native tone-mapping metadata. */
-gboolean image_codec_jxl_direct_encode_tone(VipsImage *image, const char *path, int transfer,
+/** Encodes transfer-coded JPEG XL with automatically derived intensity metadata. */
+gboolean image_codec_jxl_direct_encode(VipsImage *image, const char *path, int transfer,
     double white_nits, double peak_nits, int quality, gboolean lossless, const char *policy,
-    double minimum, double threshold, gboolean relative, GError **error)
+    GError **error)
 {
     double target = transfer == 16 ? 10000 : 1000;
     if (!image || !path || !policy || (transfer != 16 && transfer != 18) ||
         quality < 1 || quality > 100 || image->BandFmt != VIPS_FORMAT_FLOAT ||
         (image->Bands != 3 && image->Bands != 4) || image->Xsize < 1 || image->Ysize < 1 ||
         image->Xsize > 32768 || image->Ysize > 32768 ||
-        (guint64)image->Xsize * image->Ysize > 33554432 ||
-        (minimum > 0 && !lossless) ||
-        !image_codec_jxl_tone_valid(target, minimum, threshold, relative)) {
+        (guint64)image->Xsize * image->Ysize > 33554432) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                            "Invalid direct JPEG XL raster or tone-mapping metadata");
+                            "Invalid direct JPEG XL raster or settings");
         return FALSE;
     }
     JxlEncoder *encoder = JxlEncoderCreate(NULL);
@@ -251,10 +210,6 @@ gboolean image_codec_jxl_direct_encode_tone(VipsImage *image, const char *path, 
             for (int c = 0; c < 3; c++) {
                 guint16 code = (guint16)lround(codes[c] * 65535);
                 *out++ = code;
-                codes[c] = code / 65535.0;
-            }
-            if (minimum > 0 && image_codec_hdr_code_luminance(codes, transfer) < minimum) {
-                goto done;
             }
             if (image->Bands == 4) {
                 *out++ = (guint16)lround(CLAMP(pixel[3], 0, 1) * 65535);
@@ -271,9 +226,6 @@ gboolean image_codec_jxl_direct_encode_tone(VipsImage *image, const char *path, 
     info.alpha_bits = image->Bands == 4 ? 16 : 0;
     info.uses_original_profile = JXL_TRUE;
     info.intensity_target = target;
-    info.min_nits = minimum;
-    info.linear_below = threshold;
-    info.relative_to_max_display = relative;
     JxlColorEncoding color;
     JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
     color.primaries = JXL_PRIMARIES_2100;
@@ -314,9 +266,6 @@ done:
     if (file && fclose(file)) {
         ok = FALSE;
     }
-    if (ok && (minimum != 0 || threshold != 0 || relative)) {
-        ok = verify_tone(path, &info);
-    }
     if (encoder) {
         JxlEncoderDestroy(encoder);
     }
@@ -327,15 +276,6 @@ done:
                             "Direct HDR JPEG XL encoding failed");
     }
     return ok;
-}
-
-/** Preserves the original direct encoder and its transfer-defined defaults. */
-gboolean image_codec_jxl_direct_encode(VipsImage *image, const char *path, int transfer,
-    double white_nits, double peak_nits, int quality, gboolean lossless, const char *policy,
-    GError **error)
-{
-    return image_codec_jxl_direct_encode_tone(image, path, transfer, white_nits, peak_nits,
-        quality, lossless, policy, 0, 0, FALSE, error);
 }
 
 /** Reads a still JPEG XL carrying an original PQ or HLG RGB color encoding. */

@@ -6,6 +6,7 @@
 #include <glib/gstdio.h>
 
 #include <jxl/decode.h>
+#include <jxl/encode.h>
 #include <libheif/heif.h>
 
 #include "bridge.h"
@@ -579,56 +580,67 @@ static void hdr_jxl_roundtrip(void)
     g_free(dir);
 }
 
-/** Verifies native JPEG XL tone metadata and rejection of an inaccurate lower bound. */
+/** Verifies decoding of source tone metadata written independently using libjxl. */
 static void jxl_tone_metadata(void)
 {
     g_autoptr(GError) error = NULL;
     g_autofree char *dir = g_dir_make_tmp("imagekit-jxl-tone-XXXXXX", &error);
     g_assert_no_error(error);
     g_autofree char *path = g_build_filename(dir, "tone.jxl", NULL);
-    g_autoptr(VipsImage) input = constant_image(2, FALSE);
-    vips_image_set_int(input, "majoris-image-working-linear", 1);
-    const int transfers[] = {8, 16, 18};
-    for (unsigned i = 0; i < G_N_ELEMENTS(transfers); i++) {
-        int transfer = transfers[i];
-        gboolean relative = transfer == 18;
-        double threshold = relative ? .25 : 100;
-        gboolean written = transfer == 8 ?
-            image_codec_jxl_encode_tone(input, path, 32, 100, TRUE, 1, threshold,
-                relative, &error) :
-            image_codec_direct_jxl_write_tone(input, path, 16, transfer, 203,
-                transfer == 16 ? 10000 : 1000, 100, TRUE, "reject", 1, threshold,
-                relative, &error);
-        g_assert_no_error(error);
-        g_assert_true(written);
-        g_autofree char *bytes = NULL;
-        gsize size = 0;
-        g_assert_true(g_file_get_contents(path, &bytes, &size, &error));
-        g_assert_no_error(error);
-        JxlDecoder *decoder = JxlDecoderCreate(NULL);
-        g_assert_nonnull(decoder);
-        g_assert_cmpint(JxlDecoderSubscribeEvents(decoder, JXL_DEC_BASIC_INFO), ==,
-            JXL_DEC_SUCCESS);
-        g_assert_cmpint(JxlDecoderSetInput(decoder, (const uint8_t *)bytes, size), ==,
-            JXL_DEC_SUCCESS);
-        JxlDecoderCloseInput(decoder);
-        g_assert_cmpint(JxlDecoderProcessInput(decoder), ==, JXL_DEC_BASIC_INFO);
-        JxlBasicInfo info;
-        g_assert_cmpint(JxlDecoderGetBasicInfo(decoder, &info), ==, JXL_DEC_SUCCESS);
-        g_assert_cmpfloat_with_epsilon(info.min_nits, 1, .002);
-        g_assert_cmpfloat_with_epsilon(info.linear_below, threshold, .002);
-        g_assert_cmpint(info.relative_to_max_display, ==, relative);
-        JxlDecoderDestroy(decoder);
-        g_assert_cmpint(g_unlink(path), ==, 0);
-    }
-    g_assert_false(image_codec_jxl_encode_tone(input, path, 32, 100, TRUE,
-        500, 100, FALSE, &error));
-    g_assert_nonnull(error);
-    g_clear_error(&error);
-    g_assert_false(g_file_test(path, G_FILE_TEST_EXISTS));
+    JxlEncoder *encoder = JxlEncoderCreate(NULL);
+    g_assert_nonnull(encoder);
+    JxlBasicInfo info;
+    JxlEncoderInitBasicInfo(&info);
+    info.xsize = 2;
+    info.ysize = 1;
+    info.bits_per_sample = 16;
+    info.num_color_channels = 3;
+    info.uses_original_profile = JXL_TRUE;
+    info.intensity_target = 1000;
+    info.min_nits = 1;
+    info.linear_below = .25;
+    info.relative_to_max_display = JXL_TRUE;
+    g_assert_cmpint(JxlEncoderSetBasicInfo(encoder, &info), ==, JXL_ENC_SUCCESS);
+    JxlColorEncoding color;
+    JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
+    g_assert_cmpint(JxlEncoderSetColorEncoding(encoder, &color), ==, JXL_ENC_SUCCESS);
+    JxlEncoderFrameSettings *settings = JxlEncoderFrameSettingsCreate(encoder, NULL);
+    g_assert_nonnull(settings);
+    g_assert_cmpint(JxlEncoderSetFrameLossless(settings, JXL_TRUE), ==, JXL_ENC_SUCCESS);
+    const guint16 pixels[] = {32768, 32768, 32768, 65535, 65535, 65535};
+    const JxlPixelFormat format = {3, JXL_TYPE_UINT16, JXL_NATIVE_ENDIAN, 0};
+    g_assert_cmpint(JxlEncoderAddImageFrame(settings, &format, pixels, sizeof(pixels)), ==,
+        JXL_ENC_SUCCESS);
+    JxlEncoderCloseInput(encoder);
+    g_autoptr(GByteArray) encoded = g_byte_array_new();
+    JxlEncoderStatus status;
+    do {
+        guint8 buffer[4096];
+        guint8 *next = buffer;
+        size_t available = sizeof(buffer);
+        status = JxlEncoderProcessOutput(encoder, &next, &available);
+        g_byte_array_append(encoded, buffer, sizeof(buffer) - available);
+    } while (status == JXL_ENC_NEED_MORE_OUTPUT);
+    g_assert_cmpint(status, ==, JXL_ENC_SUCCESS);
+    JxlEncoderDestroy(encoder);
+    g_assert_true(g_file_set_contents(path, (const char *)encoded->data, encoded->len, &error));
+    g_assert_no_error(error);
+    g_autoptr(VipsImage) decoded = vips_image_new_from_file(path, NULL);
+    g_assert_nonnull(decoded);
+    g_assert_true(image_codec_annotate_jxl_tone(decoded, path));
+    double value = 0;
+    int relative = 0;
+    g_assert_cmpint(vips_image_get_double(decoded, "hdr-jxl-minimum-nits", &value), ==, 0);
+    g_assert_cmpfloat_with_epsilon(value, 1, .002);
+    g_assert_cmpint(vips_image_get_double(decoded, "hdr-jxl-linear-below", &value), ==, 0);
+    g_assert_cmpfloat_with_epsilon(value, .25, .002);
+    g_assert_cmpint(vips_image_get_int(decoded, "hdr-jxl-relative-to-max-display", &relative), ==, 0);
+    g_assert_cmpint(relative, ==, 1);
+    g_assert_cmpint(g_unlink(path), ==, 0);
     g_assert_cmpint(g_rmdir(dir), ==, 0);
 }
 
+/** Verifies decoded JPEG XL pixels against the original reference. */
 static void jxl_decoded_reference(gconstpointer data)
 {
     gboolean lossless = GPOINTER_TO_INT(data);
@@ -1060,6 +1072,16 @@ static void icon_collection_roundtrip(void)
             g_assert_cmpint(icon->Xsize, ==, 16 << page);
             g_assert_cmpint(icon->Ysize, ==, 16 << page);
             g_assert_true(vips_image_hasalpha(icon));
+            g_autoptr(VipsImage) copy = NULL;
+            g_assert_cmpint(vips_copy(icon, &copy, NULL), ==, 0);
+            g_clear_object(&icon);
+            double *pixel = NULL;
+            int bands = 0;
+            g_assert_cmpint(vips_getpoint(copy, &pixel, &bands, 7, 7, NULL), ==, 0);
+            g_autofree double *owned_pixel = pixel;
+            g_assert_cmpint(bands, ==, 4);
+            g_assert_cmpfloat_with_epsilon(owned_pixel[0], sample(srgb, 0), 2);
+            g_assert_cmpfloat_with_epsilon(owned_pixel[3], sample(srgb, 3), 2);
         }
         g_unlink(target);
     }

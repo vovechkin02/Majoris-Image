@@ -157,9 +157,16 @@ namespace ImageKit {
 
         /** Captures only tags associated with the selected original still or page. */
         internal static FallbackMetadata read_selected (string source, string output,
-                                                         ImageProbe probe, int page) throws Error {
-            var policy = ExportMetadataMode.COMPATIBLE;
-            if (probe.timed_sequence && probe.mime in new string[] { "image/heif", "image/heic", "image/avif" }) {
+                                                         ImageProbe probe, int page,
+                                                         ExportMetadataMode policy = ExportMetadataMode.COMPATIBLE) throws Error {
+            if (policy == ExportMetadataMode.REMOVE_ALL) {
+                return new FallbackMetadata ();
+            }
+            if ((probe.timed_sequence || probe.animated) &&
+                probe.mime in new string[] { "image/heif", "image/heic", "image/avif" }) {
+                if (policy != ExportMetadataMode.COMPATIBLE) {
+                    throw new ImageError.EXPORT ("Timed item metadata is not independently attested");
+                }
                 return new FallbackMetadata ();
             }
             if (!probe.animated && !probe.timed_sequence &&
@@ -167,8 +174,11 @@ namespace ImageKit {
                 return read_heif_item (source, page, output, policy);
             }
             if (!probe.animated && probe.pages > 1) {
-                if (probe.mime == "image/tiff") {
+                if (probe.mime == "image/tiff" && policy == ExportMetadataMode.COMPATIBLE) {
                     return read_tiff_page (source, page, policy);
+                }
+                if (policy != ExportMetadataMode.COMPATIBLE) {
+                    throw new ImageError.EXPORT ("Select page-local TIFF metadata explicitly");
                 }
                 return new FallbackMetadata ();
             }

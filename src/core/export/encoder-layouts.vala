@@ -175,39 +175,10 @@ namespace ImageKit {
                     block.has_prefix ("astc-hdr-") && block in hdr_texture_compressions (format));
         }
 
-        /** Identifies the named-plane EXR selector, including invalid requests to be rejected. */
-        internal static bool uses_named_exr_channels (EncoderFormat format, EncoderSettings options) {
-            return format.kind == ImageFormat.OPEN_EXR && options.compression.has_prefix ("channels:");
-        }
-
-        /** Returns the number of unique bounded ASCII channel names or rejects the selector. */
-        internal static int named_exr_channel_count (EncoderFormat format, EncoderSettings options) throws Error {
-            var names = options.compression.substring ("channels:".length).split (",");
-            if (names.length < 2 || names.length > 16 || options.compression.length > 540) {
-                throw new ImageError.EXPORT ("Invalid OpenEXR channel count");
-            }
-            for (var index = 0; index < names.length; index++) {
-                if (!Regex.match_simple ("^[A-Za-z0-9_.]{1,32}\\z", names[index])) {
-                    throw new ImageError.EXPORT ("Invalid OpenEXR channel name");
-                }
-                for (var previous = 0; previous < index; previous++) {
-                    if (names[index] == names[previous]) {
-                        throw new ImageError.EXPORT ("Duplicate OpenEXR channel name");
-                    }
-                }
-            }
-            if ("Y" in names ? ("R" in names || "G" in names || "B" in names) :
-                !("R" in names && "G" in names && "B" in names)) {
-                throw new ImageError.EXPORT ("OpenEXR named channels require RGB or Y display channels");
-            }
-            return names.length;
-        }
-
 #if CORE_WORKER_CLIENT
-        /** Identifies profiles requiring the channel authoring and linear BC7 generation. */
+        /** Identifies the linear BC7 profile. */
         internal static bool needs_parity_closure (EncoderFormat format, EncoderSettings options) {
-            return uses_named_exr_channels (format, options) ||
-                (supports_advanced_textures (format) && texture_compression (format, options) == "bc7-linear");
+            return supports_advanced_textures (format) && texture_compression (format, options) == "bc7-linear";
         }
 #endif
 
@@ -219,7 +190,7 @@ namespace ImageKit {
                 (supports_advanced_textures (format) && texture_compression (format, options) in new string[] {
                     "bc7-balanced", "bc6h-ufloat-balanced", "bc6h-sfloat-balanced" }) ||
                 (format.kind == ImageFormat.OPEN_EXR &&
-                options.compression in new string[] { "source-channels", "tiled-mipmaps", "tiled-ripmaps" });
+                options.compression == "source-channels");
         }
 #endif
 
@@ -341,8 +312,7 @@ namespace ImageKit {
             if (format.kind == ImageFormat.OPEN_EXR) {
                 return { "none", "deflate", "lzw", "scanline-none", "scanline-zip", "scanline-rle",
                     "scanline-piz", "tiled", "grayscale", "grayscale-alpha",
-                    "tiled-grayscale", "tiled-grayscale-alpha", "tiled-source-window",
-                    "tiled-mipmaps", "tiled-ripmaps", "source-channels" };
+                    "tiled-grayscale", "tiled-grayscale-alpha", "tiled-source-window", "source-channels" };
             }
             if (format.kind == ImageFormat.TGA) {
                 return { "none", "deflate", "lzw", "rle" };
@@ -420,24 +390,12 @@ namespace ImageKit {
             var profile = options.color_profile ();
             var metadata = options.metadata_mode ();
             var alpha = options.get_alpha_policy ();
-            if (uses_named_exr_channels (format, options)) {
-                named_exr_channel_count (format, options);
-                if (!hdr || !options.lossless || options.bit_depth != 32 ||
-                    metadata != ExportMetadataMode.REMOVE_ALL || alpha != ExportAlphaMode.LEGACY ||
-                    options.width != 0 || options.height != 0 || options.scale != 1 ||
-                    profile != EncoderColorProfile.LINEAR_SRGB || format.is_direct_hdr (options) ||
-                    options.retain_page_metadata || options.retain_hdr_mastering ||
-                    options.has_hdr_metadata () || options.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS ||
-                    options.peak_luminance_nits != 0 || options.gamut_mode () != HdrGamutMode.REJECT) {
-                    throw new ImageError.EXPORT ("Named EXR channels require unchanged linear FLOAT planes");
-                }
-            }
             if (format.kind == ImageFormat.OPEN_EXR && options.compression == "source-channels" &&
                 (!hdr || !options.lossless || profile != EncoderColorProfile.SOURCE ||
                     options.bit_depth != 0 || metadata != ExportMetadataMode.REMOVE_ALL ||
                     alpha != ExportAlphaMode.LEGACY || options.width != 0 || options.height != 0 ||
                     options.scale != 1 || options.retain_page_metadata || options.retain_hdr_mastering ||
-                    options.has_hdr_metadata () || options.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS)) {
+                    options.has_hdr_metadata ())) {
                 throw new ImageError.EXPORT ("Source-channel EXR requires unchanged source samples and geometry");
             }
             if (format.kind == ImageFormat.OPEN_EXR && options.compression == "tiled-source-window" &&
@@ -513,7 +471,7 @@ namespace ImageKit {
             if (uses_astc_profile (format, options) && options.lossless) {
                 throw new ImageError.EXPORT ("ASTC block compression is lossy");
             }
-            if (!is_texture_layout (format, options) && !uses_named_exr_channels (format, options) &&
+            if (!is_texture_layout (format, options) &&
                 !uses_portable_samples (format, options) &&
                 !uses_astc_profile (format, options) &&
                 !legacy_compression && (compression.length > 0 ?

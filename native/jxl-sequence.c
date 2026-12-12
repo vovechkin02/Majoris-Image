@@ -27,8 +27,6 @@ struct JxlSequenceWriter {
     JxlEncoder *encoder;
     JxlEncoderFrameSettings *settings;
     unsigned width, height, depth, transfer, loops;
-    double minimum, threshold;
-    bool relative;
 };
 
 /** Returns the checked byte length of one canonical RGBA canvas. */
@@ -324,16 +322,12 @@ unsigned image_sequence_jxl_timing(const char *path, uint64_t *durations, unsign
 }
 
 /** Initializes one image-native animation with the normalized staging color contract. */
-JxlSequenceWriter *image_jxl_sequence_create_tone(unsigned width, unsigned height, unsigned depth,
-    unsigned transfer, unsigned loops, int quality, bool lossless, double minimum,
-    double threshold, bool relative)
+JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, unsigned depth,
+    unsigned transfer, unsigned loops, int quality, bool lossless)
 {
     double target = transfer == 16 ? IMAGE_PQ_PEAK_NITS : transfer == 18 ? IMAGE_HLG_PEAK_NITS :
         IMAGE_WORKING_WHITE_NITS;
-    if (!image_codec_jxl_tone_valid(target, minimum, threshold, relative) ||
-        (minimum > 0 && !lossless) ||
-        ((transfer == 13 || transfer == 14) && (minimum != 0 || threshold != 0 || relative)) ||
-        !canvas_size(width, height, depth) || loops > 65535 || quality < 1 || quality > 100 ||
+    if (!canvas_size(width, height, depth) || loops > 65535 || quality < 1 || quality > 100 ||
         (transfer != 13 && transfer != 14 && transfer != 16 && transfer != 18) ||
         ((transfer == 16 || transfer == 18) && depth != 16)) {
         return NULL;
@@ -347,9 +341,6 @@ JxlSequenceWriter *image_jxl_sequence_create_tone(unsigned width, unsigned heigh
     writer->depth = depth;
     writer->transfer = transfer;
     writer->loops = loops;
-    writer->minimum = minimum;
-    writer->threshold = threshold;
-    writer->relative = relative;
     writer->encoder = JxlEncoderCreate(NULL);
     if (!writer->encoder) {
         goto fail;
@@ -368,9 +359,6 @@ JxlSequenceWriter *image_jxl_sequence_create_tone(unsigned width, unsigned heigh
     info.animation.tps_denominator = 1;
     info.animation.num_loops = loops;
     info.intensity_target = target;
-    info.min_nits = minimum;
-    info.linear_below = threshold;
-    info.relative_to_max_display = relative;
     JxlColorEncoding color;
     JxlColorEncodingSetToSRGB(&color, JXL_FALSE);
     if (transfer == 16 || transfer == 18) {
@@ -413,33 +401,12 @@ fail:
     return NULL;
 }
 
-/** Creates an animation with the original default tone-mapping metadata. */
-JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, unsigned depth,
-    unsigned transfer, unsigned loops, int quality, bool lossless)
-{
-    return image_jxl_sequence_create_tone(width, height, depth, transfer, loops, quality,
-        lossless, 0, 0, false);
-}
-
 /** Encodes one full replacement frame, without changing its timing or alpha policy. */
 bool image_jxl_sequence_add(JxlSequenceWriter *writer, const unsigned char *pixels,
                             uint32_t delay_ms)
 {
     if (!writer || !pixels) {
         return false;
-    }
-    if (writer->minimum > 0) {
-        size_t count = (size_t)writer->width * writer->height;
-        for (size_t i = 0; i < count; i++) {
-            double codes[3];
-            for (unsigned c = 0; c < 3; c++) {
-                const unsigned char *sample = pixels + i * 8 + c * 2;
-                codes[c] = ((unsigned)sample[0] << 8 | sample[1]) / 65535.0;
-            }
-            if (image_codec_hdr_code_luminance(codes, writer->transfer) < writer->minimum) {
-                return false;
-            }
-        }
     }
     JxlFrameHeader header;
     JxlEncoderInitFrameHeader(&header);
@@ -483,14 +450,6 @@ bool image_jxl_sequence_finish(JxlSequenceWriter *writer, const char *path, unsi
             actual.depth == writer->depth && actual.transfer == writer->transfer &&
             actual.primaries == (writer->transfer == 13 ? 1u : 9u) &&
             actual.count == count && actual.loops == writer->loops;
-        if (ok && (writer->minimum != 0 || writer->threshold != 0 || writer->relative)) {
-            ok = image_codec_jxl_tone_matches(writer->transfer == 16 ? 10000 : 1000,
-                    actual.jxl_intensity_target) &&
-                image_codec_jxl_tone_matches(writer->minimum, actual.jxl_min_nits) &&
-                actual.jxl_min_nits <= (float)writer->minimum &&
-                image_codec_jxl_tone_matches(writer->threshold, actual.jxl_linear_below) &&
-                writer->relative == actual.jxl_relative_to_max_display;
-        }
         g_free(actual.pixels);
         g_free(actual.icc);
     }

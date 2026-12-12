@@ -70,7 +70,9 @@ item index rather than borrowing the primary item's tags. Other independent
 page carriers must not inherit another item's descriptions. Verified source
 mastering payloads are retained automatically on supported direct HDR outputs;
 old MaxCLL/MaxFALL values are not copied after pixel conversion or cropping.
-Existing explicit measurement policies remain available.
+Since 0.1.37, compatible selected direct HDR conversion measures new output
+light levels when valid positive source measurements exist. Metadata removal
+omits these optional fields. See [automatic fidelity](automatic-fidelity.md).
 
 ## Selected TIFF pages
 
@@ -280,16 +282,11 @@ floating-point images decoded by libvips; it reports source metadata only
 and never attests the decoded ICC state. OpenEXR explicit white luminance is exposed
 as `hdr-exr-white-luminance-nits`. These fields retain their native meaning;
 reading them is not a claim of cross-container metadata authoring.
-HDR JPEG XL still and animation export supports explicit native minimum
-nits and linear-below/relative-display controls through worker protocol 22.
-The existing intensity target remains transfer-defined for PQ/HLG and
-source-derived for floating-point output. Positive minimums require lossless
-output (32-bit FLOAT for linear stills) and are checked against the normalized
-input luminance; the authored fields are checked on reopening. A source
-minimum is not automatically retained across edits.
-Normalized OpenEXR export additionally accepts an explicit 1–10000 nit
-reference white and verifies preservation during multipart assembly.
-Source-channel copying retains original metadata rather than recalibrating.
+The former explicit JPEG XL minimum-nits and linear-threshold authoring path
+and configurable OpenEXR output reference white were removed in 0.1.35.
+Ordinary output derives JPEG XL intensity metadata automatically and uses the
+fixed working reference white for normalized OpenEXR. Existing source metadata
+interpretation remains supported. A source minimum is not copied across edits.
 
 Color metadata includes a bounded embedded/source ICC SHA-256 digest and
 byte count. ICC.2 profiles accepted by the bounded HDR contract are identified

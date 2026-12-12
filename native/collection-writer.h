@@ -72,10 +72,6 @@ bool image_heif_collection_write(CollectionInput *input, const char *target, boo
 bool image_heif_collection_write_descriptive(CollectionInput *input, const char *target, bool avif,
     int depth, int transfer, int quality, const ImageHdrPngMetadata *expected,
     bool retain_mastering, bool measure_light, bool retain_descriptive);
-/** Recognizes a bounded named-plane OpenEXR collection selector. */
-bool image_exr_channels_available(const char *selector);
-/** Assembles independent grayscale FLOAT records into new named OpenEXR channels. */
-bool image_exr_channels_write(const char *source, const char *target, const char *selector);
 /** Assembles normalized scanline OpenEXR parts. */
 bool image_exr_collection_write(const char *source, const char *target, int depth);
 #ifdef __cplusplus

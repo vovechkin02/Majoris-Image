@@ -27,6 +27,10 @@
 typedef struct {
     uint32_t width, height, x, y;
     uint64_t duration_us;
+    /** Exact source delay numerator. */
+    uint32_t delay_numerator;
+    /** Effective source delay denominator. */
+    uint32_t delay_denominator;
     unsigned dispose, blend;
 } FrameControl;
 
@@ -90,6 +94,8 @@ static bool parse_control(const unsigned char *data, ImageSequenceFrame *frame,
     uint32_t numerator = ((uint32_t)data[20] << 8) | data[21];
     uint32_t denominator = ((uint32_t)data[22] << 8) | data[23];
     denominator = denominator ? denominator : 100;
+    control->delay_numerator = numerator;
+    control->delay_denominator = denominator;
     control->duration_us = ((uint64_t)numerator * 1000000 + denominator / 2) / denominator;
     control->dispose = data[24];
     control->blend = data[25];
@@ -524,6 +530,8 @@ int image_sequence_probe_apng(const char *path, ImageSequenceFrame *frame)
                     break;
                 }
                 frame->duration_us = control.duration_us;
+                frame->delay_numerator = control.delay_numerator;
+                frame->delay_denominator = control.delay_denominator;
                 first_control = true;
             }
         } else if (!memcmp(type, "IEND", 4) || fseek(file, (long)size + 4, SEEK_CUR)) {
@@ -671,6 +679,8 @@ static bool read_range(const char *path, unsigned first, unsigned count,
             if (current >= first && current < end_index) {
                 frame->timestamp_us = timestamp;
                 frame->duration_us = reader.control.duration_us;
+                frame->delay_numerator = reader.control.delay_numerator;
+                frame->delay_denominator = reader.control.delay_denominator;
             }
             timestamp += reader.control.duration_us;
             current++;

@@ -108,9 +108,11 @@ VipsImage *image_codec_jpeg_precision_read(const char *path, GError **error)
         valid = pixels[index] <= maximum;
         pixels[index] = (uint16_t)(((uint32_t)pixels[index] * 65535U + maximum / 2) / maximum);
     }
-    VipsImage *output = valid ? vips_image_new_from_memory_copy(pixels,
+    VipsImage *output = valid ? vips_image_new_from_memory(pixels,
         count * sizeof(uint16_t), width, height, bands, VIPS_FORMAT_USHORT) : NULL;
     if (output) {
+        g_object_set_data_full(G_OBJECT(output), "jpeg-precision-pixels",
+            g_steal_pointer(&pixels), g_free);
         output->Type = gray ? VIPS_INTERPRETATION_GREY16 : VIPS_INTERPRETATION_RGB16;
         vips_image_set_string(output, "vips-loader", "jpeg-precision-native");
         vips_image_set_int(output, "majoris-image-bit-depth", depth);

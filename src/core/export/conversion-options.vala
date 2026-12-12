@@ -257,6 +257,11 @@ namespace ImageKit {
             if (supported_sample_depths (hdr).length == 0) {
                 return {};
             }
+            return compression_policies (hdr);
+        }
+
+        /** Returns ordinary policies for a range already known to have supported precisions. */
+        private CompressionPolicy[] compression_policies (bool hdr) {
             CompressionPolicy[] result = { CompressionPolicy.AUTOMATIC };
             if (!(format in new ImageFormat[] { ImageFormat.JPEG, ImageFormat.ULTRA_HDR_JPEG,
                 ImageFormat.GIF, ImageFormat.PBM, ImageFormat.XBM, ImageFormat.XPM,
@@ -273,6 +278,22 @@ namespace ImageKit {
         /** Validates options before any source access or destination publication. */
         public void validate () throws Error {
             to_encoder_options ();
+        }
+
+        /** Copies ordinary parameters for independent policy discovery without mutating the caller. */
+        internal ConversionOptions snapshot () {
+            var result = new ConversionOptions (format);
+            result.dynamic_range = dynamic_range;
+            result.alpha_policy = alpha_policy;
+            result.metadata_policy = metadata_policy;
+            result.compression = compression;
+            result.compression_method = compression_method;
+            result.compression_level = compression_level;
+            result.color_space = color_space;
+            result.sample_depth = sample_depth;
+            result.quality = quality;
+            result.background = background;
+            return result;
         }
 
         /** Builds private typed processing settings without legacy token serialization. */
@@ -327,12 +348,12 @@ namespace ImageKit {
                     throw new ImageError.EXPORT ("Invalid compression policy");
             }
             var sdr_depths = supported_sample_depths (false);
-            var hdr_depths = supported_sample_depths (true);
-            var accepts_sdr = (sample_depth in sdr_depths) &&
-                (compression in supported_compression_policies (false));
-            var accepts_hdr = (sample_depth in hdr_depths) &&
-                (compression in supported_compression_policies (true));
-            if (!accepts_sdr && (dynamic_range == DynamicRangePolicy.SDR || !accepts_hdr)) {
+            bool accepts_sdr = (sample_depth in sdr_depths) &&
+                (compression in compression_policies (false));
+            bool accepts_hdr = !accepts_sdr && dynamic_range != DynamicRangePolicy.SDR &&
+                (sample_depth in supported_sample_depths (true)) &&
+                (compression in compression_policies (true));
+            if (!accepts_sdr && !accepts_hdr) {
                 throw new ImageError.EXPORT ("Unsupported ordinary precision, range or compression policy");
             }
             settings.bit_depth = (int) sample_depth;

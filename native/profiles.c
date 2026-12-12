@@ -791,7 +791,7 @@ gboolean image_codec_write_apng_retaining_mastering(const char *source, const ch
 /** Checks the independent collection encoder and required normalized staging backend. */
 gboolean image_codec_collection_available(const char *format)
 {
-    if (image_advanced_collection_available(format) || image_exr_channels_available(format)) {
+    if (image_advanced_collection_available(format)) {
         return TRUE;
     }
     char payload[24];
@@ -922,6 +922,10 @@ static VipsImage *sequence_raster(ImageSequenceFrame *frame, const char *loader)
     vips_image_set_int(image, "loop", frame->loops);
     vips_image_set_double(image, "majoris-image-frame-pts", frame->timestamp_us / 1000000.0);
     vips_image_set_double(image, "majoris-image-frame-seconds", frame->duration_us / 1000000.0);
+    if (frame->delay_denominator) {
+        vips_image_set_int(image, "majoris-image-delay-numerator", frame->delay_numerator);
+        vips_image_set_int(image, "majoris-image-delay-denominator", frame->delay_denominator);
+    }
     return image;
 }
 

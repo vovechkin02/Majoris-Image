@@ -65,3 +65,78 @@ qualification remain outstanding. Remaining private specialist authoring
 paths and the private Core test build described in `authoring-retirement.md`
 are not removed by this focused performance pass. All 34 output identities
 and the existing public API remain in source.
+
+## 0.1.38 matched performance and consolidation pass
+
+The supplied 0.1.37 source is the implementation baseline. Codex 0.1.34 is
+still the last recorded successful native build. Historical results are not
+matched qualification for this release.
+
+- Large RGB8/RGBA8 snapshots and nearest-neighbor reductions reuse the
+  existing 256-entry sRGB transfer table when at least 256 output pixels
+  are required. Small reads retain the direct path. The same float transfer
+  function and alpha normalization are used; no rounding or color contract
+  changes are intended. The independent direct-pixel regression checks both
+  paths on subregions and partial edge blocks.
+- Ordinary native texture, ImageMagick raster, high-precision JPEG, and
+  non-compacted HDR texture allocations are transferred to the libvips image
+  owner with GLib cleanup. This removes one full decoded-raster copy on those
+  paths. Compact SDR and opaque HDR texture layouts keep their smaller copy
+  instead of retaining the original larger allocation. Derived lazy images
+  must retain their source owner; existing native tests now exercise this
+  lifetime after releasing the decoded image.
+- The canvas maintains a count of dirty tiles in the current inventory.
+  Insertions, evictions, writes, successful publication, and resets update
+  the count. Repeated invalidation does not count the same tile twice.
+  Scheduling no longer scans a clean inventory. Off-inventory writes do not
+  request a redraw; new visible tiles use the current buffer revision.
+  Center-first selection, one in-flight task, cancellation, revision guards,
+  texture budget, and sampling margins remain unchanged.
+- Ordinary compression policy validation reuses precision discovery rather
+  than querying the same descriptor twice. All existing format identities,
+  API symbols and worker limits remain in source.
+- Optional profiling separates mutable snapshot conversion, strip writes, and
+  complete staging (`mutable-export-snapshot`, `mutable-export-write`, and
+  `mutable-export-staging`). Quantities are payload bytes. Staging includes
+  snapshot/write work, so these elapsed phases must not be summed as disjoint
+  phases. The worker PNG phase includes encoding and file I/O. Compression
+  level 6 and its adaptive filter remain unchanged; no default-compression
+  performance improvement is assumed.
+
+### Matched gate
+
+The existing matched collector now requires 41 workloads: the previous 24,
+plus nine raster/canvas timings, three independent process peak RSS workloads,
+and five PNG-level timings. The same test executables and isolation helpers
+are fingerprinted and copied as harness sources to the reference build.
+Every PNG sample must retain its full decoded pixel SHA-256 and positive encoded
+size; all independent PNG samples must agree on pixels. File sizes are recorded
+and compared descriptively, not subject to a newly invented ratio threshold.
+The raster regression still verifies two single-job native imports. Worker
+memory uses the largest reported completed-worker VmHWM per fresh run;
+application/canvas peaks are measured through the last reported phase. These
+are separate high-water marks, not concurrent process-tree or GPU memory.
+Missing or malformed measurements are not a pass. The existing variability,
+relative regression and absolute memory budgets are unchanged.
+
+Use the original 0.1.37 source ZIP as the immediate matched baseline (seven
+independent observations per workload is the default). The older 0.1.34
+compiled source may also be compared if the identical harness builds against
+it; older sources without the required raster/PNG API are not compatible with
+this expanded gate. Run from the candidate source root on provisioned Debian:
+
+```sh
+python3 tests/release/qualify_matched.py \
+  --baseline-archive /path/to/0.1.37-source.zip \
+  --source "$PWD" --workdir /tmp/imagekit-matched-038 \
+  --output /tmp/imagekit-matched-038.json --samples 7
+```
+
+Candidate package qualification still requires the existing 39 phase
+observations, distinct from the 41 matched workloads. Source-policy tests
+validate synthetic collector and comparison evidence, not real latency.
+Full native compilation and matched measurements remain required. Cross-request
+reduction caching and broader memory tuning are deferred until profiling
+justifies them. Remaining private specialist code, timed metadata limitations,
+actual application integration and physical GPU qualification are not resolved
+by this pass.

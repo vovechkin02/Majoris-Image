@@ -155,9 +155,11 @@ namespace ImageKit {
                     output.set_member (name, details.get_member (name).copy ());
                 }
             }
+            var independent_item = probe.mime in new string[] { "image/heif", "image/heic", "image/avif" } &&
+                (probe.timed_sequence || probe.animated || probe.pages > 1);
             var metadata = new GExiv2.Metadata ();
             try {
-                if (!page_local && metadata.open_path (path)) {
+                if (!page_local && !independent_item && metadata.open_path (path)) {
                     string[] mappings = {
                         "camera-make", "Exif.Image.Make",
                         "camera-model", "Exif.Image.Model",

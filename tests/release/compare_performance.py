@@ -12,6 +12,8 @@ import re
 import statistics
 from pathlib import Path
 
+from collect_performance import PNG_TIMINGS, RASTER_MEMORY, RASTER_TIMINGS
+
 
 CONSUMER_WORKLOADS = ("open", "jpeg", "render", "thumbnail", "animation")
 
@@ -23,10 +25,11 @@ REQUIRED_WORKLOADS = (
       for stage in ("queue", "cancel", "drain")),
     "viewer-retained-rss", "viewer-live-rss", "viewer-peak-rss",
     "viewer-large-retained-rss", "viewer-large-live-rss", "viewer-large-peak-rss",
+    *RASTER_TIMINGS, *PNG_TIMINGS, *RASTER_MEMORY,
 )
 
 MEMORY_WORKLOADS = frozenset(name for name in REQUIRED_WORKLOADS
-                             if name.startswith("viewer-"))
+                             if name.startswith("viewer-") or name in RASTER_MEMORY)
 ACTIVE_MEMORY_WORKLOADS = frozenset(
     name for name in MEMORY_WORKLOADS
     if name.endswith(("-live-rss", "-peak-rss"))
@@ -195,8 +198,9 @@ def compare(baseline: dict, current: dict, max_regression: float = 0.15,
                                 if workload.startswith("animation-") else
                                 "Missing consumer-output fingerprint")
             continue
-        if workload in CONSUMER_WORKLOADS and not re.fullmatch(
-                r"[0-9a-f]{64}", older["output_sha256"]):
+        if workload in (*CONSUMER_WORKLOADS, *PNG_TIMINGS) and (
+                not isinstance(older.get("output_sha256"), str) or not re.fullmatch(
+                    r"[0-9a-f]{64}", older["output_sha256"])):
             record["reason"] = "Invalid consumer-output fingerprint"
             continue
         unit = "KiB" if workload in MEMORY_WORKLOADS else "seconds"
@@ -210,6 +214,15 @@ def compare(baseline: dict, current: dict, max_regression: float = 0.15,
         if older["count"] != newer["count"]:
             record["reason"] = "Baseline/current sample counts differ"
             continue
+        if workload in PNG_TIMINGS:
+            sizes = [item.get("encoded_bytes") for item in (older, newer)]
+            if any(not isinstance(values, list) or len(values) != older["count"] or
+                   any(type(value) is not int or value <= 0 for value in values)
+                   for values in sizes):
+                record["reason"] = "Missing or invalid PNG encoded-size observations"
+                continue
+            record["baseline_encoded_bytes_median"] = statistics.median(sizes[0])
+            record["current_encoded_bytes_median"] = statistics.median(sizes[1])
         before = older.get("median_value")
         after = newer.get("median_value")
         if (not all(isinstance(value, (int, float)) and math.isfinite(value)
@@ -254,7 +267,9 @@ def compare(baseline: dict, current: dict, max_regression: float = 0.15,
                 regressed = regressed or exceeds
             if regressed:
                 record["status"] = "failed"
-                record["reason"] = "Viewer memory high-water or median regression"
+                record["reason"] = ("Viewer memory high-water or median regression"
+                                    if workload.startswith("viewer-") else
+                                    "Raster or canvas memory high-water regression")
             elif memory_is_unstable(current_memory, max_mad_fraction, absolute_limit):
                 record["reason"] = "Current memory samples exceed variability budget"
             else:

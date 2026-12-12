@@ -54,6 +54,9 @@ def check_builder() -> None:
                    "supports_quality", "supports_compression_level", "supported_sample_depths",
                    "supported_compression_methods", "supported_compression_policies"):
         assert callable(getattr(ImageKit.OutputFormatInfo, method))
+    for method in ("supported_sample_depths", "supported_compression_methods",
+                   "supported_compression_policies", "supported_color_spaces", "supports_quality"):
+        assert callable(getattr(ImageKit.ImageConverter, method))
     assert callable(ImageKitGtk.ImageView.export_image)
     assert callable(ImageKitGtk.ImageView.export_image_finish)
     assert not hasattr(ImageKitGtk.ImageView, "export_still")

@@ -26,6 +26,37 @@ unchecked application scenarios and measurement slots, plus the 18 generated
 reference PNGs in `patches/`. Blank records are not successful tests. Preserve
 the evidence directory outside the source archive.
 
+## Candidate application integration
+
+Application testing can begin before formal publication prerequisites are
+available. Install the exact five packages from a successful candidate run.
+Prepare a separate worksheet using the candidate software evidence:
+
+```sh
+python3 tests/release/target_qualification.py prepare /tmp/imagekit-integration \
+  --candidate --software /path/to/candidate-build/meson-logs/candidate-evidence.json
+```
+
+Use the same actual application capture and workflow instructions below, but
+pass `--candidate` to every `capture-app` invocation and use the candidate
+worksheet directory. After completing the required application scenarios and
+recording their performance observations, run:
+
+```sh
+python3 tests/release/target_qualification.py check /tmp/imagekit-integration \
+  --candidate
+```
+
+The candidate check requires all actual application scenarios, including real
+stylus observations where specified, but does not require calibrated display
+patch measurements or matched CPU/GPU acceptance. It writes only
+`candidate-integration-evidence.json`, with status
+`recorded_candidate_integration_checks_passed` and `publication_eligible: false`.
+It cannot substitute for formal target evidence. The profile is bound to the
+software fingerprint and cannot be upgraded by renaming the report. When the
+formal release packages are ready, prepare a new release worksheet and repeat
+the checks against those exact packages.
+
 ## Actual Photos, Files, Paintbrush and Media workflows
 
 Follow the [consumer integration guide](consumer-integration.md). Build the real
@@ -51,8 +82,10 @@ process and identify the Media and host revisions in the revision description.
 The capture reads `/proc/PID/exe` and `/proc/PID/maps` as the application user,
 records the executable fingerprint, and checks the mapped Core library (and
 GTK library for Photos, Files and Paintbrush) against the installed Debian library paths.
-A substituted library, duplicate build, exited process or inaccessible
-mapping blocks capture. Mapping identity alone does not prove that the
+The mapping device and inode must also match the installed file; a path string
+alone is not sufficient. The executable and mapped libraries are checked again
+before recording. A substituted library, duplicate build, exited process or
+inaccessible mapping blocks capture. Mapping identity alone does not prove that the
 application invokes the correct API. Complete every scenario in the record.
 Every successful `capture-app` resets that application's scenario results and
 performance measurements, including the workload budgets. Capture before testing;
@@ -138,8 +171,15 @@ python3 tests/release/qualify_matched.py \
   --output /tmp/imagekit-target/matched.json --require-gpu --samples 7
 ```
 
-Set `matched_performance` in the target record to `matched.json`. Keep the
-raw measurement directory and logs as well. The report must identify the
+Set `matched_performance` in the target record to `matched.json`. Copy the
+raw measurement JSON files listed in `reference.measurement_file` and
+`candidate.measurement_file` in that report to separate local files in the
+target evidence directory. Set `matched_baseline_measurements` and
+`matched_candidate_measurements` to their relative paths. Keep the raw
+measurement directories and logs as well. The matched runner records the
+SHA-256 of both JSON inputs; the target validator checks those hashes and
+reruns the existing comparison over all 41 mandatory workloads. A status-only
+report, missing workload or changed raw measurement cannot pass. The report must identify the
 current complete source digest, pass the existing matched CPU acceptance
 policy and have nonzero measured candidate-process GPU residency. This is
 not a matched GPU regression comparison or proof of physical HDR scanout.

@@ -365,6 +365,13 @@ namespace ImageKit {
             }
             int output_stride = region.width * 16;
             var result = new uint8[output_stride * region.height];
+            // Small reads avoid table setup; larger snapshots reuse exact transfer values.
+            float[] srgb8 = {};
+            if ((int64) region.width * region.height >= 256 &&
+                (format == PixelFormat.RGB8 || format == PixelFormat.RGBA8)) {
+                srgb8 = PixelStorage.srgb8_lookup ();
+            }
+            bool has_alpha = format.has_alpha ();
             for (var y = 0; y < region.height; y++) {
                 cancel?.set_error_if_cancelled ();
                 int input_offset = (region.y + y) * stride + region.x * pixel_bytes;
@@ -372,7 +379,10 @@ namespace ImageKit {
                     Memory.copy (&result[y * output_stride], &storage[input_offset], output_stride);
                 } else {
                     for (var x = 0; x < region.width; x++) {
-                        var color = PixelStorage.read (format, storage, input_offset + x * pixel_bytes);
+                        int offset = input_offset + x * pixel_bytes;
+                        var color = srgb8.length != 0 ?
+                            PixelStorage.read_srgb8 (storage, offset, has_alpha, srgb8) :
+                            PixelStorage.read (format, storage, offset);
                         PixelStorage.write (PixelFormat.RGBA32F, result,
                             y * output_stride + x * 16, color);
                     }
@@ -408,9 +418,11 @@ namespace ImageKit {
             }
             var result = new uint8[output_width * output_height * 16];
             float[] srgb8 = {};
-            if (!nearest && (format == PixelFormat.RGB8 || format == PixelFormat.RGBA8)) {
+            if ((!nearest || (int64) output_width * output_height >= 256) &&
+                (format == PixelFormat.RGB8 || format == PixelFormat.RGBA8)) {
                 srgb8 = PixelStorage.srgb8_lookup ();
             }
+            bool has_alpha = format.has_alpha ();
             for (var y = 0; y < output_height; y++) {
                 cancel?.set_error_if_cancelled ();
                 int top = region.y + y * step;
@@ -420,8 +432,10 @@ namespace ImageKit {
                     int columns = int.min (step, region.x + region.width - left);
                     PixelColor color;
                     if (nearest) {
-                        color = PixelStorage.read (format, storage,
-                            (top + rows / 2) * stride + (left + columns / 2) * pixel_bytes);
+                        int offset = (top + rows / 2) * stride + (left + columns / 2) * pixel_bytes;
+                        color = srgb8.length != 0 ?
+                            PixelStorage.read_srgb8 (storage, offset, has_alpha, srgb8) :
+                            PixelStorage.read (format, storage, offset);
                     } else {
                         color = average_block (left, top, columns, rows, srgb8, cancel);
                     }

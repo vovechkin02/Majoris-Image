@@ -78,3 +78,11 @@ original context. A fallback still recognized as HEIF/AVIF or JPEG XL now uses
 the existing selected-item or box metadata reader. Native WebP/JPEG XL animated
 still selections use the existing global animation tag reader. No independent
 HEIF/AVIF timed-frame metadata is inferred from unrelated items.
+
+## Selected timed metadata (0.1.37)
+
+Selected-frame export and editable import share the same bounded descriptive
+reader. Timed HEIF/AVIF does not inherit unrelated primary-item tags; WebP and
+JPEG XL use their global animation metadata adapters. Independently decoded
+frame ICCs participate in the actual color transform, but ordinary complete
+HEIF/AVIF sequence output still uses a negotiated common profile.

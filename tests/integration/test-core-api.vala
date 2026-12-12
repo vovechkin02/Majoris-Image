@@ -237,7 +237,6 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
             hdr_pages.metadata = "remove-all";
             hdr_pages.bit_depth = 16;
             hdr_pages.hdr_gamut_policy = "compress";
-            hdr_pages.peak_luminance_nits = 600;
             yield encoder.encode_multipage (first, destination, 0, 2, hdr_pages);
             var hdr_collection = yield registry.open (new ImageSource (destination));
             assert (hdr_collection.hdr && !hdr_collection.animated && hdr_collection.page_count == 2);
@@ -390,9 +389,6 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
             if (compressed) {
                 collection_options.compression = variant.substring (format.length + 1);
             }
-            if (format == "exr") {
-                collection_options.reference_white_nits = 400;
-            }
             if (format == "avif") {
                 collection_options.mastering_display = "display-p3";
                 collection_options.mastering_min_nits = 0.005;
@@ -439,7 +435,7 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
                         page_parser.load_from_data (item.metadata.json);
                         var details = page_parser.get_root ().get_object ()
                             .get_object_member ("image-details");
-                        assert (details.get_double_member ("hdr-exr-white-luminance-nits") == 400);
+                        assert (details.get_double_member ("hdr-exr-white-luminance-nits") == 203);
                     }
                 }
                 if (format == "avif") {
@@ -695,49 +691,6 @@ private async void verify_png_gain_maps (DecoderRegistry registry) throws Error 
     }
 }
 
-/** Assembles independent grayscale pages into a new named-channel EXR. */
-private async void verify_named_exr_export (string directory) throws Error {
-    var registry = new DecoderRegistry ();
-    var input = new ImageSource (File.new_for_path (Path.build_filename (directory,
-        "named-planes.tiff")));
-    var document = yield registry.open (input);
-    assert (document.page_count == 4 && !document.animated);
-    var destination = File.new_for_path (Path.build_filename (Environment.get_tmp_dir (),
-        "imagekit-named-channels.exr"));
-    var options = new ExportOptions ();
-    options.format = "exr";
-    options.compression = "channels:R,G,B,depth.Z";
-    options.profile = "linear-srgb";
-    options.metadata = "remove-all";
-    options.dynamic_range = "hdr";
-    options.bit_depth = 32;
-    options.lossless = true;
-    var encoder = new EncoderRegistry ();
-    try {
-        yield encoder.encode_multipage (document, destination, 0, 4, options);
-        var result = yield registry.open (new ImageSource (destination));
-        assert (result.hdr && result.page_count == 1 && result.width == 4 && result.height == 3);
-        assert (Math.fabs (sample (result.preview, 0, 0, 0) - 1.0) < 0.01);
-        assert (Math.fabs (sample (result.preview, 0, 0, 1)) < 0.01);
-        assert (Math.fabs (sample (result.preview, 0, 0, 2) - 1.0) < 0.01);
-        try {
-            yield encoder.encode_multipage (document, destination, 0, 3, options);
-            assert_not_reached ();
-        } catch (ImageError.EXPORT error) {
-            // A channel count mismatch must fail before staging or publication.
-        }
-        options.compression = "channels:R,G,B,R";
-        try {
-            options.validate ();
-            assert_not_reached ();
-        } catch (ImageError.EXPORT error) {
-            // Duplicate channel names are invalid even before opening a source.
-        }
-    } finally {
-        FileUtils.unlink (destination.get_path ());
-    }
-}
-
 /** Preserves each TIFF page's independent source ICC through typed complete conversion. */
 private async void verify_independent_page_profiles (string directory) throws Error {
     var decoder = new DecoderRegistry ();
@@ -809,7 +762,6 @@ private async void verify_independent_page_profiles (string directory) throws Er
 }
 
 async void verify_headless_core_api (string directory, string large_path) throws Error {
-    yield verify_named_exr_export (directory);
     yield verify_failed_stream_ownership ();
     yield verify_selected_page_export (new DecoderRegistry (), directory);
     yield verify_independent_page_profiles (directory);
@@ -1439,6 +1391,31 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
         var details = parser.get_root ().get_object ().get_object_member ("image-details");
         assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
         assert (details.get_double_member ("hdr-max-cll-nits") == 800);
+        var automatic_png = directory.get_child ("automatic-hdr-metadata.png");
+        try {
+            var converter = new ImageConverter ();
+            var ordinary = new ConversionOptions (ImageFormat.PNG);
+            yield converter.convert_document (tagged, automatic_png, ordinary);
+            var converted = yield registry.open (new ImageSource (automatic_png));
+            parser.load_from_data (converted.metadata.json);
+            var automatic_details = parser.get_root ().get_object ().get_object_member ("image-details");
+            assert (converted.hdr);
+            assert (automatic_details.get_double_member ("hdr-mastering-max-nits") == 1000);
+            assert (automatic_details.get_double_member ("hdr-max-cll-nits") > 0);
+            assert (automatic_details.get_double_member ("hdr-max-fall-nits") > 0);
+            assert (automatic_details.get_double_member ("hdr-max-fall-nits") <=
+                automatic_details.get_double_member ("hdr-max-cll-nits"));
+            ordinary.metadata_policy = MetadataPolicy.REMOVE;
+            yield converter.convert_document (tagged, automatic_png, ordinary);
+            var stripped = yield registry.open (new ImageSource (automatic_png));
+            parser.load_from_data (stripped.metadata.json);
+            var stripped_details = parser.get_root ().get_object ().get_object_member ("image-details");
+            assert (stripped.hdr);
+            assert (!stripped_details.has_member ("hdr-mastering-max-nits"));
+            assert (!stripped_details.has_member ("hdr-max-cll-nits"));
+        } finally {
+            FileUtils.unlink (automatic_png.get_path ());
+        }
         var tagged_tiff = directory.get_child ("tagged-hdr.tiff");
         var restored_png = directory.get_child ("restored-tiff-mastering.png");
         try {
@@ -1514,16 +1491,7 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
             settings.retain_hdr_mastering = false;
             FileUtils.unlink (retained_png.get_path ());
         }
-        settings.hdr_representation = "hlg";
-        settings.peak_luminance_nits = 100;
-        try {
-            yield encoder.encode (source, png, settings);
-            assert_not_reached ();
-        } catch (ImageError.EXPORT error) {
-            // An incompatible peak must not replace the existing SDR destination.
-        }
         settings.hdr_representation = "legacy";
-        settings.peak_luminance_nits = 0;
         var unchanged = yield registry.open (new ImageSource (png));
         assert (unchanged.preview.bytes.compare (decoded.preview.bytes) == 0);
 
@@ -1558,18 +1526,10 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
             assert (Math.fabs (sample (linear.preview, 16, 8, channel) -
                 sample (flattened.preview, 16, 8, channel)) < 0.001);
         }
-        settings.reference_white_nits = 100;
-        yield encoder.encode (new ImageSource (opaque), exr, settings);
-        var calibrated = yield registry.open (new ImageSource (exr));
-        for (int channel = 0; channel < 3; channel++) {
-            assert (Math.fabs (sample (calibrated.preview, 16, 8, channel) -
-                sample (linear.preview, 16, 8, channel) * 100 / 203) < 0.002);
-        }
         var white_parser = new Json.Parser ();
-        white_parser.load_from_data (calibrated.metadata.json);
+        white_parser.load_from_data (linear.metadata.json);
         assert (white_parser.get_root ().get_object ().get_object_member ("image-details")
-            .get_double_member ("hdr-exr-white-luminance-nits") == 100);
-        settings.reference_white_nits = 203;
+            .get_double_member ("hdr-exr-white-luminance-nits") == 203);
         // PFM retains signed HDR samples. RGBE rejects negatives and keeps positive HDR.
         settings.dynamic_range = "hdr";
         settings.alpha_mode = "discard";

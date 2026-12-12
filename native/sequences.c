@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "hdr-icc-transform.h"
 #include "hdr-image-metadata.h"
 #include "heif-sequence-metadata.h"
 
@@ -60,36 +61,70 @@ static VipsImage *make_image(const guint8 *data, int width, int height, size_t s
     return image;
 }
 
+/** Reconciles explicit sample-description signaling with the selected codec output. */
+static gboolean reconcile_color(const ImageHdrPngMetadata *metadata, int *primaries,
+                                 int *transfer, GError **error)
+{
+    if (!metadata->has_cicp) {
+        return TRUE;
+    }
+    if ((*primaries != 0 && *primaries != 2 && *primaries != metadata->cicp[0]) ||
+        (*transfer != 0 && *transfer != 2 && *transfer != metadata->cicp[1])) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "Sequence decoded and sample-description colors disagree");
+        return FALSE;
+    }
+    *primaries = metadata->cicp[0];
+    *transfer = metadata->cicp[1];
+    return TRUE;
+}
+
 /** Attaches decoded HEIF/AVIF color attributes to the output image. */
 static gboolean set_color(VipsImage *image, const void *profile, size_t size, int primaries,
                           int transfer, GError **error)
 {
     gboolean hdr = transfer == 16 || transfer == 18;
-    vips_image_set_int(image, "majoris-image-hdr", hdr);
-    if (size > 4 * 1024 * 1024) {
+    if (size > 4 * 1024 * 1024 || (size && !profile)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                            "Sequence ICC profile exceeds size budget");
+                            "Sequence ICC profile exceeds size budget or is unavailable");
         return FALSE;
     }
-    if (profile && size && !hdr) {
+    if (size) {
+        int icc_primaries = 0, icc_transfer = 0;
+        int status = image_codec_hdr_icc_signaling(profile, size, &icc_primaries, &icc_transfer);
+        if (status < 0 || (hdr && status != 1) ||
+            (status == 1 && ((transfer != 0 && transfer != 2 && transfer != icc_transfer) ||
+                (primaries != 0 && primaries != 2 && icc_primaries != 2 && primaries != icc_primaries)))) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                                "Sequence ICC and transfer declarations cannot be reconciled");
+            return FALSE;
+        }
         vips_image_set_blob_copy(image, VIPS_META_ICC_NAME, profile, size);
-        return TRUE;
-    }
-    if (hdr && (primaries == 2 || primaries == 0)) {
-        int icc_transfer;
-        if (!profile || !size ||
-            image_codec_hdr_icc_signaling(profile, size, &primaries, &icc_transfer) != 1 ||
-            icc_transfer != transfer) {
+        if (status == 0) {
+            vips_image_set_int(image, "majoris-image-hdr", 0);
+            return TRUE;
+        }
+        int lut = image_hdr_icc_profile_lut(profile, size);
+        if (lut < 0) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                                "Unsupported sequence HDR ICC input transform");
+            return FALSE;
+        }
+        if (lut == 1) {
+            vips_image_set_int(image, "majoris-image-icc-lut", 1);
+        }
+        primaries = icc_primaries;
+        transfer = icc_transfer;
+        hdr = TRUE;
+    } else if (primaries == 2 || primaries == 0) {
+        if (hdr) {
             g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
                                 "Unspecified sequence HDR primaries require matching ICC signaling");
             return FALSE;
         }
-        if (primaries == 2) {
-            vips_image_set_blob_copy(image, VIPS_META_ICC_NAME, profile, size);
-        }
-    } else if (primaries == 2 || primaries == 0) {
         primaries = 1;
     }
+    vips_image_set_int(image, "majoris-image-hdr", hdr);
     if (transfer == 2 || transfer == 0) {
         transfer = 13;
     }
@@ -211,16 +246,23 @@ static VipsImage *load_avif(const char *path, int frame, GError **error)
     }
     image = make_image(rgb.pixels, src->width, src->height, rgb.rowBytes, src->depth, alpha ? 4 : 3,
                        error);
-    if (image && !set_color(image, src->icc.data, src->icc.size, src->colorPrimaries,
-                            src->transferCharacteristics, error)) {
+    ImageHdrPngMetadata metadata = {0};
+    bool described = image && (image_heif_sequence_source_metadata_read(path,
+        decoder->imageCount, frame, &metadata) || image_heif_sequence_metadata_read(path,
+        decoder->imageCount, frame, &metadata));
+    int primaries = src->colorPrimaries;
+    int transfer = src->transferCharacteristics;
+    if (image && ((described && !reconcile_color(&metadata, &primaries, &transfer, error)) ||
+        !set_color(image, src->icc.data, src->icc.size, primaries, transfer, error))) {
         g_clear_object(&image);
     }
     if (image) {
-        if (src->transferCharacteristics == 16 || src->transferCharacteristics == 18) {
-            ImageHdrPngMetadata metadata;
-            if (image_heif_sequence_metadata_read(path, decoder->imageCount, frame, &metadata)) {
+        int hdr = 0;
+        if (!vips_image_get_int(image, "majoris-image-hdr", &hdr) && hdr) {
+            if (described) {
                 image_codec_annotate_static_metadata(image, &metadata);
-            } else {
+            }
+            if (!described) {
                 image_codec_annotate_content_light(image, src->clli.maxCLL, src->clli.maxPALL);
             }
         }
@@ -613,7 +655,13 @@ static VipsImage *load_heif(const char *path, int frame, int known_count, GError
         goto done;
     }
     size_t size = heif_image_get_raw_color_profile_size(decoded);
-    if (size && size <= 4 * 1024 * 1024) {
+    if (size > 4 * 1024 * 1024) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                            "HEIF sequence ICC exceeds size budget");
+        g_clear_object(&image);
+        goto done;
+    }
+    if (size) {
         profile = g_malloc(size);
         result = heif_image_get_raw_color_profile(decoded, profile);
         if (result.code != heif_error_Ok) {
@@ -633,39 +681,31 @@ static VipsImage *load_heif(const char *path, int frame, int known_count, GError
     }
 #endif
     ImageHdrPngMetadata metadata = {0};
-    bool canonical = !blank && !frames->len &&
-        image_heif_sequence_metadata_read(path, count, sample_index, &metadata);
-    int primaries = color ? color->color_primaries : 1;
-    int transfer = color ? color->transfer_characteristics : 13;
-    if (canonical && metadata.has_cicp && !size) {
-        // An explicit sample-description NCLX is independent of the RGB decode
-        // API. Use it when the codec omitted both color codes, never to override
-        // a contradictory declared profile or an embedded ICC profile.
-        if (!color || (primaries == 2 && transfer == 2)) {
-            primaries = metadata.cicp[0];
-            transfer = metadata.cicp[1];
-        } else if (primaries != metadata.cicp[0] || transfer != metadata.cicp[1]) {
-            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                                "HEIF decoded and sample-description colors disagree");
-            g_clear_object(&image);
-            goto done;
-        }
+    bool described = !blank && !frames->len &&
+        (image_heif_sequence_source_metadata_read(path, count, sample_index, &metadata) ||
+         image_heif_sequence_metadata_read(path, count, sample_index, &metadata));
+    int primaries = color ? color->color_primaries : 2;
+    int transfer = color ? color->transfer_characteristics : 2;
+    if (described && !reconcile_color(&metadata, &primaries, &transfer, error)) {
+        g_clear_object(&image);
+        goto done;
     }
     if (!set_color(image, profile, size, primaries, transfer, error)) {
         g_clear_object(&image);
         goto done;
     }
-    if (transfer == 16 || transfer == 18) {
-        // Canonical independently authored sample descriptions are authoritative
-        // for unedited tracks. Other layouts use the codec's reported metadata.
-        if (canonical) {
-            image_codec_annotate_static_metadata(image, &metadata);
-        } else {
+    int hdr = 0;
+    if (!vips_image_get_int(image, "majoris-image-hdr", &hdr) && hdr) {
+        // Validated source sample descriptions are authoritative for unedited tracks.
+        // Other layouts use the codec's reported metadata.
+        if (!described) {
             struct heif_mastering_display_colour_volume volume = {0};
-            struct heif_content_light_level light = {0};
             heif_image_get_mastering_display_colour_volume(decoded, &volume);
             metadata.has_mdcv = image_codec_heif_unpack_mastering(&volume, metadata.mdcv);
-            image_codec_annotate_static_metadata(image, &metadata);
+        }
+        image_codec_annotate_static_metadata(image, &metadata);
+        if (!described) {
+            struct heif_content_light_level light = {0};
             heif_image_get_content_light_level(decoded, &light);
             image_codec_annotate_content_light(image, light.max_content_light_level,
                                                light.max_pic_average_light_level);

@@ -533,9 +533,100 @@ static bool read_sample_descriptions(Box moov, unsigned count, unsigned index,
     return cursor == stsd.size;
 }
 
-/** Reads a bounded movie header; rejects noncanonical or fragmented sample mappings. */
-bool image_heif_sequence_metadata_read(const char *path, unsigned count, unsigned index,
+/** Detects an optional child even when duplicated, rejecting malformed sibling framing. */
+static bool contains_child(Box parent, const char *type)
+{
+    if (!parent.data) {
+        return false;
+    }
+    size_t cursor = 8;
+    Box child;
+    unsigned count = 0;
+    while (cursor < parent.size) {
+        if (++count > MAX_BOXES || !next(parent, &cursor, &child) || is_type(child, type)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Resolves a source sample description through ordinary chunk runs, not primary items. */
+static bool read_source_description(Box moov, unsigned count, unsigned index,
     ImageHdrPngMetadata *metadata)
+{
+    Box track = picture_track(moov);
+    Box stbl = find(find(find(track, "mdia"), "minf"), "stbl");
+    Box stsd = find(stbl, "stsd"), stsc = find(stbl, "stsc"), stsz = find(stbl, "stsz");
+    Box stco = find(stbl, "stco"), co64 = find(stbl, "co64");
+    // Presentation-order remapping requires codec evidence; never guess its sample index.
+    if (!track.data || contains_child(track, "edts") || contains_child(stbl, "ctts") ||
+        (contains_child(stbl, "stco") && contains_child(stbl, "co64"))) {
+        return false;
+    }
+    if (!stco.data) {
+        stco = co64;
+    }
+    if (stsd.size < 16 || stsc.size < 28 || stsz.size < 20 || stco.size < 16 ||
+        image_read_be32(stsd.data + 8) || image_read_be32(stsc.data + 8) ||
+        image_read_be32(stsz.data + 8) || image_read_be32(stco.data + 8)) {
+        return false;
+    }
+    unsigned descriptions = image_read_be32(stsd.data + 12);
+    unsigned runs = image_read_be32(stsc.data + 12);
+    unsigned chunks = image_read_be32(stco.data + 12);
+    unsigned stride = is_type(stco, "co64") ? 8 : 4;
+    uint32_t fixed_size = image_read_be32(stsz.data + 12);
+    if (!descriptions || descriptions > count || !runs || runs > count ||
+        !chunks || chunks > count || stsc.size != 16 + 12 * runs ||
+        stco.size != 16 + stride * chunks || image_read_be32(stsz.data + 16) != count ||
+        stsz.size != 20 + (fixed_size ? 0 : 4 * count)) {
+        return false;
+    }
+    if (!fixed_size) {
+        for (unsigned i = 0; i < count; i++) {
+            if (!image_read_be32(stsz.data + 20 + 4 * i)) {
+                return false;
+            }
+        }
+    }
+    unsigned sample = 0, selected = 0;
+    for (unsigned run = 0; run < runs; run++) {
+        const uint8_t *mapping = stsc.data + 16 + 12 * run;
+        unsigned first = image_read_be32(mapping);
+        unsigned per_chunk = image_read_be32(mapping + 4);
+        unsigned description = image_read_be32(mapping + 8);
+        unsigned end_chunk = run + 1 < runs ? image_read_be32(mapping + 12) : chunks + 1;
+        if ((!run && first != 1) || !first || first > chunks || end_chunk <= first ||
+            end_chunk > chunks + 1 || !per_chunk || !description || description > descriptions ||
+            per_chunk > (count - sample) / (end_chunk - first)) {
+            return false;
+        }
+        unsigned run_samples = per_chunk * (end_chunk - first);
+        if (index >= sample && index - sample < run_samples) {
+            selected = description;
+        }
+        sample += run_samples;
+    }
+    if (sample != count || !selected) {
+        return false;
+    }
+    size_t cursor = 16;
+    for (unsigned i = 1; i <= descriptions; i++) {
+        Box entry;
+        ImageHdrPngMetadata current = {0};
+        if (!next(stsd, &cursor, &entry) || !read_description(entry, &current)) {
+            return false;
+        }
+        if (i == selected) {
+            *metadata = current;
+        }
+    }
+    return cursor == stsd.size;
+}
+
+/** Reads a bounded movie header using the requested sample-description contract. */
+static bool read_metadata(const char *path, unsigned count, unsigned index,
+    ImageHdrPngMetadata *metadata, bool independent)
 {
     if (!path || !metadata || count < 2 || count > MAX_FRAMES || index >= count) {
         return false;
@@ -578,7 +669,8 @@ bool image_heif_sequence_metadata_read(const char *path, unsigned count, unsigne
             data = g_try_malloc((size_t)size);
             ok = data && !fseeko(file, (off_t)cursor, SEEK_SET) &&
                 fread(data, 1, (size_t)size, file) == size &&
-                read_sample_descriptions((Box){data, (size_t)size}, count, index, &selected);
+                (independent ? read_sample_descriptions((Box){data, (size_t)size}, count, index, &selected) :
+                    read_source_description((Box){data, (size_t)size}, count, index, &selected));
         }
         cursor += size;
     }
@@ -589,4 +681,18 @@ bool image_heif_sequence_metadata_read(const char *path, unsigned count, unsigne
         *metadata = selected;
     }
     return ok;
+}
+
+/** Verifies the exact independent sample mapping emitted by the encoder. */
+bool image_heif_sequence_metadata_read(const char *path, unsigned count, unsigned index,
+    ImageHdrPngMetadata *metadata)
+{
+    return read_metadata(path, count, index, metadata, true);
+}
+
+/** Reads source sample metadata without requiring one sample per chunk or description. */
+bool image_heif_sequence_source_metadata_read(const char *path, unsigned count, unsigned index,
+    ImageHdrPngMetadata *metadata)
+{
+    return read_metadata(path, count, index, metadata, false);
 }

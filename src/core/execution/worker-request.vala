@@ -316,15 +316,10 @@ namespace ImageKit {
                     throw new ImageError.DECODE ("Missing HDR export options");
                 }
                 var fields = hdr_node.get_object ();
-                foreach (var key in new string[] { "hdr-representation",
-                    "reference-white-nits", "peak-luminance-nits" }) {
-                    var value = fields.has_member (key) ? fields.get_member (key) : null;
-                    if (value == null || (key == "hdr-representation" ?
-                        value.get_value_type () != typeof (string) :
-                        (value.get_value_type () != typeof (double) &&
-                         value.get_value_type () != typeof (int64)))) {
-                        throw new ImageError.DECODE ("Incomplete or invalid HDR export policy");
-                    }
+                var value = fields.get_member ("hdr-representation");
+                if (value == null || value.get_node_type () != Json.NodeType.VALUE ||
+                    value.get_value_type () != typeof (string)) {
+                    throw new ImageError.DECODE ("Incomplete or invalid HDR export policy");
                 }
             }
             if (request.version == 14 || request.version == 15) {

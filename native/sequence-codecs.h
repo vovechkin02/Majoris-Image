@@ -23,10 +23,6 @@ JxlSequenceWriter *image_jxl_sequence_create(unsigned width, unsigned height, un
                                              unsigned transfer, unsigned loops, int quality,
                                              bool lossless);
 
-/** Creates a timed JPEG XL encoder with explicit global HDR tone metadata. */
-JxlSequenceWriter *image_jxl_sequence_create_tone(unsigned width, unsigned height, unsigned depth,
-    unsigned transfer, unsigned loops, int quality, bool lossless, double minimum,
-    double threshold, bool relative);
 
 /** Appends a full-canvas big-endian RGBA raster and its duration. */
 bool image_jxl_sequence_add(JxlSequenceWriter *writer, const unsigned char *pixels,

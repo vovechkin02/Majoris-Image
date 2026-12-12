@@ -6,7 +6,7 @@
 /** Checks whether the compiled sequence writer has the requested codec. */
 bool image_sequence_writer_available(const char *format);
 
-/** Encodes a bounded IAS1 stream and validates the completed container. */
+/** Encodes a bounded IAS1 or APNG IAS2 stream and validates the completed container. */
 bool image_sequence_write(const char *source, const char *target, const char *format,
                           int depth, int transfer, int quality, bool lossless,
                           const char *compression);
@@ -16,9 +16,6 @@ bool image_sequence_write_metadata(const char *source, const char *target, const
                                    int depth, int transfer, int quality, bool lossless,
                                    const char *compression, bool retain_metadata);
 
-/** Assembles direct HDR JPEG XL with verified global tone-mapping metadata. */
-bool image_sequence_write_jxl_tone(const char *source, const char *target, int depth,
-    int transfer, int quality, bool lossless, double minimum, double threshold, bool relative);
 
 /** Assembles direct HDR APNG with verified global static metadata. */
 bool image_sequence_write_apng_hdr(const char *source, const char *target, int transfer,
@@ -67,6 +64,10 @@ typedef struct {
     bool jxl_relative_to_max_display;
     unsigned long long timestamp_us;
     unsigned long long duration_us;
+    /** Exact APNG delay numerator; zero when unavailable. */
+    unsigned delay_numerator;
+    /** Exact APNG delay denominator; zero when unavailable. */
+    unsigned delay_denominator;
     unsigned char *pixels;
     unsigned char *icc;
     size_t icc_size;

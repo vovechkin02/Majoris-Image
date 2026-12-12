@@ -4,12 +4,14 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import statistics
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
+from compare_performance import compare
 from package_evidence import command, verify as verify_packages
 from source_release import source_digest
 
@@ -90,10 +92,11 @@ def number(value: object) -> bool:
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def verify_software(root: Path, software: dict) -> str:
+def verify_software(root: Path, software: dict, *, candidate: bool = False) -> str:
     """Require current software qualification and the exact installed packages."""
     digest = source_digest(root)
-    require(software.get("status") == "software_qualified"
+    expected = "candidate_software_checked" if candidate else "software_qualified"
+    require(software.get("status") == expected
             and software.get("source_sha256") == digest
             and type(software.get("required_tests_passed")) is int
             and software["required_tests_passed"] > 0,
@@ -141,10 +144,11 @@ def display_record(mode: str, patches: list[dict]) -> dict:
     }
 
 
-def prepare(root: Path, software_path: Path, directory: Path) -> None:
+def prepare(root: Path, software_path: Path, directory: Path, *,
+            candidate: bool = False) -> None:
     """Create a fresh target worksheet and independently generated reference patches."""
     software = read_json(software_path)
-    digest = verify_software(root, software)
+    digest = verify_software(root, software, candidate=candidate)
     require(not directory.is_relative_to(root), "Use an evidence directory outside the source")
     directory.mkdir(parents=True, exist_ok=False)
     software_copy = directory / "software-evidence.json"
@@ -153,10 +157,13 @@ def prepare(root: Path, software_path: Path, directory: Path) -> None:
     patches = read_json(directory / "patches/reference.json")["patches"]
     record = {
         "source_sha256": digest, "software_sha256": sha256(software_copy),
+        "profile": "candidate" if candidate else "release",
         "operator": "", "session": "",
         "applications": {name: application_record(name) for name in APPLICATION_CASES},
         "displays": [display_record(mode, patches) for mode in ("sdr", "hdr")],
         "matched_performance": "",
+        "matched_baseline_measurements": "",
+        "matched_candidate_measurements": "",
     }
     (directory / "target-record.json").write_text(json.dumps(record, indent=2) + "\n",
                                                    encoding="utf-8")
@@ -165,8 +172,8 @@ def prepare(root: Path, software_path: Path, directory: Path) -> None:
 def mapped_imagekit_libraries(name: str, maps: str) -> dict[str, str]:
     """Match live mappings against the installed Debian library paths, not search paths."""
     libraries = {}
-    mapped = {line.split(maxsplit=5)[5] for line in maps.splitlines()
-              if len(line.split(maxsplit=5)) == 6}
+    mapped = [line.split(maxsplit=5) for line in maps.splitlines()
+              if len(line.split(maxsplit=5)) == 6]
     for package, library in (("libmajoris-image4", "libmajoris-image.so.4"),
                              ("libmajoris-image-gtk4-4", "libmajoris-image-gtk4.so.4")):
         if name == "media" and package == "libmajoris-image-gtk4-4":
@@ -175,23 +182,31 @@ def mapped_imagekit_libraries(name: str, maps: str) -> dict[str, str]:
                       if Path(path).name == library]
         require(len(candidates) == 1, f"Expected one installed {library} path")
         path = str(candidates[0].resolve(strict=True))
-        require(path in mapped, f"Live {name} process does not map installed {library}")
-        require(not any(Path(other).name.startswith(library) and other != path
-                        for other in mapped), f"Multiple builds of {library} are mapped")
+        entries = [row for row in mapped if row[5] == path]
+        require(bool(entries), f"Live {name} process does not map installed {library}")
+        require(not any(Path(row[5]).name.startswith(library) and row[5] != path
+                        for row in mapped), f"Multiple builds of {library} are mapped")
+        identity = Path(path).stat()
+        for row in entries:
+            device = tuple(int(part, 16) for part in row[3].split(":"))
+            require(device == (os.major(identity.st_dev), os.minor(identity.st_dev))
+                    and int(row[4]) == identity.st_ino,
+                    f"Live mapping does not match installed file identity: {library}")
         libraries[library] = path
     return libraries
 
 
 def capture_application(root: Path, directory: Path, name: str, pid: int,
-                        revision: str) -> None:
+                        revision: str, *, candidate: bool = False) -> None:
     """Capture the actual executable and installed ImageKit libraries mapped by a live app."""
     require(name in APPLICATION_CASES and pid > 0 and text(revision),
             "Provide a supported application, positive PID and build revision")
     software_path = directory / "software-evidence.json"
-    digest = verify_software(root, read_json(software_path))
+    digest = verify_software(root, read_json(software_path), candidate=candidate)
     record_path = directory / "target-record.json"
     record = read_json(record_path)
-    require(record.get("source_sha256") == digest
+    require(record.get("profile") == ("candidate" if candidate else "release")
+            and record.get("source_sha256") == digest
             and record.get("software_sha256") == sha256(software_path),
             "Target record belongs to different software evidence")
     process = Path("/proc") / str(pid)
@@ -199,7 +214,9 @@ def capture_application(root: Path, directory: Path, name: str, pid: int,
     binary_hash = sha256(process / "exe")
     libraries = mapped_imagekit_libraries(name, (process / "maps").read_text(encoding="utf-8"))
     require((process / "exe").resolve(strict=True) == executable
-            and sha256(process / "exe") == binary_hash,
+            and sha256(process / "exe") == binary_hash
+            and mapped_imagekit_libraries(name, (process / "maps").read_text(encoding="utf-8"))
+            == libraries,
             "Application changed during runtime capture")
     evidence = {"application": name, "revision": revision, "pid": pid,
                 "executable": str(executable), "binary_sha256": binary_hash,
@@ -209,6 +226,7 @@ def capture_application(root: Path, directory: Path, name: str, pid: int,
     # A new capture must not inherit workflow outcomes or performance results
     # observed under an earlier application process or build.
     (directory / "target-evidence.json").unlink(missing_ok=True)
+    (directory / "candidate-integration-evidence.json").unlink(missing_ok=True)
     app = application_record(name)
     app.update(revision=revision, binary_sha256=binary_hash, runtime_evidence=filename)
     record["applications"][name] = app
@@ -237,7 +255,7 @@ def attachment(directory: Path, name: object, hashes: dict) -> Path:
             and not any(part.is_symlink() for part in (path, *path.parents)
                         if part != directory and part.is_relative_to(directory))
             and path.stat().st_size > 0, f"Invalid evidence attachment: {name}")
-    require(relative.as_posix() not in ("target-record.json", "target-evidence.json", "software-evidence.json")
+    require(relative.as_posix() not in ("target-record.json", "target-evidence.json", "software-evidence.json", "candidate-integration-evidence.json")
             and relative.parts[0] != "patches", f"Not observational evidence: {name}")
     hashes[relative.as_posix()] = sha256(path)
     return path
@@ -302,17 +320,8 @@ def verify_display(display: dict, patches: list[dict], directory: Path, hashes: 
     verify_cases(display["scenarios"], DISPLAY_CASES, directory, hashes)
 
 
-def validate(root: Path, directory: Path) -> dict:
-    """Validate recorded target observations, without claiming to measure hardware."""
-    software_path = directory / "software-evidence.json"
-    software = read_json(software_path)
-    digest = verify_software(root, software)
-    record_path = directory / "target-record.json"
-    record = read_json(record_path)
-    require(record.get("source_sha256") == digest and record.get("software_sha256") == sha256(software_path),
-            "Target record belongs to different software evidence")
-    require(text(record.get("operator")) and text(record.get("session")), "Missing operator or session")
-    hashes = {}
+def verify_applications(record: dict, digest: str, directory: Path, hashes: dict) -> None:
+    """Require real application identities, every workflow and observed budgets."""
     apps = record["applications"]
     require(set(apps) == set(APPLICATION_CASES), "Missing application records")
     for name, descriptions in APPLICATION_CASES.items():
@@ -337,6 +346,28 @@ def validate(root: Path, directory: Path) -> dict:
                 f"Invalid live runtime evidence: {name}")
         verify_cases(app["scenarios"], descriptions, directory, hashes)
         verify_application_performance(app["performance"], directory, hashes)
+
+
+def validate(root: Path, directory: Path, *, candidate: bool = False) -> dict:
+    """Validate recorded target observations, without claiming to measure hardware."""
+    software_path = directory / "software-evidence.json"
+    software = read_json(software_path)
+    digest = verify_software(root, software, candidate=candidate)
+    record_path = directory / "target-record.json"
+    record = read_json(record_path)
+    require(record.get("profile") == ("candidate" if candidate else "release")
+            and record.get("source_sha256") == digest
+            and record.get("software_sha256") == sha256(software_path),
+            "Target record belongs to different software evidence")
+    require(text(record.get("operator")) and text(record.get("session")), "Missing operator or session")
+    hashes = {}
+    verify_applications(record, digest, directory, hashes)
+    if candidate:
+        require(source_digest(root) == digest, "Source changed during integration validation")
+        return {"status": "recorded_candidate_integration_checks_passed",
+                "source_sha256": digest, "software_sha256": sha256(software_path),
+                "record_sha256": sha256(record_path), "attachments": hashes,
+                "publication_eligible": False, "operator_review_required": True}
     require(not (directory / "patches").is_symlink(), "Reference patch directory is substituted")
     with tempfile.TemporaryDirectory() as temp:
         reference = Path(temp)
@@ -362,6 +393,13 @@ def validate(root: Path, directory: Path) -> dict:
             and type(gpu.get("gpu_samples")) is int and gpu["gpu_samples"] > 0
             and number(gpu.get("gpu_memory_peak_mib")) and gpu["gpu_memory_peak_mib"] > 0,
             "Current matched CPU and candidate GPU evidence required")
+    baseline = attachment(directory, record.get("matched_baseline_measurements"), hashes)
+    current = attachment(directory, record.get("matched_candidate_measurements"), hashes)
+    require(matched.get("measurement_sha256") == {
+        "baseline": sha256(baseline), "candidate": sha256(current)},
+        "Matched measurement attachments differ from the qualification run")
+    require(compare(read_json(baseline), read_json(current))["status"] == "passed",
+            "Raw matched performance comparison did not pass")
     require(source_digest(root) == digest, "Source changed during target evidence validation")
     return {"status": "recorded_target_checks_passed", "source_sha256": digest,
             "software_sha256": sha256(software_path), "record_sha256": sha256(record_path),
@@ -376,6 +414,8 @@ def main() -> int:
     parser.add_argument("action", choices=("prepare", "capture-app", "check"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("--software", type=Path)
+    parser.add_argument("--candidate", action="store_true",
+                        help="Record application integration only; never qualify publication")
     parser.add_argument("--application", choices=tuple(APPLICATION_CASES))
     parser.add_argument("--pid", type=int)
     parser.add_argument("--revision")
@@ -386,14 +426,16 @@ def main() -> int:
         require(not directory.is_relative_to(root), "Use an evidence directory outside the source")
         if args.action == "prepare":
             require(args.software is not None, "Provide fresh --software evidence")
-            prepare(root, args.software, directory)
+            prepare(root, args.software, directory, candidate=args.candidate)
         elif args.action == "capture-app":
             require(args.pid is not None, "Provide the live application --pid")
-            capture_application(root, directory, args.application, args.pid, args.revision)
+            capture_application(root, directory, args.application, args.pid, args.revision,
+                                candidate=args.candidate)
         else:
-            output = directory / "target-evidence.json"
+            output = directory / ("candidate-integration-evidence.json" if args.candidate
+                                  else "target-evidence.json")
             output.unlink(missing_ok=True)
-            result = validate(root, directory)
+            result = validate(root, directory, candidate=args.candidate)
             output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, subprocess.SubprocessError) as error:
         parser.error(str(error))

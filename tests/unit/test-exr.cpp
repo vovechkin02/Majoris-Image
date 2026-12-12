@@ -19,6 +19,7 @@
 #include <OpenEXR/ImfTileDescription.h>
 #include <OpenEXR/ImfTiledInputPart.h>
 #include <OpenEXR/ImfTiledOutputPart.h>
+#include <OpenEXR/ImfTiledOutputFile.h>
 
 #include "bridge.h"
 #include "collection-writer.h"
@@ -187,47 +188,49 @@ static void test_exr_source_channels()
     g_rmdir(dir);
 }
 
-/** Verifies actual generated mipmap and ripmap directories and the final level samples. */
+/** Reads the base raster of independently generated mipmap and ripmap fixtures. */
 static void test_exr_resolution_levels()
 {
-    GError *error = nullptr;
+    g_autoptr(GError) error = nullptr;
     g_autofree char *dir = g_dir_make_tmp("imagekit-exr-levels-XXXXXX", &error);
     g_assert_no_error(error);
     g_autofree char *path = g_build_filename(dir, "levels.exr", nullptr);
-    std::vector<float> pixels(67 * 65 * 4, 2.0f);
-    for (size_t index = 3; index < pixels.size(); index += 4) {
-        pixels[index] = .5f;
-    }
-    VipsImage *source = vips_image_new_from_memory_copy(pixels.data(),
-        pixels.size() * sizeof(float), 67, 65, 4, VIPS_FORMAT_FLOAT);
-    g_assert_nonnull(source);
-    source->Type = VIPS_INTERPRETATION_scRGB;
-    for (const char *layout : {"tiled-mipmaps", "tiled-ripmaps"}) {
-        g_assert_true(image_codec_exr_encode_layout(source, path, 32, layout, &error));
-        g_assert_no_error(error);
-        {
-            Imf::MultiPartInputFile file(path);
-            Imf::TiledInputPart part(file, 0);
-            g_assert_cmpint(part.numXLevels(), ==, 7);
-            g_assert_cmpint(part.numYLevels(), ==, 7);
-            g_assert_cmpint(part.levelWidth(6), ==, 1);
-            g_assert_cmpint(part.levelHeight(6), ==, 1);
-            g_assert_cmpint(part.levelMode(), ==, !strcmp(layout, "tiled-mipmaps") ?
-                Imf::MIPMAP_LEVELS : Imf::RIPMAP_LEVELS);
-            float red = 0, alpha = 0;
-            Imf::FrameBuffer frame;
-            auto window = part.dataWindowForLevel(6, 6);
-            frame.insert("R", Imf::Slice::Make(Imf::FLOAT, &red, window));
-            frame.insert("A", Imf::Slice::Make(Imf::FLOAT, &alpha, window));
-            part.setFrameBuffer(frame);
-            part.readTile(0, 0, 6, 6);
-            g_assert_cmpfloat_with_epsilon(red, 2.0f, .001f);
-            g_assert_cmpfloat_with_epsilon(alpha, .5f, .001f);
+    for (auto mode : {Imf::MIPMAP_LEVELS, Imf::RIPMAP_LEVELS}) {
+        Imf::Header header(67, 65);
+        header.setTileDescription(Imf::TileDescription(64, 64, mode, Imf::ROUND_DOWN));
+        for (const char *name : {"R", "G", "B", "A"}) {
+            header.channels().insert(name, Imf::Channel(Imf::FLOAT));
         }
-        g_unlink(path);
+        {
+            Imf::TiledOutputFile file(path, header);
+            for (int ly = 0; ly < file.numYLevels(); ly++) {
+                for (int lx = 0; lx < file.numXLevels(); lx++) {
+                    if (!file.isValidLevel(lx, ly)) {
+                        continue;
+                    }
+                    auto window = file.dataWindowForLevel(lx, ly);
+                    auto count = static_cast<size_t>(file.levelWidth(lx)) * file.levelHeight(ly);
+                    std::vector<float> rgb(count, 2.0f), alpha(count, .5f);
+                    Imf::FrameBuffer frame;
+                    for (const char *name : {"R", "G", "B"}) {
+                        frame.insert(name, Imf::Slice::Make(Imf::FLOAT, rgb.data(), window));
+                    }
+                    frame.insert("A", Imf::Slice::Make(Imf::FLOAT, alpha.data(), window));
+                    file.setFrameBuffer(frame);
+                    file.writeTiles(0, file.numXTiles(lx) - 1, 0, file.numYTiles(ly) - 1, lx, ly);
+                }
+            }
+        }
+        g_autoptr(VipsImage) decoded = image_codec_exr_image(path, 0, &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(decoded);
+        g_assert_cmpint(decoded->Xsize, ==, 67);
+        g_assert_cmpint(decoded->Ysize, ==, 65);
+        g_assert_cmpfloat_with_epsilon(sample_pixel_channel(decoded, 0, 0, 0), 2.0f, .001f);
+        g_assert_cmpfloat_with_epsilon(sample_pixel_channel(decoded, 0, 0, 3), .5f, .001f);
+        g_assert_cmpint(g_unlink(path), ==, 0);
     }
-    g_object_unref(source);
-    g_rmdir(dir);
+    g_assert_cmpint(g_rmdir(dir), ==, 0);
 }
 
 /** Writes a big-endian IAS1 field independent of the collection implementation. */
@@ -238,7 +241,7 @@ static void write_field(FILE *file, uint32_t number)
     g_assert_cmpuint(fwrite(bytes, 1, sizeof(bytes), file), ==, sizeof(bytes));
 }
 
-/** Checks standard reference-white calibration in still and multipart output. */
+/** Checks independent source white calibration and fixed ordinary encoder white. */
 static void test_exr_reference_white()
 {
     GError *error = nullptr;
@@ -260,9 +263,21 @@ static void test_exr_reference_white()
     write_field(stream, 0);
     for (int i = 0; i < 2; i++) {
         double white = i ? 400 : 100;
-        g_assert_true(image_codec_exr_encode_layout_white(source, path, 32,
-            i ? "tiled" : "scanline", white, &error));
-        g_assert_no_error(error);
+        Imf::Header header(1, 1);
+        header.insert("whiteLuminance", Imf::FloatAttribute(white));
+        header.insert("chromaticities", Imf::ChromaticitiesAttribute(Imf::Chromaticities()));
+        Imf::FrameBuffer frame;
+        const char *names[] = {"R", "G", "B", "A"};
+        for (unsigned channel = 0; channel < 4; channel++) {
+            header.channels().insert(names[channel], Imf::Channel(Imf::FLOAT));
+            frame.insert(names[channel], Imf::Slice::Make(Imf::FLOAT, pixels + channel,
+                header.dataWindow()));
+        }
+        {
+            Imf::OutputFile output(path, header);
+            output.setFrameBuffer(frame);
+            output.writePixels(1);
+        }
         {
             Imf::MultiPartInputFile file(path);
             auto *attribute = file.header(0).findTypedAttribute<Imf::FloatAttribute>("whiteLuminance");
@@ -300,92 +315,56 @@ static void test_exr_reference_white()
             g_assert_cmpfloat(attribute->value(), ==, i ? 400 : 100);
         }
     }
-    for (double invalid : {0.0, 10001.0, std::nan("")}) {
-        g_assert_false(image_codec_exr_encode_layout_white(source, path, 32, "scanline",
-            invalid, &error));
-        g_assert_nonnull(error);
-        g_clear_error(&error);
-        g_assert_false(g_file_test(path, G_FILE_TEST_EXISTS));
+    g_assert_true(image_codec_exr_encode_layout(source, path, 32, "scanline", &error));
+    g_assert_no_error(error);
+    {
+        Imf::MultiPartInputFile file(path);
+        auto *attribute = file.header(0).findTypedAttribute<Imf::FloatAttribute>("whiteLuminance");
+        g_assert_nonnull(attribute);
+        g_assert_cmpfloat(attribute->value(), ==, 203);
     }
+    g_assert_cmpint(g_unlink(path), ==, 0);
     g_object_unref(source);
     g_unlink(target);
     g_unlink(staging);
     g_rmdir(dir);
 }
 
-/** Stages independent grayscale FLOAT planes and checks new auxiliary sample authoring. */
+/** Reads display samples from an independent source containing an auxiliary named channel. */
 static void test_exr_named_channels()
 {
-    GError *error = nullptr;
+    g_autoptr(GError) error = nullptr;
     g_autofree char *dir = g_dir_make_tmp("imagekit-exr-named-XXXXXX", &error);
     g_assert_no_error(error);
-    g_autofree char *source = g_build_filename(dir, "planes.ias", nullptr);
-    g_autofree char *scratch = g_build_filename(dir, "plane.exr", nullptr);
     g_autofree char *target = g_build_filename(dir, "channels.exr", nullptr);
     const char *names[] = {"R", "G", "B", "A", "depth.Z"};
     const float base[] = {2.0f, -0.25f, 0.5f, 0.75f, 42.25f};
-    const char *selector = "exr-channels:R,G,B,A,depth.Z";
-    FILE *stream = fopen(source, "wb");
-    g_assert_nonnull(stream);
-    write_field(stream, 0x49415331);
-    write_field(stream, 5);
-    write_field(stream, 0);
+    Imf::Header header(3, 2);
+    float samples[5][6];
+    Imf::FrameBuffer frame;
     for (unsigned index = 0; index < 5; index++) {
-        Imf::Header header(3, 2);
-        header.channels().insert("Y", Imf::Channel(Imf::FLOAT));
-        float samples[6];
+        header.channels().insert(names[index], Imf::Channel(Imf::FLOAT));
         for (unsigned pixel = 0; pixel < 6; pixel++) {
-            samples[pixel] = base[index] + pixel * 0.03125f;
+            samples[index][pixel] = base[index] + pixel * 0.03125f;
         }
-        Imf::FrameBuffer frame;
-        frame.insert("Y", Imf::Slice::Make(Imf::FLOAT, samples, header.dataWindow()));
-        {
-            Imf::OutputFile file(scratch, header);
-            file.setFrameBuffer(frame);
-            file.writePixels(2);
-        }
-        g_autofree gchar *data = nullptr;
-        gsize length = 0;
-        g_assert_true(g_file_get_contents(scratch, &data, &length, &error));
-        g_assert_no_error(error);
-        write_field(stream, 0);
-        write_field(stream, static_cast<uint32_t>(length));
-        g_assert_cmpuint(fwrite(data, 1, length, stream), ==, length);
+        frame.insert(names[index], Imf::Slice::Make(Imf::FLOAT, samples[index], header.dataWindow()));
     }
-    g_assert_cmpint(fclose(stream), ==, 0);
-    g_assert_true(image_collection_available(selector));
-    g_assert_false(image_collection_available("exr-channels:R,G,B,R"));
-    g_assert_false(image_collection_available("exr-channels:R,G,B,invalid/name"));
-    g_assert_false(image_collection_available("exr-channels:R,G,B,Y"));
-    g_assert_false(image_collection_write(source, target, "exr-channels:R,G,B", 32, 13, 90, true));
-    g_assert_false(image_collection_write(source, target, selector, 16, 13, 90, true));
-    g_assert_false(image_collection_write(source, target, selector, 32, 13, 90, false));
-    g_assert_true(image_collection_write(source, target, selector, 32, 13, 90, true));
     {
-        Imf::MultiPartInputFile file(target);
-        g_assert_cmpint(file.parts(), ==, 1);
-        Imf::InputPart part(file, 0);
-        float actual[5][6] = {{0}};
-        Imf::FrameBuffer frame;
-        for (unsigned index = 0; index < 5; index++) {
-            auto channel = file.header(0).channels().findChannel(names[index]);
-            g_assert_nonnull(channel);
-            g_assert_cmpint(channel->type, ==, Imf::FLOAT);
-            frame.insert(names[index], Imf::Slice::Make(Imf::FLOAT, actual[index],
-                file.header(0).dataWindow()));
-        }
-        part.setFrameBuffer(frame);
-        part.readPixels(0, 1);
-        for (unsigned index = 0; index < 5; index++) {
-            for (unsigned pixel = 0; pixel < 6; pixel++) {
-                g_assert_cmpfloat(actual[index][pixel], ==, base[index] + pixel * 0.03125f);
-            }
-        }
+        Imf::OutputFile output(target, header);
+        output.setFrameBuffer(frame);
+        output.writePixels(2);
     }
-    g_unlink(target);
-    g_unlink(scratch);
-    g_unlink(source);
-    g_rmdir(dir);
+    g_assert_false(image_collection_available("exr-channels:R,G,B,A,depth.Z"));
+    g_autoptr(VipsImage) decoded = image_codec_exr_image(target, 0, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(decoded);
+    g_assert_cmpint(decoded->Bands, ==, 4);
+    for (unsigned channel = 0; channel < 4; channel++) {
+        g_assert_cmpfloat_with_epsilon(sample_pixel_channel(decoded, 0, 0, channel),
+            base[channel], .001f);
+    }
+    g_assert_cmpint(g_unlink(target), ==, 0);
+    g_assert_cmpint(g_rmdir(dir), ==, 0);
 }
 
 /** Runs the OpenEXR region and export regression cases or creates a fixture. */
@@ -400,8 +379,8 @@ int main(int argc, char **argv)
     vips_cache_set_max(0);
     g_test_add_func("/exr/regions/multipart-float-color", test_exr_region_decoding);
     g_test_add_func("/exr/export/source-channels", test_exr_source_channels);
-    g_test_add_func("/exr/export/resolution-levels", test_exr_resolution_levels);
-    g_test_add_func("/exr/export/named-channels", test_exr_named_channels);
+    g_test_add_func("/exr/decode/resolution-levels", test_exr_resolution_levels);
+    g_test_add_func("/exr/decode/named-channels", test_exr_named_channels);
     g_test_add_func("/exr/export/reference-white", test_exr_reference_white);
     return g_test_run();
 }

@@ -561,21 +561,9 @@ static void check_ultra_pair_samples(void)
     }
 }
 
-/** Checks native JPEG XL metadata ranges and analytical reference-display luminance. */
-static void check_jxl_tone(void)
+/** Checks analytical reference-display luminance. */
+static void check_reference_luminance(void)
 {
-    assert(image_codec_jxl_tone_valid(10000, .01, 203, false));
-    assert(image_codec_jxl_tone_valid(1000, 0, .5, true));
-    assert(!image_codec_jxl_tone_valid(1000, 0, 1001, false));
-    assert(!image_codec_jxl_tone_valid(1000, 1001, 0, false));
-    assert(!image_codec_jxl_tone_valid(1000, 0, 1.01, true));
-    assert(!image_codec_jxl_tone_valid(1000, NAN, 0, false));
-    assert(!image_codec_jxl_tone_valid(INFINITY, 0, 0, false));
-    assert(image_codec_jxl_tone_matches(203, 203));
-    assert(image_codec_jxl_tone_matches(.25, .25));
-    assert(!image_codec_jxl_tone_matches(0, .000001));
-    assert(!image_codec_jxl_tone_matches(203, 200));
-    assert(!image_codec_jxl_tone_matches(.25, NAN));
     double codes[] = {1, 1, 1};
     assert(fabs(image_codec_hdr_code_luminance(codes, 16) - 10000) < 1e-6);
     assert(fabs(image_codec_hdr_code_luminance(codes, 18) - 1000) < .001);
@@ -631,7 +619,7 @@ int main(void)
 {
     check_sdr_transfer();
     check_hlg();
-    check_jxl_tone();
+    check_reference_luminance();
     check_gain_map_layout();
     check_content_light();
     check_ultra_pair_samples();

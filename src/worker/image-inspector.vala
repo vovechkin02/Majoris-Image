@@ -314,6 +314,8 @@ namespace ImageKit {
                         probe.frame_timestamp_us = (int64) Math.round (start * 1000000);
                         probe.frame_duration_us = (int64) Math.round (duration * 1000000);
                         probe.frame_duration_ms = (int) Math.round (duration * 1000);
+                        frame.get_int ("majoris-image-delay-numerator", out probe.delay_numerator);
+                        frame.get_int ("majoris-image-delay-denominator", out probe.delay_denominator);
                         return probe;
                     }
                     if (probe.hdr) {

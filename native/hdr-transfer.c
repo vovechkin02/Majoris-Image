@@ -555,27 +555,6 @@ int image_codec_hdr_gray_profile(const void *data, size_t size)
     return transfer;
 }
 
-/** Validates metadata without changing the transfer-defined intensity target. */
-bool image_codec_jxl_tone_valid(double target, double minimum, double threshold,
-                                bool relative)
-{
-    return isfinite(target) && target > 0 && isfinite(minimum) && minimum >= 0 &&
-        minimum <= target && minimum <= 10000 && isfinite(threshold) && threshold >= 0 &&
-        threshold <= (relative ? 1 : fmin(target, 10000));
-}
-
-/** Allows bounded rounding of serialized JPEG XL floating-point fields. */
-bool image_codec_jxl_tone_matches(double expected, double actual)
-{
-    if (!isfinite(expected) || !isfinite(actual)) {
-        return false;
-    }
-    if (expected == 0) {
-        return actual == 0;
-    }
-    return actual > 0 && fabs(expected - actual) <= fabs(expected) / 512 + 0.00000006;
-}
-
 /** Converts quantized Rec.2020 RGB to the reference display's luminance in nits. */
 double image_codec_hdr_code_luminance(const double codes[3], int transfer)
 {

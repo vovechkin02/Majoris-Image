@@ -94,6 +94,42 @@ static const uint8_t *find(const uint8_t *data, size_t size, const char *type)
     return NULL;
 }
 
+/** Checks ordinary shared descriptions and rejects an invalid sample-to-description mapping. */
+static void check_source_metadata(bool extended_offsets, bool avif)
+{
+    uint8_t source[1024] = {0};
+    size_t size = fixture(source, extended_offsets, avif);
+    char path[] = "/tmp/imagekit-heif-source-XXXXXX";
+    int fd = mkstemp(path);
+    assert(fd >= 0);
+    FILE *file = fdopen(fd, "wb");
+    assert(file && fwrite(source, 1, size, file) == size && !fclose(file));
+    for (unsigned index = 0; index < 2; index++) {
+        ImageHdrPngMetadata metadata = {0};
+        assert(image_heif_sequence_source_metadata_read(path, 2, index, &metadata));
+        assert(metadata.has_cicp && metadata.cicp[0] == 9 && metadata.cicp[1] == 16);
+        assert(!metadata.has_mdcv && !metadata.has_clli);
+        assert(!image_heif_sequence_metadata_read(path, 2, index, &metadata));
+    }
+    const uint8_t *moov = find(source, size, "moov");
+    const uint8_t *track = find(moov + 8, get32(moov) - 8, "trak");
+    const uint8_t *mdia = find(track + 8, get32(track) - 8, "mdia");
+    const uint8_t *minf = find(mdia + 8, get32(mdia) - 8, "minf");
+    const uint8_t *stbl = find(minf + 8, get32(minf) - 8, "stbl");
+    const uint8_t *stsc = find(stbl + 8, get32(stbl) - 8, "stsc");
+    put32(source + (stsc - source) + 24, 2);
+    file = fopen(path, "wb");
+    assert(file && fwrite(source, 1, size, file) == size && !fclose(file));
+    ImageHdrPngMetadata invalid = {0};
+    assert(!image_heif_sequence_source_metadata_read(path, 2, 0, &invalid));
+    put32(source + (stsc - source) + 24, 1);
+    put32(source + (stsc - source) + 20, 3);
+    file = fopen(path, "wb");
+    assert(file && fwrite(source, 1, size, file) == size && !fclose(file));
+    assert(!image_heif_sequence_source_metadata_read(path, 2, 1, &invalid));
+    unlink(path);
+}
+
 /** Verifies independent sample descriptions, preserved bytes and malformed-table rejection. */
 static void check_metadata(bool extended_offsets, bool avif)
 {
@@ -115,6 +151,10 @@ static void check_metadata(bool extended_offsets, bool avif)
     for (unsigned i = 0; i < 2; i++) {
         ImageHdrPngMetadata metadata = {0};
         assert(image_heif_sequence_metadata_read(path, 2, i, &metadata));
+        ImageHdrPngMetadata source_metadata = {0};
+        assert(image_heif_sequence_source_metadata_read(path, 2, i, &source_metadata));
+        assert(source_metadata.has_mdcv && !memcmp(source_metadata.mdcv, metadata.mdcv, 24));
+        assert(source_metadata.has_clli == metadata.has_clli);
         assert(metadata.has_cicp && metadata.cicp[0] == 9 && metadata.cicp[1] == 16 &&
             metadata.cicp[2] == 9 && metadata.cicp[3] == 1);
         assert(metadata.has_mdcv && !memcmp(metadata.mdcv, frames[i].mdcv, 24));
@@ -180,6 +220,8 @@ static void check_metadata(bool extended_offsets, bool avif)
 int main(void)
 {
     for (unsigned codec = 0; codec < 2; codec++) {
+        check_source_metadata(false, codec != 0);
+        check_source_metadata(true, codec != 0);
         check_metadata(false, codec != 0);
         check_metadata(true, codec != 0);
     }

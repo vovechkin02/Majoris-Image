@@ -166,6 +166,12 @@ class QualificationEvidenceTests(unittest.TestCase):
         self.assertTrue(any("./large-raster-check" in call and "--png-levels" in call
                             for call in calls))
 
+    def test_installed_mixed_api_versions_rejected(self) -> None:
+        """Prevent tests from using mismatched Core and GTK development packages."""
+        with patch("installed_consumers.run", side_effect=["", "", "4.2.0", "4.1.0"]):
+            with self.assertRaisesRegex(RuntimeError, "API versions differ"):
+                check_headless({})
+
     def test_png_diagnostic(self) -> None:
         """Reject incomplete, malformed and pixel-changing installed level results."""
         rows = [f"PNG-level {level} elapsed_us=100 bytes=1000 pixels_sha256={'a' * 64}"

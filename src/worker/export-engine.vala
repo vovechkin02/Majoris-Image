@@ -19,8 +19,8 @@ namespace ImageKit {
             if (options.format == "exr" && options.compression == "source-channels") {
                 throw new ImageError.EXPORT ("OpenEXR source-channel copy requires the original source");
             }
-            if (EncoderLayouts.is_texture_layout (capability, options) || EncoderLayouts.uses_named_exr_channels (capability, options)) {
-                throw new ImageError.EXPORT ("Texture layouts and named channels require collection export");
+            if (EncoderLayouts.is_texture_layout (capability, options)) {
+                throw new ImageError.EXPORT ("Texture layouts require collection export");
             }
             var settings = capability.resolve (options, source_hdr);
             if (settings.metadata_mode () in new ExportMetadataMode[] {
@@ -113,7 +113,7 @@ namespace ImageKit {
                             ImageNative.direct_hdr_write_retaining_frame_mastering (image, target,
                                 capability.id, settings.bit_depth,
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
-                                settings.reference_white_nits, capability.direct_peak (settings),
+                                WorkingColor.REFERENCE_WHITE_NITS, capability.direct_peak (settings),
                                 settings.quality, direct_compression_selector (capability, settings),
                                 settings.lossless, settings.gamut_mode ().token (), mastering_frame,
                                 settings.max_cll_nits, settings.max_fall_nits);
@@ -123,7 +123,7 @@ namespace ImageKit {
                             ImageNative.direct_hdr_write_retaining_item_mastering (image, target,
                                 capability.id, settings.bit_depth,
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
-                                settings.reference_white_nits, capability.direct_peak (settings),
+                                WorkingColor.REFERENCE_WHITE_NITS, capability.direct_peak (settings),
                                 settings.quality, direct_compression_selector (capability, settings),
                                 settings.lossless, settings.gamut_mode ().token (), mastering_source,
                                 mastering_page, settings.max_cll_nits, settings.max_fall_nits);
@@ -133,7 +133,7 @@ namespace ImageKit {
                             ImageNative.direct_hdr_write_retaining_mastering (image, target,
                                 capability.id, settings.bit_depth,
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
-                                settings.reference_white_nits, capability.direct_peak (settings),
+                                WorkingColor.REFERENCE_WHITE_NITS, capability.direct_peak (settings),
                                 settings.quality, direct_compression_selector (capability, settings),
                                 settings.lossless, settings.gamut_mode ().token (), mastering_source,
                                 settings.max_cll_nits, settings.max_fall_nits);
@@ -142,7 +142,7 @@ namespace ImageKit {
                         ImageNative.direct_hdr_write_policy (image, target, capability.id,
                             settings.bit_depth,
                             capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
-                            settings.reference_white_nits, capability.direct_peak (settings),
+                            WorkingColor.REFERENCE_WHITE_NITS, capability.direct_peak (settings),
                             settings.quality, direct_compression_selector (capability, settings),
                             settings.lossless,
                             settings.gamut_mode ().token (), settings.mastering_mode ().token (),
@@ -195,8 +195,7 @@ namespace ImageKit {
                 if (capability.kind == ImageFormat.OPEN_EXR) {
                     var layout = settings.compression in new string[] { "none", "deflate", "lzw" } ?
                         "scanline" : settings.compression;
-                    ImageNative.exr_encode_layout_white (image, target, settings.bit_depth,
-                        layout, settings.reference_white_nits);
+                    ImageNative.exr_encode_layout (image, target, settings.bit_depth, layout);
                     return;
                 }
                 if (capability.kind == ImageFormat.JPEG_XL) {

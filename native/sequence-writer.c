@@ -303,13 +303,47 @@ static bool apng_delay(uint32_t delay, uint16_t *numerator, uint16_t *denominato
     return true;
 }
 
+/** Reads a bounded APNG staging header, distinguishing rational and millisecond records. */
+static bool read_apng_stage_header(FILE *file, uint32_t maximum, uint32_t *count,
+                                  uint32_t *loops, bool *rational)
+{
+    uint32_t magic;
+    if (!file || !image_read_stream_be32(file, &magic)) {
+        return false;
+    }
+    if (magic == 0x49415331) {
+        *rational = false;
+        return fseeko(file, 0, SEEK_SET) == 0 &&
+               image_stage_read_header(file, maximum, true, count, loops);
+    }
+    *rational = true;
+    return magic == 0x49415332 && image_read_stream_be32(file, count) &&
+           *count >= 2 && *count <= maximum && image_read_stream_be32(file, loops) &&
+           *loops <= 65535;
+}
+
+/** Converts a validated millisecond record or checks a packed APNG fraction. */
+static bool normalize_apng_delay(uint32_t *delay, bool rational)
+{
+    if (rational) {
+        return (*delay >> 16) != 0 && (*delay & UINT16_MAX) != 0;
+    }
+    uint16_t numerator, denominator;
+    if (!apng_delay(*delay, &numerator, &denominator)) {
+        return false;
+    }
+    *delay = ((uint32_t)numerator << 16) | denominator;
+    return true;
+}
+
 /** Emits one complete frame using independent deflate data and SOURCE blending. */
 static bool apng_frame(FILE *file, const Raster *raster, png_structp png,
                        unsigned char *scanline, z_stream *stream, uint32_t index,
                        uint32_t delay, uint32_t *sequence)
 {
-    uint16_t numerator, denominator;
-    if (!apng_delay(delay, &numerator, &denominator)) {
+    uint16_t numerator = delay >> 16;
+    uint16_t denominator = delay & UINT16_MAX;
+    if (!numerator || !denominator) {
         return false;
     }
     unsigned char control[26] = {0};
@@ -478,8 +512,8 @@ static bool verify_apng(const char *path, uint32_t width, uint32_t height, unsig
             }
             uint32_t numerator = ((uint32_t)data[20] << 8) | data[21];
             uint32_t denominator = ((uint32_t)data[22] << 8) | data[23];
-            if (!denominator || (uint64_t)numerator * 1000 !=
-                (uint64_t)delays[frame] * denominator) {
+            if (numerator != delays[frame] >> 16 ||
+                denominator != (delays[frame] & UINT16_MAX)) {
                 break;
             }
             frame++;
@@ -997,8 +1031,7 @@ static int png_compression_level(const char *compression)
 static bool write_sequence(const char *source, const char *target, const char *format,
                            int depth, int transfer, int quality, bool lossless,
                            const char *compression, bool retain_metadata,
-                           const ImageHdrPngMetadata *metadata, bool retain_mastering, bool measure,
-                           double minimum, double threshold, bool relative)
+                           const ImageHdrPngMetadata *metadata, bool retain_mastering, bool measure)
 {
     bool apng = !strcmp(format, "png"), tiff = !strcmp(format, "tiff");
     bool jxl = !strcmp(format, "jxl"), heif = !strcmp(format, "heif");
@@ -1007,8 +1040,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
     const char *tiff_layout = tiff && tiff_explicit_layout(compression) ? compression : NULL;
     uint16_t tiff_method = tiff ?
         image_tiff_compression_from_name(tiff_layout ? "deflate" : compression) : 0;
-    if ((!jxl && (minimum != 0 || threshold != 0 || relative)) ||
-        (tiff_layout && retain_metadata) || (tiff && !tiff_method) ||
+    if ((tiff_layout && retain_metadata) || (tiff && !tiff_method) ||
         (apng && png_compression_level(compression) < 0) || !image_sequence_writer_available(format) ||
         (retain_metadata && !tiff) ||
         (metadata && ((transfer == 13 || transfer == 14) || (!apng && !avif && !heif))) ||
@@ -1060,7 +1092,9 @@ static bool write_sequence(const char *source, const char *target, const char *f
     // AVIF, JPEG XL and HEIF may retain codec state until final assembly.
     uint32_t frame_limit = apng || tiff ? MAX_INCREMENTAL_FRAMES : MAX_FRAMES;
     uint64_t byte_limit = apng || tiff ? MAX_INCREMENTAL_BYTES : MAX_STREAM_BYTES;
-    bool ok = image_stage_read_header(input, frame_limit, !tiff, &count, &loops);
+    bool rational = false;
+    bool ok = apng ? read_apng_stage_header(input, frame_limit, &count, &loops, &rational) :
+        image_stage_read_header(input, frame_limit, !tiff, &count, &loops);
     if (!ok) {
         goto done;
     }
@@ -1106,7 +1140,8 @@ static bool write_sequence(const char *source, const char *target, const char *f
                            &total_pixels, &widths[index], &heights[index], retain_metadata,
                            &metadata_crc[index], &profile_crc[index], tiff_layout, target);
         } else if (apng) {
-            ok = (!retain_mastering || retain_record_mastering(input, length, transfer,
+            ok = normalize_apng_delay(&delays[index], rational) &&
+                (!retain_mastering || retain_record_mastering(input, length, transfer,
                                                                  &retained)) &&
                 write_apng_png(output, input, length, depth, transfer, count, loops,
                                 index, delays[index], &sequence,
@@ -1141,8 +1176,8 @@ static bool write_sequence(const char *source, const char *target, const char *f
                 if (ok && jxl) {
 #ifdef IMAGE_CODEC_JXL_SEQUENCE
                     if (!jxl_writer) {
-                        jxl_writer = image_jxl_sequence_create_tone(width, height, depth, transfer,
-                            loops, quality, lossless, minimum, threshold, relative);
+                        jxl_writer = image_jxl_sequence_create(width, height, depth, transfer,
+                            loops, quality, lossless);
                     }
                     ok = jxl_writer && image_jxl_sequence_add(jxl_writer, raster.pixels,
                                                               delays[index]);
@@ -1283,18 +1318,7 @@ bool image_sequence_write_metadata(const char *source, const char *target, const
                                    const char *compression, bool retain_metadata)
 {
     return write_sequence(source, target, format, depth, transfer, quality, lossless,
-                          compression, retain_metadata, NULL, false, false, 0, 0, false);
-}
-
-/** Assembles an HDR JPEG XL animation with verified global tone-mapping metadata. */
-bool image_sequence_write_jxl_tone(const char *source, const char *target, int depth,
-    int transfer, int quality, bool lossless, double minimum, double threshold, bool relative)
-{
-    if (transfer != 16 && transfer != 18) {
-        return false;
-    }
-    return write_sequence(source, target, "jxl", depth, transfer, quality, lossless,
-        "deflate", false, NULL, false, false, minimum, threshold, relative);
+                          compression, retain_metadata, NULL, false, false);
 }
 
 /** Writes caller-supplied sequence-wide mastering and content-light metadata. */
@@ -1318,7 +1342,7 @@ bool image_sequence_write_apng_hdr(const char *source, const char *target, int t
     metadata.has_mdcv = strcmp(display, "none") != 0;
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "png", 16, transfer, 100, false,
-                          compression, false, &metadata, false, measure, 0, 0, false);
+                          compression, false, &metadata, false, measure);
 }
 
 /** Checks the opt-in qualification gate and actual AVIF codec availability. */
@@ -1343,7 +1367,7 @@ bool image_sequence_write_avif_hdr(const char *source, const char *target, int d
     }
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "avif", depth, transfer, quality, false,
-                          "deflate", false, &metadata, false, false, 0, 0, false);
+                          "deflate", false, &metadata, false, false);
 }
 
 /** Writes explicit or independently retained mastering metadata for each AVIF sample. */
@@ -1364,7 +1388,7 @@ bool image_sequence_write_avif_frames_hdr(const char *source, const char *target
     metadata.has_mdcv = strcmp(display, "none") != 0;
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "avif", depth, transfer, quality, false,
-        "deflate", false, &metadata, retain_mastering, measure, 0, 0, false);
+        "deflate", false, &metadata, retain_mastering, measure);
 }
 
 /** Writes explicit or independently retained mastering metadata for each HEIF sample. */
@@ -1385,7 +1409,7 @@ bool image_sequence_write_heif_hdr(const char *source, const char *target, int d
     metadata.has_mdcv = strcmp(display, "none") != 0;
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "heif", depth, transfer, quality, false,
-        "deflate", false, &metadata, retain_mastering, measure, 0, 0, false);
+        "deflate", false, &metadata, retain_mastering, measure);
 }
 
 /** Assembles HDR APNG retaining exact mastering bytes, never source content-light values. */
@@ -1405,7 +1429,7 @@ bool image_sequence_write_apng_retaining_mastering(const char *source, const cha
     }
     metadata.has_clli = cll != 0;
     return write_sequence(source, target, "png", 16, transfer, 100, false,
-                          compression, false, &metadata, true, measure, 0, 0, false);
+                          compression, false, &metadata, true, measure);
 }
 
 /** Preserves the original sequence writer contract with descriptive metadata removed. */
@@ -1507,14 +1531,16 @@ bool image_sequence_read_apng(const char *path, unsigned index, ImageSequenceFra
             }
             uint32_t numerator = ((uint32_t)data[20] << 8) | data[21];
             uint32_t denominator = ((uint32_t)data[22] << 8) | data[23];
-            uint64_t duration = ((uint64_t)numerator * 1000000 + denominator / 2) /
-                                (denominator ? denominator : 100);
+            denominator = denominator ? denominator : 100;
+            uint64_t duration = ((uint64_t)numerator * 1000000 + denominator / 2) / denominator;
             if (!duration) {
                 break;
             }
             if (current == index) {
                 frame->timestamp_us = timestamp;
                 frame->duration_us = duration;
+                frame->delay_numerator = numerator;
+                frame->delay_denominator = denominator;
                 frame->pixels = g_try_malloc(raw_size + 1);
                 if (!frame->pixels || inflateInit(&stream) != Z_OK) {
                     break;

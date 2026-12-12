@@ -33,12 +33,14 @@ namespace ImageKit {
 
         /** Whether ordinary HDR conversion is installed, not merely a specialist representation. */
         private bool ordinary_hdr;
-        /** Installed ordinary TIFF PackBits compression. */
-        private bool packbits;
-        /** Installed ordinary TIFF Zstandard compression. */
-        private bool zstd;
-        /** Installed exact-palette BMP RLE encoding. */
-        private bool bmp_rle;
+        /** Installed ordinary still precisions for SDR. */
+        private SampleDepth[] sdr_depths = {};
+        /** Installed ordinary still precisions across automatic HDR representations. */
+        private SampleDepth[] hdr_depths = {};
+        /** Installed ordinary SDR compression methods. */
+        private CompressionMethod[] sdr_methods = {};
+        /** Installed ordinary HDR compression methods. */
+        private CompressionMethod[] hdr_methods = {};
         /** Installed direct HDR animation support. */
         private bool hdr_animation;
         /** Installed SDR collection support. */
@@ -53,8 +55,12 @@ namespace ImageKit {
 
         /** Returns installed ordinary still sample depths, including automatic negotiation. */
         public SampleDepth[] supported_sample_depths (bool hdr) {
-            return supports_still (hdr) ? new ConversionOptions (format).supported_sample_depths (hdr) :
-                new SampleDepth[] {};
+            SampleDepth[] result = {};
+            unowned SampleDepth[] depths = hdr ? hdr_depths : sdr_depths;
+            foreach (var depth in depths) {
+                result += depth;
+            }
+            return result;
         }
 
         /** Returns installed ordinary still compression policies for the selected range. */
@@ -76,17 +82,8 @@ namespace ImageKit {
         /** Lists installed ordinary compression methods; source-dependent constraints still apply. */
         public CompressionMethod[] supported_compression_methods (bool hdr) {
             CompressionMethod[] result = {};
-            if (!supports_still (hdr)) {
-                return result;
-            }
-            foreach (var method in new ConversionOptions (format).supported_compression_methods ()) {
-                if ((format == ImageFormat.TIFF && ((method == CompressionMethod.PACKBITS && !packbits) ||
-                    (method == CompressionMethod.ZSTD && !zstd))) ||
-                    (format == ImageFormat.BMP && method == CompressionMethod.RLE && !bmp_rle) ||
-                    (format == ImageFormat.KTX2 && hdr && (method == CompressionMethod.ZLIB ||
-                        method == CompressionMethod.ZSTD))) {
-                    continue;
-                }
+            unowned CompressionMethod[] methods = hdr ? hdr_methods : sdr_methods;
+            foreach (var method in methods) {
                 result += method;
             }
             return result;
@@ -104,21 +101,93 @@ namespace ImageKit {
 
         /** Creates a read-only output snapshot from validated encoder facts. */
         internal OutputFormatInfo (EncoderFormat descriptor, OutputCapability capabilities,
-                                   Json.Object entry, Json.Object catalog) {
+                                   Json.Object entry) {
             Object (format: descriptor.kind, extension: descriptor.extension,
                 mime_type: descriptor.mime, capabilities: capabilities);
             ordinary_hdr = (capabilities & OutputCapability.HDR) != 0;
             if (format in new ImageFormat[] { ImageFormat.PNG, ImageFormat.HEIF, ImageFormat.AVIF }) {
                 ordinary_hdr = (capabilities & OutputCapability.DIRECT_HDR) != 0;
             }
-            packbits = catalog.get_boolean_member_with_default ("tiff-packbits", false);
-            zstd = catalog.get_boolean_member_with_default ("tiff-zstd", false);
-            bmp_rle = catalog.get_boolean_member_with_default ("bmp-rle", false);
+            var options = new ConversionOptions (format);
+            if (supports_still (false)) {
+                sdr_depths = read_depths (options.supported_sample_depths (false), entry.get_object_member ("sdr"));
+            }
+            if (supports_still (true)) {
+                var representations = entry.get_object_member ("hdr-representations");
+                var requested = options.supported_sample_depths (true);
+                if (format == ImageFormat.PNG || format == ImageFormat.HEIF || format == ImageFormat.AVIF) {
+                    hdr_depths = read_depths (requested, representations.get_object_member ("pq"));
+                } else {
+                    hdr_depths = read_depths (requested, entry.get_object_member ("hdr"));
+                    if ((capabilities & OutputCapability.DIRECT_HDR) != 0) {
+                        foreach (var depth in read_depths (requested, representations.get_object_member ("pq"))) {
+                            if (!(depth in hdr_depths)) {
+                                hdr_depths += depth;
+                            }
+                        }
+                    }
+                }
+            }
+            if (supports_still (false)) {
+                sdr_methods = read_methods (options, entry.get_object_member ("sdr"));
+            }
+            if (supports_still (true)) {
+                hdr_methods = read_methods (options, entry.get_object_member ("hdr"));
+            }
             var animation = entry.get_object_member ("animation");
             var pages = entry.get_object_member ("multipage");
             hdr_animation = animation.get_boolean_member_with_default ("direct-hdr-available", false);
             sdr_pages = pages.get_boolean_member_with_default ("sdr-available", false);
             hdr_pages = pages.get_boolean_member_with_default ("hdr-available", false);
+        }
+
+        /** Maps ordinary method choices to the existing validated catalog tokens. */
+        private static CompressionMethod[] read_methods (ConversionOptions options, Json.Object mode) {
+            CompressionMethod[] result = { CompressionMethod.AUTOMATIC };
+            var tokens = mode.get_array_member ("compression-options");
+            var candidate = options.snapshot ();
+            foreach (var method in options.supported_compression_methods ()) {
+                if (method == CompressionMethod.AUTOMATIC) {
+                    continue;
+                }
+                candidate.compression_method = method;
+                try {
+                    var token = candidate.to_encoder_options ().compression;
+                    for (uint index = 0; index < tokens.get_length (); index++) {
+                        if (tokens.get_string_element (index) == token) {
+                            result += method;
+                            break;
+                        }
+                    }
+                } catch (ImageError.EXPORT error) {
+                    // This ordinary method has no usable private encoding selector.
+                } catch (Error error) {
+                    // The catalog contains only registered descriptors; fail closed.
+                }
+            }
+            return result;
+        }
+
+        /** Intersects ordinary precisions with validated installed mode facts. */
+        private static SampleDepth[] read_depths (SampleDepth[] ordinary, Json.Object mode) {
+            SampleDepth[] result = {};
+            if (!mode.get_boolean_member_with_default ("available", false)) {
+                return result;
+            }
+            var depths = mode.get_array_member ("bit-depths");
+            foreach (var depth in ordinary) {
+                if (depth == SampleDepth.AUTOMATIC) {
+                    result += depth;
+                    continue;
+                }
+                for (uint index = 0; index < depths.get_length (); index++) {
+                    if (depths.get_int_element (index) == (int) depth) {
+                        result += depth;
+                        break;
+                    }
+                }
+            }
+            return result;
         }
     }
 
@@ -187,7 +256,7 @@ namespace ImageKit {
                 if (available (entry, "multipage")) {
                     capabilities |= OutputCapability.MULTIPAGE;
                 }
-                result[index] = new OutputFormatInfo (descriptors[index], capabilities, entry, catalog);
+                result[index] = new OutputFormatInfo (descriptors[index], capabilities, entry);
             }
             return result;
         }

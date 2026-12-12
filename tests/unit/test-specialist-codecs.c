@@ -36,14 +36,16 @@ static void verify_jpeg(const char *path, int depth, gboolean lossless)
     VipsImage *decoded = image_codec_jpeg_precision_read(path, &error);
     assert(decoded && !error && decoded->Xsize == WIDTH && decoded->Ysize == HEIGHT &&
         decoded->Bands == 3 && decoded->BandFmt == VIPS_FORMAT_USHORT);
+    g_autoptr(VipsImage) derived = NULL;
+    assert(vips_copy(decoded, &derived, NULL) == 0);
+    g_object_unref(decoded);
     size_t length;
-    uint16_t *pixels = vips_image_write_to_memory(decoded, &length);
+    uint16_t *pixels = vips_image_write_to_memory(derived, &length);
     assert(pixels && length == sizeof(wide));
     if (lossless) {
         assert(!memcmp(pixels, wide, sizeof(wide)));
     }
     g_free(pixels);
-    g_object_unref(decoded);
     g_object_unref(image);
     assert(!unlink(path));
 }
@@ -167,8 +169,6 @@ int main(int argc, char **argv)
     verify_basis(path, "ktx2-basis-uastc");
     verify_basis(path, "ktx2-basis-uastc-zstd");
     verify_exr(path, "tiled");
-    verify_exr(path, "tiled-mipmaps");
-    verify_exr(path, "tiled-ripmaps");
     verify_exr(path, "grayscale");
     verify_exr(path, "tiled-grayscale-alpha");
     verify_exr(path, "tiled-source-window");

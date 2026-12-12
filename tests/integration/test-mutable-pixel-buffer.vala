@@ -208,6 +208,36 @@ private void verify_sampling () throws Error {
     }
 }
 
+/** Checks large lookup-based snapshots and nearest sampling against direct packed reads. */
+private void verify_integer_snapshots () throws Error {
+    foreach (var format in new PixelFormat[] { PixelFormat.RGB8, PixelFormat.RGBA8 }) {
+        var buffer = new MutablePixelBuffer (67, 35, format);
+        int pixel_bytes = format.bytes_per_pixel ();
+        var data = new uint8[buffer.width * buffer.height * pixel_bytes];
+        for (var index = 0; index < data.length; index++) {
+            data[index] = (uint8) (index % 256);
+        }
+        buffer.write_region (PixelRegion (0, 0, buffer.width, buffer.height),
+            new Bytes (data), buffer.stride);
+        var region = PixelRegion (1, 2, 65, 33);
+        foreach (var step in new int[] { 1, 2, 8 }) {
+            var snapshot = buffer.sample_region (region, step, true);
+            for (var y = 0; y < snapshot.height; y++) {
+                for (var x = 0; x < snapshot.width; x++) {
+                    int left = x * step;
+                    int top = y * step;
+                    int source_x = region.x + left + int.min (step, region.width - left) / 2;
+                    int source_y = region.y + top + int.min (step, region.height - top) / 2;
+                    var expected = buffer.get_pixel (source_x, source_y);
+                    var actual = snapshot.get_pixel (x, y);
+                    assert (actual.red == expected.red && actual.green == expected.green &&
+                        actual.blue == expected.blue && actual.alpha == expected.alpha);
+                }
+            }
+        }
+    }
+}
+
 /** Compares the packed sRGB8 filter with its original canonical float32 reference. */
 private void verify_integer_sampling () throws Error {
     foreach (var format in new PixelFormat[] { PixelFormat.RGB8, PixelFormat.RGBA8 }) {
@@ -238,6 +268,7 @@ int main (string[] args) {
         verify_storage_limits ();
         verify_sampling ();
         verify_integer_sampling ();
+        verify_integer_snapshots ();
     } catch (Error error) {
         stderr.printf ("%s\n", error.message);
         return 1;

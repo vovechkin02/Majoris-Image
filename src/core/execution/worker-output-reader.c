@@ -15,7 +15,7 @@
 /** Captures one bounded output-read request including its owned path. */
 typedef struct {
     gint64 limit;
-    guint32 duration_ms;
+    guint32 delay_record;
     char path[];
 } OutputRead;
 
@@ -189,7 +189,7 @@ void worker_output_read_async(const char *path, gint64 limit, GCancellable *canc
     gsize path_size = strlen(path) + 1;
     OutputRead *request = g_malloc(sizeof *request + path_size);
     request->limit = limit;
-    request->duration_ms = 0;
+    request->delay_record = 0;
     memcpy(request->path, path, path_size);
     g_task_set_task_data(task, request, g_free);
     g_task_run_in_thread(task, read_output_thread);
@@ -201,7 +201,7 @@ GBytes *worker_output_read_finish(GAsyncResult *result, GError **error)
     return g_task_propagate_pointer(G_TASK(result), error);
 }
 
-/** Streams one IAS1 record from a pinned worker output without a frame-sized allocation. */
+/** Streams one bounded sequence record from a pinned worker output without a frame-sized allocation. */
 static void append_frame_thread(GTask *task, gpointer source, gpointer task_data,
                                 GCancellable *cancel)
 {
@@ -222,7 +222,7 @@ static void append_frame_thread(GTask *task, gpointer source, gpointer task_data
         g_task_return_error(task, g_steal_pointer(&error));
         return;
     }
-    guint32 header[] = {GUINT32_TO_BE(request->duration_ms),
+    guint32 header[] = {GUINT32_TO_BE(request->delay_record),
                         GUINT32_TO_BE((guint32)initial.st_size)};
     guint8 buffer[OUTPUT_CHUNK_BYTES];
     gboolean ok = g_output_stream_write_all(stream, header, sizeof header, NULL, cancel, &error);
@@ -253,14 +253,14 @@ static void append_frame_thread(GTask *task, gpointer source, gpointer task_data
 
 /** Appends a length-prefixed record to an exclusively owned staging stream off the main context. */
 void worker_output_append_frame_async(const char *path, GOutputStream *stream, gint64 limit,
-                                      guint32 duration_ms, GCancellable *cancel,
+                                      guint32 delay_record, GCancellable *cancel,
                                       GAsyncReadyCallback callback, gpointer user_data)
 {
     g_autoptr(GTask) task = g_task_new(stream, cancel, callback, user_data);
     gsize path_size = strlen(path) + 1;
     OutputRead *request = g_malloc(sizeof *request + path_size);
     request->limit = limit;
-    request->duration_ms = duration_ms;
+    request->delay_record = delay_record;
     memcpy(request->path, path, path_size);
     g_task_set_task_data(task, request, g_free);
     g_task_run_in_thread(task, append_frame_thread);

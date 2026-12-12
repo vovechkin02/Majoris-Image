@@ -41,27 +41,123 @@ namespace ImageKit {
         /** Plans the same policy used by export without accessing a destination or publishing data. */
         public ConversionPlan plan (ImageDocument document, ConversionOptions options,
                                     ConversionScope scope = ConversionScope.SELECTED) throws Error {
-            var settings = options.to_encoder_options ();
+            return plan_settings (document, options.to_encoder_options (), scope);
+        }
+
+        /** Returns precisions accepted by the actual source-dependent conversion planner. */
+        public SampleDepth[] supported_sample_depths (ImageDocument document, ConversionOptions options,
+                                                      ConversionScope scope = ConversionScope.SELECTED)
+                                                      throws Error {
+            var candidate = options.snapshot ();
+            SampleDepth[] result = {};
+            foreach (var depth in new SampleDepth[] { SampleDepth.AUTOMATIC, SampleDepth.BIT_1,
+                SampleDepth.BIT_8, SampleDepth.BIT_10, SampleDepth.BIT_12, SampleDepth.BIT_16,
+                SampleDepth.BIT_32 }) {
+                candidate.sample_depth = depth;
+                try {
+                    var planned = plan (document, candidate, scope);
+                    if (depth == SampleDepth.AUTOMATIC || planned.sample_depth == depth) {
+                        result += depth;
+                    }
+                } catch (ImageError.EXPORT error) {
+                    // This precision is incompatible with the selected source and options.
+                }
+            }
+            return result;
+        }
+
+        /** Lists compression methods accepted by the actual source and selection policy. */
+        public CompressionMethod[] supported_compression_methods (ImageDocument document,
+            ConversionOptions options, ConversionScope scope = ConversionScope.SELECTED) throws Error {
+            var candidate = options.snapshot ();
+            CompressionMethod[] result = {};
+            foreach (var method in options.supported_compression_methods ()) {
+                candidate.compression_method = method;
+                if (accepts_plan (document, candidate, scope)) {
+                    result += method;
+                }
+            }
+            return result;
+        }
+
+        /** Lists ordinary compression policies accepted by the source and selection policy. */
+        public CompressionPolicy[] supported_compression_policies (ImageDocument document,
+            ConversionOptions options, ConversionScope scope = ConversionScope.SELECTED) throws Error {
+            var candidate = options.snapshot ();
+            CompressionPolicy[] result = {};
+            foreach (var policy in new CompressionPolicy[] { CompressionPolicy.AUTOMATIC,
+                CompressionPolicy.LOSSLESS, CompressionPolicy.LOSSY }) {
+                candidate.compression = policy;
+                if (accepts_plan (document, candidate, scope)) {
+                    result += policy;
+                }
+            }
+            return result;
+        }
+
+        /** Reports whether explicit lossy quality applies to the selected conversion policy. */
+        public bool supports_quality (ImageDocument document, ConversionOptions options,
+                                      ConversionScope scope = ConversionScope.SELECTED) throws Error {
+            if (!options.supports_quality ()) {
+                return false;
+            }
+            var candidate = options.snapshot ();
+            candidate.quality = 75;
+            return accepts_plan (document, candidate, scope);
+        }
+
+        /** Lists standard color spaces accepted by the source and selection policy. */
+        public ConversionColorSpace[] supported_color_spaces (ImageDocument document,
+            ConversionOptions options, ConversionScope scope = ConversionScope.SELECTED) throws Error {
+            var candidate = options.snapshot ();
+            ConversionColorSpace[] result = {};
+            foreach (var space in new ConversionColorSpace[] { ConversionColorSpace.SOURCE,
+                ConversionColorSpace.SRGB, ConversionColorSpace.DISPLAY_P3,
+                ConversionColorSpace.ADOBE_RGB, ConversionColorSpace.PROPHOTO_RGB,
+                ConversionColorSpace.REC_2020_SDR }) {
+                candidate.color_space = space;
+                if (accepts_plan (document, candidate, scope)) {
+                    result += space;
+                }
+            }
+            return result;
+        }
+
+        /** Tests one policy without hiding source corruption, unsupported decoding, or argument errors. */
+        private bool accepts_plan (ImageDocument document, ConversionOptions options,
+                                   ConversionScope scope) throws Error {
+            try {
+                plan (document, options, scope);
+                return true;
+            } catch (ImageError.EXPORT error) {
+                return false;
+            }
+        }
+
+        /** Shares the source-dependent policy between planning and precision discovery. */
+        private ConversionPlan plan_settings (ImageDocument document, EncoderSettings settings,
+                                              ConversionScope scope) throws Error {
             var encoder = new EncoderRegistry ();
             if (document.timed_sequence && !document.animated) {
                 throw new ImageError.UNSUPPORTED ("The decoder exposes only a sequence preview");
             }
+            EncoderSettings planned;
             switch (scope) {
                 case ConversionScope.SELECTED:
-                    settings = encoder.plan_conversion_typed (document, settings);
+                    planned = encoder.plan_conversion_typed (document, settings);
                     break;
                 case ConversionScope.COMPLETE:
-                    settings = encoder.plan_complete_document_typed (document, settings);
+                    planned = encoder.plan_complete_document_typed (document, settings);
                     break;
                 default:
                     throw new IOError.INVALID_ARGUMENT ("Invalid conversion scope");
             }
-            var descriptor = settings.descriptor ();
-            var range = settings.output_hdr (document.hdr) ? ImageDynamicRange.HDR :
+            var descriptor = planned.descriptor ();
+            var range = planned.output_hdr (document.hdr) ? ImageDynamicRange.HDR :
                 ImageDynamicRange.SDR;
             var count = scope == ConversionScope.COMPLETE ?
                 (document.animated ? document.frame_count : document.page_count) : 1;
-            return new ConversionPlan (descriptor.kind, range, (SampleDepth) settings.bit_depth,
+            return new ConversionPlan (descriptor.kind, range, (SampleDepth) planned.bit_depth,
                 scope, count);
         }
 

@@ -3,9 +3,12 @@
 Use the matching ABI 4 runtime libraries, worker, development package and
 thumbnailer. Install `libmajoris-image4`, `libmajoris-image-gtk4-4`,
 `libmajoris-image-dev`, `majoris-image-worker` and `majoris-image-thumbnailer`.
-Meson consumers use `dependency('majoris-image-1', version: '>=4.0.0')` for
-Core and `dependency('majoris-image-gtk4-1', version: '>=4.0.0')` for GTK.
+Meson consumers use `dependency('majoris-image-1', version: '>=4.2.0')` for
+Core and `dependency('majoris-image-gtk4-1', version: '>=4.2.0')` for GTK.
 Rebuild consumers against ABI 4; do not mix libraries and worker versions.
+The GTK runtime and thumbnailer now depend on the exact Debian Core version;
+Core already requires the exact worker version. Install the five packages as
+one coordinated update.
 
 The [typed API](api-0.1.md) documents ownership, properties and asynchronous
 operations. The [scope guide](abi4-scope.md) lists retired interfaces.
@@ -65,6 +68,17 @@ pixel coordinates. See
 Pass canonical still pixels, not a video timeline or motion-photo container,
 to image conversion. See [image and Media interoperability](media-interoperability.md).
 
+## Conversion dialogs
+
+Use `FormatRegistry.installed_outputs()` for installed format availability.
+After opening the source, query the `ImageConverter` source-aware precision,
+compression, quality, and color-space methods with the selected document,
+current `ConversionOptions`, and the intended selected or complete scope.
+Requery after changing dynamic range or compression policy; these choices
+are not independent. Perform `plan()` before committing the destination.
+A valid plan is not a guarantee that every pixel or source metadata can be
+represented; propagate conversion errors and keep existing destinations intact.
+
 ## Qualification
 
 Installed example consumers test representative APIs; they do not prove actual
@@ -77,3 +91,12 @@ compression diagnostics, and GI conversion capability methods. Use the
 [candidate qualification profile](RELEASE.md#independent-candidate-qualification)
 when the licensed corpus or publication identity is not ready. These consumer
 regressions are not evidence that the actual applications have been integrated.
+
+Starting with 0.1.39, application integration can be recorded against the
+exact candidate packages before the release owner's identity and licensed
+corpus are ready. Follow [candidate application integration](target-qualification.md#candidate-application-integration).
+The application-only record requires all four real application workflows and
+measured latency and host-memory budgets. It does not qualify publication,
+physical display or GPU performance. Rebuild and repeat the required target
+checks against the exact formal release packages after publication inputs
+change the source fingerprint. Do not copy successful records between profiles.

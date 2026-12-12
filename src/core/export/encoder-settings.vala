@@ -67,10 +67,6 @@ namespace ImageKit {
         private ExportRangeMode dynamic_range_value = ExportRangeMode.LEGACY;
         /** Authoritative hdr representation choice. */
         private HdrRepresentation hdr_representation_value = HdrRepresentation.LEGACY;
-        /** Absolute luminance assigned to one working reference-white unit. */
-        internal double reference_white_nits = WorkingColor.REFERENCE_WHITE_NITS;
-        /** Maximum permitted direct-HDR channel luminance; zero selects the transfer default. */
-        internal double peak_luminance_nits;
         /** Authoritative hdr gamut policy choice. */
         private HdrGamutMode hdr_gamut_policy_value = HdrGamutMode.REJECT;
         /** Authoritative mastering display choice. */
@@ -282,8 +278,6 @@ namespace ImageKit {
             result.hdr = legacy.hdr;
             result.dynamic_range_value = ExportRangeMode.from_token (legacy.dynamic_range ?? "");
             result.hdr_representation_value = HdrRepresentation.from_token (legacy.hdr_representation ?? "");
-            result.reference_white_nits = legacy.reference_white_nits;
-            result.peak_luminance_nits = legacy.peak_luminance_nits;
             result.hdr_gamut_policy_value = HdrGamutMode.from_token (legacy.hdr_gamut_policy ?? "");
             result.mastering_display_value = MasteringDisplay.from_token (legacy.mastering_display ?? "");
             result.mastering_min_nits = legacy.mastering_min_nits;
@@ -317,8 +311,6 @@ namespace ImageKit {
             result.hdr = hdr;
             result.dynamic_range = dynamic_range_value.token ();
             result.hdr_representation = hdr_representation_value.token ();
-            result.reference_white_nits = reference_white_nits;
-            result.peak_luminance_nits = peak_luminance_nits;
             result.hdr_gamut_policy = hdr_gamut_policy_value.token ();
             result.mastering_display = mastering_display_value.token ();
             result.mastering_min_nits = mastering_min_nits;
@@ -354,8 +346,6 @@ namespace ImageKit {
             fields.set_boolean_member ("hdr", hdr);
             fields.set_string_member ("dynamic-range", dynamic_range_value.token ());
             fields.set_string_member ("hdr-representation", hdr_representation_value.token ());
-            fields.set_double_member ("reference-white-nits", reference_white_nits);
-            fields.set_double_member ("peak-luminance-nits", peak_luminance_nits);
             fields.set_string_member ("hdr-gamut-policy", hdr_gamut_policy_value.token ());
             fields.set_string_member ("mastering-display", mastering_display_value.token ());
             fields.set_double_member ("mastering-min-nits", mastering_min_nits);
@@ -379,9 +369,9 @@ namespace ImageKit {
         internal static EncoderSettings deserialize_fields (Json.Object fields) throws Error {
             foreach (var key in new string[] { "sequence-loop-count", "sequence-timing",
                 "sequence-duration-ms", "jxl-min-nits", "jxl-linear-below",
-                "jxl-relative-to-max-display" }) {
+                "jxl-relative-to-max-display", "reference-white-nits", "peak-luminance-nits" }) {
                 if (fields.has_member (key)) {
-                    throw new ImageError.DECODE ("Specialist timing and tone authoring was retired");
+                    throw new ImageError.DECODE ("Specialist timing, tone and luminance authoring was retired");
                 }
             }
             var result = new EncoderSettings ();
@@ -423,12 +413,6 @@ namespace ImageKit {
             }
             if (fields.has_member ("hdr-representation")) {
                 result.hdr_representation_value = HdrRepresentation.from_token (read_string (fields, "hdr-representation"));
-            }
-            if (fields.has_member ("reference-white-nits")) {
-                result.reference_white_nits = read_number (fields, "reference-white-nits");
-            }
-            if (fields.has_member ("peak-luminance-nits")) {
-                result.peak_luminance_nits = read_number (fields, "peak-luminance-nits");
             }
             if (fields.has_member ("hdr-gamut-policy")) {
                 result.hdr_gamut_policy_value = HdrGamutMode.from_token (read_string (fields, "hdr-gamut-policy"));
@@ -543,8 +527,6 @@ namespace ImageKit {
             copy.hdr = hdr;
             copy.dynamic_range_value = dynamic_range_value;
             copy.hdr_representation_value = hdr_representation_value;
-            copy.reference_white_nits = reference_white_nits;
-            copy.peak_luminance_nits = peak_luminance_nits;
             copy.hdr_gamut_policy_value = hdr_gamut_policy_value;
             copy.mastering_display_value = mastering_display_value;
             copy.mastering_min_nits = mastering_min_nits;
@@ -579,12 +561,8 @@ namespace ImageKit {
                 !valid_background (background_green) || !valid_background (background_blue)) {
                 throw new ImageError.EXPORT (_("Invalid export policy."));
             }
-            if (representation_mode () == HdrRepresentation.INVALID ||
-                !reference_white_nits.is_finite () ||
-                reference_white_nits < 1 || reference_white_nits > 10000 ||
-                !peak_luminance_nits.is_finite () || peak_luminance_nits < 0 ||
-                peak_luminance_nits > 10000) {
-                throw new ImageError.EXPORT (_("Invalid HDR representation or luminance."));
+            if (representation_mode () == HdrRepresentation.INVALID) {
+                throw new ImageError.EXPORT (_("Invalid HDR representation."));
             }
             if (retain_page_metadata && (metadata_mode () == ExportMetadataMode.REMOVE_ALL ||
                 !(format.down () in new string[] { "tif", "tiff" })) ||
@@ -660,8 +638,6 @@ namespace ImageKit {
         /** Marks the new direct HDR modes and policies that require wire version 8. */
         internal bool requires_extended_hdr_protocol () {
             return gamut_mode () != HdrGamutMode.REJECT || has_hdr_metadata () ||
-                (representation_mode () == HdrRepresentation.HLG && peak_luminance_nits != 0 &&
-                    peak_luminance_nits != 1000) ||
                 ((representation_mode () == HdrRepresentation.PQ || representation_mode () == HdrRepresentation.HLG) &&
                     (format.down () in new string[] { "jxl", "tif", "tiff" }));
         }
@@ -700,11 +676,10 @@ namespace ImageKit {
             return format == "uhdr" ? "jpg" : format;
         }
 
-        /** Requires a worker that understands representation and luminance settings. */
+        /** Requires a worker that understands the selected HDR representation. */
         internal bool requires_hdr_protocol () {
             return requires_extended_hdr_protocol () || representation_mode () != HdrRepresentation.LEGACY ||
-                reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS ||
-                peak_luminance_nits != 0 || (format == "png" &&
+                (format == "png" &&
                 (range_mode () == ExportRangeMode.PRESERVE || output_hdr (false)));
         }
 

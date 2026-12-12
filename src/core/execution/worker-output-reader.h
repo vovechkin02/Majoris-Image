@@ -33,16 +33,16 @@ G_GNUC_INTERNAL GBytes *worker_output_read_finish(GAsyncResult *result, GError *
  * @path: Private worker output file, validated without following symlinks.
  * @stream: Exclusively owned sequence staging stream, not closed by this function.
  * @limit: Remaining payload byte budget.
- * @duration_ms: Validated frame duration, zero for TIFF pages.
+ * @delay_record: Validated timing record (milliseconds or packed APNG fraction), zero for pages.
  * @cancel: Cancellation token.
  * @callback: Completion callback.
  * @user_data: Callback context.
  *
- * Appends one IAS1 record using a bounded 256 KiB transfer buffer. On failure,
+ * Appends one bounded sequence record using a bounded 256 KiB transfer buffer. On failure,
  * discard the entire staging stream; a partial record may have been written.
  */
 G_GNUC_INTERNAL void worker_output_append_frame_async(const char *path, GOutputStream *stream,
-    gint64 limit, guint32 duration_ms, GCancellable *cancel,
+    gint64 limit, guint32 delay_record, GCancellable *cancel,
     GAsyncReadyCallback callback, gpointer user_data);
 
 /**

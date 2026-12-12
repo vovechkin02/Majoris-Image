@@ -292,7 +292,7 @@ static VipsImage *read_advanced_texture(const char *path, const char *format, in
 {
     uint32_t width = 0, height = 0, count = 0;
     ImageAdvancedTextureFormat representation = IMAGE_TEXTURE_UNRECOGNIZED;
-    float *samples = page >= 0 ? image_advanced_texture_read(path, format, (unsigned)page,
+    g_autofree float *samples = page >= 0 ? image_advanced_texture_read(path, format, (unsigned)page,
         &width, &height, &count, &representation) : NULL;
     VipsImage *output = NULL;
     if (samples) {
@@ -321,10 +321,22 @@ static VipsImage *read_advanced_texture(const char *path, const char *format, in
                     memmove(samples + pixel * 3, samples + pixel * 4, 3 * sizeof(float));
                 }
             }
-            memory = vips_image_new_from_memory_copy(samples, (size_t)width * height * bands *
-                sizeof(float), width, height, bands, VIPS_FORMAT_FLOAT);
+            size_t bytes = (size_t)width * height * bands * sizeof(float);
+            if (opaque) {
+                // Keep the compact three-channel allocation, not the original four channels.
+                memory = vips_image_new_from_memory_copy(samples, bytes, width, height, bands,
+                    VIPS_FORMAT_FLOAT);
+            } else {
+                memory = vips_image_new_from_memory(samples, bytes, width, height, bands,
+                    VIPS_FORMAT_FLOAT);
+                if (memory) {
+                    g_object_set_data_full(G_OBJECT(memory), "advanced-texture-samples",
+                        g_steal_pointer(&samples), g_free);
+                }
+            }
         }
-        g_free(samples);
+        // Compact paths release the larger input allocation after copying.
+        g_clear_pointer(&samples, g_free);
         if (memory && !vips_copy(memory, &output, "interpretation",
             sdr ? VIPS_INTERPRETATION_sRGB : VIPS_INTERPRETATION_scRGB, NULL)) {
             vips_image_set_string(output, "vips-loader", "raster-native");
@@ -407,14 +419,17 @@ gboolean image_codec_advanced_texture_write(VipsImage *image, const char *path,
 static VipsImage *read_texture(const char *path, const char *format, int page, GError **error)
 {
     uint32_t width = 0, height = 0, count = 0;
-    uint8_t *pixels = page >= 0 ? (!strcmp(format, "ktx2") && image_basis_signature(path) ?
+    g_autofree uint8_t *pixels = page >= 0 ? (!strcmp(format, "ktx2") && image_basis_signature(path) ?
         image_basis_read(path, (unsigned)page, &width, &height, &count) :
         image_texture_read_page(path, format, (unsigned)page, &width, &height, &count)) : NULL;
     VipsImage *output = NULL;
     if (pixels) {
-        g_autoptr(VipsImage) memory = vips_image_new_from_memory_copy(pixels,
+        g_autoptr(VipsImage) memory = vips_image_new_from_memory(pixels,
             (size_t)width * height * 4, width, height, 4, VIPS_FORMAT_UCHAR);
-        g_free(pixels);
+        if (memory) {
+            g_object_set_data_full(G_OBJECT(memory), "texture-pixels",
+                g_steal_pointer(&pixels), g_free);
+        }
         if (memory && !vips_copy(memory, &output, "interpretation", VIPS_INTERPRETATION_sRGB,
                                  NULL)) {
             vips_image_set_string(output, "vips-loader", "raster-native");
@@ -621,8 +636,11 @@ decoded:;
                                 wide ? ShortPixel : CharPixel, pixels) == MagickFalse) {
         goto fail;
     }
-    memory = vips_image_new_from_memory_copy(pixels, length,
+    memory = vips_image_new_from_memory(pixels, length,
         (int)width, (int)height, bands, wide ? VIPS_FORMAT_USHORT : VIPS_FORMAT_UCHAR);
+    if (memory) {
+        g_object_set_data_full(G_OBJECT(memory), "raster-pixels", g_steal_pointer(&pixels), g_free);
+    }
     if (!memory || vips_copy(memory, &output, "interpretation",
                               wide ? VIPS_INTERPRETATION_RGB16 : VIPS_INTERPRETATION_sRGB, NULL)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, vips_error_buffer());

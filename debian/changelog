@@ -1,3 +1,43 @@
+majoris-image (1:0.1.39) unstable; urgency=medium
+
+  * Record actual application candidate integration separately from publication.
+  * Verify live installed library identities and matched performance inputs.
+  * Require matching Core, GTK, worker, and thumbnailer package versions.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 15:44:27 +1100
+
+majoris-image (1:0.1.38) unstable; urgency=medium
+
+  * Reuse exact sRGB8 lookup values during mutable snapshot and sampling.
+  * Transfer decoded raster ownership and avoid redundant native copies.
+  * Track dirty canvas tiles and profile mutable export staging.
+  * Require matched raster, canvas, PNG, and worker RSS evidence.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 15:38:22 +1100
+
+majoris-image (1:0.1.37) unstable; urgency=medium
+
+  * Preserve validated timed-frame HDR ICC transforms and sample descriptions.
+  * Recalculate compatible selected-image content-light metadata.
+  * Avoid attributing primary-item descriptive tags to timed frames.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 15:20:00 +1100
+
+majoris-image (1:0.1.36) unstable; urgency=medium
+
+  * Preserve exact positive APNG rational delays during conversion.
+  * Add source-aware precision discovery and installed depth filtering.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 15:30:00 +1100
+
+majoris-image (1:0.1.35) unstable; urgency=medium
+
+  * Remove native JPEG XL tone and OpenEXR named-plane and level authoring.
+  * Fix output reference white and transfer-defined peak in the worker contract.
+  * Retain independent source decoding regressions for retired authoring modes.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 15:00:00 +1100
+
 majoris-image (1:0.1.34) unstable; urgency=medium
 
   * Run complete local candidate qualification independently of publication prerequisites.

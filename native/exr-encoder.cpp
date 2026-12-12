@@ -2,7 +2,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -111,57 +110,26 @@ struct Samples {
 
 namespace
 {
-/** Owns a temporary Vips level or region without changing source ownership. */
-using Image = std::unique_ptr<VipsImage, decltype(&g_object_unref)>;
-using Region = std::unique_ptr<VipsRegion, decltype(&g_object_unref)>;
-
-/** Generates an exact-size lower level, filtering straight alpha in premultiplied space. */
-Image resize_level(VipsImage *source, int width, int height)
-{
-    VipsImage *premultiplied = nullptr, *resized = nullptr, *straight = nullptr;
-    bool alpha = source->Bands == 4;
-    if (alpha && vips_premultiply(source, &premultiplied, "max_alpha", 1.0, nullptr)) {
-        throw std::runtime_error(vips_error_buffer());
-    }
-    Image premultiplied_owner(premultiplied, g_object_unref);
-    if (vips_resize(alpha ? premultiplied : source, &resized,
-        static_cast<double>(width) / source->Xsize, "vscale",
-        static_cast<double>(height) / source->Ysize, "kernel", VIPS_KERNEL_LINEAR, nullptr)) {
-        throw std::runtime_error(vips_error_buffer());
-    }
-    Image resized_owner(resized, g_object_unref);
-    if (alpha && vips_unpremultiply(resized, &straight, "max_alpha", 1.0, nullptr)) {
-        throw std::runtime_error(vips_error_buffer());
-    }
-    Image result(alpha ? straight : resized_owner.release(), g_object_unref);
-    if (result->Xsize != width || result->Ysize != height ||
-        result->BandFmt != VIPS_FORMAT_FLOAT) {
-        throw std::runtime_error("OpenEXR generated level geometry mismatch");
-    }
-    return result;
-}
-
-/** Streams one generated or original resolution level to the OpenEXR tiled writer. */
+/** Streams the original resolution to the OpenEXR tiled writer. */
 void write_level(Exr::TiledOutputFile &output, VipsRegion *region, Samples &samples,
-                 const Exr::Header &header, int lx, int ly, bool alpha)
+                 const Exr::Header &header, bool alpha)
 {
-    for (int y = 0; y < output.numYTiles(ly); y++) {
-        for (int x = 0; x < output.numXTiles(lx); x++) {
-            auto area = output.dataWindowForTile(x, y, lx, ly);
-            auto origin = lx || ly ? output.dataWindowForLevel(lx, ly).min :
-                header.displayWindow().min;
+    for (int y = 0; y < output.numYTiles(0); y++) {
+        for (int x = 0; x < output.numXTiles(0); x++) {
+            auto area = output.dataWindowForTile(x, y, 0, 0);
+            auto origin = header.displayWindow().min;
             VipsRect rect = {area.min.x - origin.x, area.min.y - origin.y,
                 area.max.x - area.min.x + 1, area.max.y - area.min.y + 1};
             samples.load(region, rect, 64, alpha);
-            output.writeTile(x, y, lx, ly);
+            output.writeTile(x, y, 0, 0);
         }
     }
 }
 }
 
-/** Writes normalized OpenEXR layouts with an explicitly calibrated reference white. */
-gboolean image_codec_exr_encode_layout_white(VipsImage *image, const char *path, int depth,
-    const char *layout, double white_nits, GError **error)
+/** Writes normalized OpenEXR layouts using the fixed working reference white. */
+gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int depth,
+    const char *layout, GError **error)
 {
     Exr::Compression compression = Exr::ZIP_COMPRESSION;
     bool ordinary = true;
@@ -177,15 +145,12 @@ gboolean image_codec_exr_encode_layout_white(VipsImage *image, const char *path,
     if (ordinary) {
         layout = "scanline";
     }
-    bool mipmaps = !strcmp(layout, "tiled-mipmaps");
-    bool ripmaps = !strcmp(layout, "tiled-ripmaps");
-    bool tiled = mipmaps || ripmaps || !strcmp(layout, "tiled") || !strcmp(layout, "tiled-grayscale") ||
+    bool tiled = !strcmp(layout, "tiled") || !strcmp(layout, "tiled-grayscale") ||
         !strcmp(layout, "tiled-grayscale-alpha") || !strcmp(layout, "tiled-source-window");
     bool gray = !strcmp(layout, "grayscale") || !strcmp(layout, "grayscale-alpha") ||
         !strcmp(layout, "tiled-grayscale") || !strcmp(layout, "tiled-grayscale-alpha");
     bool window = !strcmp(layout, "tiled-source-window");
-    if (!std::isfinite(white_nits) || white_nits < 1 || white_nits > 10000 ||
-        (depth != 16 && depth != 32) || (!tiled && !gray && strcmp(layout, "scanline"))) {
+    if ((depth != 16 && depth != 32) || (!tiled && !gray && strcmp(layout, "scanline"))) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid OpenEXR layout");
         return FALSE;
     }
@@ -224,37 +189,14 @@ gboolean image_codec_exr_encode_layout_white(VipsImage *image, const char *path,
             header.channels().insert(names[c], Exr::Channel(depth == 16 ? Exr::HALF : Exr::FLOAT));
         }
         header.insert("chromaticities", Exr::ChromaticitiesAttribute(Exr::Chromaticities()));
-        header.insert("whiteLuminance", Exr::FloatAttribute(static_cast<float>(white_nits)));
+        header.insert("whiteLuminance", Exr::FloatAttribute(static_cast<float>(IMAGE_WORKING_WHITE_NITS)));
         if (tiled) {
             const int tile = 64;
-            Exr::LevelMode mode = mipmaps ? Exr::MIPMAP_LEVELS :
-                ripmaps ? Exr::RIPMAP_LEVELS : Exr::ONE_LEVEL;
-            header.setTileDescription(Exr::TileDescription(tile, tile, mode, Exr::ROUND_DOWN));
-            // Bound aggregate generated raster work before opening output.
-            if ((mipmaps || ripmaps) && static_cast<uint64_t>(linear->Xsize) * linear->Ysize >
-                8ULL * 1024 * 1024) {
-                throw std::runtime_error("OpenEXR generated levels exceed the work budget");
-            }
+            header.setTileDescription(Exr::TileDescription(tile, tile, Exr::ONE_LEVEL, Exr::ROUND_DOWN));
             Exr::TiledOutputFile output(path, header);
             Samples samples(tile * tile, depth, gray, alpha);
             output.setFrameBuffer(samples.frame(tile, true, names));
-            for (int ly = 0; ly < output.numYLevels(); ly++) {
-                for (int lx = 0; lx < output.numXLevels(); lx++) {
-                    if (!output.isValidLevel(lx, ly)) {
-                        continue;
-                    }
-                    if (!lx && !ly) {
-                        write_level(output, region, samples, header, lx, ly, alpha);
-                    } else {
-                        auto level = resize_level(linear, output.levelWidth(lx), output.levelHeight(ly));
-                        Region level_region(vips_region_new(level.get()), g_object_unref);
-                        if (!level_region) {
-                            throw std::runtime_error("Cannot allocate OpenEXR level region");
-                        }
-                        write_level(output, level_region.get(), samples, header, lx, ly, alpha);
-                    }
-                }
-            }
+            write_level(output, region, samples, header, alpha);
         } else {
             Exr::OutputFile output(path, header);
             Samples samples(linear->Xsize, depth, gray, alpha);
@@ -273,13 +215,6 @@ gboolean image_codec_exr_encode_layout_white(VipsImage *image, const char *path,
     g_clear_object(&region);
     g_object_unref(linear);
     return result;
-}
-
-/** Preserves the default reference-white contract for existing callers. */
-gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int depth,
-    const char *layout, GError **error)
-{
-    return image_codec_exr_encode_layout_white(image, path, depth, layout, IMAGE_WORKING_WHITE_NITS, error);
 }
 
 /** Preserves the existing scanline encoder entry point and default behavior. */

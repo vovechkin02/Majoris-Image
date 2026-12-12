@@ -111,9 +111,6 @@ namespace ImageKit {
             if (collection_id == "ktx2-none-zstd" || collection_id == "ktx2-none-zlib") {
                 collection_id = "ktx2" + EncoderLayouts.texture_outer_compression (capability, settings);
             }
-            if (EncoderLayouts.uses_named_exr_channels (capability, settings)) {
-                collection_id = "exr-" + settings.compression;
-            }
             if (advanced) {
                 collection_id = EncoderLayouts.advanced_collection_id (capability, settings);
             }
@@ -180,8 +177,7 @@ namespace ImageKit {
                 }
                 if (operation == WorkerOperation.EXPORT_MEDIA_FRAME ||
                     operation == WorkerOperation.EXPORT_MEDIA_SOURCE) {
-                    if (edge_argument != "0" || request.processing_options.metadata_mode () != ExportMetadataMode.REMOVE_ALL ||
-                        request.processing_options.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS) {
+                    if (edge_argument != "0" || request.processing_options.metadata_mode () != ExportMetadataMode.REMOVE_ALL) {
                         throw new ImageError.EXPORT ("Invalid media frame export policy");
                     }
                     operation = WorkerOperation.EXPORT_BUFFER;
@@ -478,8 +474,7 @@ namespace ImageKit {
                 settings.has_hdr_metadata () ||
                 settings.retain_hdr_mastering || settings.retain_page_metadata ||
                 settings.descriptor ().is_coefficient_export (settings) ||
-                settings.compression == "source-channels" ||
-                settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS) {
+                settings.compression == "source-channels") {
                 throw new ImageError.EXPORT ("Invalid editable raster export policy");
             }
             bool staged = ImageNative.media_validate_staged_pixels (source) == 1;
@@ -619,8 +614,20 @@ namespace ImageKit {
                     settings.format in new string[] { "png", "tiff", "heif", "avif" } &&
                     settings.mastering_mode () == MasteringDisplay.NONE && !settings.retain_page_metadata &&
                     !settings.retain_hdr_mastering && ImageNative.has_mastering_payload (input);
+                // Old light measurements cannot describe transformed output samples.
+                double source_cll = 0;
+                double source_fall = 0;
+                var automatic_light = !sequence_frame && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE &&
+                    settings.hdr && probe.hdr && capability.is_direct_hdr (settings) &&
+                    settings.format in new string[] { "png", "tiff", "heif", "avif" } &&
+                    settings.max_cll_nits == 0 && settings.max_fall_nits == 0 &&
+                    !settings.retain_page_metadata &&
+                    input.get_double ("hdr-max-cll-nits", out source_cll) == 0 &&
+                    input.get_double ("hdr-max-fall-nits", out source_fall) == 0 &&
+                    source_cll.is_finite () && source_fall.is_finite () &&
+                    source_fall > 0 && source_cll >= source_fall && source_cll <= 10000;
                 if (settings.retain_page_metadata || settings.retain_hdr_mastering ||
-                    descriptive || automatic_mastering) {
+                    descriptive || automatic_mastering || automatic_light) {
                     var frame_mastering = request.selection_mode () == ExportSelection.FRAME && probe.animated &&
                         probe.loader in new string[] { "apng-native", "libheif-sequence", "libavif-sequence" };
                     var tiff_mastering = probe.mime == "image/tiff" && !probe.animated &&
@@ -643,23 +650,8 @@ namespace ImageKit {
                     var item_stage = sequence_frame && request.selection_mode () == ExportSelection.PAGE &&
                         settings.format == "png" && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE;
                     if (descriptive) {
-                        if (!probe.animated && !probe.timed_sequence &&
-                            probe.mime in new string[] { "image/heif", "image/heic", "image/avif" }) {
-                            metadata = FallbackMetadata.read_heif_item (source, options.page, output,
-                                settings.metadata_mode ());
-                        } else if (!probe.animated && probe.pages > 1) {
-                            if (probe.mime == "image/tiff" && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE) {
-                                metadata = FallbackMetadata.read_tiff_page (source, options.page,
-                                    settings.metadata_mode ());
-                            } else if (settings.metadata_mode () != ExportMetadataMode.COMPATIBLE) {
-                                throw new ImageError.EXPORT ("Select page-local TIFF metadata explicitly");
-                            }
-                            // Other independent page carriers must not inherit primary-item tags.
-                        } else if (probe.mime == "image/jxl") {
-                            metadata = FallbackMetadata.read_jxl (source, output, settings.metadata_mode ());
-                        } else {
-                            metadata = FallbackMetadata.read (source, settings.metadata_mode ());
-                        }
+                        metadata = FallbackMetadata.read_selected (source, output, probe,
+                            options.page, settings.metadata_mode ());
                         if (metadata != null && settings.format in new string[] {
                             "png", "jxl", "heif", "avif", "uhdr" }) {
                             var donor_settings = settings.snapshot ();
@@ -675,6 +667,9 @@ namespace ImageKit {
                     encoding.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
                     encoding.retain_page_metadata = false;
                     encoding.retain_hdr_mastering = settings.retain_hdr_mastering || automatic_mastering;
+                    if (automatic_light) {
+                        encoding.max_cll_nits = encoding.max_fall_nits = -1;
+                    }
                     request.processing_options = encoding;
                     try {
                         write_export (image, output, request, probe.hdr,

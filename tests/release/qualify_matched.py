@@ -72,6 +72,11 @@ def run_matched(archive: Path, source: Path, workdir: Path, samples: int,
         result["status"] = "failed" if current["status"] == "failed" else "blocked"
         return result
 
+    # Retain hashes of the exact raw inputs for independent target revalidation.
+    result["measurement_sha256"] = {
+        label: hashlib.sha256(Path(stage["measurement_file"]).read_bytes()).hexdigest()
+        for label, stage in (("baseline", reference), ("candidate", current))
+    }
     result["status"] = "passed_cpu_only"
     return result
 

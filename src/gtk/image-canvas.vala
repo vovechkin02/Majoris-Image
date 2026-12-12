@@ -139,6 +139,8 @@ namespace ImageKit {
         private Gee.HashMap<int, CanvasTile> tiles = new Gee.HashMap<int, CanvasTile> ();
         /** Last reconciled tile-grid bounds, expressed in tile coordinates. */
         private PixelRegion tile_inventory;
+        /** Count of dirty tiles in the current inventory, including the in-flight tile. */
+        private int dirty_tiles;
         /** Current reduction filter; changes invalidate reduced textures. */
         private bool sample_nearest = true;
         /** Current texture conversion decision. */
@@ -364,15 +366,22 @@ namespace ImageKit {
 
         /** Marks only overlapping cached regions obsolete after a committed write. */
         private void invalidate_region (PixelRegion changed) {
+            bool affected = false;
             foreach (var tile in tiles.values) {
                 var region = tile.samples;
                 if (region.x < changed.x + changed.width && changed.x < region.x + region.width &&
                     region.y < changed.y + changed.height && changed.y < region.y + region.height) {
-                    tile.dirty = true;
+                    if (!tile.dirty) {
+                        tile.dirty = true;
+                        dirty_tiles++;
+                    }
                     tile.revision = raster.revision;
+                    affected = true;
                 }
             }
-            queue_draw ();
+            if (affected) {
+                queue_draw ();
+            }
         }
 
         /** Stops scheduled work and releases all textures when their source/encoding changes. */
@@ -384,6 +393,7 @@ namespace ImageKit {
                 idle_id = 0;
             }
             tiles.clear ();
+            dirty_tiles = 0;
             tile_inventory = PixelRegion (0, 0, 0, 0);
             if (!disposed) {
                 presentation_status = PresentationStatus.NONE;
@@ -512,6 +522,9 @@ namespace ImageKit {
                 int x = key % columns;
                 int y = key / columns;
                 if (x < first_x || x > last_x || y < first_y || y > last_y) {
+                    if (iterator.get_value ().dirty) {
+                        dirty_tiles--;
+                    }
                     iterator.unset ();
                 }
             }
@@ -530,6 +543,7 @@ namespace ImageKit {
                         int end_y = int.min (raster.height, origin_y + region.height + step);
                         var samples = PixelRegion (sample_x, sample_y, end_x - sample_x, end_y - sample_y);
                         tiles[key] = new CanvasTile (region, samples, raster.revision);
+                        dirty_tiles++;
                     }
                 }
             }
@@ -539,19 +553,15 @@ namespace ImageKit {
 
         /** Schedules at most one tile per idle turn; GTK remains responsive during updates. */
         private void schedule_tile () {
-            if (disposed || preparing || idle_id != 0 || error_message != "" || !get_mapped ()) {
+            if (disposed || preparing || idle_id != 0 || dirty_tiles == 0 ||
+                error_message != "" || !get_mapped ()) {
                 return;
             }
-            foreach (var tile in tiles.values) {
-                if (tile.dirty) {
-                    idle_id = Idle.add (() => {
-                        idle_id = 0;
-                        prepare_next.begin ();
-                        return Source.REMOVE;
-                    });
-                    return;
-                }
-            }
+            idle_id = Idle.add (() => {
+                idle_id = 0;
+                prepare_next.begin ();
+                return Source.REMOVE;
+            });
         }
 
         /** Prepares a compact SDR texture directly or uses the shared canonical color kernel. */
@@ -637,6 +647,7 @@ namespace ImageKit {
                     tiles.get (key) == selected_tile && revision == selected_tile.revision) {
                     selected_tile.texture = texture;
                     selected_tile.dirty = false;
+                    dirty_tiles--;
                     presentation_status = decision.status;
                     if (!disposed && !stop.is_cancelled () && raster == source &&
                         tiles.get (key) == selected_tile && revision == selected_tile.revision) {

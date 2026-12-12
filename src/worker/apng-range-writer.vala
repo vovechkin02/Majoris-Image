@@ -1,7 +1,7 @@
 namespace ImageKit {
     /** Stages an entire native APNG export range in one isolated worker traversal. */
     internal sealed class ApngRangeWriter : Object {
-        /** Writes the existing IAS1 transport, with one encoded still on disk at a time. */
+        /** Writes the bounded sequence transport, with one encoded still on disk at a time. */
         internal static void write (string source, string output, WorkerRequest request)
                                     throws Error {
             var settings = request.processing_options;
@@ -40,7 +40,8 @@ namespace ImageKit {
                             manifest.set_int_member ("source-count", source_count);
                             manifest.set_int_member ("source-loops", source_loops);
                             manifest.set_boolean_member ("source-hdr", source_hdr);
-                            stream.put_uint32 (EncoderFormat.ANIMATION_MAGIC);
+                            stream.put_uint32 (capability.kind == ImageFormat.PNG ?
+                                EncoderFormat.APNG_ANIMATION_MAGIC : EncoderFormat.ANIMATION_MAGIC);
                             stream.put_uint32 ((uint32) request.sequence_frames);
                             stream.put_uint32 ((uint32) source_loops);
                         }
@@ -50,7 +51,13 @@ namespace ImageKit {
                             total_pixels > capability.sequence_pixel_limit ()) {
                             throw new ImageError.MEMORY ("APNG source exceeds the pixel budget");
                         }
-                        var delay = capability.sequence_delay (duration_us);
+                        int numerator, denominator;
+                        var numerator_status = input.get_int ("majoris-image-delay-numerator", out numerator);
+                        var denominator_status = input.get_int ("majoris-image-delay-denominator", out denominator);
+                        if (numerator_status != 0 || denominator_status != 0) {
+                            throw new ImageError.CORRUPT ("Missing native APNG delay");
+                        }
+                        var delay = capability.sequence_delay_record (duration_us, numerator, denominator);
                         var image = ImageProcessor.render_image (input, request.transform, 0);
                         foreach (var field in new string[] { "n-pages", "page-height", "delay",
                             "loop", "gif-delay", "gif-loop" }) {

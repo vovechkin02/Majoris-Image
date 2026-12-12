@@ -364,6 +364,33 @@ def performance_logs(build: Path) -> tuple[Path, ...]:
     ))
 
 
+def parse_raster_phases(output: str, phases: tuple[str, ...], samples: int) -> dict:
+    """Require ordered complete fresh-process timings and monotonic peak RSS."""
+    rows = []
+    for line in output.splitlines():
+        if not line.startswith("Raster-phase"):
+            continue
+        match = re.fullmatch(
+            r"Raster-phase ([a-z0-9-]+) elapsed_us=(\d+) peak_rss_kib=(\d+)", line
+        )
+        if match is None:
+            raise ValueError("Malformed raster measurement")
+        rows.append(match.groups())
+    if tuple(row[0] for row in rows) != phases * samples:
+        raise ValueError("Missing, duplicate or unordered raster phases")
+    measurements = {phase: [] for phase in phases}
+    peak = 0
+    for index, (phase, elapsed, rss) in enumerate(rows):
+        if index % len(phases) == 0:
+            peak = 0  # Each isolated execution starts a fresh process.
+        elapsed, rss = int(elapsed), int(rss)
+        if elapsed <= 0 or rss <= 0 or rss < peak:
+            raise ValueError(f"Invalid raster measurement: {phase}")
+        measurements[phase].append({"elapsed_us": elapsed, "peak_rss_kib": rss})
+        peak = rss
+    return measurements
+
+
 def read_raster_measurements(log: Path) -> dict:
     """Validate complete positive per-phase timings and Linux RSS high-water marks."""
     measurements = {}
@@ -375,22 +402,10 @@ def read_raster_measurements(log: Path) -> dict:
         output = record.get("stdout")
         if not isinstance(output, str):
             raise ValueError(f"Missing raster benchmark output: {name}")
-        rows = re.findall(
-            r"^Raster-phase ([a-z0-9-]+) elapsed_us=(\d+) peak_rss_kib=(\d+)$",
-            output, re.MULTILINE,
-        )
         phases = RASTER_BENCHMARKS[name]
-        if tuple(row[0] for row in rows) != phases * RASTER_SAMPLES:
-            raise ValueError(f"Missing, duplicate or unordered raster phases: {name}")
-        peak = 0
-        for index, (phase, elapsed, rss) in enumerate(rows):
-            if index % len(phases) == 0:
-                peak = 0  # Each isolated execution starts a fresh process.
-            elapsed, rss = int(elapsed), int(rss)
-            if elapsed <= 0 or rss <= 0 or rss < peak:
-                raise ValueError(f"Invalid raster measurement: {phase}")
-            measurements.setdefault(phase, []).append({"elapsed_us": elapsed, "peak_rss_kib": rss})
-            peak = rss
+        if any(phase in measurements for phase in phases):
+            raise ValueError(f"Duplicate raster benchmark: {name}")
+        measurements.update(parse_raster_phases(output, phases, RASTER_SAMPLES))
     expected = {phase for phases in RASTER_BENCHMARKS.values() for phase in phases}
     if measurements.keys() != expected:
         raise ValueError("Incomplete raster measurements")

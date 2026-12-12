@@ -43,13 +43,19 @@ Source-dependent fidelity or codec constraints can reject a conversion.
 report implemented ordinary choices without file access. `FormatRegistry.installed_outputs()`
 returns `OutputFormatInfo` objects with installed still-range, quality, level, precision,
 compression-method and policy queries, plus separate animation and multipage range queries.
-These describe still encoders, not every cross-product of source-dependent settings. For
-complete documents, the conversion plan remains authoritative. JPEG HDR negotiation uses
+These describe installed still encoders, not every cross-product of source-dependent settings.
+`ImageConverter.supported_sample_depths(document, options, scope)`,
+`supported_compression_methods`, `supported_compression_policies`, `supported_color_spaces`
+and `supports_quality` query the same source-dependent policy used by `plan()`.
+Each query changes only the parameter under consideration on an independent copy of the
+request. Intersect these results with installed format capabilities. They perform no
+additional source I/O and do not guarantee successful pixel-dependent encoding or timing.
+For complete documents, the conversion plan and full staging validation remain authoritative. JPEG HDR negotiation uses
 the separate Ultra HDR JPEG identity. KTX2 Zlib/Zstandard is offered for ordinary eight-bit
 SDR output, not HDR texture block authoring. TIFF and BMP optional methods are filtered by
 validated installation facts. Empty arrays mean that the requested still range is unavailable.
 
-`ImageConverter` methods are asynchronous, accept optional `GLib.Cancellable`,
+`ImageConverter` conversion operations are asynchronous, accept optional `GLib.Cancellable`,
 throw errors, and publish through the existing protected encoder transaction:
 
 | Method | Input and output |

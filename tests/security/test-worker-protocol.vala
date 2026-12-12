@@ -35,6 +35,31 @@ void check_protocol_round_trips () {
     }
 }
 
+/** Validates exact APNG delay metadata from the isolated decoder. */
+private void verify_rational_probe () {
+    try {
+        var probe = new ImageProbe ();
+        probe.width = 1;
+        probe.height = 1;
+        probe.depth = 8;
+        probe.loader = "apng-native";
+        probe.frame_duration_us = 16667;
+        probe.delay_numerator = 1;
+        probe.delay_denominator = 60;
+        var parsed = ImageProbe.deserialize (probe.serialize ());
+        assert (parsed.delay_numerator == 1 && parsed.delay_denominator == 60);
+        probe.frame_duration_us = 17000;
+        try {
+            ImageProbe.deserialize (probe.serialize ());
+            assert_not_reached ();
+        } catch (ImageError.INVALID_RESPONSE error) {
+            assert (error.message.length > 0);
+        }
+    } catch (Error error) {
+        assert_not_reached ();
+    }
+}
+
 private void verify_failure_round_trips () {
     Error[] errors = {
         new ImageError.UNSUPPORTED ("Unsupported fixture"),
@@ -110,7 +135,8 @@ private void verify_encoder_wire_validation () {
         "null", "[]", "{\"quality\":\"90\"}", "{\"quality\":2147483648}",
         "{\"quality\":90.5}", "{\"lossless\":1}", "{\"scale\":true}",
         "{\"format\":null}", "{\"sequence-loop-count\":0}",
-        "{\"sequence-timing\":\"nearest\"}", "{\"sequence-duration-ms\":75}"
+        "{\"sequence-timing\":\"nearest\"}", "{\"sequence-duration-ms\":75}",
+        "{\"reference-white-nits\":203}", "{\"peak-luminance-nits\":1000}"
     }) {
         try {
             WorkerRequest.deserialize ("{\"version\":1,\"export-options\":" + fields + "}");
@@ -232,6 +258,24 @@ private void verify_sequence_round_trip () {
         }
         var gif = EncoderFormat.lookup ("gif");
         assert (gif.sequence_delay (20000) == 20);
+        var apng = EncoderFormat.lookup ("png");
+        assert (apng.sequence_delay_record (16667, 1, 60) == ((1u << 16) | 60u));
+        assert (apng.sequence_delay_record (500) == ((1u << 16) | 2000u));
+        assert (gif.sequence_delay_record (20000, 1, 50) == 20);
+        foreach (var numerator in new int[] { 0, 1, 65536 }) {
+            try {
+                gif.sequence_delay_record (16667, numerator, 60);
+                assert_not_reached ();
+            } catch (ImageError.EXPORT error) {
+                assert (error.message.length > 0);
+            }
+        }
+        try {
+            apng.sequence_delay_record (1);
+            assert_not_reached ();
+        } catch (ImageError.EXPORT error) {
+            assert (error.message.length > 0);
+        }
         parser.load_from_data (request.serialize ());
         node = parser.get_root ();
         node.get_object ().get_object_member ("export-options").set_int_member ("sequence-duration-ms", 75);
@@ -252,7 +296,7 @@ private void verify_sequence_round_trip () {
     }
 }
 
-/** Ensures explicit luminance and representation cannot be ignored by older workers. */
+/** Ensures explicit HDR representation cannot be ignored by older workers. */
 private void verify_hdr_round_trip () {
     try {
         var request = new WorkerRequest ();
@@ -262,15 +306,11 @@ private void verify_hdr_round_trip () {
         options.format = "avif";
         options.dynamic_range = "hdr";
         options.hdr_representation = "pq";
-        options.reference_white_nits = 250;
-        options.peak_luminance_nits = 2000;
         options.bit_depth = 10;
         options.metadata = "remove-all";
         var parsed = WorkerRequest.deserialize (request.serialize ());
         assert (parsed.version == 5 && parsed.options.page == 1);
         assert (parsed.export_options.hdr_representation == "pq");
-        assert (parsed.export_options.reference_white_nits == 250);
-        assert (parsed.export_options.peak_luminance_nits == 2000);
         parsed.export_options.validate ();
         var parser = new Json.Parser ();
         parser.load_from_data (request.serialize ());
@@ -284,7 +324,7 @@ private void verify_hdr_round_trip () {
         }
         node.get_object ().set_int_member ("version", 5);
         node.get_object ().get_object_member ("export-options")
-            .remove_member ("reference-white-nits");
+            .remove_member ("hdr-representation");
         try {
             WorkerRequest.deserialize (Json.to_string (node, false));
             assert_not_reached ();
@@ -304,7 +344,6 @@ private void verify_extended_hdr_round_trip () {
         options.format = "png";
         options.dynamic_range = "hdr";
         options.hdr_representation = "hlg";
-        options.peak_luminance_nits = 600;
         options.hdr_gamut_policy = "compress";
         options.mastering_display = "display-p3";
         options.mastering_min_nits = 0.0005;
@@ -313,7 +352,7 @@ private void verify_extended_hdr_round_trip () {
         options.max_fall_nits = 150;
         options.metadata = "remove-all";
         var parsed = WorkerRequest.deserialize (request.serialize ());
-        assert (parsed.version == 8 && parsed.export_options.peak_luminance_nits == 600);
+        assert (parsed.version == 8);
         assert (parsed.export_options.hdr_gamut_policy == "compress");
         assert (parsed.export_options.mastering_display == "display-p3");
         assert (parsed.export_options.max_fall_nits == 150);
@@ -866,15 +905,16 @@ private void verify_layout_compatibility () {
         assert (ktx_options[9] == "bc7-mode6" && ktx_options[12] == "bc5-snorm");
         assert (ktx_options[13] == "bc1-zlib" && ktx_options[20] == "bc1-zstd");
         assert (ktx_options[26] == "bc5-snorm-zstd" && ktx_options[29] == "basis-uastc-zstd");
-        options.compression = "channels:R,G,B,A";
         var exr = EncoderFormat.lookup ("exr");
-        assert (EncoderLayouts.named_exr_channel_count (exr, options) == 4);
-        options.compression = "channels:R,G,B,R";
-        try {
-            EncoderLayouts.named_exr_channel_count (exr, options);
-            assert_not_reached ();
-        } catch (ImageError.EXPORT error) {
-            // Duplicate names remain invalid after moving the validator.
+        foreach (var retired in new string[] { "channels:R,G,B,A", "channels:R,G,B,R",
+            "tiled-mipmaps", "tiled-ripmaps" }) {
+            options.compression = retired;
+            try {
+                EncoderLayouts.validate_compression (exr, options, true);
+                assert_not_reached ();
+            } catch (ImageError.EXPORT error) {
+                // Retired authoring cannot enter the encoder.
+            }
         }
         options.compression = "gray-maxval-1023";
         assert (EncoderLayouts.uses_portable_samples (EncoderFormat.lookup ("pam"), options));
@@ -945,7 +985,7 @@ private void verify_catalog_capabilities () {
         source.set_boolean_member ("png-gain-map", false);
         foreach (var key in new string[] { "bc-signed-textures", "priority2-final-layouts",
             "heif-sequence-static-hdr", "png-gain-map-pair-icc", "jxl-gain-map-pair-primaries",
-            "uhdr-gain-map-pair", "exr-reference-white" }) {
+            "uhdr-gain-map-pair" }) {
             source.set_string_member (key, "true");
             try {
                 EncoderCatalog.describe (Json.to_string (node, false));
@@ -1173,6 +1213,7 @@ int main () {
     verify_catalog_capabilities ();
     check_protocol_round_trips ();
     verify_failure_round_trips ();
+    verify_rational_probe ();
     verify_export_policy_round_trip ();
     verify_encoder_wire_validation ();
     verify_selection_round_trip ();

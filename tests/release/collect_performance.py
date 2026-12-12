@@ -18,6 +18,23 @@ import subprocess
 import sys
 from pathlib import Path
 
+from installed_consumers import verify_png_diagnostic
+from qualify import RASTER_BENCHMARKS, parse_raster_phases
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
+from run_benchmarks import worker_memory_samples  # noqa: E402
+
+
+RASTER_TIMINGS = tuple(phase for phases in RASTER_BENCHMARKS.values() for phase in phases)
+PNG_TIMINGS = tuple(f"png-level-{level}" for level in (0, 1, 3, 6, 9))
+RASTER_MEMORY = ("raster-host-peak-rss", "raster-worker-peak-rss", "canvas-host-peak-rss")
+RASTER_HARNESS_FILES = (
+    "tests/integration/test-large-mutable-pixels.vala",
+    "tests/integration/test-image-canvas.vala",
+    "tests/support/raster-measurement.vala",
+    "tests/support/run_isolated.py",
+    "tests/support/verify_raster_worker.py",
+)
 
 SCHEDULER_PHASE = re.compile(r"ImageKit-profile scheduler-(queue|cancel|drain) (\d+) 1")
 VIEWER_FINAL = re.compile(
@@ -44,11 +61,16 @@ def benchmark_harness_hash(root: Path) -> str:
         "tests/meson.build",
         "tests/support/make_apng_benchmarks.py",
         "tests/support/make-fixtures.c",
-    )
+    ) + RASTER_HARNESS_FILES
     sha = hashlib.sha256()
     for filename in paths:
         sha.update(filename.encode("utf-8"))
         sha.update((root / filename).read_bytes())
+    # These parsers run from the current tooling for both baseline and candidate.
+    # Bind the evidence to their actual bytes rather than to the older runtime tree.
+    for filename in ("qualify.py", "installed_consumers.py"):
+        sha.update(filename.encode("utf-8"))
+        sha.update(Path(__file__).with_name(filename).read_bytes())
     return sha.hexdigest()
 
 
@@ -328,6 +350,72 @@ def record_viewers(root: Path, build: Path, workdir: Path, samples: int) -> dict
             result[f"{label}-{suffix}"]["unit"] = "KiB"
     return result
 
+
+def record_raster_workloads(root: Path, build: Path, workdir: Path, samples: int) -> dict:
+    """Measure the existing raster, canvas and PNG diagnostics in fresh processes."""
+    xvfb = shutil.which("xvfb-run")
+    if xvfb is None:
+        raise RuntimeError("xvfb-run required for matched canvas measurements")
+    isolated = [sys.executable, str(root / "tests/support/run_isolated.py")]
+    raster = str(artifact(build, "test-large-mutable-pixels"))
+    canvas = str(artifact(build, "test-image-canvas"))
+    env = dict(os.environ, MAJORIS_IMAGE_WORKER=str(artifact(build, "majoris-image-worker")),
+               MAJORIS_IMAGE_PROFILE="1", GDK_BACKEND="x11", GDK_SCALE="1",
+               GSK_RENDERER="cairo", G_DEBUG="fatal-criticals")
+    commands = (
+        ("raster", [sys.executable, str(root / "tests/support/verify_raster_worker.py"), raster],
+         RASTER_BENCHMARKS["Large mutable raster import and export performance"]),
+        ("canvas", [xvfb, "-a", "-s", "-screen 0 1600x900x24", canvas],
+         RASTER_BENCHMARKS["GTK large mutable canvas presentation performance"]),
+    )
+    result = {}
+    for label, command, phases in commands:
+        elapsed = {phase: [] for phase in phases}
+        host_peaks = []
+        worker_peaks = []
+        for index in range(samples):
+            output = execute(isolated + command, root,
+                             workdir / f"{label}-matched-{index:02d}.log", env, 300)
+            records = parse_raster_phases(output, phases, 1)
+            for phase in phases:
+                elapsed[phase].append(records[phase][0]["elapsed_us"] / 1e6)
+            host_peaks.append(records[phases[-1]][0]["peak_rss_kib"])
+            if label == "raster":
+                peaks = worker_memory_samples(output)
+                if not peaks:
+                    raise RuntimeError("Missing completed raster worker high-water RSS")
+                worker_peaks.append(max(peaks))
+        for phase, values in elapsed.items():
+            result[phase] = summarize(values, f"matched-raster-v1:{phase}")
+            result[phase]["unit"] = "seconds"
+        memory_name = f"{label}-host-peak-rss"
+        result[memory_name] = summarize(host_peaks, f"matched-raster-v1:{memory_name}")
+        result[memory_name]["unit"] = "KiB"
+        if label == "raster":
+            name = "raster-worker-peak-rss"
+            result[name] = summarize(worker_peaks, f"matched-raster-v1:{name}")
+            result[name]["unit"] = "KiB"
+    png_elapsed = {name: [] for name in PNG_TIMINGS}
+    png_sizes = {name: [] for name in PNG_TIMINGS}
+    digests = set()
+    for index in range(samples):
+        output = execute(isolated + [raster, "--png-levels"], root,
+                         workdir / f"png-matched-{index:02d}.log", env, 300)
+        for level, elapsed, size, digest in verify_png_diagnostic(output):
+            name = f"png-level-{level}"
+            png_elapsed[name].append(elapsed / 1e6)
+            png_sizes[name].append(size)
+            digests.add(digest)
+    if len(digests) != 1:
+        raise RuntimeError("Decoded PNG pixels differ between independent observations")
+    digest = digests.pop()
+    for name, values in png_elapsed.items():
+        result[name] = summarize(values, f"matched-png-6mp-v1:{name}", digest)
+        result[name]["unit"] = "seconds"
+        result[name]["encoded_bytes"] = png_sizes[name]
+    return result
+
+
 def collect(root: Path, build: Path, workdir: Path, samples: int) -> dict:
     """Combine matching hardware and build metadata with all required measurements."""
     images, source = record_image_workloads(root, build, workdir, samples)
@@ -348,6 +436,7 @@ def collect(root: Path, build: Path, workdir: Path, samples: int) -> dict:
     }
     result["workloads"].update(record_scheduler(root, build, workdir, samples))
     result["workloads"].update(record_viewers(root, build, workdir, samples))
+    result["workloads"].update(record_raster_workloads(root, build, workdir, samples))
     return result
 
 

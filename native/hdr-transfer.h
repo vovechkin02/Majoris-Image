@@ -108,12 +108,7 @@ bool image_codec_hdr_hlg_encode_rec2020(const double rgb[3], double codes[3]);
 bool image_codec_hdr_convert_primaries(const double rgb[3], int source, int target,
                                        double output[3]);
 
-/** Validates standard JPEG XL tone-mapping metadata against the encoded target. */
-bool image_codec_jxl_tone_valid(double target, double minimum, double threshold,
-                                bool relative);
 
-/** Compares tone metadata allowing for the codestream's binary16 quantization. */
-bool image_codec_jxl_tone_matches(double expected, double actual);
 
 /** Computes absolute reference-display luminance from quantized Rec.2020 RGB. */
 double image_codec_hdr_code_luminance(const double codes[3], int transfer);

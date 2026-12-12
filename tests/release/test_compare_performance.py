@@ -8,9 +8,15 @@ import statistics
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from compare_performance import CONSUMER_WORKLOADS, REQUIRED_WORKLOADS, compare
-from collect_performance import benchmark_harness_hash, parse_viewer_report, summarize_consumer
+from compare_performance import CONSUMER_WORKLOADS, MEMORY_WORKLOADS, REQUIRED_WORKLOADS, compare
+from collect_performance import (
+    PNG_TIMINGS, RASTER_HARNESS_FILES, RASTER_MEMORY, RASTER_TIMINGS,
+    benchmark_harness_hash, parse_viewer_report, record_raster_workloads,
+    summarize_consumer,
+)
+from qualify import RASTER_BENCHMARKS, parse_raster_phases
 
 
 def reference() -> dict:
@@ -21,14 +27,16 @@ def reference() -> dict:
             "fixture_sha256": "fixture-" + name,
             "output_sha256": (
                 hashlib.sha256(name.encode()).hexdigest()
-                if name in CONSUMER_WORKLOADS else
+                if name in (*CONSUMER_WORKLOADS, *PNG_TIMINGS) else
                 "output-" + name if name.startswith("animation-") else None
             ),
             "count": 7, "median_value": 100.0, "mad_value": 0.0,
-            "unit": "KiB" if name.startswith("viewer-") else "seconds",
+            "unit": "KiB" if name in MEMORY_WORKLOADS else "seconds",
             "samples": [100.0] * 7,
             "min_value": 100.0, "max_value": 100.0, "p95_value": 100.0,
         }
+        if name in PNG_TIMINGS:
+            values[name]["encoded_bytes"] = [1000] * 7
     return {
         "schema": 3, "status": "measured_not_compared",
         "version": "2.0.1", "harness_sha256": "same-test-harness",
@@ -52,6 +60,47 @@ def set_measurement_samples(result: dict, name: str, samples: list[float]) -> No
         "min_value": ordered[0], "max_value": ordered[-1],
         "p95_value": ordered[math.ceil(len(samples) * 0.95) - 1],
     })
+
+
+class RasterMeasurementTests(unittest.TestCase):
+    """Exercise matched raster evidence without inventing native timing results."""
+
+    def test_raster_phase_order_and_peak(self) -> None:
+        """Reject duplicates, malformed rows and decreasing process high water."""
+        phases = ("export", "import")
+        first = "Raster-phase export elapsed_us=10 peak_rss_kib=100"
+        second = "Raster-phase import elapsed_us=20 peak_rss_kib=120"
+        valid = first + "\n" + second
+        self.assertEqual(parse_raster_phases(valid, phases, 1)["import"],
+                         [{"elapsed_us": 20, "peak_rss_kib": 120}])
+        for output in (first, second + "\n" + first, valid + "\n" + second,
+                       valid.replace("120", "90"), valid + "\nRaster-phase bad"):
+            with self.assertRaises(ValueError):
+                parse_raster_phases(output, phases, 1)
+
+    def test_matched_raster_collection(self) -> None:
+        """Require separate worker peaks, every phase and PNG pixel/size evidence."""
+        phase_groups = list(RASTER_BENCHMARKS.values())
+        raster, canvas = ["\n".join(
+            f"Raster-phase {phase} elapsed_us=1000 peak_rss_kib=2000"
+            for phase in phases) for phases in phase_groups]
+        worker = "\nImageKit-worker-memory peak_rss_kib=3000"
+        png = "\n".join(f"PNG-level {level} elapsed_us=1200 bytes=100 pixels_sha256="
+                        + "a" * 64 for level in (0, 1, 3, 6, 9))
+        root = Path("/test-source")
+        with (patch("collect_performance.artifact", return_value=Path("/test-bin")),
+              patch("collect_performance.shutil.which", return_value="/usr/bin/xvfb-run"),
+              patch("collect_performance.execute", side_effect=[raster + worker] * 3 +
+                    [canvas] * 3 + [png] * 3)):
+            result = record_raster_workloads(root, root, root, 3)
+        self.assertEqual(set(result), set(RASTER_TIMINGS + RASTER_MEMORY + PNG_TIMINGS))
+        self.assertEqual(result["raster-worker-peak-rss"]["samples"], [3000] * 3)
+        self.assertEqual(result["png-level-6"]["encoded_bytes"], [100] * 3)
+        with (patch("collect_performance.artifact", return_value=Path("/test-bin")),
+              patch("collect_performance.shutil.which", return_value="/usr/bin/xvfb-run"),
+              patch("collect_performance.execute", return_value=raster)):
+            with self.assertRaisesRegex(RuntimeError, "Missing completed raster worker"):
+                record_raster_workloads(root, root, root, 3)
 
 
 class ViewerReportParsingTests(unittest.TestCase):
@@ -493,6 +542,27 @@ class PerformanceComparisonTests(unittest.TestCase):
                            [1000.0] * 6 + [68000.0])
         self.assertEqual(compare(earlier, current)["status"], "failed")
 
+    def test_raster_and_png_results_are_required(self) -> None:
+        """A successful legacy report cannot substitute for the new matched workloads."""
+        earlier = reference()
+        current = copy.deepcopy(earlier)
+        del current["workloads"]["export-24mp"]
+        self.assertEqual(compare(earlier, current)["status"], "inconclusive")
+        current = copy.deepcopy(earlier)
+        current["workloads"]["png-level-6"]["output_sha256"] = "f" * 64
+        self.assertEqual(compare(earlier, current)["status"], "inconclusive")
+        current = copy.deepcopy(earlier)
+        del current["workloads"]["png-level-6"]["encoded_bytes"]
+        self.assertEqual(compare(earlier, current)["status"], "inconclusive")
+
+    def test_worker_memory_regression_is_rejected(self) -> None:
+        """Independent completed-worker peaks are subject to existing active RSS limits."""
+        earlier = reference()
+        current = copy.deepcopy(earlier)
+        set_measurement_samples(earlier, "raster-worker-peak-rss", [100000.0] * 7)
+        set_measurement_samples(current, "raster-worker-peak-rss", [120000.0] * 7)
+        self.assertEqual(compare(earlier, current)["status"], "failed")
+
     def test_collector_changes_invalidate_harness_hash(self) -> None:
         """A changed collector cannot retain a supposedly identical benchmark ID."""
         with tempfile.TemporaryDirectory() as directory:
@@ -508,7 +578,7 @@ class PerformanceComparisonTests(unittest.TestCase):
                 "tests/meson.build",
                 "tests/support/make_apng_benchmarks.py",
                 "tests/support/make-fixtures.c",
-            )
+            ) + RASTER_HARNESS_FILES
             for name in sources:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)

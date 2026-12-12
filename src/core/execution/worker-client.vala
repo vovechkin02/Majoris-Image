@@ -353,12 +353,12 @@ namespace ImageKit {
             return bytes;
         }
 
-        /** Appends a validated, bounded worker frame directly to private IAS1 storage. */
+        /** Appends a validated, bounded worker frame directly to private sequence storage. */
         [CCode (cname = "worker_output_append_frame_async",
                 finish_name = "worker_output_append_frame_finish",
                 cheader_filename = "worker-output-reader.h")]
         internal static extern async ssize_t append_sequence_frame (string path,
-            OutputStream stream, int64 limit, uint32 duration_ms, Cancellable stop) throws Error;
+            OutputStream stream, int64 limit, uint32 delay_record, Cancellable stop) throws Error;
 
         /** Reads and validates a worker text manifest or response. */
         internal static async string read_text (string path, Cancellable stop) throws Error {
@@ -394,6 +394,7 @@ namespace ImageKit {
             }
             stop.set_error_if_cancelled ();
             uint64 revision = buffer.revision;
+            int64 started = OperationProfile.begin ();
             FileIOStream storage;
             var source = ImageSource.own_temporary (File.new_tmp (
                 "majoris-image-pixels-XXXXXX", out storage));
@@ -415,18 +416,25 @@ namespace ImageKit {
                         throw new IOError.BUSY ("Mutable raster changed during export staging");
                     }
                     int rows = int.min (strip_height, region.height - y);
+                    int64 snapshot_started = OperationProfile.begin ();
                     var strip = buffer.snapshot_region (PixelRegion (region.x, region.y + y,
                         region.width, rows), stop);
+                    OperationProfile.record ("mutable-export-snapshot", snapshot_started,
+                        strip.bytes.get_size ());
+                    int64 write_started = OperationProfile.begin ();
                     if (!(yield storage.output_stream.write_all_async (strip.bytes.get_data (),
                         Priority.DEFAULT, stop, out written)) || written != strip.bytes.get_size ()) {
                         throw new IOError.FAILED ("Incomplete mutable export row write");
                     }
+                    OperationProfile.record ("mutable-export-write", write_started, written);
                 }
                 yield storage.close_async (Priority.DEFAULT, stop);
                 stop.set_error_if_cancelled ();
                 if (buffer.revision != revision) {
                     throw new IOError.BUSY ("Mutable raster changed during export staging");
                 }
+                OperationProfile.record ("mutable-export-staging", started,
+                    (uint64) region.width * region.height * 16);
                 return source;
             } finally {
                 if (!storage.is_closed ()) {

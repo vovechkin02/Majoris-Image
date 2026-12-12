@@ -331,22 +331,7 @@ static void check_jxl_sequence(const char *source, const char *stage, const char
     assert(frame.pixels[0] == 0x7f && frame.pixels[1] == 0xff);
     g_free(frame.pixels);
     assert(!unlink(target));
-    if (transfer == 16 || transfer == 18) {
-        bool relative = transfer == 18;
-        double threshold = relative ? .25 : 100;
-        assert(image_sequence_write_jxl_tone(stage, target, 16, transfer, 100,
-            true, 0, threshold, relative));
-        assert(image_sequence_read_jxl(target, 1, &frame) == 1);
-        assert(frame.jxl_min_nits == 0 && frame.jxl_linear_below == threshold);
-        assert(frame.jxl_relative_to_max_display == relative);
-        assert(frame.duration_us == 75000 && frame.timestamp_us == 50000);
-        g_free(frame.pixels);
-        assert(!unlink(target));
-        // The transparent black pixel in this fixture makes a positive minimum invalid.
-        assert(!image_sequence_write_jxl_tone(stage, target, 16, transfer, 100,
-            true, 1, threshold, relative));
-        assert(access(target, F_OK) != 0);
-    }
+
 }
 #endif
 

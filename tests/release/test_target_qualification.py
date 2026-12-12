@@ -9,8 +9,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from test_compare_performance import reference, set_measurement_samples
 from target_qualification import (
-    APPLICATION_CASES, DISPLAY_FIELDS, capture_application, mapped_imagekit_libraries, prepare, read_json, validate,
+    APPLICATION_CASES, DISPLAY_FIELDS, capture_application, mapped_imagekit_libraries, prepare, read_json, sha256, validate,
 )
 
 
@@ -84,6 +85,14 @@ class TargetQualificationTests(unittest.TestCase):
                    "physical_gpu_qualification": {"qualification": "measured", "exit_code": 0,
                                                   "failure_reason": None, "gpu_samples": 3,
                                                   "gpu_memory_peak_mib": 50}}
+        for label in ("baseline", "candidate"):
+            filename = f"{label}-measurements.json"
+            (self.directory / filename).write_text(json.dumps(reference()))
+            self.record[f"matched_{label}_measurements"] = filename
+        matched["measurement_sha256"] = {
+            label: sha256(self.directory / self.record[f"matched_{label}_measurements"])
+            for label in ("baseline", "candidate")
+        }
         (self.directory / "matched.json").write_text(json.dumps(matched))
         self.record["matched_performance"] = "matched.json"
         self.write()
@@ -94,11 +103,16 @@ class TargetQualificationTests(unittest.TestCase):
         library = self.work / "libmajoris-image.so.4.0.1"
         library.write_bytes(b"synthetic library")
         link.symlink_to(library)
-        maps = f"1000-2000 r-xp 00000000 00:01 1 {library}\n"
+        identity = library.stat()
+        device = f"{os.major(identity.st_dev):x}:{os.minor(identity.st_dev):x}"
+        maps = f"1000-2000 r-xp 00000000 {device} {identity.st_ino} {library}\n"
         with patch("target_qualification.command", return_value=str(link)):
             self.assertEqual(mapped_imagekit_libraries("media", maps), {link.name: str(library)})
             with self.assertRaisesRegex(ValueError, "does not map installed"):
                 mapped_imagekit_libraries("media", maps.replace(str(library), "/tmp/" + library.name))
+            with self.assertRaisesRegex(ValueError, "installed file identity"):
+                mapped_imagekit_libraries("media", maps.replace(
+                    f" {identity.st_ino} ", f" {identity.st_ino + 1} "))
             with self.assertRaisesRegex(ValueError, "Multiple builds"):
                 mapped_imagekit_libraries("media", maps + maps.replace(str(library), "/tmp/" + library.name))
 
@@ -146,6 +160,58 @@ class TargetQualificationTests(unittest.TestCase):
         self.assertEqual(report["measurement_count"], 72)
         self.assertTrue(report["operator_review_required"])
         self.assertIn("observations.log", report["attachments"])
+
+    def test_candidate_integration_is_not_publication(self) -> None:
+        """Require actual application records and keep candidate results nonpublishable."""
+        software = self.work / "candidate.json"
+        software.write_text(json.dumps({"status": "candidate_software_checked",
+                                        "source_sha256": self.digest,
+                                        "required_tests_passed": 101}))
+        with self.assertRaisesRegex(ValueError, "Software qualification"):
+            prepare(self.root, software, self.work / "incorrect-profile")
+        self.directory = self.work / "candidate-evidence"
+        prepare(self.root, software, self.directory, candidate=True)
+        self.record_path = self.directory / "target-record.json"
+        self.record = read_json(self.record_path)
+        (self.directory / "observations.log").write_text("Synthetic unit test only\n")
+        with self.assertRaises(ValueError):
+            validate(self.root, self.directory, candidate=True)
+        self.complete_record()
+        self.record["displays"] = []
+        self.record["matched_performance"] = ""
+        self.write()
+        result = validate(self.root, self.directory, candidate=True)
+        self.assertEqual(result["status"], "recorded_candidate_integration_checks_passed")
+        self.assertFalse(result["publication_eligible"])
+        with self.assertRaisesRegex(ValueError, "Software qualification"):
+            validate(self.root, self.directory)
+        del self.record["applications"]["files"]
+        self.write()
+        with self.assertRaisesRegex(ValueError, "Missing application records"):
+            validate(self.root, self.directory, candidate=True)
+
+    def test_matched_raw_evidence_required(self) -> None:
+        """Reject changed evidence and recompute all matched workloads from raw samples."""
+        self.complete_record()
+        candidate = self.directory / self.record["matched_candidate_measurements"]
+        matched_path = self.directory / "matched.json"
+        report = read_json(candidate)
+        del report["workloads"]["png-level-9"]
+        candidate.write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError, "attachments differ"):
+            validate(self.root, self.directory)
+        matched = read_json(matched_path)
+        matched["measurement_sha256"]["candidate"] = sha256(candidate)
+        matched_path.write_text(json.dumps(matched))
+        with self.assertRaisesRegex(ValueError, "Raw matched performance"):
+            validate(self.root, self.directory)
+        report = reference()
+        set_measurement_samples(report, "export-24mp", [200.0] * 7)
+        candidate.write_text(json.dumps(report))
+        matched["measurement_sha256"]["candidate"] = sha256(candidate)
+        matched_path.write_text(json.dumps(matched))
+        with self.assertRaisesRegex(ValueError, "Raw matched performance"):
+            validate(self.root, self.directory)
 
     def test_missing_measurement_or_wrong_presentation(self) -> None:
         """Reject omitted measurements and unexpected HDR fallback."""

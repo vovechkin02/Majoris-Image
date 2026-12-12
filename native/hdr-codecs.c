@@ -641,7 +641,7 @@ static gboolean write_hdr_policy(VipsImage *image, const char *path, const char 
     int depth, int transfer, double white_nits, double peak_nits, int quality, int compression,
     gboolean lossless, const char *policy, const char *display, double mastering_min,
     double mastering_max, int max_cll, int max_fall, const char *mastering_source, int mastering_page,
-    VipsImage *mastering_frame, double minimum, double threshold, gboolean relative,
+    VipsImage *mastering_frame,
     GError **error)
 {
     if (!image || !path || !format || !display || !policy) {
@@ -658,8 +658,7 @@ static gboolean write_hdr_policy(VipsImage *image, const char *path, const char 
     guint8 mdcv[24], clli[8];
     double test_codes[3];
     const float black[3] = {0, 0, 0};
-    if ((!jxl && (minimum != 0 || threshold != 0 || relative)) ||
-        !image_codec_direct_hdr_available(format) || image->BandFmt != VIPS_FORMAT_FLOAT ||
+    if (!image_codec_direct_hdr_available(format) || image->BandFmt != VIPS_FORMAT_FLOAT ||
         (image->Bands != 3 && image->Bands != 4) || image->Xsize < 1 || image->Ysize < 1 ||
         image->Xsize > 32768 || image->Ysize > 32768 ||
         (guint64)image->Xsize * image->Ysize > 33554432 ||
@@ -734,8 +733,8 @@ static gboolean write_hdr_policy(VipsImage *image, const char *path, const char 
         return TRUE;
     }
     if (jxl) {
-        if (!image_codec_jxl_direct_encode_tone(image, path, transfer, white_nits, peak_nits,
-                quality, lossless, policy, minimum, threshold, relative, error)) {
+        if (!image_codec_jxl_direct_encode(image, path, transfer, white_nits, peak_nits,
+                quality, lossless, policy, error)) {
             return FALSE;
         }
         g_autoptr(VipsImage) actual = image_codec_jxl_direct_read(path, error);
@@ -767,17 +766,7 @@ gboolean image_codec_direct_hdr_write_policy(VipsImage *image, const char *path,
 {
     return write_hdr_policy(image, path, format, depth, transfer, white_nits, peak_nits, quality,
         compression, lossless, policy, display, mastering_min, mastering_max, max_cll, max_fall,
-        NULL, -1, NULL, 0, 0, FALSE, error);
-}
-
-/** Writes native JPEG XL tone metadata using the verified direct-HDR publication path. */
-gboolean image_codec_direct_jxl_write_tone(VipsImage *image, const char *path, int depth,
-    int transfer, double white_nits, double peak_nits, int quality, gboolean lossless,
-    const char *policy, double minimum, double threshold, gboolean relative, GError **error)
-{
-    return write_hdr_policy(image, path, "jxl", depth, transfer, white_nits, peak_nits, quality,
-        0, lossless, policy, "none", 0, 0, 0, 0, NULL, -1, NULL, minimum, threshold,
-        relative, error);
+        NULL, -1, NULL, error);
 }
 
 /** Retains validated source mastering metadata while encoding new transfer-coded pixels. */
@@ -792,7 +781,7 @@ gboolean image_codec_direct_hdr_write_retaining_mastering(VipsImage *image, cons
         return FALSE;
     }
     return write_hdr_policy(image, path, format, depth, transfer, white_nits, peak_nits, quality,
-        compression, lossless, policy, "none", 0, 0, max_cll, max_fall, source, -1, NULL, 0, 0, FALSE, error);
+        compression, lossless, policy, "none", 0, 0, max_cll, max_fall, source, -1, NULL, error);
 }
 
 /** Retains mastering metadata from exactly the selected HEIF/AVIF item. */
@@ -807,7 +796,7 @@ gboolean image_codec_direct_hdr_write_retaining_item_mastering(VipsImage *image,
         return FALSE;
     }
     return write_hdr_policy(image, path, format, depth, transfer, white_nits, peak_nits, quality,
-        compression, lossless, policy, "none", 0, 0, max_cll, max_fall, source, page, NULL, 0, 0, FALSE, error);
+        compression, lossless, policy, "none", 0, 0, max_cll, max_fall, source, page, NULL, error);
 }
 
 /** Encodes with mastering bytes attached by the selected native frame decoder. */
@@ -822,7 +811,7 @@ gboolean image_codec_direct_hdr_write_retaining_frame_mastering(VipsImage *image
         return FALSE;
     }
     return write_hdr_policy(image, path, format, depth, transfer, white_nits, peak_nits, quality,
-        compression, lossless, policy, "none", 0, 0, max_cll, max_fall, NULL, -1, frame, 0, 0, FALSE, error);
+        compression, lossless, policy, "none", 0, 0, max_cll, max_fall, NULL, -1, frame, error);
 }
 
 /** Preserves the original direct HDR writer entry point and strict policy. */

@@ -97,3 +97,16 @@ avoid multiple filter trials. Level 0 has no filtering; levels 4–9 retain
 adaptive filtering. The default level 6 is unchanged. APNG continues to use
 the existing final sequence compressor and requested Deflate level. The
 filter changes can affect file size and speed, not decoded sample values.
+
+For 0.1.35, native JPEG XL tone authoring, configurable output reference white and
+peak luminance, named-plane OpenEXR assembly, and generated OpenEXR mipmap/ripmap
+output have been physically removed. Existing source metadata and image decoding
+remain supported. New OpenEXR output uses the fixed 203-nit working white.
+See [physical authoring retirement](authoring-retirement.md) for the remaining
+private authoring paths and verification status.
+
+Version 0.1.36 uses installed catalog precision and compression-token facts for the ordinary
+still query, and adds source-aware parameter queries through `ImageConverter`. APNG preserves
+positive native rational frame delays through staging and verifies the exact encoded control
+fields. Millisecond-only writers retain exact-duration validation. See
+[conversion correctness](conversion-correctness.md) for the remaining timebase limits.

@@ -68,8 +68,8 @@ def run(
     return output or ""
 
 
-def verify_png_diagnostic(output: str) -> None:
-    """Require each installed PNG level to retain the same full-resolution pixel digest."""
+def verify_png_diagnostic(output: str) -> list[tuple[int, int, int, str]]:
+    """Validate and return ordered PNG timings, sizes and identical pixel digests."""
     rows = []
     for line in output.splitlines():
         if not line.startswith("PNG-level"):
@@ -83,17 +83,22 @@ def verify_png_diagnostic(output: str) -> None:
         level, elapsed, size, digest = match.groups()
         if int(elapsed) <= 0 or int(size) <= 0:
             raise RuntimeError("Nonpositive installed PNG diagnostic measurement")
-        rows.append((int(level), digest))
-    if [level for level, _ in rows] != [0, 1, 3, 6, 9]:
+        rows.append((int(level), int(elapsed), int(size), digest))
+    if [level for level, _, _, _ in rows] != [0, 1, 3, 6, 9]:
         raise RuntimeError("Missing, duplicate or unordered installed PNG levels")
-    if len({digest for _, digest in rows}) != 1:
+    if len({digest for _, _, _, digest in rows}) != 1:
         raise RuntimeError("Installed PNG compression changed decoded pixels")
+    return rows
 
 
 def check_headless(env: dict[str, str]) -> None:
     """Builds and exercises a Core-only consumer without pulling in GTK dependencies."""
     for package in (CORE_PACKAGE, GTK_PACKAGE):
-        run(env, "pkg-config", "--atleast-version=4.1.0", package)
+        run(env, "pkg-config", "--atleast-version=4.2.0", package)
+    versions = {run(env, "pkg-config", "--modversion", package, capture=True).strip()
+                for package in (CORE_PACKAGE, GTK_PACKAGE)}
+    if len(versions) != 1:
+        raise RuntimeError("Installed Core and GTK API versions differ")
     core_libdir = Path(
         run(env, "pkg-config", "--variable=libdir", CORE_PACKAGE, capture=True).strip()
     )

@@ -1,3 +1,33 @@
+majoris-image (1:0.1.34) unstable; urgency=medium
+
+  * Run complete local candidate qualification independently of publication prerequisites.
+  * Verify installed PNG compression levels, editable metadata, and typed GI controls.
+  * Require fresh source-bound evidence and keep candidate and release reports distinct.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 14:30:00 +1100
+
+majoris-image (1:0.1.33) unstable; urgency=medium
+
+  * Avoid unnecessary editable metadata staging and improve fallback metadata capture.
+  * Reduce canvas tile-inventory churn and prioritize visible-center tiles.
+  * Use a fixed predictor for fast PNG compression levels and record worker RSS.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 13:34:00 +1100
+
+majoris-image (1:0.1.32) unstable; urgency=medium
+
+  * Expose typed installed conversion controls and validate ordinary precision early.
+  * Add PNG Deflate levels and ordinary KTX2 supercompression.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 14:00:00 +1100
+
+majoris-image (1:0.1.31) unstable; urgency=medium
+
+  * Remove manual sequence timing and JPEG XL tone authoring from conversion requests.
+  * Serialize typed encoder settings directly and isolate the private test adapter.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 13:01:00 +1100
+
 majoris-image (1:0.1.30) unstable; urgency=medium
 
   * Qualify the standard conversion parameters and all installed output identities.

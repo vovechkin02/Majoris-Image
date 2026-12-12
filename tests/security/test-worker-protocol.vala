@@ -104,6 +104,25 @@ private void verify_export_policy_round_trip () {
     }
 }
 
+/** Checks the direct encoder wire parser rejects malformed scalars and retired timing fields. */
+private void verify_encoder_wire_validation () {
+    foreach (var fields in new string[] {
+        "null", "[]", "{\"quality\":\"90\"}", "{\"quality\":2147483648}",
+        "{\"quality\":90.5}", "{\"lossless\":1}", "{\"scale\":true}",
+        "{\"format\":null}", "{\"sequence-loop-count\":0}",
+        "{\"sequence-timing\":\"nearest\"}", "{\"sequence-duration-ms\":75}"
+    }) {
+        try {
+            WorkerRequest.deserialize ("{\"version\":1,\"export-options\":" + fields + "}");
+            assert_not_reached ();
+        } catch (ImageError.DECODE error) {
+            // Invalid types and retired options must never reach an encoder.
+        } catch (Error error) {
+            assert_not_reached ();
+        }
+    }
+}
+
 /** Ensures selected-image requests cannot be silently accepted by legacy workers. */
 private void verify_selection_round_trip () {
     try {
@@ -212,16 +231,18 @@ private void verify_sequence_round_trip () {
             // An older HDR worker must not interpret a sequence as a still.
         }
         var gif = EncoderFormat.lookup ("gif");
-        var options = new EncoderSettings ();
-        options.set_timing_mode (SequenceTiming.NEAREST);
-        assert (gif.sequence_delay (15000, options) == 20);
-        assert (gif.sequence_delay (1000, options) == 10);
-        options.set_timing_mode (SequenceTiming.CONSTANT);
-        options.sequence_duration_ms = 40;
-        assert (gif.sequence_delay (15000, options) == 40);
-        options.set_timing_mode (SequenceTiming.EXACT);
+        assert (gif.sequence_delay (20000) == 20);
+        parser.load_from_data (request.serialize ());
+        node = parser.get_root ();
+        node.get_object ().get_object_member ("export-options").set_int_member ("sequence-duration-ms", 75);
         try {
-            gif.sequence_delay (15000, options);
+            WorkerRequest.deserialize (Json.to_string (node, false));
+            assert_not_reached ();
+        } catch (ImageError.DECODE error) {
+            // Retired timing authoring must not be silently accepted.
+        }
+        try {
+            gif.sequence_delay (15000);
             assert_not_reached ();
         } catch (ImageError.EXPORT error) {
             // Exact timing does not round silently.
@@ -732,47 +753,42 @@ private void verify_retired_adjustment_envelopes () {
     }
 }
 
-/** Preserves JPEG XL tone metadata without permitting old workers to ignore it. */
+/** Rejects former native JPEG XL tone authoring without changing ordinary HDR export. */
 private void verify_jxl_tone_round_trip () {
     try {
         var request = new WorkerRequest ();
         request.export_options.format = "jxl";
-        request.export_options.hdr = true;
+        request.export_options.dynamic_range = "hdr";
         request.export_options.hdr_representation = "pq";
         request.export_options.metadata = "remove-all";
         request.export_options.bit_depth = 16;
         request.export_options.lossless = true;
-        request.export_options.jxl_min_nits = 0.5;
-        request.export_options.jxl_linear_below = 0.25;
-        request.export_options.jxl_relative_to_max_display = true;
-        foreach (var selection in new string[] { "none", "sequence" }) {
-            request.export_selection = selection;
-            var serialized = request.serialize ();
-            var parser = new Json.Parser ();
-            parser.load_from_data (serialized);
-            var root = parser.get_root ().get_object ();
-            assert (root.get_int_member ("version") == 22);
-            // Explicit PQ JPEG XL selects extended HDR protocol 8 before wrapping.
-            assert (root.get_int_member ("base-version") == 8);
-            var parsed = WorkerRequest.deserialize (serialized);
-            assert (parsed.export_options.jxl_min_nits == 0.5);
-            assert (parsed.export_options.jxl_linear_below == 0.25);
-            assert (parsed.export_options.jxl_relative_to_max_display);
-            root.set_int_member ("version", root.get_int_member ("base-version"));
-            root.remove_member ("base-version");
+        var parser = new Json.Parser ();
+        parser.load_from_data (request.serialize ());
+        var root = parser.get_root ().get_object ();
+        assert (root.get_int_member ("version") == 8);
+        assert (WorkerRequest.deserialize (request.serialize ()).processing_options.format == "jxl");
+        foreach (var key in new string[] { "jxl-min-nits", "jxl-linear-below",
+            "jxl-relative-to-max-display" }) {
+            parser.load_from_data (request.serialize ());
+            root = parser.get_root ().get_object ();
+            root.get_object_member ("export-options").set_double_member (key, 0.25);
             try {
                 WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
                 assert_not_reached ();
             } catch (ImageError.DECODE error) {
-                // A downgraded envelope must never discard explicit tone metadata.
+                // Retired fields must not be silently ignored.
             }
         }
-        request.export_options.jxl_linear_below = 1.5;
+        parser.load_from_data (request.serialize ());
+        root = parser.get_root ().get_object ();
+        root.set_int_member ("version", 22);
+        root.set_int_member ("base-version", 8);
         try {
-            WorkerRequest.deserialize (request.serialize ());
+            WorkerRequest.deserialize (Json.to_string (parser.get_root (), false));
             assert_not_reached ();
-        } catch (ImageError.EXPORT error) {
-            // A relative threshold must be a fraction.
+        } catch (ImageError.DECODE error) {
+            // The former extension is no longer accepted.
         }
     } catch (Error error) {
         assert_not_reached ();
@@ -1035,20 +1051,6 @@ private void verify_typed_policy_round_trip () {
     invalid_mastering_display.mastering_display = "invalid-policy";
     mastering_mode_settings = EncoderSettings.from_legacy (invalid_mastering_display);
     assert (mastering_mode_settings.mastering_mode () == MasteringDisplay.INVALID);
-    var timing_mode_settings = new EncoderSettings ();
-    foreach (var token in new string[] {
-        "exact", "nearest", "constant"
-    }) {
-        var mode = SequenceTiming.from_token (token);
-        assert (mode != SequenceTiming.INVALID && mode.token () == token);
-        timing_mode_settings.set_timing_mode (mode);
-        assert (timing_mode_settings.to_legacy ().sequence_timing == token);
-        assert (timing_mode_settings.timing_mode () == mode);
-    }
-    var invalid_sequence_timing = new ExportOptions ();
-    invalid_sequence_timing.sequence_timing = "invalid-policy";
-    timing_mode_settings = EncoderSettings.from_legacy (invalid_sequence_timing);
-    assert (timing_mode_settings.timing_mode () == SequenceTiming.INVALID);
     try {
         var request = new WorkerRequest ();
         request.set_selection_mode (ExportSelection.FRAME);
@@ -1172,6 +1174,7 @@ int main () {
     check_protocol_round_trips ();
     verify_failure_round_trips ();
     verify_export_policy_round_trip ();
+    verify_encoder_wire_validation ();
     verify_selection_round_trip ();
     verify_animation_round_trip ();
     verify_sequence_round_trip ();

@@ -47,15 +47,6 @@ namespace ImageNative {
     /** Attaches native still-image luminance metadata without altering its color state. */
     [CCode (cname = "image_codec_annotate_jxl_tone")]
     public bool annotate_jxl_tone (Vips.Image image, string path);
-    /** Encodes floating-point JPEG XL with verified native tone metadata. */
-    [CCode (cname = "image_codec_jxl_encode_tone")]
-    public bool jxl_encode_tone (Vips.Image image, string path, int depth, int quality,
-        bool lossless, double minimum, double threshold, bool relative) throws GLib.Error;
-    /** Encodes direct PQ/HLG JPEG XL with verified native tone metadata. */
-    [CCode (cname = "image_codec_direct_jxl_write_tone")]
-    public bool direct_jxl_write_tone (Vips.Image image, string path, int depth, int transfer,
-        double white_nits, double peak_nits, int quality, bool lossless, string policy,
-        double minimum, double threshold, bool relative) throws GLib.Error;
     [CCode (cname = "image_codec_tag_linear")]
     public void tag_linear (Vips.Image image);
     [CCode (cname = "image_codec_exr_encode")]
@@ -329,10 +320,6 @@ namespace ImageNative {
     public bool write_wide_webp_animation (Vips.Image image, string target, int quality,
         bool lossless) throws GLib.Error;
     /** Assembles a sequence with optional TIFF page-local metadata. */
-    /** Assembles a direct HDR JPEG XL animation with verified global tone metadata. */
-    [CCode (cname = "image_codec_write_jxl_sequence_tone")]
-    public bool write_jxl_sequence_tone (string source, string target, int depth, int transfer,
-        int quality, bool lossless, double minimum, double threshold, bool relative) throws GLib.Error;
     [CCode (cname = "image_codec_write_sequence_metadata")]
     public bool write_sequence_metadata (string source, string target, string format, int depth,
         int transfer, int quality, bool lossless, string compression, bool retain_metadata)

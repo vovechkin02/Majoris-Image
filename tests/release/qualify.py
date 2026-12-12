@@ -85,6 +85,7 @@ CORE_TESTS = {
     "Render recipe copying and compatibility",
     "Source sniffing stream closure and error precedence",
     "Lossless JPEG public export",
+    "Editable metadata retention through public conversion",
     "Specialist JPEG and Basis public round trips",
     "Explicit sample grids, icon collections and HDR gray profiles",
     "Specialist JPEG, Basis and OpenEXR layouts",
@@ -168,10 +169,10 @@ def verify_profile(
     expected = {"gtk": variant != "headless", "tests": True}
     if variant == "native":
         expected.update(glycin="disabled", sequence="disabled")
-    elif variant == "release":
+    elif variant in ("candidate", "release"):
         if not installed:
             parser.error(
-                "release qualification requires --installed and installed ABI 4 packages"
+                f"{variant} qualification requires --installed and installed ABI 4 packages"
             )
         expected.update(
             extended_tests=True,
@@ -181,11 +182,11 @@ def verify_profile(
             ultrahdr="enabled",
             introspection="enabled",
         )
-        if not options.get("raw_fixtures"):
+        if variant == "release" and not options.get("raw_fixtures"):
             parser.error(
                 "release qualification requires -Draw_fixtures with the full manifest"
             )
-        if not options.get("image_corpus"):
+        if variant == "release" and not options.get("image_corpus"):
             parser.error("release qualification requires -Dimage_corpus with a licensed manifest")
         targets = load_json(info / "intro-targets.json")
         parameters = {
@@ -205,7 +206,7 @@ def verify_profile(
         ):
             if f"-DIMAGE_CODEC_{feature}=1" not in parameters:
                 parser.error(
-                    f"release qualification requires compatible codec support for {feature}"
+                    f"{variant} qualification requires compatible codec support for {feature}"
                 )
     for option, value in expected.items():
         if options.get(option) != value:
@@ -214,6 +215,17 @@ def verify_profile(
             )
 
     return options
+
+
+def verify_candidate_inputs(root: Path, build: Path, parser: argparse.ArgumentParser) -> None:
+    """Require the complete software stack without asserting external release prerequisites."""
+    info = build / "meson-info"
+    configured = json.loads((info / "meson-info.json").read_text(encoding="utf-8"))
+    if Path(configured["directories"]["source"]).resolve() != root:
+        parser.error("Meson build is configured for a different source tree")
+    verify_profile(info, "candidate", True, parser)
+    source_digest(root)
+    print("Candidate profile verified; licensed corpus and release identity not qualified")
 
 
 def verify_release_inputs(root: Path, build: Path, parser: argparse.ArgumentParser) -> None:
@@ -276,7 +288,8 @@ def read_test_results(path: Path) -> dict[str, str]:
 
 
 def verify_test_results(
-    build: Path, gtk: bool, release: bool, jobs: int, parser: argparse.ArgumentParser
+    build: Path, gtk: bool, release: bool, jobs: int, parser: argparse.ArgumentParser,
+    *, candidate: bool = False,
 ) -> int:
     """Rejects unexpected test failures or omissions from the Meson test record."""
     tests = {
@@ -289,6 +302,9 @@ def verify_test_results(
     if release:
         mandatory |= RELEASE_TESTS
         suites += ["extended", "interoperability"]
+    elif candidate:
+        mandatory |= RELEASE_TESTS - {"Real-camera RAW decoding", "Real-world still-image fidelity"}
+        suites.append("extended")
     if missing := mandatory - tests.keys():
         parser.error(
             "Required tests were not registered: " + ", ".join(sorted(missing))
@@ -317,8 +333,8 @@ def verify_test_results(
         results = read_test_results(logs[0])
     except (OSError, ValueError) as error:
         parser.error(f"Invalid qualification evidence: {error}")
-    if release:
-        # Every registered test in the selected release suites must execute.
+    if release or candidate:
+        # Every registered test in the selected suites must execute.
         selected = {
             name
             for name, test in tests.items()
@@ -462,14 +478,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("build", type=Path)
     parser.add_argument(
         "--variant",
-        choices=("full", "headless", "native", "release"),
+        choices=("full", "headless", "native", "candidate", "release"),
         default="release",
     )
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument(
         "--preflight",
         action="store_true",
-        help="Check full release inputs without installing or qualifying packages",
+        help="Check candidate or full release inputs without installing packages",
     )
     parser.add_argument(
         "--installed",
@@ -485,17 +501,26 @@ def main(argv: list[str] | None = None) -> int:
     if not info.is_dir():
         parser.error(f"Configure the Meson build before qualifying it: {build}")
     root = Path(__file__).resolve().parents[2]
-    report = build / "meson-logs/release-evidence.json"
+    candidate = args.variant == "candidate"
+    packaged = args.variant in ("candidate", "release")
+    report = build / "meson-logs" / (
+        "candidate-evidence.json" if candidate else "release-evidence.json"
+    )
     if args.preflight:
-        if args.variant != "release" or args.installed or args.package_evidence is not None:
-            parser.error("Use --preflight only with the default release profile")
+        if not packaged or args.installed or args.package_evidence is not None:
+            parser.error("Use --preflight only with candidate or release profiles")
         try:
-            verify_release_inputs(root, build, parser)
+            if candidate:
+                verify_candidate_inputs(root, build, parser)
+            else:
+                verify_release_inputs(root, build, parser)
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(f"Invalid release inputs: {error}")
         return 0
-    if args.variant == "release":
-        report.unlink(missing_ok=True)
+    if packaged:
+        # Both profiles replace the same qualification and performance logs.
+        for name in ("candidate-evidence.json", "release-evidence.json"):
+            (report.parent / name).unlink(missing_ok=True)
         if args.package_evidence is None:
             parser.error("Run qualify-debian.sh to qualify both Debian installation cycles")
         try:
@@ -505,7 +530,8 @@ def main(argv: list[str] | None = None) -> int:
             configured = json.loads((info / "meson-info.json").read_text(encoding="utf-8"))
             if Path(configured["directories"]["source"]).resolve() != root:
                 raise ValueError("Meson build is configured for a different source tree")
-            maintainer(root)
+            if not candidate:
+                maintainer(root)
             digest = source_digest(root)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             parser.error(f"Invalid package qualification evidence: {error}")
@@ -520,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
             "--output", str(build / "meson-logs/raw-preflight.json"),
         )
     count = verify_test_results(
-        build, gtk, args.variant == "release", args.jobs, parser
+        build, gtk, args.variant == "release", args.jobs, parser, candidate=candidate
     )
     verify_abi(build, gtk, options.get("glycin") == "disabled")
     if args.installed:
@@ -529,7 +555,7 @@ def main(argv: list[str] | None = None) -> int:
             str(Path(__file__).with_name("installed_consumers.py")),
             str(build / "tests/large.tiff"),
         )
-    if args.variant == "release":
+    if packaged:
         run(sys.executable, str(Path(__file__).with_name("installed_consumers.py")), "--gainmap")
         try:
             performance = verify_performance_results(build)
@@ -540,7 +566,8 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             parser.error(str(error))
         report.write_text(json.dumps({
-            "status": "software_qualified", "source_sha256": digest,
+            "status": "candidate_software_checked" if candidate else "software_qualified",
+            "source_sha256": digest,
             "required_tests_passed": count, "packages": evidence["packages"],
             "qualification_log_sha256": hashlib.sha256(
                 next(path for path in qualification_logs(build) if path.is_file()).read_bytes()
@@ -550,6 +577,8 @@ def main(argv: list[str] | None = None) -> int:
             "performance_evidence": performance,
             "physical_display": "not_measured", "physical_gpu": "not_measured",
             "application_repositories": "not_tested",
+            "licensed_corpus": "not_qualified" if candidate else "verified",
+            "release_identity": "not_qualified" if candidate else "verified",
         }, indent=2) + "\n", encoding="utf-8")
     print(f"{args.variant} qualification passed {count} required tests")
     return 0

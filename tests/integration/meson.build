@@ -463,6 +463,12 @@ if get_option('gtk')
   endif
 endif
 
+editable_metadata_test = executable(
+  'test-editable-metadata', 'test-editable-metadata.vala', dependencies: [core_api, gexiv, math],
+)
+test('Editable metadata retention through public conversion', python, suite: 'integration',
+  args: isolated + [editable_metadata_test], depends: worker, env: worker_env, timeout: 90)
+
 lossless_jpeg_test = executable('test-lossless-jpeg', 'test-lossless-jpeg.vala', dependencies: [private_core_api, gexiv])
 test('Lossless JPEG public export', python, suite: 'integration',
   args: isolated + [lossless_jpeg_test, fixture_dir], depends: worker, env: worker_env, timeout: 90)

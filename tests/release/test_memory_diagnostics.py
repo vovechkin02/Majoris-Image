@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 from diagnose_viewer_memory import parse_diagnostics  # noqa: E402
+from run_benchmarks import worker_memory_samples  # noqa: E402
 
 
 def example(cycles: int = 20, low_high_water: bool = False) -> str:
@@ -85,6 +86,24 @@ class MemoryDiagnosticTests(unittest.TestCase):
         output = example().replace("retained_delta_kib=20", "retained_delta_kib=0")
         self.assertEqual(parse_diagnostics(output, 20, 8, True)["status"],
                          "inconclusive")
+
+
+class WorkerMemoryTests(unittest.TestCase):
+    """Distinguish completed worker peaks from unavailable observations."""
+
+    def test_completed_worker_peaks(self) -> None:
+        """Keep individual worker peaks even when unrelated diagnostics appear."""
+        output = ("decoder warning\nImageKit-worker-memory peak_rss_kib=1200\n"
+                  "ImageKit-profile worker-operation 120 1\n"
+                  "ImageKit-worker-memory peak_rss_kib=900\n")
+        self.assertEqual(worker_memory_samples(output), [1200, 900])
+        self.assertEqual(worker_memory_samples("no worker completed"), [])
+
+    def test_invalid_worker_peak(self) -> None:
+        """Malformed or zero measurements cannot count as valid evidence."""
+        for value in ("0", "-1", "12.5", "12 extra", "unknown"):
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                worker_memory_samples(f"ImageKit-worker-memory peak_rss_kib={value}")
 
 
 if __name__ == "__main__":

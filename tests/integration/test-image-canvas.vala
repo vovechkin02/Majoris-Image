@@ -156,9 +156,15 @@ private async void verify_canvas (ImageCanvas canvas) throws Error {
     var large = new MutablePixelBuffer (6000, 4000, PixelFormat.RGBA8);
     large.fill_region (PixelRegion (2990, 1990, 20, 20), red);
     bool center_presented = false;
+    bool first_large_tile = true;
     ulong center_handler = canvas.region_presented.connect ((region) => {
-        if (3000 >= region.x && 3000 < region.x + region.width &&
-            2000 >= region.y && 2000 < region.y + region.height) {
+        bool contains_center = 3000 >= region.x && 3000 < region.x + region.width &&
+            2000 >= region.y && 2000 < region.y + region.height;
+        if (first_large_tile) {
+            assert (contains_center);
+            first_large_tile = false;
+        }
+        if (contains_center) {
             center_presented = true;
         }
     });

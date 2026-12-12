@@ -974,6 +974,25 @@ static bool measure_apng(FILE *input, unsigned count, int transfer,
         image_codec_hdr_metadata_pack("none", 0, 0, maximum, average, unused, metadata->clli);
 }
 
+/** Resolves the ordinary PNG Deflate setting without accepting arbitrary numeric tokens. */
+static int png_compression_level(const char *compression)
+{
+    if (!compression) {
+        return -1;
+    }
+    if (!strcmp(compression, "none")) {
+        return 0;
+    }
+    if (!strcmp(compression, "deflate")) {
+        return 6;
+    }
+    if (strlen(compression) == 9 && !strncmp(compression, "deflate-", 8) &&
+        compression[8] >= '1' && compression[8] <= '9') {
+        return compression[8] - '0';
+    }
+    return -1;
+}
+
 /** Encodes one bounded sequence, rejecting incomplete or inconsistent staged frames. */
 static bool write_sequence(const char *source, const char *target, const char *format,
                            int depth, int transfer, int quality, bool lossless,
@@ -989,7 +1008,8 @@ static bool write_sequence(const char *source, const char *target, const char *f
     uint16_t tiff_method = tiff ?
         image_tiff_compression_from_name(tiff_layout ? "deflate" : compression) : 0;
     if ((!jxl && (minimum != 0 || threshold != 0 || relative)) ||
-        (tiff_layout && retain_metadata) || (tiff && !tiff_method) || !image_sequence_writer_available(format) ||
+        (tiff_layout && retain_metadata) || (tiff && !tiff_method) ||
+        (apng && png_compression_level(compression) < 0) || !image_sequence_writer_available(format) ||
         (retain_metadata && !tiff) ||
         (metadata && ((transfer == 13 || transfer == 14) || (!apng && !avif && !heif))) ||
         (measure && ((!independent && !apng) || transfer == 13 || transfer == 14)) ||
@@ -1090,7 +1110,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
                                                                  &retained)) &&
                 write_apng_png(output, input, length, depth, transfer, count, loops,
                                 index, delays[index], &sequence,
-                                !strcmp(compression, "none") ? 0 : 6,
+                                png_compression_level(compression),
                                 &total_pixels, &width, &height, metadata);
         } else {
 #if defined(IMAGE_CODEC_HEIF_SEQUENCE) || defined(IMAGE_CODEC_AVIF_SEQUENCE)
@@ -1288,7 +1308,7 @@ bool image_sequence_write_apng_hdr(const char *source, const char *target, int t
         cll = fall = 0;
     }
     if ((transfer != 16 && transfer != 18) || !compression ||
-        (strcmp(compression, "none") && strcmp(compression, "deflate"))) {
+        png_compression_level(compression) < 0) {
         return false;
     }
     if (!image_codec_hdr_metadata_pack(display, minimum, maximum, cll, fall,
@@ -1379,7 +1399,7 @@ bool image_sequence_write_apng_retaining_mastering(const char *source, const cha
         cll = fall = 0;
     }
     if ((transfer != 16 && transfer != 18) || !compression ||
-        (strcmp(compression, "none") && strcmp(compression, "deflate")) ||
+        png_compression_level(compression) < 0 ||
         !image_codec_hdr_metadata_pack("none", 0, 0, cll, fall, metadata.mdcv, metadata.clli)) {
         return false;
     }

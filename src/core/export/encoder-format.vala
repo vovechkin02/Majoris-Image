@@ -342,7 +342,7 @@ namespace ImageKit {
             var advanced = EncoderLayouts.uses_advanced_collection (this, options, hdr);
             var geometry = EncoderLayouts.texture_layout_name (this, options);
             if ((options.measures_hdr_light () && !(items && hdr && is_direct_hdr (options))) ||
-                !uses_collection_writer () || options.has_sequence_policy () ||
+                !uses_collection_writer () ||
                 (kind == ImageFormat.OPEN_EXR && options.compression == "source-channels") ||
                 (geometry in new string[] { "mip-chain", "cube-mip-chain", "mip-array",
                     "cube-array-mip-chain" } &&
@@ -468,7 +468,6 @@ namespace ImageKit {
                 (!pages && (int64) options.width * options.height >
                     animation_frame_pixel_limit ()) ||
                 (kind == ImageFormat.GIF && options.get_alpha_policy () == ExportAlphaMode.PRESERVE) ||
-                (pages && options.has_sequence_policy ()) ||
                 (options.has_hdr_metadata () && !(direct && (kind == ImageFormat.PNG ||
                     kind == ImageFormat.HEIF ||
                     kind == ImageFormat.AVIF || pages)))) {
@@ -521,10 +520,6 @@ namespace ImageKit {
                 kind == ImageFormat.AVIF) && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE)) {
                 still.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
             }
-            // JPEG XL tone metadata is global to the final animation, not its staging PNGs.
-            still.jxl_min_nits = 0;
-            still.jxl_linear_below = 0;
-            still.jxl_relative_to_max_display = false;
             // Timing is carried only by IAS1, never by an individual still request.
             // Static HDR metadata describes the final animation, not a staged frame.
             if ((kind == ImageFormat.PNG || (kind == ImageFormat.AVIF &&
@@ -540,9 +535,6 @@ namespace ImageKit {
                 // Other final codecs measure their own quantized input, not staged PNGs.
                 still.max_cll_nits = still.max_fall_nits = 0;
             }
-            still.sequence_loop_count = -1;
-            still.set_timing_mode (SequenceTiming.EXACT);
-            still.sequence_duration_ms = 0;
             if (resolved.hdr && !linear_pages) {
                 still.set_representation_mode (representation (settings));
             }
@@ -582,23 +574,12 @@ namespace ImageKit {
             }
         }
 
-        /** Applies an explicit timing conversion without silently changing exact timing. */
-        internal int64 sequence_delay (int64 duration_us, EncoderSettings options) throws Error {
-            int64 quantum = kind == ImageFormat.GIF ? 10000 : 1000;
-            int64 duration_ms;
-            if (options.timing_mode () == SequenceTiming.CONSTANT) {
-                duration_ms = options.sequence_duration_ms;
-            } else if (duration_us <= 0 || duration_us > 16777215000L) {
-                throw new ImageError.EXPORT ("Invalid source frame duration");
-            } else if (options.timing_mode () == SequenceTiming.NEAREST) {
-                duration_ms = int64.max (1, (duration_us + quantum / 2) / quantum) *
-                    (quantum / 1000);
-            } else {
-                if (duration_us % 1000 != 0) {
-                    throw new ImageError.EXPORT ("Exact timing requires whole milliseconds");
-                }
-                duration_ms = duration_us / 1000;
+        /** Preserves exact source timing, rejecting unrepresentable destination delays. */
+        internal int64 sequence_delay (int64 duration_us) throws Error {
+            if (duration_us <= 0 || duration_us > 16777215000L || duration_us % 1000 != 0) {
+                throw new ImageError.EXPORT ("Source frame duration cannot be preserved exactly");
             }
+            var duration_ms = duration_us / 1000;
             validate_delay (duration_ms);
             return duration_ms;
         }
@@ -803,21 +784,6 @@ namespace ImageKit {
 
         /** Validates a specific output mode before encoding or checking installation. */
         private void validate_mode (EncoderSettings options, bool hdr) throws Error {
-            if (options.has_jxl_tone_mapping () && (!hdr || kind != ImageFormat.JPEG_XL ||
-                is_jxl_gain_map (options) || !(options.metadata_mode () in new ExportMetadataMode[] {
-                    ExportMetadataMode.REMOVE_ALL,
-                    ExportMetadataMode.COMPATIBLE,
-                    ExportMetadataMode.REMOVE_GPS,
-                    ExportMetadataMode.REMOVE_IDENTIFYING
-                }) ||
-                (options.jxl_min_nits > 0 && (!options.lossless ||
-                    (!is_direct_hdr (options) && options.bit_depth != 32))) ||
-                (is_direct_hdr (options) && (options.jxl_min_nits >
-                    (representation (options) == HdrRepresentation.HLG ? 1000 : 10000) ||
-                    (!options.jxl_relative_to_max_display && options.jxl_linear_below >
-                        (representation (options) == HdrRepresentation.HLG ? 1000 : 10000)))))) {
-                throw new ImageError.EXPORT ("Native JPEG XL tone metadata requires a compatible HDR output");
-            }
             var depths = hdr ? hdr_depths : sdr_depths;
             EncoderLayouts.validate_sample_layout (this, options, hdr);
             if ((hdr && !supports_hdr ()) || (!hdr && depths.length == 0)) {
@@ -863,10 +829,10 @@ namespace ImageKit {
                     options.reference_white_nits > direct_peak (options) ||
                     (representation (options) == HdrRepresentation.HLG && direct_peak (options) > 1000) ||
                     (!(options.compression in new string[] { "none", "deflate", "lzw" }) &&
+                        !(kind == ImageFormat.PNG && options.png_compression_level () >= 0) &&
                         !(kind == ImageFormat.TIFF && options.compression in
                             new string[] { "packbits", "zstd", "planar", "tiled", "grayscale", "grayscale-alpha" })) ||
-                    (kind == ImageFormat.PNG && !(options.compression in new string[] {
-                        "none", "deflate" })) ||
+                    (kind == ImageFormat.PNG && options.png_compression_level () < 0) ||
                     (!(kind in new ImageFormat[] { ImageFormat.PNG, ImageFormat.TIFF }) &&
                         options.compression != "deflate")) {
                     throw new ImageError.EXPORT (_("Invalid direct HDR export settings."));
@@ -939,7 +905,7 @@ namespace ImageKit {
             }
             if (options.range_mode () == ExportRangeMode.FIDELITY_SDR &&
                 (options.representation_mode () != HdrRepresentation.LEGACY || options.retain_hdr_mastering ||
-                    options.has_hdr_metadata () || options.has_jxl_tone_mapping () ||
+                    options.has_hdr_metadata () ||
                     options.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS || options.peak_luminance_nits != 0 ||
                     options.gamut_mode () != HdrGamutMode.REJECT)) {
                 throw new ImageError.EXPORT ("Explicit SDR conversion cannot request HDR output settings");
@@ -971,7 +937,8 @@ namespace ImageKit {
             // for JPEG. Direct HEIF/AVIF supports continuous alpha unlike their gain maps.
             if (hdr && settings.representation_mode () == HdrRepresentation.LEGACY) {
                 if (target.kind in new ImageFormat[] { ImageFormat.PNG, ImageFormat.HEIF,
-                    ImageFormat.AVIF } || (target.kind == ImageFormat.JPEG_XL &&
+                    ImageFormat.AVIF } || (target.kind == ImageFormat.TIFF &&
+                    settings.bit_depth == 16) || (target.kind == ImageFormat.JPEG_XL &&
                     ((sequence && !pages) || signaled_hdr))) {
                     settings.set_representation_mode (HdrRepresentation.PQ);
                 } else if (target.kind == ImageFormat.ULTRA_HDR_JPEG) {
@@ -1600,7 +1567,7 @@ namespace ImageKit {
             root.set_boolean_member ("png-gain-map-pair", false);
             root.set_boolean_member ("png-gain-map-pair-primaries", false);
             root.set_boolean_member ("exr-reference-white", true);
-            root.set_boolean_member ("jxl-tone-metadata", true);
+
             root.set_boolean_member ("png-gain-map-pair-icc", false);
             root.set_boolean_member ("png-gain-map-pair-icc-hdr", false);
             root.set_boolean_member ("uhdr-gain-map-pair", false);

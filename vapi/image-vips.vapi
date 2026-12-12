@@ -5,6 +5,8 @@ namespace Vips {
     public enum PngFilter {
         /** Store scanlines without filtering. */
         NONE,
+        /** Predict each byte from the preceding pixel's corresponding byte. */
+        SUB,
         /** Select the best supported filter for each scanline. */
         ALL
     }

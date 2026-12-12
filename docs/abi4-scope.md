@@ -24,3 +24,5 @@ encoder identities and native decoding functionality remain registered.
 Source policy tests do not establish that the changed Vala visibility,
 private test target, generated bindings or ABI checks compile successfully.
 Run full qualification before release. See [standard options](standard-conversion-options.md).
+
+Version 0.1.31 removes manual sequence timing and JPEG XL tone authoring from the processing contract. The former export GObject is located in `tests/private-core/` and is not built into the production library or worker. See [Authoring retirement](authoring-retirement.md).

@@ -70,3 +70,10 @@ to image conversion. See [image and Media interoperability](media-interoperabili
 Installed example consumers test representative APIs; they do not prove actual
 application integration. Rebuild all consumers and verify the workflows on the
 target desktop. See [testing](TESTING.md) and [release](RELEASE.md).
+
+For 0.1.34, installed qualification also exercises the public editable metadata
+contract after source deletion, the full standard codec matrix and large PNG
+compression diagnostics, and GI conversion capability methods. Use the
+[candidate qualification profile](RELEASE.md#independent-candidate-qualification)
+when the licensed corpus or publication identity is not ready. These consumer
+regressions are not evidence that the actual applications have been integrated.

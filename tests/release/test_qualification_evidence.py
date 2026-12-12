@@ -8,11 +8,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from check_abi import check_public_bindings
-from installed_consumers import check_canvas, check_headless
+from installed_consumers import check_canvas, check_headless, verify_png_diagnostic
 from qualify import (CORE_TESTS, GTK_TESTS, RASTER_BENCHMARKS, RASTER_SAMPLES, RELEASE_TESTS,
                      THUMBNAIL_BENCHMARK, THUMBNAIL_PHASES, THUMBNAIL_SAMPLES,
                      qualification_logs, verify_performance_results,
-                     read_test_results, verify_release_inputs, verify_test_results)
+                     read_test_results, verify_candidate_inputs, verify_profile, verify_release_inputs,
+                     verify_test_results)
 
 
 class QualificationEvidenceTests(unittest.TestCase):
@@ -147,8 +148,11 @@ class QualificationEvidenceTests(unittest.TestCase):
 
     def test_installed_large_raster(self) -> None:
         """Require the installed Vala API to compile and execute the large raster regression."""
-        with patch("installed_consumers.run", return_value="/usr/lib") as run:
+        with (patch("installed_consumers.run", return_value="/usr/lib") as run,
+              patch("installed_consumers.verify_png_diagnostic") as diagnostic,
+              patch("builtins.print")):
             check_headless({})
+        diagnostic.assert_called_once_with("/usr/lib")
         calls = [call.args for call in run.call_args_list]
         self.assertTrue(any("valac" in call and "large-raster-check" in call for call in calls))
         self.assertTrue(any("./large-raster-check" in call for call in calls))
@@ -157,6 +161,88 @@ class QualificationEvidenceTests(unittest.TestCase):
         self.assertTrue(any("valac" in call and "conversion-check" in call for call in calls))
         self.assertTrue(any("./conversion-check" in call and "enabled" in call for call in calls))
         self.assertTrue(any("--bindings-prefix" in call for call in calls))
+        self.assertTrue(any("valac" in call and "editable-metadata-check" in call for call in calls))
+        self.assertTrue(any("./editable-metadata-check" in call for call in calls))
+        self.assertTrue(any("./large-raster-check" in call and "--png-levels" in call
+                            for call in calls))
+
+    def test_png_diagnostic(self) -> None:
+        """Reject incomplete, malformed and pixel-changing installed level results."""
+        rows = [f"PNG-level {level} elapsed_us=100 bytes=1000 pixels_sha256={'a' * 64}"
+                for level in (0, 1, 3, 6, 9)]
+        valid = "\n".join(rows)
+        verify_png_diagnostic(valid)
+        for output in ("", "\n".join(rows[:-1]), "\n".join(reversed(rows)),
+                       valid + "\n" + rows[0], valid.replace("bytes=1000", "bytes=0"),
+                       valid.replace("elapsed_us=100", "elapsed_us=0"),
+                       valid + "\nPNG-level broken",
+                       "\n".join(rows[:-1] + [rows[-1].replace("a" * 64, "b" * 64)])):
+            with self.subTest(output=output), self.assertRaises(RuntimeError):
+                verify_png_diagnostic(output)
+
+    def test_candidate_preflight(self) -> None:
+        """Require the complete codec profile but never claim external qualification."""
+        root = self.path.parent
+        info = root / "candidate/meson-info"
+        info.mkdir(parents=True)
+        (info / "meson-info.json").write_text(json.dumps({"directories": {"source": str(root)}}))
+        options = dict(gtk=True, tests=True, extended_tests=True, avif_sequence_static_hdr=True,
+                       glycin="enabled", sequence="enabled", ultrahdr="enabled",
+                       introspection="enabled", raw_fixtures="", image_corpus="")
+        features = ("JXL_SEQUENCE", "AVIF_SEQUENCE", "AVIF_SEQUENCE_STATIC_HDR",
+                    "HEIF_SEQUENCE", "UHDR_AVAILABLE", "UHDR_CONTAINERS")
+        (info / "intro-targets.json").write_text(json.dumps([{
+            "name": "majoris-image-codecs", "target_sources": [
+                {"parameters": [f"-DIMAGE_CODEC_{feature}=1" for feature in features]}]
+        }]))
+        config = info / "intro-buildoptions.json"
+        config.write_text(json.dumps([{"name": name, "value": value}
+                                      for name, value in options.items()]))
+        parser = argparse.ArgumentParser()
+        with (patch("qualify.source_digest"), patch("qualify.maintainer") as maintainer,
+              patch("qualify.verify_raw") as raw, patch("qualify.verify_manifest") as corpus):
+            verify_candidate_inputs(root, info.parent, parser)
+            maintainer.assert_not_called()
+            raw.assert_not_called()
+            corpus.assert_not_called()
+        with self.assertRaises(SystemExit):
+            verify_profile(info, "release", True, parser)
+        options["ultrahdr"] = "disabled"
+        config.write_text(json.dumps([{"name": name, "value": value}
+                                      for name, value in options.items()]))
+        with self.assertRaises(SystemExit):
+            verify_candidate_inputs(root, info.parent, parser)
+
+    def test_candidate_requires_selected_results(self) -> None:
+        """Require every selected local test, including extended tests, without corpus claims."""
+        build = self.path.parent / "candidate"
+        info = build / "meson-info"
+        info.mkdir(parents=True)
+        log = build / "meson-logs/testlog-qualification.json"
+        log.parent.mkdir()
+        external = {"Real-camera RAW decoding", "Real-world still-image fidelity"}
+        required = CORE_TESTS | GTK_TESTS | (RELEASE_TESTS - external)
+        names = required | {"New local regression"}
+        (info / "intro-tests.json").write_text(json.dumps([
+            {"name": name, "suite": ["majoris-image:extended" if name == "New local regression"
+                                      else "majoris-image:integration"]}
+            for name in sorted(names)
+        ]))
+        rows = [{"name": name, "result": "OK", "returncode": 0} for name in sorted(names)]
+
+        def run_tests(*args: str, **_kwargs: object) -> None:
+            """Simulate only the selected local suites."""
+            self.assertIn("extended", args)
+            self.assertNotIn("interoperability", args)
+            log.write_text("\n".join(json.dumps(row) for row in rows))
+
+        parser = argparse.ArgumentParser()
+        with patch("qualify.run", side_effect=run_tests):
+            self.assertEqual(verify_test_results(build, True, False, 1, parser, candidate=True),
+                             len(required))
+            rows[:] = [row for row in rows if row["name"] != "New local regression"]
+            with self.assertRaises(SystemExit):
+                verify_test_results(build, True, False, 1, parser, candidate=True)
 
     def test_installed_binding_scope(self) -> None:
         """Accept the reduced ABI and reject private declarations or retired symbols."""

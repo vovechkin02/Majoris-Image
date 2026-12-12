@@ -710,20 +710,6 @@ gboolean image_codec_write_sequence_metadata(const char *source, const char *tar
     return TRUE;
 }
 
-/** Encodes direct HDR JPEG XL animation with explicit global tone metadata. */
-gboolean image_codec_write_jxl_sequence_tone(const char *source, const char *target,
-    int depth, int transfer, int quality, gboolean lossless, double minimum,
-    double threshold, gboolean relative, GError **error)
-{
-    if (!image_sequence_write_jxl_tone(source, target, depth, transfer, quality,
-            lossless, minimum, threshold, relative)) {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                            "JPEG XL animation tone metadata or container verification failed");
-        return FALSE;
-    }
-    return TRUE;
-}
-
 /** Writes explicit static HDR metadata in the final APNG header. */
 gboolean image_codec_write_apng_hdr(const char *source, const char *target, int transfer,
     const char *compression, const char *display, double minimum, double maximum,

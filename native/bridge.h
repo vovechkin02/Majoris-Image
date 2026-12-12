@@ -904,11 +904,6 @@ gboolean image_codec_write_sequence_metadata(const char *source, const char *tar
     const char *format, int depth, int transfer, int quality, gboolean lossless,
     const char *compression, gboolean retain_metadata, GError **error);
 
-/** Writes HDR JPEG XL animation with verified native global tone metadata. */
-gboolean image_codec_write_jxl_sequence_tone(const char *source, const char *target,
-    int depth, int transfer, int quality, gboolean lossless, double minimum,
-    double threshold, gboolean relative, GError **error);
-
 /** Writes caller-supplied sequence-wide HDR APNG metadata. */
 gboolean image_codec_write_apng_hdr(const char *source, const char *target, int transfer,
     const char *compression, const char *display, double minimum, double maximum,

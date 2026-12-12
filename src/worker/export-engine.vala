@@ -109,21 +109,12 @@ namespace ImageKit {
                 }
                 if (capability.is_direct_hdr (settings)) {
                     try {
-                        if (settings.has_jxl_tone_mapping ()) {
-                            ImageNative.direct_jxl_write_tone (image, target, settings.bit_depth,
-                                capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
-                                settings.reference_white_nits, capability.direct_peak (settings),
-                                settings.quality, settings.lossless, settings.gamut_mode ().token (),
-                                settings.jxl_min_nits, settings.jxl_linear_below,
-                                settings.jxl_relative_to_max_display);
-                            return;
-                        }
                         if (mastering_frame != null) {
                             ImageNative.direct_hdr_write_retaining_frame_mastering (image, target,
                                 capability.id, settings.bit_depth,
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
-                                settings.quality, tiff_compression_selector (settings.compression, true),
+                                settings.quality, direct_compression_selector (capability, settings),
                                 settings.lossless, settings.gamut_mode ().token (), mastering_frame,
                                 settings.max_cll_nits, settings.max_fall_nits);
                             return;
@@ -133,7 +124,7 @@ namespace ImageKit {
                                 capability.id, settings.bit_depth,
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
-                                settings.quality, tiff_compression_selector (settings.compression, true),
+                                settings.quality, direct_compression_selector (capability, settings),
                                 settings.lossless, settings.gamut_mode ().token (), mastering_source,
                                 mastering_page, settings.max_cll_nits, settings.max_fall_nits);
                             return;
@@ -143,7 +134,7 @@ namespace ImageKit {
                                 capability.id, settings.bit_depth,
                                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                                 settings.reference_white_nits, capability.direct_peak (settings),
-                                settings.quality, tiff_compression_selector (settings.compression, true),
+                                settings.quality, direct_compression_selector (capability, settings),
                                 settings.lossless, settings.gamut_mode ().token (), mastering_source,
                                 settings.max_cll_nits, settings.max_fall_nits);
                             return;
@@ -152,7 +143,7 @@ namespace ImageKit {
                             settings.bit_depth,
                             capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16,
                             settings.reference_white_nits, capability.direct_peak (settings),
-                            settings.quality, tiff_compression_selector (settings.compression, true),
+                            settings.quality, direct_compression_selector (capability, settings),
                             settings.lossless,
                             settings.gamut_mode ().token (), settings.mastering_mode ().token (),
                             settings.mastering_min_nits, settings.mastering_max_nits,
@@ -209,9 +200,8 @@ namespace ImageKit {
                     return;
                 }
                 if (capability.kind == ImageFormat.JPEG_XL) {
-                    ImageNative.jxl_encode_tone (image, target, settings.bit_depth, settings.quality,
-                        settings.lossless, settings.jxl_min_nits, settings.jxl_linear_below,
-                        settings.jxl_relative_to_max_display);
+                    ImageNative.jxl_encode (image, target, settings.bit_depth, settings.quality,
+                        settings.lossless);
                     return;
                 }
                 if (capability.kind == ImageFormat.TIFF) {
@@ -281,6 +271,10 @@ namespace ImageKit {
                          settings.compression in new string[] { "zlib", "zstd" }) ||
                         (capability.kind == ImageFormat.BMP &&
                          settings.compression in new string[] { "rgb565", "rgb555", "bgra", "rle4", "rle8" }) ||
+                        (capability.kind == ImageFormat.TGA &&
+                         settings.compression in new string[] { "none", "rle" }) ||
+                        (capability.kind in new ImageFormat[] { ImageFormat.PSD, ImageFormat.PSB } &&
+                         settings.compression in new string[] { "none", "rle", "zip" }) ||
                         (capability.kind == ImageFormat.PAM && settings.compression in
                             new string[] { "grayscale", "grayscale-alpha" }) ||
                         (capability.kind == ImageFormat.ICO && settings.compression == "dib") ||
@@ -320,10 +314,18 @@ namespace ImageKit {
                 ImageProcessor.check (encoded.write_to_file (target, "strip", true, null));
                 return;
             } else if (capability.kind == ImageFormat.PNG) {
-                var uncompressed = settings.compression == "none";
+                var level = settings.png_compression_level ();
+                var filter = level == 0 ? Vips.PngFilter.NONE :
+                    level <= 3 ? Vips.PngFilter.SUB : Vips.PngFilter.ALL;
+#if WORKER_PROFILING
+                int64 started = get_monotonic_time ();
+#endif
                 ImageProcessor.check (encoded.write_to_file (target, "compression",
-                    uncompressed ? 0 : 6, "filter",
-                    uncompressed ? Vips.PngFilter.NONE : Vips.PngFilter.ALL, null));
+                    level, "filter", filter, null));
+#if WORKER_PROFILING
+                stderr.printf ("ImageKit-profile worker-png-encode %" + int64.FORMAT + " 1\n",
+                    get_monotonic_time () - started);
+#endif
             } else if (capability.kind == ImageFormat.TIFF) {
                 ImageProcessor.check (encoded.write_to_file (target, "compression",
                     tiff_compression_selector (settings.compression, false),
@@ -352,6 +354,12 @@ namespace ImageKit {
         private static double background_linear (double value) {
             return value <= 0.04045 ? value / 12.92 :
                 Math.pow ((value + 0.055) / 1.055, 2.4);
+        }
+
+        /** Selects PNG's actual Deflate level or the native TIFF compression identifier. */
+        private static int direct_compression_selector (EncoderFormat capability, EncoderSettings settings) {
+            return capability.kind == ImageFormat.PNG ? settings.png_compression_level () :
+                tiff_compression_selector (settings.compression, true);
         }
 
         /** Maps validated TIFF compression tokens to libvips or direct HDR selectors. */

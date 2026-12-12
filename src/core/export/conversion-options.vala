@@ -84,7 +84,13 @@ namespace ImageKit {
         /** PackBits run-length compression. */
         PACKBITS,
         /** Zstandard compression. */
-        ZSTD
+        ZSTD,
+        /** Zlib container supercompression. */
+        ZLIB,
+        /** Run-length encoding. */
+        RLE,
+        /** Lossless OpenEXR wavelet compression. */
+        PIZ
     }
 
     /** Selects the output precision; automatic retains compatible source precision. */
@@ -136,6 +142,8 @@ namespace ImageKit {
         public CompressionPolicy compression { get; set; default = CompressionPolicy.AUTOMATIC; }
         /** Explicit ordinary compression method; automatic for fixed-method codecs. */
         public CompressionMethod compression_method { get; set; default = CompressionMethod.AUTOMATIC; }
+        /** PNG Deflate level, zero to nine; minus one uses the codec default. */
+        public int compression_level { get; set; default = -1; }
         /** Standard output color space; explicit SDR spaces never silently discard HDR. */
         public ConversionColorSpace color_space { get; set;
             default = ConversionColorSpace.SOURCE; }
@@ -184,9 +192,82 @@ namespace ImageKit {
                     return { CompressionMethod.AUTOMATIC, CompressionMethod.NONE,
                         CompressionMethod.DEFLATE, CompressionMethod.LZW,
                         CompressionMethod.PACKBITS, CompressionMethod.ZSTD };
+                case ImageFormat.KTX2:
+                    return { CompressionMethod.AUTOMATIC, CompressionMethod.NONE,
+                        CompressionMethod.ZLIB, CompressionMethod.ZSTD };
+                case ImageFormat.OPEN_EXR:
+                    return { CompressionMethod.AUTOMATIC, CompressionMethod.NONE,
+                        CompressionMethod.DEFLATE, CompressionMethod.RLE, CompressionMethod.PIZ };
+                case ImageFormat.TGA:
+                    return { CompressionMethod.AUTOMATIC, CompressionMethod.NONE,
+                        CompressionMethod.RLE };
+                case ImageFormat.PSD:
+                case ImageFormat.PSB:
+                    return { CompressionMethod.AUTOMATIC, CompressionMethod.NONE,
+                        CompressionMethod.RLE, CompressionMethod.DEFLATE };
+                case ImageFormat.BMP:
+                    return { CompressionMethod.AUTOMATIC, CompressionMethod.RLE };
                 default:
                     return { CompressionMethod.AUTOMATIC };
             }
+        }
+
+        /** Lists ordinary still precision choices for the requested output range, independent of installation. */
+        public SampleDepth[] supported_sample_depths (bool hdr) {
+            try {
+                var descriptor = EncoderFormat.lookup_format (format);
+                if (!hdr && descriptor.sdr_depths.length == 0) {
+                    return {};
+                }
+                if (hdr && format == ImageFormat.JPEG) {
+                    // JPEG HDR conversion selects the Ultra HDR carrier automatically.
+                    return { SampleDepth.AUTOMATIC };
+                }
+                if (hdr && !descriptor.supports_hdr ()) {
+                    return {};
+                }
+                int[] depths = hdr ? descriptor.hdr_depths : descriptor.sdr_depths;
+                if (hdr && (format == ImageFormat.AVIF || format == ImageFormat.HEIF)) {
+                    depths = new int[] { 10, 12 };
+                }
+                if (hdr && format == ImageFormat.TIFF) {
+                    depths = new int[] { 16, 32 };
+                }
+                if (!hdr && format == ImageFormat.JPEG) {
+                    // Predictive 16-bit JPEG is not part of ordinary lossy conversion.
+                    depths = new int[] { 8, 12 };
+                }
+                SampleDepth[] result = { SampleDepth.AUTOMATIC };
+                foreach (var depth in depths) {
+                    result += (SampleDepth) depth;
+                }
+                return result;
+            } catch (Error error) {
+                return {};
+            }
+        }
+
+        /** Reports whether an explicit Deflate level is supported by this format. */
+        public bool supports_compression_level () {
+            return format == ImageFormat.PNG;
+        }
+
+        /** Lists ordinary still compression policies; actual pixels may impose further constraints. */
+        public CompressionPolicy[] supported_compression_policies (bool hdr) {
+            if (supported_sample_depths (hdr).length == 0) {
+                return {};
+            }
+            CompressionPolicy[] result = { CompressionPolicy.AUTOMATIC };
+            if (!(format in new ImageFormat[] { ImageFormat.JPEG, ImageFormat.ULTRA_HDR_JPEG,
+                ImageFormat.GIF, ImageFormat.PBM, ImageFormat.XBM, ImageFormat.XPM,
+                ImageFormat.WBMP, ImageFormat.ASTC, ImageFormat.RADIANCE_HDR }) &&
+                !(hdr && (format == ImageFormat.AVIF || format == ImageFormat.HEIF))) {
+                result += CompressionPolicy.LOSSLESS;
+            }
+            if (supports_quality ()) {
+                result += CompressionPolicy.LOSSY;
+            }
+            return result;
         }
 
         /** Validates options before any source access or destination publication. */
@@ -234,12 +315,6 @@ namespace ImageKit {
                 case CompressionPolicy.AUTOMATIC:
                     break;
                 case CompressionPolicy.LOSSLESS:
-                    if (format in new ImageFormat[] { ImageFormat.JPEG,
-                        ImageFormat.ULTRA_HDR_JPEG, ImageFormat.GIF, ImageFormat.PBM,
-                        ImageFormat.XBM, ImageFormat.XPM, ImageFormat.WBMP,
-                        ImageFormat.ASTC, ImageFormat.RADIANCE_HDR }) {
-                        throw new ImageError.EXPORT ("Destination cannot guarantee lossless pixels");
-                    }
                     settings.lossless = true;
                     break;
                 case CompressionPolicy.LOSSY:
@@ -251,18 +326,62 @@ namespace ImageKit {
                 default:
                     throw new ImageError.EXPORT ("Invalid compression policy");
             }
+            var sdr_depths = supported_sample_depths (false);
+            var hdr_depths = supported_sample_depths (true);
+            var accepts_sdr = (sample_depth in sdr_depths) &&
+                (compression in supported_compression_policies (false));
+            var accepts_hdr = (sample_depth in hdr_depths) &&
+                (compression in supported_compression_policies (true));
+            if (!accepts_sdr && (dynamic_range == DynamicRangePolicy.SDR || !accepts_hdr)) {
+                throw new ImageError.EXPORT ("Unsupported ordinary precision, range or compression policy");
+            }
             settings.bit_depth = (int) sample_depth;
             if (!(compression_method in supported_compression_methods ()) ||
                 (compression_method != CompressionMethod.AUTOMATIC && compression == CompressionPolicy.LOSSY)) {
                 throw new ImageError.EXPORT ("Unsupported ordinary compression method");
             }
             switch (compression_method) {
-                case CompressionMethod.NONE: settings.compression = "none"; break;
-                case CompressionMethod.DEFLATE: settings.compression = "deflate"; break;
-                case CompressionMethod.LZW: settings.compression = "lzw"; break;
-                case CompressionMethod.PACKBITS: settings.compression = "packbits"; break;
-                case CompressionMethod.ZSTD: settings.compression = "zstd"; break;
-                default: break;
+                case CompressionMethod.NONE:
+                    settings.compression = format == ImageFormat.OPEN_EXR ? "scanline-none" : "none";
+                    break;
+                case CompressionMethod.DEFLATE:
+                    settings.compression = format == ImageFormat.OPEN_EXR ? "scanline-zip" :
+                        format == ImageFormat.PSD || format == ImageFormat.PSB ? "zip" : "deflate";
+                    break;
+                case CompressionMethod.LZW:
+                    settings.compression = "lzw";
+                    break;
+                case CompressionMethod.PACKBITS:
+                    settings.compression = "packbits";
+                    break;
+                case CompressionMethod.RLE:
+                    settings.compression = format == ImageFormat.OPEN_EXR ? "scanline-rle" :
+                        format == ImageFormat.BMP ? "rle8" : "rle";
+                    break;
+                case CompressionMethod.PIZ:
+                    settings.compression = "scanline-piz";
+                    break;
+                case CompressionMethod.ZSTD:
+                    settings.compression = "zstd";
+                    break;
+                case CompressionMethod.ZLIB:
+                    settings.compression = "zlib";
+                    break;
+                default:
+                    break;
+            }
+            if (format == ImageFormat.KTX2 && (compression_method == CompressionMethod.ZLIB ||
+                compression_method == CompressionMethod.ZSTD) && !(sample_depth in sdr_depths)) {
+                throw new ImageError.EXPORT ("KTX2 supercompression requires ordinary eight-bit output");
+            }
+            if (compression_level != -1) {
+                if (!supports_compression_level () || compression_level < 0 || compression_level > 9 ||
+                    (compression_method == CompressionMethod.NONE && compression_level != 0) ||
+                    (compression_method == CompressionMethod.DEFLATE && compression_level == 0)) {
+                    throw new ImageError.EXPORT ("Invalid PNG compression level or method");
+                }
+                settings.compression = compression_level == 0 ? "none" :
+                    "deflate-%d".printf (compression_level);
             }
             if (quality != -1) {
                 if (!supports_quality () || quality < 1 || quality > 100 ||

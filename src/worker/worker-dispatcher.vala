@@ -9,8 +9,7 @@ namespace ImageKit {
             capability.validate_installed (settings);
             if (!capability.uses_sequence_writer () || settings.bit_depth == 0 ||
                 settings.width != 0 || settings.height != 0 || settings.scale != 1 ||
-                settings.get_alpha_policy () != ExportAlphaMode.LEGACY || settings.sequence_loop_count != -1 ||
-                settings.timing_mode () != SequenceTiming.EXACT) {
+                settings.get_alpha_policy () != ExportAlphaMode.LEGACY) {
                 throw new ImageError.EXPORT ("Invalid normalized sequence settings");
             }
             var transfer = hdr && capability.is_direct_hdr (settings) ?
@@ -21,12 +20,6 @@ namespace ImageKit {
                 throw new ImageError.EXPORT ("TIFF HDR metadata must be authored in each staged page");
             }
             try {
-                if (settings.has_jxl_tone_mapping ()) {
-                    ImageNative.write_jxl_sequence_tone (source, output + ".jxl", settings.bit_depth,
-                        transfer, settings.quality, settings.lossless, settings.jxl_min_nits,
-                        settings.jxl_linear_below, settings.jxl_relative_to_max_display);
-                    return;
-                }
                 if (capability.id == "heif" && (settings.has_hdr_metadata () ||
                     settings.retain_hdr_mastering)) {
                     ImageNative.write_heif_sequence_hdr (source, output + ".heif", settings.bit_depth,
@@ -148,10 +141,6 @@ namespace ImageKit {
             FileUtils.get_contents (request_path, out json);
             var request = WorkerRequest.deserialize (json);
             var options = request.processing_decode;
-            if (request.processing_options.has_jxl_tone_mapping () &&
-                !operation.supports_jxl_tone ()) {
-                throw new ImageError.EXPORT ("JPEG XL tone metadata requires an export operation");
-            }
             if ((request.version == 14 || request.version == 15) &&
                 !operation.supports_still_export ()) {
                 throw new ImageError.DECODE ("Gain-map profiles require a still export");
@@ -192,7 +181,6 @@ namespace ImageKit {
                 if (operation == WorkerOperation.EXPORT_MEDIA_FRAME ||
                     operation == WorkerOperation.EXPORT_MEDIA_SOURCE) {
                     if (edge_argument != "0" || request.processing_options.metadata_mode () != ExportMetadataMode.REMOVE_ALL ||
-                        request.processing_options.has_sequence_policy () ||
                         request.processing_options.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS) {
                         throw new ImageError.EXPORT ("Invalid media frame export policy");
                     }
@@ -221,9 +209,6 @@ namespace ImageKit {
                     throw new ImageError.EXPORT ("Invalid sequence frame request");
                 }
                 operation = WorkerOperation.EXPORT;
-            }
-            if (request.processing_options.has_sequence_policy ()) {
-                throw new ImageError.EXPORT ("Sequence timing must be resolved before staging");
             }
             if (operation == WorkerOperation.EXPORT_ANIMATION) {
                 if (!(request.selection_mode () in new ExportSelection[] {
@@ -298,7 +283,7 @@ namespace ImageKit {
                 }
                 FallbackMetadata metadata;
                 try {
-                    metadata = FallbackMetadata.read (source, ExportMetadataMode.COMPATIBLE);
+                    metadata = FallbackMetadata.read_fallback_still (source, output);
                 } catch (Error error) {
                     debug ("Optional editable metadata omitted: %s", error.message);
                     metadata = new FallbackMetadata ();
@@ -490,9 +475,9 @@ namespace ImageKit {
                 !(request.hdr_hint in new int[] { 0, 1 }) ||
                 !(settings.metadata_mode () in new ExportMetadataMode[] {
                     ExportMetadataMode.COMPATIBLE, ExportMetadataMode.REMOVE_ALL }) ||
-                settings.has_sequence_policy () || settings.has_hdr_metadata () ||
+                settings.has_hdr_metadata () ||
                 settings.retain_hdr_mastering || settings.retain_page_metadata ||
-                settings.has_jxl_tone_mapping () || settings.descriptor ().is_coefficient_export (settings) ||
+                settings.descriptor ().is_coefficient_export (settings) ||
                 settings.compression == "source-channels" ||
                 settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS) {
                 throw new ImageError.EXPORT ("Invalid editable raster export policy");
@@ -520,6 +505,10 @@ namespace ImageKit {
         private void write_staged_metadata (Vips.Image image, string output, WorkerRequest request,
                                             FallbackMetadata metadata) throws Error {
             var settings = request.processing_options;
+            if (settings.metadata_mode () == ExportMetadataMode.REMOVE_ALL) {
+                write_export (image, output, request, request.hdr_hint == 1);
+                return;
+            }
             var encoding = settings.snapshot ();
             encoding.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
             request.processing_options = encoding;

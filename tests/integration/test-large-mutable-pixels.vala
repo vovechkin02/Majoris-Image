@@ -126,17 +126,60 @@ private async void verify_hdr (File destination) throws Error {
         Math.fabs (pixel.alpha - 0.5f) < 0.005);
 }
 
+/** Measures ordinary PNG levels on the same bounded original-resolution image. */
+private async void verify_png_levels (File destination) throws Error {
+    var buffer = new MutablePixelBuffer (3000, 2000, PixelFormat.RGBA8);
+    // Deterministic color bands and varying alpha keep the compression workload reproducible.
+    for (var row = 0; row < 2000; row += 20) {
+        for (var column = 0; column < 3000; column += 30) {
+            var color = PixelColor ((column % 255) / 255.0f, (row % 255) / 255.0f,
+                ((column + row) % 255) / 255.0f, ((column / 30) % 2 == 0) ? 1.0f : 0.5f);
+            buffer.fill_region (PixelRegion (column, row, 30, 20), color);
+        }
+    }
+    var converter = new ImageConverter ();
+    var decoder = new DecoderRegistry ();
+    var options = new ConversionOptions (ImageFormat.PNG);
+    var decode = new DecodeOptions ();
+    decode.preview_size = 4096;
+    string? fingerprint = null;
+    foreach (var level in new int[] { 0, 1, 3, 6, 9 }) {
+        options.compression_level = level;
+        int64 started = get_monotonic_time ();
+        yield converter.convert_mutable (buffer, destination, options);
+        int64 elapsed = get_monotonic_time () - started;
+        var info = yield destination.query_info_async (FileAttribute.STANDARD_SIZE, 0,
+            Priority.DEFAULT, null);
+        var result = yield decoder.open (new ImageSource (destination), decode);
+        assert (result.width == 3000 && result.height == 2000 && !result.hdr);
+        assert (result.preview.width == 3000 && result.preview.height == 2000);
+        var digest = Checksum.compute_for_bytes (ChecksumType.SHA256, result.preview.bytes);
+        if (fingerprint == null) {
+            fingerprint = digest;
+        } else {
+            assert (fingerprint == digest);
+        }
+        stdout.printf ("PNG-level %d elapsed_us=%" + int64.FORMAT +
+            " bytes=%" + int64.FORMAT + " pixels_sha256=%s\n", level, elapsed,
+            info.get_size (), digest);
+    }
+}
+
 /** Owns temporary output paths for all large-raster integration cases. */
-private async void verify () throws Error {
+private async void verify (bool png_levels) throws Error {
     var directory = DirUtils.make_tmp ("majoris-large-mutable-XXXXXX");
     var image = File.new_for_path (Path.build_filename (directory, "large.png"));
     var region = File.new_for_path (Path.build_filename (directory, "region.png"));
     var hdr = File.new_for_path (Path.build_filename (directory, "hdr.tiff"));
     try {
-        yield verify_large_raster (image, region);
-        yield verify_revision (region);
-        yield verify_hdr (hdr);
-        yield verify_stale_import (region);
+        if (png_levels) {
+            yield verify_png_levels (image);
+        } else {
+            yield verify_large_raster (image, region);
+            yield verify_revision (region);
+            yield verify_hdr (hdr);
+            yield verify_stale_import (region);
+        }
     } finally {
         FileUtils.unlink (image.get_path ());
         FileUtils.unlink (region.get_path ());
@@ -147,9 +190,14 @@ private async void verify () throws Error {
 
 /** Runs original-resolution mutable import/export on the real sandboxed worker. */
 int main (string[] args) {
+    bool png_levels = args.length == 2 && args[1] == "--png-levels";
+    if (args.length != 1 && !png_levels) {
+        stderr.printf ("Usage: %s [--png-levels]\n", args[0]);
+        return 2;
+    }
     var loop = new MainLoop ();
     int status = 0;
-    verify.begin ((obj, result) => {
+    verify.begin (png_levels, (obj, result) => {
         try {
             verify.end (result);
         } catch (Error error) {

@@ -1296,15 +1296,8 @@ private async void verify_jxl_export (DecoderRegistry registry, ImageSource sour
         options.alpha_mode = "preserve";
         options.lossless = true;
         options.metadata = "remove-all";
-        options.jxl_linear_below = 0.25;
-        options.jxl_relative_to_max_display = true;
         yield new EncoderRegistry ().encode (source, target, options);
         var decoded = yield registry.open (new ImageSource (target));
-        var parser = new Json.Parser ();
-        parser.load_from_data (decoded.metadata.json);
-        var details = parser.get_root ().get_object ().get_object_member ("image-details");
-        assert (Math.fabs (details.get_double_member ("hdr-jxl-linear-below") - 0.25) < 0.001);
-        assert (details.get_boolean_member ("hdr-jxl-relative-to-max-display"));
         assert (decoded.width == reference.width && decoded.height == reference.height);
         assert (decoded.has_alpha);
         for (int channel = 0; channel < 4; channel++) {

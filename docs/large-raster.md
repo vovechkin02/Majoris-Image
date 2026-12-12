@@ -159,3 +159,15 @@ sampling steps. The texture budget remains 64 MiB. No measured speedup,
 worker RSS improvement, GPU residency or matched performance acceptance is
 claimed until the modified build is qualified. The filter still visits each
 source pixel; persistent cross-request reduced-resolution caching is not added.
+
+## Canvas scheduling and memory diagnostics (0.1.33)
+
+The canvas reconciles the existing tile inventory only when its tile bounds,
+encoding or reduction state changes. Missing textures are filled before
+refreshing dirty textures, nearest the viewport center first, with stable
+row-major tie-breaking. The 64 MiB retained-payload limit and one in-flight
+tile remain unchanged. This avoids repeated inventory traversal without
+introducing a second cache or altering source pixels. The large-canvas test
+requires the first actual-size tile to cover the center of the viewport.
+Optional worker profiling now records completed-worker Linux VmHWM separately
+from process-tree sampling. See [performance and fidelity](performance-fidelity.md).

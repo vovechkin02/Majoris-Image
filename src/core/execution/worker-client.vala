@@ -122,7 +122,7 @@ namespace ImageKit {
                     request.thumbnail_uri = source.get_uri ();
                     request.thumbnail_mtime = mtime;
                 }
-                request.export_options = encoding != null ? encoding.to_legacy () : new ExportOptions ();
+                request.processing_options = encoding ?? new EncoderSettings ();
                 request.set_selection_mode (export_selection);
                 FileUtils.set_contents (request_path, request.serialize ());
 
@@ -240,9 +240,15 @@ namespace ImageKit {
                     }
                     throw WorkerFailure.deserialize (diagnostic, operation == "export");
                 }
-                if (started != 0 &&
-                    diagnostic.has_prefix ("ImageKit-profile worker-initialization ")) {
-                    stderr.printf ("%s", diagnostic);
+                if (started != 0) {
+                    // Diagnostics may precede the profiling lines. Forward only the
+                    // machine-readable records, never unrelated decoder output.
+                    foreach (var line in diagnostic.split ("\n")) {
+                        if (line.has_prefix ("ImageKit-profile ") ||
+                            line.has_prefix ("ImageKit-worker-memory ")) {
+                            stderr.printf ("%s\n", line);
+                        }
+                    }
                 }
                 return output;
             } catch (Error e) {

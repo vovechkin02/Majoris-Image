@@ -112,6 +112,25 @@ private uint32 tiff_uint (uint8[] data, int offset, int count, bool little) {
     return value;
 }
 
+/** Collects the image stream independently of the timestamped generated ICC profile. */
+private Bytes png_image_data (Bytes bytes) {
+    unowned uint8[] data = bytes.get_data ();
+    assert (data.length >= 20 && data[0] == 137 && data[1] == 'P' &&
+        data[2] == 'N' && data[3] == 'G');
+    var image = new ByteArray ();
+    for (var offset = 8; offset <= data.length - 12;) {
+        var length = tiff_uint (data, offset, 4, false);
+        assert (length <= data.length - offset - 12);
+        if (data[offset + 4] == 'I' && data[offset + 5] == 'D' &&
+            data[offset + 6] == 'A' && data[offset + 7] == 'T') {
+            image.append (data[offset + 8:offset + 8 + (int) length]);
+        }
+        offset += (int) length + 12;
+    }
+    assert (image.len > 0);
+    return ByteArray.free_to_bytes ((owned) image);
+}
+
 /** Reads the compression tag from the first classic TIFF directory. */
 private uint32 tiff_compression (Bytes bytes) {
     unowned uint8[] data = bytes.get_data ();
@@ -134,7 +153,7 @@ private uint32 tiff_compression (Bytes bytes) {
 
 /** Checks that standard public controls change encoded output, not only the plan. */
 private async void verify_standard_encoding (ImageConverter converter, DecoderRegistry decoder,
-                                             File directory) throws Error {
+                                             File directory, bool require_gain_map) throws Error {
     var data = new ByteArray ();
     data.append ("P6\n128 128\n255\n".data);
     for (var y = 0; y < 128; y++) {
@@ -158,6 +177,54 @@ private async void verify_standard_encoding (ImageConverter converter, DecoderRe
         assert (high.get_size () > low.get_size ());
         var reopened = yield decoder.open (new ImageSource (jpeg));
         assert (reopened.width == 128 && reopened.height == 128);
+        foreach (var format in new ImageFormat[] { ImageFormat.WEBP, ImageFormat.AVIF,
+            ImageFormat.HEIF, ImageFormat.JPEG_XL, ImageFormat.JPEG_2000,
+            ImageFormat.JPEG_2000_CODESTREAM }) {
+            var quality_options = new ConversionOptions (format);
+            quality_options.sample_depth = SampleDepth.BIT_8;
+            quality_options.compression = CompressionPolicy.LOSSY;
+            var suffix = format == ImageFormat.WEBP ? "webp" : format == ImageFormat.AVIF ? "avif" :
+                format == ImageFormat.HEIF ? "heif" : format == ImageFormat.JPEG_XL ? "jxl" :
+                format == ImageFormat.JPEG_2000 ? "jp2" : "j2k";
+            var target = directory.get_child ("quality-" + suffix + "." + suffix);
+            try {
+                quality_options.quality = 20;
+                yield converter.convert (source, target, quality_options);
+                var low_bytes = yield target.load_bytes_async (null, null);
+                var low_pixels = (yield decoder.open (new ImageSource (target))).preview.bytes;
+                quality_options.quality = 95;
+                yield converter.convert (source, target, quality_options);
+                var high_bytes = yield target.load_bytes_async (null, null);
+                var high_document = yield decoder.open (new ImageSource (target));
+                assert (high_document.width == 128 && high_document.height == 128);
+                assert (high_bytes.compare (low_bytes) != 0);
+                assert (high_document.preview.bytes.compare (low_pixels) != 0);
+            } finally {
+                FileUtils.unlink (target.get_path ());
+            }
+        }
+        if (require_gain_map) {
+            var hdr_options = new ConversionOptions (ImageFormat.ULTRA_HDR_JPEG);
+            var samples = new float[128 * 128 * 4];
+            for (var index = 0; index < 128 * 128; index++) {
+                samples[index * 4] = (float) (index % 127) / 32.0f;
+                samples[index * 4 + 1] = (float) ((index * 3) % 113) / 40.0f;
+                samples[index * 4 + 2] = (float) ((index * 7) % 107) / 40.0f;
+                samples[index * 4 + 3] = 1.0f;
+            }
+            var payload = new uint8[samples.length * 4];
+            Memory.copy (payload, samples, payload.length);
+            var hdr_pixels = new PixelBuffer (128, 128, new Bytes (payload));
+            hdr_options.quality = 20;
+            yield converter.convert_pixels (hdr_pixels, ImageDynamicRange.HDR, jpeg, hdr_options);
+            var low_gainmap = yield jpeg.load_bytes_async (null, null);
+            hdr_options.quality = 95;
+            yield converter.convert_pixels (hdr_pixels, ImageDynamicRange.HDR, jpeg, hdr_options);
+            var high_gainmap = yield jpeg.load_bytes_async (null, null);
+            assert (high_gainmap.compare (low_gainmap) != 0);
+            var hdr_document = yield decoder.open (new ImageSource (jpeg));
+            assert (hdr_document.hdr && hdr_document.width == 128 && hdr_document.height == 128);
+        }
         options = new ConversionOptions (ImageFormat.PNG);
         options.compression_method = CompressionMethod.NONE;
         yield converter.convert (source, png, options);
@@ -170,6 +237,18 @@ private async void verify_standard_encoding (ImageConverter converter, DecoderRe
         reopened = yield decoder.open (new ImageSource (png));
         assert (reopened.width == 128 && reopened.height == 128);
         assert (reopened.preview.bytes.compare (plain_pixels) == 0);
+        options.compression_method = CompressionMethod.AUTOMATIC;
+        foreach (var level in new int[] { 0, 1, 3, 6, 9 }) {
+            options.compression_level = level;
+            yield converter.convert (source, png, options);
+            var result = yield png.load_bytes_async (null, null);
+            if (level == 0) {
+                assert (png_image_data (result).compare (png_image_data (plain)) == 0);
+            } else {
+                assert (result.get_size () < plain.get_size ());
+            }
+            assert ((yield decoder.open (new ImageSource (png))).preview.bytes.compare (plain_pixels) == 0);
+        }
         options = new ConversionOptions (ImageFormat.TIFF);
         var methods = new CompressionMethod[] { CompressionMethod.NONE,
             CompressionMethod.DEFLATE, CompressionMethod.LZW, CompressionMethod.PACKBITS,
@@ -195,6 +274,137 @@ private async void verify_standard_encoding (ImageConverter converter, DecoderRe
         FileUtils.unlink (jpeg.get_path ());
         FileUtils.unlink (png.get_path ());
         FileUtils.unlink (tiff.get_path ());
+    }
+}
+
+/** Reads a big-endian flattened PSD/PSB composite compression field. */
+private uint16 adobe_compression (Bytes bytes, bool large) {
+    unowned uint8[] data = bytes.get_data ();
+    assert (data.length >= 28 && data[0] == '8' && data[1] == 'B' && data[2] == 'P' && data[3] == 'S');
+    uint64 offset = 26;
+    for (var index = 0; index < 3; index++) {
+        var count = large && index == 2 ? 8 : 4;
+        assert (offset + count <= data.length);
+        uint64 size = 0;
+        for (var byte_index = 0; byte_index < count; byte_index++) {
+            size = (size << 8) | data[(int) offset + byte_index];
+        }
+        assert (size <= data.length - offset - count);
+        offset += count + size;
+    }
+    assert (offset + 2 <= data.length);
+    return (uint16) (((uint16) data[(int) offset] << 8) | data[(int) offset + 1]);
+}
+
+/** Reads the ordinary OpenEXR compression attribute without interpreting pixel payloads. */
+private int exr_compression (Bytes bytes) {
+    unowned uint8[] data = bytes.get_data ();
+    // The standard attribute has a NUL-terminated name/type and a four-byte LE length.
+    unowned uint8[] name = "compression".data;
+    for (var index = 8; index + 29 < data.length; index++) {
+        var matches = true;
+        for (var letter = 0; letter < name.length; letter++) {
+            if (data[index + letter] != name[letter] || data[index + 12 + letter] != name[letter]) {
+                matches = false;
+                break;
+            }
+        }
+        if (matches && data[index + 11] == 0 && data[index + 23] == 0 &&
+            data[index + 24] == 1 && data[index + 25] == 0 && data[index + 26] == 0 && data[index + 27] == 0) {
+            return data[index + 28];
+        }
+    }
+    return -1;
+}
+
+/** Verifies ordinary compression identifiers and unchanged decoded raster pixels. */
+private async void verify_other_compression (ImageConverter converter, DecoderRegistry decoder,
+                                             File directory) throws Error {
+    var source = yield ImageSource.from_bytes (make_sdr_source ());
+    foreach (var format in new ImageFormat[] { ImageFormat.BMP, ImageFormat.TGA, ImageFormat.PSD,
+        ImageFormat.PSB, ImageFormat.KTX2, ImageFormat.OPEN_EXR }) {
+        var options = new ConversionOptions (format);
+        options.metadata_policy = MetadataPolicy.REMOVE;
+        var extension = format == ImageFormat.BMP ? "bmp" : format == ImageFormat.TGA ? "tga" :
+            format == ImageFormat.PSD ? "psd" : format == ImageFormat.PSB ? "psb" :
+            format == ImageFormat.KTX2 ? "ktx2" : "exr";
+        var target = directory.get_child ("standard-compression." + extension);
+        Bytes? original = null;
+        try {
+            foreach (var method in options.supported_compression_methods ()) {
+                if (method == CompressionMethod.AUTOMATIC) {
+                    continue;
+                }
+                options.compression_method = method;
+                yield converter.convert (source, target, options);
+                var bytes = yield target.load_bytes_async (null, null);
+                unowned uint8[] data = bytes.get_data ();
+                if (format == ImageFormat.TGA) {
+                    assert (data[2] == (method == CompressionMethod.RLE ? 10 : 2) ||
+                        data[2] == (method == CompressionMethod.RLE ? 11 : 3));
+                } else if (format == ImageFormat.BMP) {
+                    assert (data.length > 34 && data[30] == 1 && data[31] == 0 && data[32] == 0 && data[33] == 0);
+                } else if (format == ImageFormat.KTX2) {
+                    assert (data.length > 48 && data[44] == (method == CompressionMethod.ZSTD ? 2 :
+                        method == CompressionMethod.ZLIB ? 3 : 0));
+                } else if (format == ImageFormat.OPEN_EXR) {
+                    assert (exr_compression (bytes) == (method == CompressionMethod.NONE ? 0 :
+                        method == CompressionMethod.RLE ? 1 : method == CompressionMethod.DEFLATE ? 3 : 4));
+                } else {
+                    assert (adobe_compression (bytes, format == ImageFormat.PSB) ==
+                        (method == CompressionMethod.NONE ? 0 : method == CompressionMethod.RLE ? 1 : 2));
+                }
+                var document = yield decoder.open (new ImageSource (target));
+                assert (document.width == 128 && document.height == 128);
+                if (original == null) {
+                    original = document.preview.bytes;
+                } else {
+                    assert (document.preview.bytes.compare (original) == 0);
+                }
+            }
+        } finally {
+            FileUtils.unlink (target.get_path ());
+        }
+    }
+}
+
+/** Verifies that the final APNG writer applies the requested level and preserves frame timing. */
+private async void verify_apng_compression (ImageConverter converter, DecoderRegistry decoder,
+                                            File directory) throws Error {
+    var bytes = new Bytes (Base64.decode (
+        "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAACGFjVEwAAAACAAAAA2qEwsoAAAAa" +
+        "ZmNUTAAAAAAAAAAgAAAAIAAAAAAAAAAAAGQD6AAAcyZw9wAAAENJREFUeJzt1KENAEAMQlH2X5rb" +
+        "gIpegugXOEieQpKc4iEf9gAAAKgDcsdD9nsAAAD0AfUjAgAAQB2QOxeeEACA44AHQbX4agv1IRcA" +
+        "AAAaZmNUTAAAAAEAAAAgAAAAIAAAAAAAAAAAAJYD6AAA2qGZHgAAAEdmZEFUAAAAAnic7dSxDQAA" +
+        "CAJB9l8aN8DCQhO/oJN4FbLkFDWZ9gUAAIADADul+zHtAwAA4AIgX3xYQgAAAKwPEQAAAHYBBQV1" +
+        "+GoxIB07AAAAAElFTkSuQmCC"));
+    var source = yield decoder.open (yield ImageSource.from_bytes (bytes));
+    assert (source.animated && source.frame_count == 2);
+    var target = directory.get_child ("standard-compression.apng");
+    var options = new ConversionOptions (ImageFormat.PNG);
+    options.metadata_policy = MetadataPolicy.REMOVE;
+    try {
+        size_t plain_size = 0;
+        foreach (var level in new int[] { 0, 9 }) {
+            options.compression_level = level;
+            yield converter.convert_complete_document (source, target, options);
+            var encoded = yield target.load_bytes_async (null, null);
+            if (level == 0) {
+                plain_size = encoded.get_size ();
+            } else {
+                assert (encoded.get_size () < plain_size);
+            }
+            var result = yield decoder.open (new ImageSource (target));
+            assert (result.animated && result.frame_count == 2 && result.loop_count == source.loop_count);
+            for (var index = 0; index < 2; index++) {
+                var expected = yield source.open_frame (index);
+                var actual = yield result.open_frame (index);
+                assert (expected.frame_duration_us == actual.frame_duration_us);
+                assert (expected.preview.bytes.compare (actual.preview.bytes) == 0);
+            }
+        }
+    } finally {
+        FileUtils.unlink (target.get_path ());
     }
 }
 
@@ -378,7 +588,9 @@ private async void verify_matrix (bool require_gain_map) throws Error {
     var directory = File.new_for_path (DirUtils.make_tmp ("majoris-matrix-XXXXXX"));
     var hdr_file = directory.get_child ("matrix-source-hdr.png");
     try {
-        yield verify_standard_encoding (converter, decoder, directory);
+        yield verify_standard_encoding (converter, decoder, directory, require_gain_map);
+        yield verify_other_compression (converter, decoder, directory);
+        yield verify_apng_compression (converter, decoder, directory);
         yield verify_mutable_export (converter, decoder, directory);
         yield verify_color_and_precision (converter, decoder, directory);
         var hdr_settings = new ConversionOptions (ImageFormat.PNG);

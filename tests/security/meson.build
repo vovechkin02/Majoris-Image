@@ -21,9 +21,14 @@ protocol_catalog_source = configure_file(
   output: 'encoder-catalog.vala',
   copy: true,
 )
+protocol_options_source = configure_file(
+  input: '../private-core/export-options.vala',
+  output: 'protocol-export-options.vala',
+  copy: true,
+)
 protocol_smoke = executable(
   'test-protocol-smoke',
-  ['test-worker-protocol.vala', protocol_catalog_source] + worker_contract,
+  ['test-worker-protocol.vala', protocol_catalog_source, protocol_options_source] + worker_contract,
   dependencies: [gio, json, math],
 )
 test(

@@ -674,9 +674,7 @@ namespace ImageKit {
             catalog.set_boolean_member ("jxl-gain-map", jxl_gain_map);
             catalog.set_boolean_member ("jxl-gain-map-profiles", supports_jxl_profiles);
             catalog.set_boolean_member ("jxl-gain-map-hlg", supports_jxl_hlg);
-            foreach (var flag in new string[] { "exr-reference-white", "jxl-tone-metadata" }) {
-                catalog.set_boolean_member (flag, read_capability (object, flag));
-            }
+            catalog.set_boolean_member ("exr-reference-white", read_capability (object, "exr-reference-white"));
             catalog.set_boolean_member ("source-metadata", source_metadata);
             catalog.set_array_member ("encoders", result);
             var node = new Json.Node (Json.NodeType.OBJECT);

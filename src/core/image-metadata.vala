@@ -13,6 +13,8 @@ namespace ImageKit {
     internal sealed class EditableMetadata : Object {
         /** Bounded metadata envelope emitted by the isolated source reader. */
         internal Bytes payload { get; private set; }
+        /** Whether compatible descriptive tags were captured, independent of ICC data. */
+        internal bool has_tags { get; private set; }
         /** Compatible source-aware output policy, independent of packed pixel storage. */
         internal EncoderColorProfile profile { get; private set; }
 
@@ -39,6 +41,7 @@ namespace ImageKit {
                 throw new ImageError.INVALID_RESPONSE ("Invalid editable metadata fields");
             }
             this.payload = payload;
+            has_tags = tags.get_object ().get_size () != 0;
             this.profile = !hdr && icc.get_string () != "" ? EncoderColorProfile.SOURCE :
                 profile == EncoderColorProfile.SOURCE ? EncoderColorProfile.SRGB : profile;
         }

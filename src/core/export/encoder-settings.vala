@@ -1,5 +1,5 @@
 namespace ImageKit {
-    /** Private typed processing settings; independent of the compatibility GObject and wire schema. */
+    /** Private typed processing settings with explicit worker field serialization. */
     internal sealed class EncoderSettings : Object {
         /** Selected encoder descriptor; null represents an invalid legacy identifier. */
         private EncoderFormat? selected_format;
@@ -71,12 +71,6 @@ namespace ImageKit {
         internal double reference_white_nits = WorkingColor.REFERENCE_WHITE_NITS;
         /** Maximum permitted direct-HDR channel luminance; zero selects the transfer default. */
         internal double peak_luminance_nits;
-        /** Native JPEG XL lower luminance bound, in nits (zero is always valid). */
-        internal double jxl_min_nits;
-        /** Native JPEG XL linear tone-mapping threshold, in nits or a relative fraction. */
-        internal double jxl_linear_below;
-        /** Interprets the JPEG XL threshold relative to the maximum display intensity. */
-        internal bool jxl_relative_to_max_display;
         /** Authoritative hdr gamut policy choice. */
         private HdrGamutMode hdr_gamut_policy_value = HdrGamutMode.REJECT;
         /** Authoritative mastering display choice. */
@@ -105,12 +99,6 @@ namespace ImageKit {
         internal bool maintain_aspect = true;
         /** Output compression setting; supported values depend on the format. */
         internal string compression = "deflate";
-        /** Sequence playback count: -1 inherits the source, 0 repeats indefinitely. */
-        internal int sequence_loop_count = -1;
-        /** Authoritative sequence timing choice. */
-        private SequenceTiming sequence_timing_value = SequenceTiming.EXACT;
-        /** Positive constant frame duration in milliseconds; zero for nonconstant timing. */
-        internal int sequence_duration_ms;
 #if PRIVATE_CODEC_TESTS
         /**
          * Creates ordinary image-conversion settings without changing the ABI 4 defaults.
@@ -239,15 +227,6 @@ namespace ImageKit {
             mastering_display_value = mode;
         }
 
-        /** Returns the typed sequence_timing choice. */
-        internal SequenceTiming timing_mode () {
-            return sequence_timing_value;
-        }
-
-        /** Assigns the typed sequence_timing choice. */
-        internal void set_timing_mode (SequenceTiming mode) {
-            sequence_timing_value = mode;
-        }
 
 #if !CORE_WORKER_CLIENT && !WORKER_PROCESS
         /** Sets the validated tone policy directly. */
@@ -286,7 +265,8 @@ namespace ImageKit {
             return range_mode () == ExportRangeMode.FIDELITY || range_mode () == ExportRangeMode.FIDELITY_SDR;
         }
 
-        /** Parses compatibility options once into a private independent processing request. */
+#if PRIVATE_CODEC_TESTS || (!CORE_WORKER_CLIENT && !WORKER_PROCESS)
+        /** Parses private regression options once into a private independent processing request. */
         internal static EncoderSettings from_legacy (ExportOptions legacy) {
             var result = new EncoderSettings ();
             result.format = legacy.format ?? "";
@@ -304,9 +284,6 @@ namespace ImageKit {
             result.hdr_representation_value = HdrRepresentation.from_token (legacy.hdr_representation ?? "");
             result.reference_white_nits = legacy.reference_white_nits;
             result.peak_luminance_nits = legacy.peak_luminance_nits;
-            result.jxl_min_nits = legacy.jxl_min_nits;
-            result.jxl_linear_below = legacy.jxl_linear_below;
-            result.jxl_relative_to_max_display = legacy.jxl_relative_to_max_display;
             result.hdr_gamut_policy_value = HdrGamutMode.from_token (legacy.hdr_gamut_policy ?? "");
             result.mastering_display_value = MasteringDisplay.from_token (legacy.mastering_display ?? "");
             result.mastering_min_nits = legacy.mastering_min_nits;
@@ -321,14 +298,10 @@ namespace ImageKit {
             result.lossless = legacy.lossless;
             result.maintain_aspect = legacy.maintain_aspect;
             result.compression = legacy.compression ?? "";
-            result.sequence_loop_count = legacy.sequence_loop_count;
-            result.sequence_timing_value = SequenceTiming.from_token (legacy.sequence_timing ?? "");
-            result.sequence_duration_ms = legacy.sequence_duration_ms;
             return result;
         }
 
-#if !WORKER_PROCESS
-        /** Serializes the typed request through the established ABI 4 / worker DTO. */
+        /** Converts typed settings to the private codec regression adapter. */
         internal ExportOptions to_legacy () {
             var result = new ExportOptions ();
             result.format = format;
@@ -346,9 +319,6 @@ namespace ImageKit {
             result.hdr_representation = hdr_representation_value.token ();
             result.reference_white_nits = reference_white_nits;
             result.peak_luminance_nits = peak_luminance_nits;
-            result.jxl_min_nits = jxl_min_nits;
-            result.jxl_linear_below = jxl_linear_below;
-            result.jxl_relative_to_max_display = jxl_relative_to_max_display;
             result.hdr_gamut_policy = hdr_gamut_policy_value.token ();
             result.mastering_display = mastering_display_value.token ();
             result.mastering_min_nits = mastering_min_nits;
@@ -363,10 +333,196 @@ namespace ImageKit {
             result.lossless = lossless;
             result.maintain_aspect = maintain_aspect;
             result.compression = compression;
-            result.sequence_loop_count = sequence_loop_count;
-            result.sequence_timing = sequence_timing_value.token ();
-            result.sequence_duration_ms = sequence_duration_ms;
             return result;
+        }
+#endif
+
+#if !WORKER_PROCESS
+        /** Serializes typed settings directly into the worker export object. */
+        internal Json.Object serialize_fields () {
+            var fields = new Json.Object ();
+            fields.set_string_member ("format", format);
+            fields.set_int_member ("quality", quality);
+            fields.set_int_member ("bit-depth", bit_depth);
+            fields.set_double_member ("scale", scale);
+            fields.set_int_member ("width", width);
+            fields.set_int_member ("height", height);
+            fields.set_string_member ("profile", profile_value.token ());
+            fields.set_string_member ("metadata", metadata_value.token ());
+            fields.set_boolean_member ("retain-page-metadata", retain_page_metadata);
+            fields.set_boolean_member ("retain-hdr-mastering", retain_hdr_mastering);
+            fields.set_boolean_member ("hdr", hdr);
+            fields.set_string_member ("dynamic-range", dynamic_range_value.token ());
+            fields.set_string_member ("hdr-representation", hdr_representation_value.token ());
+            fields.set_double_member ("reference-white-nits", reference_white_nits);
+            fields.set_double_member ("peak-luminance-nits", peak_luminance_nits);
+            fields.set_string_member ("hdr-gamut-policy", hdr_gamut_policy_value.token ());
+            fields.set_string_member ("mastering-display", mastering_display_value.token ());
+            fields.set_double_member ("mastering-min-nits", mastering_min_nits);
+            fields.set_double_member ("mastering-max-nits", mastering_max_nits);
+            fields.set_int_member ("max-cll-nits", max_cll_nits);
+            fields.set_int_member ("max-fall-nits", max_fall_nits);
+            fields.set_string_member ("alpha-mode", alpha_mode_value.token ());
+            fields.set_double_member ("background-red", background_red);
+            fields.set_double_member ("background-green", background_green);
+            fields.set_double_member ("background-blue", background_blue);
+            fields.set_string_member ("tone-mode", tone_mode_value.token ());
+            fields.set_boolean_member ("lossless", lossless);
+            fields.set_boolean_member ("maintain-aspect", maintain_aspect);
+            fields.set_string_member ("compression", compression);
+            return fields;
+        }
+#endif
+
+#if !CORE_WORKER_CLIENT
+        /** Decodes the worker export object without constructing a compatibility GObject. */
+        internal static EncoderSettings deserialize_fields (Json.Object fields) throws Error {
+            foreach (var key in new string[] { "sequence-loop-count", "sequence-timing",
+                "sequence-duration-ms", "jxl-min-nits", "jxl-linear-below",
+                "jxl-relative-to-max-display" }) {
+                if (fields.has_member (key)) {
+                    throw new ImageError.DECODE ("Specialist timing and tone authoring was retired");
+                }
+            }
+            var result = new EncoderSettings ();
+            if (fields.has_member ("format")) {
+                result.format = read_string (fields, "format");
+            }
+            if (fields.has_member ("quality")) {
+                result.quality = read_integer (fields, "quality");
+            }
+            if (fields.has_member ("bit-depth")) {
+                result.bit_depth = read_integer (fields, "bit-depth");
+            }
+            if (fields.has_member ("scale")) {
+                result.scale = read_number (fields, "scale");
+            }
+            if (fields.has_member ("width")) {
+                result.width = read_integer (fields, "width");
+            }
+            if (fields.has_member ("height")) {
+                result.height = read_integer (fields, "height");
+            }
+            if (fields.has_member ("profile")) {
+                result.profile_value = EncoderColorProfile.from_token (read_string (fields, "profile"));
+            }
+            if (fields.has_member ("metadata")) {
+                result.metadata_value = ExportMetadataMode.from_token (read_string (fields, "metadata"));
+            }
+            if (fields.has_member ("retain-page-metadata")) {
+                result.retain_page_metadata = read_boolean (fields, "retain-page-metadata");
+            }
+            if (fields.has_member ("retain-hdr-mastering")) {
+                result.retain_hdr_mastering = read_boolean (fields, "retain-hdr-mastering");
+            }
+            if (fields.has_member ("hdr")) {
+                result.hdr = read_boolean (fields, "hdr");
+            }
+            if (fields.has_member ("dynamic-range")) {
+                result.dynamic_range_value = ExportRangeMode.from_token (read_string (fields, "dynamic-range"));
+            }
+            if (fields.has_member ("hdr-representation")) {
+                result.hdr_representation_value = HdrRepresentation.from_token (read_string (fields, "hdr-representation"));
+            }
+            if (fields.has_member ("reference-white-nits")) {
+                result.reference_white_nits = read_number (fields, "reference-white-nits");
+            }
+            if (fields.has_member ("peak-luminance-nits")) {
+                result.peak_luminance_nits = read_number (fields, "peak-luminance-nits");
+            }
+            if (fields.has_member ("hdr-gamut-policy")) {
+                result.hdr_gamut_policy_value = HdrGamutMode.from_token (read_string (fields, "hdr-gamut-policy"));
+            }
+            if (fields.has_member ("mastering-display")) {
+                result.mastering_display_value = MasteringDisplay.from_token (read_string (fields, "mastering-display"));
+            }
+            if (fields.has_member ("mastering-min-nits")) {
+                result.mastering_min_nits = read_number (fields, "mastering-min-nits");
+            }
+            if (fields.has_member ("mastering-max-nits")) {
+                result.mastering_max_nits = read_number (fields, "mastering-max-nits");
+            }
+            if (fields.has_member ("max-cll-nits")) {
+                result.max_cll_nits = read_integer (fields, "max-cll-nits");
+            }
+            if (fields.has_member ("max-fall-nits")) {
+                result.max_fall_nits = read_integer (fields, "max-fall-nits");
+            }
+            if (fields.has_member ("alpha-mode")) {
+                result.alpha_mode_value = ExportAlphaMode.from_token (read_string (fields, "alpha-mode"));
+            }
+            if (fields.has_member ("background-red")) {
+                result.background_red = read_number (fields, "background-red");
+            }
+            if (fields.has_member ("background-green")) {
+                result.background_green = read_number (fields, "background-green");
+            }
+            if (fields.has_member ("background-blue")) {
+                result.background_blue = read_number (fields, "background-blue");
+            }
+            if (fields.has_member ("tone-mode")) {
+                result.tone_mode_value = ToneMappingMode.from_token (read_string (fields, "tone-mode"));
+            }
+            if (fields.has_member ("lossless")) {
+                result.lossless = read_boolean (fields, "lossless");
+            }
+            if (fields.has_member ("maintain-aspect")) {
+                result.maintain_aspect = read_boolean (fields, "maintain-aspect");
+            }
+            if (fields.has_member ("compression")) {
+                result.compression = read_string (fields, "compression");
+            }
+            return result;
+        }
+
+        /** Reads a required scalar, rejecting null and structured values. */
+        private static unowned Json.Node read_scalar (Json.Object fields, string key) throws Error {
+            unowned Json.Node? node = fields.get_member (key);
+            if (node == null || node.get_node_type () != Json.NodeType.VALUE) {
+                throw new ImageError.DECODE ("Invalid encoder request field: " + key);
+            }
+            return node;
+        }
+
+        /** Reads a string without coercing other JSON types. */
+        private static string read_string (Json.Object fields, string key) throws Error {
+            var node = read_scalar (fields, key);
+            if (node.get_value_type () != typeof (string)) {
+                throw new ImageError.DECODE ("Invalid encoder request string: " + key);
+            }
+            return node.get_string ();
+        }
+
+        /** Reads a bounded integer without truncation. */
+        private static int read_integer (Json.Object fields, string key) throws Error {
+            var node = read_scalar (fields, key);
+            if (node.get_value_type () != typeof (int64) ||
+                node.get_int () < int.MIN || node.get_int () > int.MAX) {
+                throw new ImageError.DECODE ("Invalid encoder request integer: " + key);
+            }
+            return (int) node.get_int ();
+        }
+
+        /** Reads a finite JSON number, including integral spellings. */
+        private static double read_number (Json.Object fields, string key) throws Error {
+            var node = read_scalar (fields, key);
+            if (node.get_value_type () != typeof (double) && node.get_value_type () != typeof (int64)) {
+                throw new ImageError.DECODE ("Invalid encoder request number: " + key);
+            }
+            var value = node.get_value_type () == typeof (int64) ? (double) node.get_int () : node.get_double ();
+            if (!value.is_finite ()) {
+                throw new ImageError.DECODE ("Non-finite encoder request number: " + key);
+            }
+            return value;
+        }
+
+        /** Reads a boolean without coercing numbers or strings. */
+        private static bool read_boolean (Json.Object fields, string key) throws Error {
+            var node = read_scalar (fields, key);
+            if (node.get_value_type () != typeof (bool)) {
+                throw new ImageError.DECODE ("Invalid encoder request boolean: " + key);
+            }
+            return node.get_boolean ();
         }
 #endif
 
@@ -389,9 +545,6 @@ namespace ImageKit {
             copy.hdr_representation_value = hdr_representation_value;
             copy.reference_white_nits = reference_white_nits;
             copy.peak_luminance_nits = peak_luminance_nits;
-            copy.jxl_min_nits = jxl_min_nits;
-            copy.jxl_linear_below = jxl_linear_below;
-            copy.jxl_relative_to_max_display = jxl_relative_to_max_display;
             copy.hdr_gamut_policy_value = hdr_gamut_policy_value;
             copy.mastering_display_value = mastering_display_value;
             copy.mastering_min_nits = mastering_min_nits;
@@ -406,9 +559,6 @@ namespace ImageKit {
             copy.lossless = lossless;
             copy.maintain_aspect = maintain_aspect;
             copy.compression = compression;
-            copy.sequence_loop_count = sequence_loop_count;
-            copy.sequence_timing_value = sequence_timing_value;
-            copy.sequence_duration_ms = sequence_duration_ms;
             return copy;
         }
 
@@ -443,17 +593,11 @@ namespace ImageKit {
                     mastering_mode () != MasteringDisplay.NONE || retain_page_metadata)) {
                 throw new ImageError.EXPORT ("Incompatible source metadata retention policy");
             }
-            if (!jxl_min_nits.is_finite () || jxl_min_nits < 0 || jxl_min_nits > 10000 ||
-                !jxl_linear_below.is_finite () || jxl_linear_below < 0 ||
-                jxl_linear_below > (jxl_relative_to_max_display ? 1 : 10000)) {
-                throw new ImageError.EXPORT ("Invalid JPEG XL tone-mapping metadata");
-            }
             // Reject retired authoring before a fidelity plan or worker stages source pixels.
             if (compression == "generate-mipmaps" || compression.has_prefix ("generate-mipmaps-")) {
                 throw new ImageError.EXPORT ("Generating texture mipmaps was retired; export an existing image or texture surface instead");
             }
             validate_hdr_metadata ();
-            validate_sequence_policy ();
             var capability = descriptor ();
             if (uses_conversion_policy ()) {
 #if CORE_WORKER_CLIENT
@@ -470,9 +614,20 @@ namespace ImageKit {
             }
         }
 
-        /** Identifies explicitly requested native JPEG XL tone-mapping metadata. */
-        internal bool has_jxl_tone_mapping () {
-            return jxl_min_nits != 0 || jxl_linear_below != 0 || jxl_relative_to_max_display;
+        /** Resolves the bounded PNG Deflate token; invalid tokens return minus one. */
+        internal int png_compression_level () {
+            if (compression == "none") {
+                return 0;
+            }
+            if (compression == "deflate") {
+                return 6;
+            }
+            for (var level = 1; level <= 9; level++) {
+                if (compression == "deflate-%d".printf (level)) {
+                    return level;
+                }
+            }
+            return -1;
         }
 
         /** Identifies static HDR metadata explicitly supplied by the caller. */
@@ -509,24 +664,6 @@ namespace ImageKit {
                     peak_luminance_nits != 1000) ||
                 ((representation_mode () == HdrRepresentation.PQ || representation_mode () == HdrRepresentation.HLG) &&
                     (format.down () in new string[] { "jxl", "tif", "tiff" }));
-        }
-
-#if CORE_WORKER_CLIENT || WORKER_PROCESS
-        /** Distinguishes explicit sequence-only options from the still-export defaults. */
-        internal bool has_sequence_policy () {
-            return sequence_loop_count != -1 || timing_mode () != SequenceTiming.EXACT ||
-                sequence_duration_ms != 0;
-        }
-#endif
-
-        /** Rejects incoherent timing and repeat overrides before staging any pixels. */
-        internal void validate_sequence_policy () throws Error {
-            if (sequence_loop_count < -1 || sequence_loop_count > 65535 ||
-                timing_mode () == SequenceTiming.INVALID ||
-                sequence_duration_ms < 0 || sequence_duration_ms > 16777215 ||
-                ((timing_mode () == SequenceTiming.CONSTANT) != (sequence_duration_ms > 0))) {
-                throw new ImageError.EXPORT ("Invalid sequence timing or loop policy");
-            }
         }
 
         /** Marks policies that an older worker would silently ignore or misinterpret. */

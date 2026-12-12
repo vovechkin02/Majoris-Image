@@ -43,25 +43,26 @@ static bool matte_composite(MagickWand *wand)
 }
 
 /** Sets the merged RGB/alpha contract without retaining original editable layers. */
-bool image_raster_configure_adobe(MagickWand *wand, bool alpha)
+bool image_raster_configure_adobe(MagickWand *wand, bool alpha, bool zip)
 {
     ImageType content_type = alpha ? MagickIdentifyImageType(wand) : UndefinedType;
     bool grayscale = content_type == BilevelType || content_type == GrayscaleType ||
         content_type == GrayscaleAlphaType;
     if (MagickSetImageType(wand, alpha ? TrueColorAlphaType : TrueColorType) == MagickFalse ||
-        MagickSetOption(wand, "psd:write-layers", alpha ? "true" : "false") == MagickFalse) {
+        MagickSetOption(wand, "psd:write-layers", alpha || zip ? "true" : "false") == MagickFalse) {
         return false;
     }
-    if (!alpha) {
+    if (!alpha && !zip) {
         return true;
     }
+    // The Magick reader needs a layer to reopen a ZIP-compressed composite.
     // Preserve straight samples in one generated layer. The PSD coder removes
     // the merged white matte only in RGB mode; grayscale composites stay straight.
     MagickWand *layer = CloneMagickWand(wand);
     if (!layer) {
         return false;
     }
-    bool success = (grayscale || matte_composite(wand)) &&
+    bool success = (!alpha || grayscale || matte_composite(wand)) &&
         MagickAddImage(wand, layer) != MagickFalse &&
         MagickSetIteratorIndex(wand, 0) != MagickFalse;
     DestroyMagickWand(layer);

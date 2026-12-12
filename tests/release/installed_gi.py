@@ -38,6 +38,22 @@ def check_builder() -> None:
     assert not hasattr(decode.props, "tone_mode")
     assert conversion.props.compression_method == ImageKit.CompressionMethod.AUTOMATIC
     assert not conversion.supports_quality()
+    png = ImageKit.ConversionOptions.for_destination(Gio.File.new_for_path("photo.png"))
+    assert png.supports_compression_level()
+    assert png.props.compression_level == -1
+    png.props.compression_level = 3
+    assert png.props.compression_level == 3
+    png.validate()
+    assert ImageKit.SampleDepth.BIT_16 in png.supported_sample_depths(False)
+    assert ImageKit.CompressionMethod.DEFLATE in png.supported_compression_methods()
+    assert ImageKit.CompressionPolicy.LOSSLESS in png.supported_compression_policies(False)
+    jpeg = ImageKit.ConversionOptions.for_destination(Gio.File.new_for_path("photo.jpg"))
+    assert jpeg.supports_quality() and not jpeg.supports_compression_level()
+    assert ImageKit.SampleDepth.BIT_32 not in jpeg.supported_sample_depths(False)
+    for method in ("supports_still", "supports_animation", "supports_multipage",
+                   "supports_quality", "supports_compression_level", "supported_sample_depths",
+                   "supported_compression_methods", "supported_compression_policies"):
+        assert callable(getattr(ImageKit.OutputFormatInfo, method))
     assert callable(ImageKitGtk.ImageView.export_image)
     assert callable(ImageKitGtk.ImageView.export_image_finish)
     assert not hasattr(ImageKitGtk.ImageView, "export_still")

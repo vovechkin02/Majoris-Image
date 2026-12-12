@@ -139,3 +139,37 @@ The non-installed private codec test target and some private authoring paths
 remain from 0.1.29. They are not supported public APIs. Their physical removal,
 and a full review of remaining ordinary codec controls, are outstanding
 scope work; verification infrastructure alone does not complete that work.
+
+## 0.1.33: performance and fidelity follow-up
+
+See [performance and fidelity closure](performance-fidelity.md) for the
+source changes, profiling instructions, independent verification and remaining
+release limitations. The 39 required raster/thumbnail observations remain
+unchanged; the optional PNG level diagnostic is separate from acceptance.
+
+## 0.1.34: independent candidate and installed consumer qualification
+
+The packaged candidate profile now reuses the complete codec feature checks,
+package build, exact two-cycle payload validation, installed consumer tests,
+extended local suites and performance execution. It excludes only the external
+interoperability suite and platform qualification from those local checks. The
+formal release profile is unchanged in its mandatory external prerequisites.
+Candidate evidence has a distinct filename and status and is rejected by the
+publication gate even if renamed.
+
+Both installation cycles require public editable metadata round trips and
+all five large PNG diagnostic levels with equal decoded pixel fingerprints.
+The same public metadata regression now runs in Meson rather than being
+embedded in the private coefficient-export test. GI exercises the new typed
+conversion controls. The original 34-format matrix and other existing
+installed workflows remain required.
+
+Local verification: 123 Python release-policy tests passed, including candidate
+profile validation, selected-suite omission rejection, PNG diagnostic parsing
+and publication rejection of candidate status. Source declarations were checked.
+Full Meson, native, package, installed consumer and benchmark executions were
+not run: the environment has no Meson, valac or required development stack.
+Actual application repositories, licensed corpus, authorized maintainer,
+matched performance measurements and physical HDR/GPU/stylus qualification
+remain outstanding. Remaining private specialist paths are outside this
+qualification-focused change and remain documented in authoring-retirement.md.

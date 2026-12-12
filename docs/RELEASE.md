@@ -1,4 +1,4 @@
-# Release readiness — Majoris-Image 0.1.30
+# Release readiness — Majoris-Image 0.1.34
 
 ImageKit is a reusable image display, conversion, crop and mutable canvas component. Its existing
 viewing and conversion format inventory and native codecs are retained.
@@ -69,6 +69,47 @@ identifiers in the full profile. Matched performance must include fingerprinted
 ordinary preview, crop, thumbnail and GIF traversal requests in addition to
 the existing scaling and lifecycle workloads. See [testing](TESTING.md).
 
+## Independent candidate qualification
+
+When the authorized maintainer or licensed fixtures are unavailable, use the
+same disposable runner and complete mandatory codec stack. Do not invent
+external evidence or disable native dependencies to obtain a passing result.
+
+```sh
+meson setup candidate-build -Dextended_tests=true -Dglycin=enabled \
+  -Dsequence=enabled -Dultrahdr=enabled -Dintrospection=enabled
+python3 tests/release/qualify.py candidate-build --variant candidate --preflight
+sh tests/release/qualify-debian.sh --candidate candidate-build
+```
+
+This mode runs all selected unit, integration, security and extended suites,
+requires the existing mandatory tests except the two external-corpus tests,
+checks ABI 4, runs both installed package cycles with the full public
+conversion matrix, and executes every registered performance benchmark.
+Interoperability (licensed corpus) and physical platform checks are not
+included in this candidate profile. It checks the same full codec feature
+macros as release mode. The package runner still builds all five runtime and
+development packages and verifies their exact installed payloads.
+
+Both package profiles now run the 6 MP PNG diagnostic at levels 0, 1, 3, 6
+and 9 against the installed library. Every level must have a positive elapsed
+time and output size and identical decoded pixel fingerprint. The raw rows are
+retained in the installation log; these are not matched performance results.
+The editable metadata regression also runs against the installed public API,
+including source deletion, crop, pixel mutation, removal and re-preservation.
+The installed GI check exercises the standard precision, compression and
+quality discovery API and compression level property.
+
+Successful candidate runs produce `candidate-evidence.json` with status
+`candidate_software_checked`. They do not produce `release-evidence.json`,
+and explicitly record licensed corpus and release identity as not qualified.
+Both reports are invalidated before a new packaged qualification starts
+because the logs are shared. Candidate mode does not relax the formal release
+or publication requirements; rerun the full release gate once its external
+inputs are available. The existing 39 mandatory performance observations are
+unchanged. The PNG diagnostic is additional correctness evidence, not a new
+latency acceptance threshold.
+
 ## Clean source packaging
 
 From an extracted source ZIP or Git checkout on POSIX:
@@ -95,17 +136,14 @@ a trusted runner. Keep them with the exact tested packages.
 
 ## Current status
 
-The supplied Codex 0.1.26 baseline recorded 102 passing Meson tests, 116
-Python policy tests, 45 benchmarks, 34 encoder identities, 421 Core and 142
-GTK required ABI symbols, and two completed Debian installation cycles.
-That evidence applies to its exact source, not this modified revision.
-Repeat all compiled, installed, and performance checks against 0.1.30,
-including the single-job native raster import, 32 MiB strip validation,
-worker-start inventory, exact integer sRGB sampling, editable metadata retention
-after source deletion, independent page ICC and metadata removal regressions. Physical
-HDR, GPU, stylus and actual application qualification remain external.
-See [large raster limits](large-raster.md), [conversion fidelity](conversion-fidelity.md)
-and [qualification changes](production-qualification.md).
+The last independently supplied compiled evidence is Codex 0.1.30: 102 Meson
+regressions, 117 Python policy tests, 45 performance benchmarks, 34 encoder
+identities, 496 required ABI symbols and both installed-package cycles.
+That evidence applies to its exact source, not 0.1.31–0.1.34. Repeat the
+complete build, native tests, installed checks and performance qualification
+against 0.1.34. The source-policy checks in this revision are documented in
+[performance and fidelity closure](performance-fidelity.md). Physical HDR,
+GPU, stylus and actual application qualification remain external.
 
 Known software limitations include unverified generic Glycin ICC fallback,
 perceptual gamut-boundary solving for arbitrary ICC LUT profiles (the actual

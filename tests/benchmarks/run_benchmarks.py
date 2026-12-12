@@ -6,6 +6,7 @@ import json
 import math
 import os
 import platform
+import re
 import shlex
 import shutil
 import statistics
@@ -111,13 +112,29 @@ def descendants(pid: int) -> Iterator[int]:
 
 
 def memory_kib(pid: int) -> tuple[int, str]:
-    """Reads process resident memory in KiB for benchmark sampling."""
+    """Samples the kernel high-water resident memory in KiB."""
     try:
         status = (Path("/proc") / str(pid) / "status").read_text()
     except OSError:
         return 0, ""
     lines = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
-    return int(lines.get("VmHWM", "0").split()[0]), lines["Name"].strip()
+    # A process can exit between enumeration and reading its status file.
+    peak = lines.get("VmHWM", "0").split()
+    name = lines.get("Name", "").strip()
+    return (int(peak[0]) if peak and peak[0].isdigit() else 0), name
+
+
+def worker_memory_samples(output: str) -> list[int]:
+    """Read completed-worker kernel peaks without substituting process-tree samples."""
+    samples = []
+    for line in output.splitlines():
+        if not line.startswith("ImageKit-worker-memory "):
+            continue
+        match = re.fullmatch(r"ImageKit-worker-memory peak_rss_kib=([1-9][0-9]*)", line)
+        if match is None:
+            raise RuntimeError(f"Malformed worker memory observation: {line}")
+        samples.append(int(match.group(1)))
+    return samples
 
 
 def disk_usage(root: Path) -> int:
@@ -311,8 +328,13 @@ def measure(
         and worker_launches
     ):
         raise RuntimeError(f"{operation} launched a worker after incomplete staging")
+    completed_worker_peaks = worker_memory_samples(output)
+    if len(completed_worker_peaks) > worker_launches:
+        raise RuntimeError("More worker memory observations than sandbox starts")
     return {
         "phases": phases,
+        "completed_worker_peak_rss_kib": max(completed_worker_peaks, default=None),
+        "completed_worker_peak_rss_samples_kib": completed_worker_peaks,
         "wall_seconds": wall,
         "warm_open_seconds": measured,
         "cpu_seconds_process_and_waited_children": usage.ru_utime + usage.ru_stime,

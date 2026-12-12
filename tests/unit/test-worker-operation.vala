@@ -72,8 +72,6 @@ private void verify_policies () {
     assert (WorkerOperation.EXPORT_EDITABLE.supports_still_export ());
     assert (WorkerOperation.EXPORT.supports_still_export ());
     assert (!WorkerOperation.EXPORT_ANIMATION.supports_still_export ());
-    assert (WorkerOperation.EXPORT_ANIMATION.supports_jxl_tone ());
-    assert (!WorkerOperation.EXPORT_SEQUENCE_FRAME.supports_jxl_tone ());
     assert (WorkerOperation.PROBE.supports_icc_source ());
     assert (!WorkerOperation.THUMBNAIL.supports_icc_source ());
 }

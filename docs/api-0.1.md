@@ -28,6 +28,7 @@ also available. APNG is a PNG sequence, not a separate output enum member.
 | `sample_depth` | `SampleDepth.AUTOMATIC` or a supported explicit sample depth |
 | `quality` | Integer 1–100 for supported lossy modes; -1 automatic |
 | `compression_method` | `CompressionMethod.AUTOMATIC` or a supported ordinary method |
+| `compression_level` | PNG only, -1 default or 0–9; 0 selects uncompressed Deflate blocks |
 | `background` | `CompositeColor`, encoded sRGB, black by default; used only for `COMPOSITE` |
 
 Color is automatically interpreted and preserved to compatible output by default.
@@ -36,6 +37,17 @@ custom mastering, LUT authoring, layout, frame timing, or recipe options are
 provided by this facade. `LOSSLESS` requests encoder losslessness, not a
 promise of lossless representation changes (such as tone mapping or quantization).
 Source-dependent fidelity or codec constraints can reject a conversion.
+
+`ConversionOptions.supported_sample_depths(hdr)`, `supported_compression_policies(hdr)`,
+`supports_quality()`, `supports_compression_level()` and `supported_compression_methods()`
+report implemented ordinary choices without file access. `FormatRegistry.installed_outputs()`
+returns `OutputFormatInfo` objects with installed still-range, quality, level, precision,
+compression-method and policy queries, plus separate animation and multipage range queries.
+These describe still encoders, not every cross-product of source-dependent settings. For
+complete documents, the conversion plan remains authoritative. JPEG HDR negotiation uses
+the separate Ultra HDR JPEG identity. KTX2 Zlib/Zstandard is offered for ordinary eight-bit
+SDR output, not HDR texture block authoring. TIFF and BMP optional methods are filtered by
+validated installation facts. Empty arrays mean that the requested still range is unavailable.
 
 `ImageConverter` methods are asynchronous, accept optional `GLib.Cancellable`,
 throw errors, and publish through the existing protected encoder transaction:

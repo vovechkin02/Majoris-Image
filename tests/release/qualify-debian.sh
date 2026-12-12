@@ -1,8 +1,13 @@
 #!/bin/sh
 # Run the complete release gate on a disposable, provisioned Debian runner.
 set -eu
+variant=release
+if [ "${1:-}" = "--candidate" ]; then
+    variant=candidate
+    shift
+fi
 if [ "$#" -ne 1 ]; then
-    echo "Usage: $0 RELEASE_BUILD" >&2
+    echo "Usage: $0 [--candidate] RELEASE_BUILD" >&2
     exit 2
 fi
 build=$(realpath "$1")
@@ -24,6 +29,7 @@ mkdir -p "$build/meson-logs"
 evidence="$build/meson-logs/package-evidence.json"
 first_cycle="$build/meson-logs/package-cycle-1.json"
 rm -f "$first_cycle" "$evidence" "$build/meson-logs/release-evidence.json" \
+    "$build/meson-logs/candidate-evidence.json" \
     "$build/meson-logs/debian-package.log" "$build/meson-logs/installed-cycle-1.log" \
     "$build/meson-logs/installed-cycle-2.log" \
     "$build/meson-logs/qualification.json" "$build/meson-logs/testlog-qualification.json" \
@@ -35,7 +41,7 @@ rm -rf -- "$build/release-artifacts"
 # Fail on incomplete profiles or missing licensed fixtures before building or
 # modifying the installed package set. The final gate still runs real tests.
 meson setup --reconfigure "$build"
-python3 tests/release/qualify.py "$build" --preflight
+python3 tests/release/qualify.py "$build" --variant "$variant" --preflight
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/source"
@@ -71,8 +77,13 @@ mkdir "$build/release-artifacts"
 cp "$work/source.tar.gz" "$work/source.zip" "$@" "$build/release-artifacts/"
 meson compile -C "$build"
 for cycle in 1 2; do
-    sudo apt-get remove -y libmajoris-image-dev libmajoris-image-gtk4-4 \
-        majoris-image-thumbnailer libmajoris-image4 majoris-image-worker
+    installed=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' \
+        libmajoris-image-dev libmajoris-image-gtk4-4 majoris-image-thumbnailer \
+        libmajoris-image4 majoris-image-worker 2>/dev/null | awk '$1 == "installed" { print $2 }')
+    if [ -n "$installed" ]; then
+        # dpkg-query emits one fixed Debian package name per line.
+        sudo apt-get remove -y $installed
+    fi
     test ! -e /usr/libexec/majoris-image-worker
     sudo apt-get install -y "$@"
     (
@@ -89,4 +100,4 @@ for cycle in 1 2; do
             --cycle 2 --first-cycle "$first_cycle"
     fi
 done
-python3 tests/release/qualify.py "$build" --installed --package-evidence "$evidence"
+python3 tests/release/qualify.py "$build" --variant "$variant" --installed --package-evidence "$evidence"

@@ -325,7 +325,8 @@ namespace ImageKit {
                 (format.kind == ImageFormat.TIFF && format.is_direct_hdr (options) &&
                     options.compression in new string[] { "planar", "tiled" }) ||
                 (format.kind == ImageFormat.OPEN_EXR && !(options.compression in
-                    new string[] { "none", "deflate", "lzw" })) ||
+                    new string[] { "none", "deflate", "lzw", "scanline-none", "scanline-zip",
+                        "scanline-rle", "scanline-piz" })) ||
                 (format.kind == ImageFormat.PFM && options.compression == "grayscale") ||
                 (texture_layout_name (format, options) in new string[] { "mip-array", "cube-array-mip-chain" } &&
                     !uses_advanced_collection (format, options, options.output_hdr (false)));
@@ -338,9 +339,16 @@ namespace ImageKit {
                 return { "none", "deflate", "lzw", "predictive" };
             }
             if (format.kind == ImageFormat.OPEN_EXR) {
-                return { "none", "deflate", "lzw", "tiled", "grayscale", "grayscale-alpha",
+                return { "none", "deflate", "lzw", "scanline-none", "scanline-zip", "scanline-rle",
+                    "scanline-piz", "tiled", "grayscale", "grayscale-alpha",
                     "tiled-grayscale", "tiled-grayscale-alpha", "tiled-source-window",
                     "tiled-mipmaps", "tiled-ripmaps", "source-channels" };
+            }
+            if (format.kind == ImageFormat.TGA) {
+                return { "none", "deflate", "lzw", "rle" };
+            }
+            if (format.kind == ImageFormat.PSD || format.kind == ImageFormat.PSB) {
+                return { "none", "deflate", "lzw", "rle", "zip" };
             }
             if (format.kind == ImageFormat.PFM) {
                 return { "none", "deflate", "lzw", "grayscale" };
@@ -492,6 +500,9 @@ namespace ImageKit {
             }
             if ((supports_advanced_textures (format) || format.kind == ImageFormat.ASTC) && is_hdr_texture_block (format, options)) {
                 throw new ImageError.EXPORT ("HDR texture blocks require linear HDR output");
+            }
+            if (format.kind == ImageFormat.PNG && options.png_compression_level () >= 0) {
+                return;
             }
             var compression = compression_options (format);
             var legacy_compression = (format.kind == ImageFormat.DDS || format.kind == ImageFormat.KTX ||

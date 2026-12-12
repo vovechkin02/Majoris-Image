@@ -137,6 +137,8 @@ namespace ImageKit {
         private ulong buffer_changed;
         /** Visible tiles only, keyed by row-major source tile index. */
         private Gee.HashMap<int, CanvasTile> tiles = new Gee.HashMap<int, CanvasTile> ();
+        /** Last reconciled tile-grid bounds, expressed in tile coordinates. */
+        private PixelRegion tile_inventory;
         /** Current reduction filter; changes invalidate reduced textures. */
         private bool sample_nearest = true;
         /** Current texture conversion decision. */
@@ -382,6 +384,7 @@ namespace ImageKit {
                 idle_id = 0;
             }
             tiles.clear ();
+            tile_inventory = PixelRegion (0, 0, 0, 0);
             if (!disposed) {
                 presentation_status = PresentationStatus.NONE;
                 error_message = "";
@@ -496,6 +499,13 @@ namespace ImageKit {
             int first_y = visible.y / edge;
             int last_x = (visible.x + visible.width - 1) / edge;
             int last_y = (visible.y + visible.height - 1) / edge;
+            var inventory = PixelRegion (first_x, first_y, last_x - first_x + 1,
+                last_y - first_y + 1);
+            if (tile_inventory.x == inventory.x && tile_inventory.y == inventory.y &&
+                tile_inventory.width == inventory.width && tile_inventory.height == inventory.height) {
+                thaw_notify ();
+                return;
+            }
             var iterator = tiles.map_iterator ();
             while (iterator.next ()) {
                 int key = iterator.get_key ();
@@ -523,6 +533,7 @@ namespace ImageKit {
                     }
                 }
             }
+            tile_inventory = inventory;
             thaw_notify ();
         }
 
@@ -581,14 +592,34 @@ namespace ImageKit {
                 return;
             }
             int key = -1;
+            int distance = int.MAX;
             CanvasTile? selected_tile = null;
+            var visible = visible_region ();
+            if (visible.width <= 0 || visible.height <= 0) {
+                return;
+            }
+            int center_x = visible.x + visible.width / 2;
+            int center_y = visible.y + visible.height / 2;
             foreach (var entry in tiles.entries) {
-                if (entry.value.dirty && (selected_tile == null || entry.value.texture == null)) {
+                var tile = entry.value;
+                if (!tile.dirty) {
+                    continue;
+                }
+                var region = tile.region;
+                int dx = int.max (0, int.max (region.x - center_x,
+                    center_x - (region.x + region.width - 1)));
+                int dy = int.max (0, int.max (region.y - center_y,
+                    center_y - (region.y + region.height - 1)));
+                int candidate = dx + dy;
+                // Fill holes first, then refresh existing textures. For equal priority,
+                // prefer the center and use the row-major key to break ties deterministically.
+                bool missing = tile.texture == null;
+                if (selected_tile == null || (missing && selected_tile.texture != null) ||
+                    (missing == (selected_tile.texture == null) &&
+                        (candidate < distance || (candidate == distance && entry.key < key)))) {
                     key = entry.key;
-                    selected_tile = entry.value;
-                    if (entry.value.texture == null) {
-                        break;
-                    }
+                    distance = candidate;
+                    selected_tile = tile;
                 }
             }
             if (selected_tile == null) {

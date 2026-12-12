@@ -68,10 +68,32 @@ def run(
     return output or ""
 
 
+def verify_png_diagnostic(output: str) -> None:
+    """Require each installed PNG level to retain the same full-resolution pixel digest."""
+    rows = []
+    for line in output.splitlines():
+        if not line.startswith("PNG-level"):
+            continue
+        match = re.fullmatch(
+            r"PNG-level (\d+) elapsed_us=(\d+) bytes=(\d+) pixels_sha256=([0-9a-f]{64})",
+            line,
+        )
+        if match is None:
+            raise RuntimeError("Malformed installed PNG diagnostic")
+        level, elapsed, size, digest = match.groups()
+        if int(elapsed) <= 0 or int(size) <= 0:
+            raise RuntimeError("Nonpositive installed PNG diagnostic measurement")
+        rows.append((int(level), digest))
+    if [level for level, _ in rows] != [0, 1, 3, 6, 9]:
+        raise RuntimeError("Missing, duplicate or unordered installed PNG levels")
+    if len({digest for _, digest in rows}) != 1:
+        raise RuntimeError("Installed PNG compression changed decoded pixels")
+
+
 def check_headless(env: dict[str, str]) -> None:
     """Builds and exercises a Core-only consumer without pulling in GTK dependencies."""
     for package in (CORE_PACKAGE, GTK_PACKAGE):
-        run(env, "pkg-config", "--atleast-version=4.0.0", package)
+        run(env, "pkg-config", "--atleast-version=4.1.0", package)
     core_libdir = Path(
         run(env, "pkg-config", "--variable=libdir", CORE_PACKAGE, capture=True).strip()
     )
@@ -131,6 +153,16 @@ def check_headless(env: dict[str, str]) -> None:
         TESTS / "integration/test-consumer-conversion-matrix.vala", "-o", "conversion-check",
     )
     run(env, "./conversion-check", "enabled", timeout=CONVERSION_MATRIX_TIMEOUT_SECONDS)
+    run(
+        env, "valac", "--pkg", CORE_PACKAGE, "--pkg", "gexiv2", "-X", "-lm",
+        TESTS / "integration/test-editable-metadata.vala", "-o", "editable-metadata-check",
+    )
+    run(env, "./editable-metadata-check", timeout=WORKFLOW_TIMEOUT_SECONDS)
+    png_results = run(env, "./large-raster-check", "--png-levels",
+                      timeout=LARGE_RASTER_TIMEOUT_SECONDS, capture=True)
+    # Print the original observations, including on validation failure.
+    print(png_results, end="" if png_results.endswith("\n") else "\n")
+    verify_png_diagnostic(png_results)
     linked = run(env, "ldd", "./headless", capture=True)
     leaked = [
         line for line in linked.splitlines() if re.search(r"libgtk|libgdk-", line)
@@ -380,7 +412,8 @@ def main(argv: list[str] | None = None) -> int:
             check_introspection_and_thumbnail(env)
             print(
                 "Installed headless, Vala GTK, C GtkBuilder, introspection, "
-                "Photos export, large raster, canvas, conversion matrix and desktop cache consumers passed"
+                "Photos export, large raster, canvas, conversion matrix, PNG levels "
+                "editable metadata and desktop cache consumers passed"
             )
     except subprocess.CalledProcessError as error:
         if error.output:

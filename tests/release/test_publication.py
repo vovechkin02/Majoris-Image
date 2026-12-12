@@ -184,6 +184,13 @@ class PublicationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing"):
                 verify_packages(self.artifacts, self.software)
 
+    def test_candidate_is_not_publishable(self) -> None:
+        """Reject candidate evidence even when it is renamed to the release report path."""
+        candidate = dict(self.software, status="candidate_software_checked")
+        (self.logs / "release-evidence.json").write_text(json.dumps(candidate))
+        with self.assertRaisesRegex(ValueError, "Missing or stale software qualification"):
+            review(self.root, self.artifacts, self.logs, self.target, "Synthetic reviewer")
+
     def test_final_review(self) -> None:
         """Require target revalidation and bind the approved artifacts without publishing."""
         with patch("publication.validate", return_value=self.target_result), patch(

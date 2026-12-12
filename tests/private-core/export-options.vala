@@ -1,9 +1,10 @@
+#if PRIVATE_CODEC_TESTS || (!CORE_WORKER_CLIENT && !WORKER_PROCESS)
 namespace ImageKit {
 #if PRIVATE_CODEC_TESTS
-    /** Private worker wire options populated from typed encoder settings. */
+    /** Non-installed codec regression adapter; not a production request type. */
     public class ExportOptions : Object {
 #else
-    /** Private worker wire options populated from typed encoder settings. */
+    /** Non-installed codec regression adapter; not a production request type. */
     internal class ExportOptions : Object {
 #endif
         /** Requested output format identifier or filename extension. */
@@ -36,12 +37,6 @@ namespace ImageKit {
         public double reference_white_nits { get; set; default = WorkingColor.REFERENCE_WHITE_NITS; }
         /** Maximum permitted direct-HDR channel luminance; zero selects the transfer default. */
         public double peak_luminance_nits { get; set; }
-        /** Native JPEG XL lower luminance bound, in nits (zero is always valid). */
-        public double jxl_min_nits { get; set; }
-        /** Native JPEG XL linear tone-mapping threshold, in nits or a relative fraction. */
-        public double jxl_linear_below { get; set; }
-        /** Interprets the JPEG XL threshold relative to the maximum display intensity. */
-        public bool jxl_relative_to_max_display { get; set; }
         /** Direct HDR gamut and highlight policy: reject, clip, or compress. */
         public string hdr_gamut_policy { get; set; default = "reject"; }
         /** Mastering-display primaries preset (D65), or none to omit static metadata. */
@@ -70,12 +65,6 @@ namespace ImageKit {
         public bool maintain_aspect { get; set; default = true; }
         /** Output compression setting; supported values depend on the format. */
         public string compression { get; set; default = "deflate"; }
-        /** Sequence playback count: -1 inherits the source, 0 repeats indefinitely. */
-        public int sequence_loop_count { get; set; default = -1; }
-        /** Sequence timing: exact, nearest (target timebase), or constant. */
-        public string sequence_timing { get; set; default = "exact"; }
-        /** Positive constant frame duration in milliseconds; zero for nonconstant timing. */
-        public int sequence_duration_ms { get; set; }
 #if PRIVATE_CODEC_TESTS
         /** Creates compatibility settings with ordinary fidelity-first defaults. */
         public static ExportOptions for_conversion (string format) {
@@ -111,3 +100,4 @@ namespace ImageKit {
 #endif
     }
 }
+#endif

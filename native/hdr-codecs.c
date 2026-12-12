@@ -97,6 +97,10 @@ static gboolean write_png(VipsImage *image, const char *path, int transfer, doub
                      image->Bands == 4 ? PNG_COLOR_TYPE_RGB_ALPHA : PNG_COLOR_TYPE_RGB,
                      PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
         png_set_compression_level(png, compression);
+        if (compression <= 3) {
+            png_set_filter(png, PNG_FILTER_TYPE_BASE,
+                           compression == 0 ? PNG_FILTER_NONE : PNG_FILTER_SUB);
+        }
         png_write_info(png, info);
         const png_byte cicp[] = {9, (png_byte)transfer, 0, 1};
         png_write_chunk(png, (const png_byte *)"cICP", cicp, sizeof(cicp));

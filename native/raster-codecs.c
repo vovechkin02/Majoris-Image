@@ -11,6 +11,7 @@
 #include <glib/gstdio.h>
 
 #include "advanced-texture.h"
+#include "binary-fields.h"
 #include "ktx-basis.h"
 #include "bridge.h"
 #include "farbfeld.h"
@@ -56,7 +57,7 @@ static const char *raster_coder(const char *format)
     if (!strcmp(format, "qoi")) {
         return "QOI";
     }
-    if (!strcmp(format, "tga")) {
+    if (!strcmp(format, "tga") || !strcmp(format, "tga-none") || !strcmp(format, "tga-rle")) {
         return "TGA";
     }
     if (!strcmp(format, "dds") || !strcmp(format, "dds-bc1") ||
@@ -71,6 +72,8 @@ static const char *raster_coder(const char *format)
     } extensions[] = {
         {"pam", "PAM"}, {"pam-grayscale", "PAM"}, {"pam-grayscale-alpha", "PAM"}, {"pcx", "PCX"}, {"xbm", "XBM"}, {"xpm", "XPM"},
         {"wbmp", "WBMP"}, {"psd", "PSD"}, {"psb", "PSB"},
+        {"psd-none", "PSD"}, {"psd-rle", "PSD"}, {"psd-zip", "PSD"},
+        {"psb-none", "PSB"}, {"psb-rle", "PSB"}, {"psb-zip", "PSB"},
         {"icns", "PNG"}, {"icns-mono", "PNG"}, {"icns-jp2", "PNG"},
         {"icns-indexed4", "PNG"}, {"icns-indexed8", "PNG"},
     };
@@ -116,7 +119,62 @@ static gboolean is_bitmap(const char *format)
 /** Identifies flattened Adobe documents rather than individual editable layers. */
 static gboolean is_adobe(const char *format)
 {
-    return !strcmp(format, "psd") || !strcmp(format, "psb");
+    return !strcmp(format, "psd") || !strcmp(format, "psb") ||
+        !strcmp(format, "psd-none") || !strcmp(format, "psd-rle") || !strcmp(format, "psd-zip") ||
+        !strcmp(format, "psb-none") || !strcmp(format, "psb-rle") || !strcmp(format, "psb-zip");
+}
+
+/** Checks the emitted ordinary TGA or Adobe compression identifier without decoding samples. */
+static gboolean verify_raster_compression(const char *path, const char *format)
+{
+    gboolean tga = !strncmp(format, "tga-", 4);
+    gboolean adobe = is_adobe(format) && strlen(format) > 3;
+    if (!tga && !adobe) {
+        return TRUE;
+    }
+    struct stat status;
+    if (g_stat(path, &status) || status.st_size < 3) {
+        return FALSE;
+    }
+    FILE *file = g_fopen(path, "rb");
+    if (!file) {
+        return FALSE;
+    }
+    uint8_t header[26];
+    gboolean valid = FALSE;
+    if (tga) {
+        unsigned expected = !strcmp(format + 4, "rle") ? 10 : 2;
+        valid = fread(header, 1, 3, file) == 3 &&
+            (header[2] == expected || header[2] == expected + 1);
+    } else if (fread(header, 1, sizeof(header), file) == sizeof(header) &&
+        !memcmp(header, "8BPS", 4) && image_read_be16(header + 4) ==
+            (!strncmp(format, "psb", 3) ? 2 : 1)) {
+        uint64_t offset = sizeof(header);
+        uint64_t length = (uint64_t)status.st_size;
+        gboolean sections = TRUE;
+        for (unsigned index = 0; index < 3; index++) {
+            size_t width = index == 2 && !strncmp(format, "psb", 3) ? 8 : 4;
+            uint8_t field[8];
+            if (offset > length || width > length - offset ||
+                fread(field, 1, width, file) != width) {
+                sections = FALSE;
+                break;
+            }
+            uint64_t size = width == 8 ? image_read_be64(field) : image_read_be32(field);
+            offset += width;
+            if (size > length - offset || fseeko(file, (off_t)(offset + size), SEEK_SET)) {
+                sections = FALSE;
+                break;
+            }
+            offset += size;
+        }
+        unsigned expected = !strcmp(format + 4, "none") ? 0 :
+            !strcmp(format + 4, "rle") ? 1 : 2;
+        valid = sections && length - offset >= 2 && fread(header, 1, 2, file) == 2 &&
+            image_read_be16(header) == expected;
+    }
+    fclose(file);
+    return valid;
 }
 
 /** Initializes Magick once in the isolated codec process, never in Core. */
@@ -653,10 +711,10 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
         (!strcmp(format, "icns") && (image->Xsize != image->Ysize ||
          image->Xsize < 16 || image->Xsize > 1024 ||
          (image->Xsize != 48 && (image->Xsize & (image->Xsize - 1))))) ||
-        (!strcmp(format, "tga") && (image->Xsize > 65535 || image->Ysize > 65535)) ||
+        (!strncmp(format, "tga", 3) && (image->Xsize > 65535 || image->Ysize > 65535)) ||
         (!strcmp(format, "pcx") && (image->Xsize > 65534 || image->Ysize > 65535)) ||
-        (!strcmp(format, "psd") && (image->Xsize > 30000 || image->Ysize > 30000)) ||
-        (!strcmp(format, "psb") && (image->Xsize > 300000 || image->Ysize > 300000))) {
+        (!strncmp(format, "psd", 3) && (image->Xsize > 30000 || image->Ysize > 30000)) ||
+        (!strncmp(format, "psb", 3) && (image->Xsize > 300000 || image->Ysize > 300000))) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "Raster output exceeds format dimensions or sample limits");
         return FALSE;
@@ -744,8 +802,31 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
             MagickFalse) {
         goto done;
     }
-    if (is_adobe(format) && !image_raster_configure_adobe(wand, adobe_alpha)) {
+    if (is_adobe(format) && !image_raster_configure_adobe(wand, adobe_alpha,
+                                                        g_str_has_suffix(format, "-zip"))) {
         goto done;
+    }
+    // Select true-color TGA rather than allowing automatic palette quantization.
+    if (!strncmp(format, "tga-", 4) &&
+        MagickSetImageType(wand, image->Bands == 4 ? TrueColorAlphaType : TrueColorType) == MagickFalse) {
+        goto done;
+    }
+    // Apply ordinary compression to the wand and every generated flattened record.
+    if (!strncmp(format, "tga-", 4) || (is_adobe(format) && strlen(format) > 3)) {
+        CompressionType compression = !strcmp(format + 4, "none") ? NoCompression :
+            !strcmp(format + 4, "rle") ? RLECompression : ZipCompression;
+        if (MagickSetCompression(wand, compression) == MagickFalse) {
+            goto done;
+        }
+        MagickResetIterator(wand);
+        while (MagickNextImage(wand) != MagickFalse) {
+            if (MagickSetImageCompression(wand, compression) == MagickFalse) {
+                goto done;
+            }
+        }
+        if (MagickSetIteratorIndex(wand, 0) == MagickFalse) {
+            goto done;
+        }
     }
     if (!strcmp(format, "dds-bc2")) {
         success = image_raster_write_dds_bc2(wand, path);
@@ -775,6 +856,10 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
         success = image_icon_write(wand, path);
     } else {
         success = MagickWriteImage(wand, target) != MagickFalse;
+    }
+    if (success && !verify_raster_compression(path, format)) {
+        g_unlink(path);
+        success = FALSE;
     }
     if (success && dds_compression && strcmp(dds_compression, "none") &&
         !image_raster_verify_dds(path, image->Xsize, image->Ysize, dds_compression)) {

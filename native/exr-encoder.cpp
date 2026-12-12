@@ -163,6 +163,20 @@ void write_level(Exr::TiledOutputFile &output, VipsRegion *region, Samples &samp
 gboolean image_codec_exr_encode_layout_white(VipsImage *image, const char *path, int depth,
     const char *layout, double white_nits, GError **error)
 {
+    Exr::Compression compression = Exr::ZIP_COMPRESSION;
+    bool ordinary = true;
+    if (!strcmp(layout, "scanline-none")) {
+        compression = Exr::NO_COMPRESSION;
+    } else if (!strcmp(layout, "scanline-rle")) {
+        compression = Exr::RLE_COMPRESSION;
+    } else if (!strcmp(layout, "scanline-piz")) {
+        compression = Exr::PIZ_COMPRESSION;
+    } else if (strcmp(layout, "scanline-zip")) {
+        ordinary = false;
+    }
+    if (ordinary) {
+        layout = "scanline";
+    }
     bool mipmaps = !strcmp(layout, "tiled-mipmaps");
     bool ripmaps = !strcmp(layout, "tiled-ripmaps");
     bool tiled = mipmaps || ripmaps || !strcmp(layout, "tiled") || !strcmp(layout, "tiled-grayscale") ||
@@ -188,6 +202,7 @@ gboolean image_codec_exr_encode_layout_white(VipsImage *image, const char *path,
             throw std::runtime_error("Invalid normalized OpenEXR raster");
         }
         Exr::Header header(linear->Xsize, linear->Ysize);
+        header.compression() = compression;
         if (window) {
             auto display = read_window(image, "exr-display-window");
             auto data = read_window(image, "exr-data-window");

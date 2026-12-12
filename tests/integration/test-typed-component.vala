@@ -87,13 +87,16 @@ private void verify_standard_options () throws Error {
         options.quality = -1;
         var methods = options.supported_compression_methods ();
         assert (CompressionMethod.AUTOMATIC in methods);
-        assert (methods.length == (format == ImageFormat.PNG ? 3 :
-            format == ImageFormat.TIFF ? 6 : 1));
+        var expected_count = format == ImageFormat.PNG || format == ImageFormat.TGA ? 3 :
+            format == ImageFormat.TIFF ? 6 : format == ImageFormat.OPEN_EXR ? 5 :
+            format in new ImageFormat[] { ImageFormat.KTX2, ImageFormat.PSD, ImageFormat.PSB } ? 4 :
+            format == ImageFormat.BMP ? 2 : 1;
+        assert (methods.length == expected_count);
         foreach (var method in methods) {
             options.compression_method = method;
             options.validate ();
         }
-        if (format != ImageFormat.PNG && format != ImageFormat.TIFF) {
+        if (!(CompressionMethod.DEFLATE in methods)) {
             options.compression_method = CompressionMethod.DEFLATE;
             try {
                 options.validate ();
@@ -102,6 +105,53 @@ private void verify_standard_options () throws Error {
                 assert (error.message.length > 0);
             }
         }
+    }
+    var png = new ConversionOptions (ImageFormat.PNG);
+    foreach (var level in new int[] { -1, 0, 1, 6, 9 }) {
+        png.compression_level = level;
+        png.validate ();
+    }
+    png.compression_level = 10;
+    try {
+        png.validate ();
+        assert_not_reached ();
+    } catch (ImageError.EXPORT error) {
+        assert (error.message.length > 0);
+    }
+    png.compression_level = 1;
+    png.compression_method = CompressionMethod.NONE;
+    try {
+        png.validate ();
+        assert_not_reached ();
+    } catch (ImageError.EXPORT error) {
+        assert (error.message.length > 0);
+    }
+    var jpeg = new ConversionOptions (ImageFormat.JPEG);
+    assert (SampleDepth.BIT_8 in jpeg.supported_sample_depths (false));
+    assert (!(SampleDepth.BIT_32 in jpeg.supported_sample_depths (false)));
+    jpeg.sample_depth = SampleDepth.BIT_32;
+    try {
+        jpeg.validate ();
+        assert_not_reached ();
+    } catch (ImageError.EXPORT error) {
+        assert (error.message.length > 0);
+    }
+    jpeg.sample_depth = SampleDepth.BIT_8;
+    jpeg.compression_level = 1;
+    try {
+        jpeg.validate ();
+        assert_not_reached ();
+    } catch (ImageError.EXPORT error) {
+        assert (error.message.length > 0);
+    }
+    var ktx = new ConversionOptions (ImageFormat.KTX2);
+    ktx.compression_method = CompressionMethod.ZSTD;
+    ktx.sample_depth = SampleDepth.BIT_16;
+    try {
+        ktx.validate ();
+        assert_not_reached ();
+    } catch (ImageError.EXPORT error) {
+        assert (error.message.length > 0);
     }
     foreach (var format in new ImageFormat[] { ImageFormat.JPEG, ImageFormat.ULTRA_HDR_JPEG,
         ImageFormat.GIF, ImageFormat.PBM, ImageFormat.XBM, ImageFormat.XPM,
@@ -137,6 +187,20 @@ private async void verify_registry () throws Error {
             assert ((output.capabilities & OutputCapability.SDR) != 0);
             assert ((output.capabilities & OutputCapability.SDR_ALPHA) != 0);
             assert ((output.capabilities & OutputCapability.DIRECT_HDR) != 0);
+            assert (output.supports_still (false) && output.supports_still (true));
+            assert (SampleDepth.BIT_16 in output.supported_sample_depths (true));
+            assert (!(SampleDepth.BIT_32 in output.supported_sample_depths (false)));
+            assert (CompressionMethod.DEFLATE in output.supported_compression_methods (false));
+            assert (!output.supports_quality (false));
+            assert (output.supports_animation (false));
+        }
+        if (output.format == ImageFormat.TIFF) {
+            assert (output.supports_multipage (false));
+            assert (CompressionMethod.PACKBITS in output.supported_compression_methods (false));
+        }
+        if (output.format == ImageFormat.KTX2) {
+            assert (CompressionMethod.ZSTD in output.supported_compression_methods (false));
+            assert (!(CompressionMethod.ZSTD in output.supported_compression_methods (true)));
         }
     }
     var inputs = yield registry.installed_inputs ();

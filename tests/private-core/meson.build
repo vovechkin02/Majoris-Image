@@ -2,7 +2,7 @@
 # Only the three private request types and their test entry points are visible here.
 private_core = static_library(
   'imagekit-private-test-core',
-  core_sources,
+  core_sources + files('export-options.vala'),
   dependencies: core_dependencies,
   include_directories: include_directories('../..', '../../native',
     '../../src/core', '../../src/core/execution', '../../src/core/export'),

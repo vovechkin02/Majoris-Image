@@ -325,7 +325,7 @@ static void adobe_roundtrip(const char *path, const char *format)
         assert(MagickSetImageDepth(wand, depth));
         assert(MagickSetImageFormat(wand, format));
         assert(MagickStripImage(wand));
-        assert(image_raster_configure_adobe(wand, true));
+        assert(image_raster_configure_adobe(wand, true, false));
         assert(MagickWriteImage(wand, target));
         ClearMagickWand(wand);
         char source[260];

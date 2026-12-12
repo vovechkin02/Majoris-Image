@@ -201,9 +201,6 @@ private async void verify_extended_animation (DecoderRegistry registry, ImageDoc
     options.profile = hdr ? "rec2020" : "srgb";
     options.bit_depth = format == "avif" || format == "heif" ? 12 : 16;
     options.hdr_representation = hdr ? "pq" : "legacy";
-    options.sequence_timing = "constant";
-    options.sequence_duration_ms = 75;
-    options.sequence_loop_count = 2;
     options.lossless = format == "jxl";
     if ((format == "png" || format == "heif") && hdr) {
         options.mastering_display = "display-p3";
@@ -226,13 +223,15 @@ private async void verify_extended_animation (DecoderRegistry registry, ImageDoc
         yield encoder.encode_animation (document, target, 1, 2, options);
         var result = yield registry.open (new ImageSource (target));
         assert (result.animated && result.hdr == hdr && result.frame_count == 2);
-        assert (result.loop_count == 2 && result.source_bit_depth == options.bit_depth);
+        assert (result.loop_count == document.loop_count && result.source_bit_depth == options.bit_depth);
         var timing = yield result.read_frame_durations ();
-        assert (timing.length == 2 && timing[0] == 75000 && timing[1] == 75000);
+        var original_timing = yield document.read_frame_durations ();
+        assert (timing.length == 2 && timing[0] == original_timing[1] &&
+            timing[1] == original_timing[2]);
         for (var index = 0; index < 2; index++) {
             var frame = yield result.open_frame (index);
-            assert (frame.frame_duration_us == 75000);
-            assert (frame.frame_timestamp_us == index * 75000);
+            assert (frame.frame_duration_us == timing[index]);
+            assert (frame.frame_timestamp_us == (index == 0 ? 0 : timing[0]));
             assert (sample_float_channel (frame.preview, 0, index + 1) > 0.9f);
         }
         if (format == "png") {

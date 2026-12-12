@@ -1,8 +1,10 @@
 # Majoris-Image
 
-**Product version:** 0.1.30 · **Installed API/ABI:** 4 (library version 4.0.0)  
+**Product version:** 0.1.34 · **Installed API/ABI:** 4 (library version 4.1.0)  
 **Platform:** Debian 13 (Trixie) / Majoris OS · **License:** GPL-3.0-or-later  
-**Status:** Production qualification candidate; the Codex-tested 0.1.26 baseline (102 Meson regressions, 116 source-policy tests and 45 benchmarks) must be requalified after these changes.
+**Status:** Production qualification candidate; the Codex-tested 0.1.30 baseline (102 Meson regressions, 117 source-policy tests and 45 benchmarks) must be requalified after these changes.
+
+Version 0.1.34 adds independent candidate qualification and installed public metadata, PNG compression and introspection checks. Version 0.1.33 retains the 0.1.32 typed conversion parameters and adds bounded canvas scheduling improvements, avoids unused editable metadata staging, and extends optional worker memory diagnostics. See [performance and fidelity closure](docs/performance-fidelity.md) and [standard conversion options](docs/standard-conversion-options.md).
 
 Majoris-Image is a reusable GTK4 image component with a headless GLib/GObject
 core. It is intended for Photos, Files, Paintbrush, and other consumers that
@@ -204,8 +206,8 @@ meson compile -C build-headless
 dpkg-buildpackage -us -uc -b
 ```
 
-Debian uses epoch `1:0.1.30` so upgrades from the reference 2.0.1 package remain
-monotonic. The source product version is `0.1.30`. The packages include `libmajoris-image4`, `libmajoris-image-gtk4-4`,
+Debian uses epoch `1:0.1.34` so upgrades from the reference 2.0.1 package remain
+monotonic. The source product version is `0.1.34`. The packages include `libmajoris-image4`, `libmajoris-image-gtk4-4`,
 `libmajoris-image-dev`, `majoris-image-worker` and
 `majoris-image-thumbnailer`. The full profile needs a Majoris-provided or compatible Debian 13 backport
 of libuhdr >= 2.0.2, built with HEIF/AVIF support; the Debian package index
@@ -458,7 +460,10 @@ Additional profiles include headless Core, optional codecs disabled, and
 release/installed-consumer checks. Real RAW fixtures use `-Draw_fixtures`.
 For independent installed-consumer verification, see
 [`tests/release/installed_consumers.py`](tests/release/installed_consumers.py).
-For a full source and Debian package qualification, follow [docs/RELEASE.md](docs/RELEASE.md).
+For source and Debian package qualification, follow [docs/RELEASE.md](docs/RELEASE.md).
+The `--candidate` package runner checks the complete locally executable software
+profile with two installation cycles, without requiring licensed external fixtures
+or an authorized publication identity. Candidate evidence cannot qualify publication.
 The final publication checker verifies the exact tested source TAR and ZIP, five package
 archives, both installation-cycle logs, mandatory test log, fresh benchmark log and target evidence. It does not publish artifacts.
 Follow [docs/TESTING.md](docs/TESTING.md) for supported commands and suite
@@ -510,3 +515,5 @@ its recorded author and licensing history. Generated regression image fixtures
 identified in [tests/fixtures/README.md](tests/fixtures/README.md) are
 CC0-1.0. Consumers should assess GPL distribution obligations for their
 particular combination and distribution model.
+
+For the current physical scope-reduction work and remaining limitations, see [Authoring retirement](docs/authoring-retirement.md).

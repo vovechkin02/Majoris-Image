@@ -1,6 +1,6 @@
 # Majoris-Image architecture (0.1 product, ABI 4)
 
-**Status:** Current design reference for Majoris-Image 0.1.30 (ABI 4). This document describes
+**Status:** Current design reference for Majoris-Image 0.1.33 (ABI 4). This document describes
 implementation boundaries and accepted design decisions, not additional public API.
 Refer to [the 0.1 API guide](api-0.1.md) for new consumer contracts and [ABI 2](api-2.md) for legacy contracts, and to
 [historical verification](verification/README.md) for prior test results.
@@ -363,3 +363,16 @@ Detailed previous implementation notes are preserved separately in
 `Majoris-Image-0.1.14-Historical-Documentation.zip` (original paths and contents).
 The [historical API reference](api-2.md) and [verification index](verification/README.md)
 remain available; neither is a current ABI contract.
+
+## Performance and fidelity refinement (0.1.33)
+
+The canvas retains its existing presentation strategy and bounded tile cache.
+The inventory is reconciled only when its visible grid bounds change; tile
+selection prefers missing textures, then center proximity, then the existing
+row-major key. The existing per-tile revision, cancellation and ownership
+checks remain the publication contract. This is a local scheduling refinement,
+not a new scheduler or cache abstraction. Editable conversion retains its
+immutable metadata context, but only stages a sidecar if descriptive tags or
+source ICC restoration are needed. The existing isolated worker remains the
+owner of metadata validation, pixel encoding and atomic export preparation.
+See [performance and fidelity closure](performance-fidelity.md).

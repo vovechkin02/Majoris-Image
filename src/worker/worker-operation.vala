@@ -136,11 +136,6 @@ namespace ImageKit {
                 this == EXPORT_MEDIA_FRAME || this == EXPORT_MEDIA_SOURCE || this == EXPORT_EDITABLE;
         }
 
-        /** Identifies exports supporting the existing JPEG XL tone metadata contract. */
-        internal bool supports_jxl_tone () {
-            return supports_still_export () || this == EXPORT_ANIMATION;
-        }
-
         /** Identifies operations whose errors use the export failure category. */
         internal bool is_export () {
             switch (this) {

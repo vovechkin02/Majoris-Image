@@ -212,7 +212,8 @@ namespace ImageKit {
                     metadata != null ? metadata.profile : EncoderColorProfile.SRGB, metadata == null, true);
             }
             // Only the existing verified descriptive adapters may receive imported tags.
-            if (settings.metadata_mode () != ExportMetadataMode.COMPATIBLE ||
+            if (metadata == null || !metadata.has_tags ||
+                settings.metadata_mode () != ExportMetadataMode.COMPATIBLE ||
                 !settings.descriptor ().supports_descriptive_metadata (settings, settings.output_hdr (hdr))) {
                 settings.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
             }
@@ -252,7 +253,7 @@ namespace ImageKit {
             settings.validate ();
             var capability = settings.descriptor ();
             if ((settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
-                !(editable && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE)) || settings.has_sequence_policy () ||
+                !(editable && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE)) ||
                 capability.is_coefficient_export (settings) || settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS) {
                 throw new ImageError.EXPORT (
                     "Media-frame export requires removed metadata and 203-nit reference white");
@@ -273,8 +274,14 @@ namespace ImageKit {
             try {
                 protected_source = yield ExportTransaction.prepare_export (input.file, destination, stop);
                 ImageSource? metadata_source = null;
-                if (metadata != null) {
+                // Removing descriptive tags does not remove an original output ICC.
+                // Only avoid staging when the negotiated output needs neither.
+                if (metadata != null && (settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL ||
+                    settings.color_profile () == EncoderColorProfile.SOURCE)) {
+                    int64 staging = OperationProfile.begin ();
                     metadata_source = yield ImageSource.from_bytes (metadata.payload, stop);
+                    OperationProfile.record ("editable-metadata-staging", staging,
+                        metadata.payload.get_size ());
                 }
                 output = yield worker.run (input.file, metadata_source != null ? "export-editable" :
                     staged ? "export-media-source" : "export-media-frame", recipe, stop, 0,
@@ -490,9 +497,6 @@ namespace ImageKit {
             Cancellable? cancel = null) throws Error {
             var settings = options.snapshot ();
             settings.validate ();
-            if (settings.has_sequence_policy ()) {
-                throw new ImageError.EXPORT ("Timing policies require animation export");
-            }
             transform?.validate ();
             var recipe = (transform ?? new RenderOptions ()).copy ();
             var total = document.animated ? document.frame_count : document.page_count;
@@ -712,8 +716,7 @@ namespace ImageKit {
                 !capability.is_direct_hdr (settings);
             transform?.validate ();
             var recipe = (transform ?? new RenderOptions ()).copy ();
-            var loops = pages ? 0 : settings.sequence_loop_count >= 0 ?
-                settings.sequence_loop_count : document.loop_count;
+            var loops = pages ? 0 : document.loop_count;
             if (loops < 0 || loops > 65535) {
                 throw new ImageError.EXPORT ("Invalid animation loop count");
             }
@@ -745,7 +748,7 @@ namespace ImageKit {
                 sequence_progress (destination, 0, count, "staging");
                 stop.set_error_if_cancelled ();
                 if (!pages && range_available && !settings.requires_extended_hdr_protocol () &&
-                    !settings.has_jxl_tone_mapping () && !settings.retain_hdr_mastering &&
+                    !settings.retain_hdr_mastering &&
                     document.animated &&
                     document.decoder == "apng-native") {
                     staging = yield stage_apng_range (document, first, count, settings, recipe,
@@ -774,9 +777,6 @@ namespace ImageKit {
                 normalized.quality = settings.quality;
                 normalized.lossless = settings.lossless;
                 normalized.compression = settings.compression;
-                normalized.jxl_min_nits = settings.jxl_min_nits;
-                normalized.jxl_linear_below = settings.jxl_linear_below;
-                normalized.jxl_relative_to_max_display = settings.jxl_relative_to_max_display;
                 if (resolved.hdr && !linear_pages) {
                     normalized.set_representation_mode (capability.representation (settings));
                     normalized.reference_white_nits = settings.reference_white_nits;
@@ -850,7 +850,6 @@ namespace ImageKit {
             }
             var tiff_metadata = format.kind == ImageFormat.TIFF &&
                 (settings.has_hdr_metadata () || settings.retain_hdr_mastering);
-            var jxl_tone = settings.has_jxl_tone_mapping ();
             var exr_white = format.kind == ImageFormat.OPEN_EXR && settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS;
             var advanced_texture = EncoderLayouts.supports_advanced_textures (format) &&
                 (settings.compression == "bc7-mode6" || settings.output_hdr (false) ||
@@ -882,7 +881,7 @@ namespace ImageKit {
                 tiff_extended || bc_data || bc_signed || ktx2_bc || bmp_rle ||
                 bc_supercompression || icns_indexed || settings.measures_hdr_light () ||
                 settings.uses_extended_gain_map_profile () || format.is_png_gain_map (settings);
-            if (!needs_variant && !tiff_metadata && !jxl_tone && !exr_white) {
+            if (!needs_variant && !tiff_metadata && !exr_white) {
                 return;
             }
             var parser = new Json.Parser ();
@@ -890,9 +889,6 @@ namespace ImageKit {
             var root = parser.get_root ().get_object ();
             if (tiff_metadata && !root.get_boolean_member_with_default ("tiff-icc-static-hdr", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for TIFF HDR metadata");
-            }
-            if (jxl_tone && !root.get_boolean_member_with_default ("jxl-tone-metadata", false)) {
-                throw new ImageError.CODEC_MISSING ("Update the worker for JPEG XL tone metadata");
             }
             if (exr_white && !root.get_boolean_member_with_default ("exr-reference-white", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for OpenEXR reference white");
@@ -940,10 +936,6 @@ namespace ImageKit {
             if (!pages && id == "webp" && settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
                 !root.get_boolean_member_with_default ("webp-animation-metadata", false)) {
                 throw new ImageError.CODEC_MISSING ("Update the worker for WebP animation metadata");
-            }
-            if (settings.has_jxl_tone_mapping () &&
-                !root.get_boolean_member_with_default ("jxl-tone-metadata", false)) {
-                throw new ImageError.CODEC_MISSING ("Update the worker for JPEG XL tone metadata");
             }
             if (pages && id == "exr" && settings.reference_white_nits != WorkingColor.REFERENCE_WHITE_NITS &&
                 !root.get_boolean_member_with_default ("exr-reference-white", false)) {
@@ -1188,14 +1180,13 @@ namespace ImageKit {
                             probe.pages != (document.animated ? document.frame_count :
                                 document.page_count) ||
                             settings.output_hdr (probe.hdr) != resolved.hdr ||
-                            (!pages && settings.sequence_loop_count == -1 &&
-                             probe.loop_count != document.loop_count)) {
+                            (!pages && probe.loop_count != document.loop_count)) {
                             throw new ImageError.EXPORT ("Inconsistent source range or loop count");
                         }
                         int64 duration_us = probe.frame_duration_us > 0 ? probe.frame_duration_us :
                             (int64) probe.frame_duration_ms * 1000;
                         int64 duration_ms = pages ? 0 :
-                            capability.sequence_delay (duration_us, settings);
+                            capability.sequence_delay (duration_us);
                         int64 frame_pixels = (int64) probe.width * probe.height;
                         total_pixels += frame_pixels;
                         if (frame_pixels > (pages ? EncoderFormat.MAX_ANIMATION_PIXELS :
@@ -1239,9 +1230,6 @@ namespace ImageKit {
             // request and publication suffix must refer to the same settings.
             var settings = options.snapshot ();
             settings.validate ();
-            if (settings.has_sequence_policy ()) {
-                throw new ImageError.EXPORT ("Timing policies require animation export");
-            }
             transform?.validate ();
             var recipe = (transform ?? new RenderOptions ()).copy ();
             if (source.file.equal (destination)) {

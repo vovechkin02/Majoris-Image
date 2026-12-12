@@ -65,3 +65,16 @@ JPEG public export test adds an editable crop, source deletion, pixel
 mutation, region export, snapshot copying, XMP/EXIF preservation, orientation
 normalization, removal and re-preservation, and HDR descriptive retention. These are compiled regression
 requirements, not results of a new target build.
+
+## Retention-aware export (0.1.33)
+
+The immutable snapshot records whether it contains descriptive tags. Export
+planning omits descriptive metadata when the snapshot contains no tags. A
+sidecar is not staged when the negotiated output needs neither descriptive
+metadata nor source ICC restoration. Metadata removal with a retained source
+ICC still uses the isolated metadata route; explicit standard color-space
+conversion can omit the sidecar. A later preservation request can reuse the
+original context. A fallback still recognized as HEIF/AVIF or JPEG XL now uses
+the existing selected-item or box metadata reader. Native WebP/JPEG XL animated
+still selections use the existing global animation tag reader. No independent
+HEIF/AVIF timed-frame metadata is inferred from unrelated items.

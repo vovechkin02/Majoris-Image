@@ -5,7 +5,7 @@
 #include <stdio.h>
 
 /** Configures one flattened Adobe composite, generating a layer only for merged alpha. */
-bool image_raster_configure_adobe(MagickWand *wand, bool alpha);
+bool image_raster_configure_adobe(MagickWand *wand, bool alpha, bool zip);
 /** Configures an explicit DDS compression mode without generating mipmaps. */
 bool image_raster_configure_dds(MagickWand *wand, const char *compression);
 /** Verifies the geometry, FourCC and exact single-level BC payload of an encoded DDS. */

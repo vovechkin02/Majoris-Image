@@ -42,8 +42,7 @@ namespace ImageKit {
                             manifest.set_boolean_member ("source-hdr", source_hdr);
                             stream.put_uint32 (EncoderFormat.ANIMATION_MAGIC);
                             stream.put_uint32 ((uint32) request.sequence_frames);
-                            stream.put_uint32 ((uint32) (settings.sequence_loop_count >= 0 ?
-                                settings.sequence_loop_count : source_loops));
+                            stream.put_uint32 ((uint32) source_loops);
                         }
                         int64 pixels = (int64) input.width () * input.height ();
                         total_pixels += pixels;
@@ -51,7 +50,7 @@ namespace ImageKit {
                             total_pixels > capability.sequence_pixel_limit ()) {
                             throw new ImageError.MEMORY ("APNG source exceeds the pixel budget");
                         }
-                        var delay = capability.sequence_delay (duration_us, settings);
+                        var delay = capability.sequence_delay (duration_us);
                         var image = ImageProcessor.render_image (input, request.transform, 0);
                         foreach (var field in new string[] { "n-pages", "page-height", "delay",
                             "loop", "gif-delay", "gif-loop" }) {

@@ -136,6 +136,25 @@ namespace ImageKit {
             }
         }
 
+        /** Captures a verified single still without requiring native pixel decoding. */
+        internal static FallbackMetadata read_fallback_still (string source, string output)
+                                                               throws Error {
+            var stream = File.new_for_path (source).read ();
+            var prefix = stream.read_bytes (65536);
+            stream.close ();
+            bool uncertain;
+            var mime = ContentType.get_mime_type (ContentType.guess (null, prefix.get_data (),
+                out uncertain));
+            var policy = ExportMetadataMode.COMPATIBLE;
+            if (!uncertain && mime in new string[] { "image/heif", "image/heic", "image/avif" }) {
+                return read_heif_item (source, 0, output, policy);
+            }
+            if (!uncertain && mime == "image/jxl") {
+                return read_jxl (source, output, policy);
+            }
+            return read (source, policy);
+        }
+
         /** Captures only tags associated with the selected original still or page. */
         internal static FallbackMetadata read_selected (string source, string output,
                                                          ImageProbe probe, int page) throws Error {
@@ -152,6 +171,9 @@ namespace ImageKit {
                     return read_tiff_page (source, page, policy);
                 }
                 return new FallbackMetadata ();
+            }
+            if (probe.animated && probe.mime in new string[] { "image/webp", "image/jxl" }) {
+                return read_animation (source, output, policy);
             }
             if (probe.mime == "image/jxl") {
                 return read_jxl (source, output, policy);

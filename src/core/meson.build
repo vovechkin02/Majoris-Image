@@ -3,7 +3,6 @@ encoder_contract_sources = files(
   'export/encoder-layouts.vala',
   'export/encoder-policies.vala',
   'export/encoder-settings.vala',
-  'export/export-options.vala',
 )
 worker_contract = files(
   'color/tone-mapping-mode.vala',

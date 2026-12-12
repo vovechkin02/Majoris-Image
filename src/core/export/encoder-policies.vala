@@ -16,6 +16,7 @@ namespace ImageKit {
         /** Existing fidelity-sdr policy. */
         FIDELITY_SDR;
 
+#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
         /** Maps the existing protocol token to a closed internal choice. */
         internal static ExportRangeMode from_token (string token) {
             switch (token) {
@@ -35,6 +36,7 @@ namespace ImageKit {
                     return INVALID;
             }
         }
+#endif
 
 #if !WORKER_PROCESS
         /** Produces the stable protocol token for a validated internal choice. */
@@ -74,6 +76,7 @@ namespace ImageKit {
         /** Existing discard policy. */
         DISCARD;
 
+#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
         /** Maps the existing protocol token to a closed internal choice. */
         internal static ExportAlphaMode from_token (string token) {
             switch (token) {
@@ -91,6 +94,7 @@ namespace ImageKit {
                     return INVALID;
             }
         }
+#endif
 
 #if !WORKER_PROCESS
         /** Produces the stable protocol token for a validated internal choice. */
@@ -134,6 +138,7 @@ namespace ImageKit {
         /** Existing linear-srgb policy. */
         LINEAR_SRGB;
 
+#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
         /** Parses a legacy token at the compatibility boundary. */
         internal static EncoderColorProfile from_token (string token) {
             switch (token) {
@@ -157,6 +162,7 @@ namespace ImageKit {
                     return INVALID;
             }
         }
+#endif
 
 #if CORE_WORKER_CLIENT || WORKER_PROCESS
         /** Selects an RGB destination from verified source color details and dynamic range. */
@@ -229,6 +235,7 @@ namespace ImageKit {
         /** Existing compatible policy. */
         COMPATIBLE;
 
+#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
         /** Parses a legacy token at the compatibility boundary. */
         internal static ExportMetadataMode from_token (string token) {
             switch (token) {
@@ -246,6 +253,7 @@ namespace ImageKit {
                     return INVALID;
             }
         }
+#endif
 
         /** Encodes a validated choice using the original wire token. */
         internal string token () {
@@ -291,6 +299,7 @@ namespace ImageKit {
         /** Existing linear policy. */
         LINEAR;
 
+#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
         /** Parses a legacy token at the compatibility boundary. */
         internal static HdrRepresentation from_token (string token) {
             switch (token) {
@@ -318,6 +327,7 @@ namespace ImageKit {
                     return INVALID;
             }
         }
+#endif
 
 #if !WORKER_PROCESS
         /** Encodes a validated choice using the original wire token. */
@@ -361,6 +371,7 @@ namespace ImageKit {
         /** Existing compress policy. */
         COMPRESS;
 
+#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
         /** Parses a legacy token at the compatibility boundary. */
         internal static HdrGamutMode from_token (string token) {
             switch (token) {
@@ -374,6 +385,7 @@ namespace ImageKit {
                     return INVALID;
             }
         }
+#endif
 
         /** Encodes a validated choice using the original wire token. */
         internal string token () {
@@ -403,6 +415,7 @@ namespace ImageKit {
         /** Existing srgb policy. */
         SRGB;
 
+#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
         /** Parses a legacy token at the compatibility boundary. */
         internal static MasteringDisplay from_token (string token) {
             switch (token) {
@@ -418,6 +431,7 @@ namespace ImageKit {
                     return INVALID;
             }
         }
+#endif
 
         /** Encodes a validated choice using the original wire token. */
         internal string token () {
@@ -434,47 +448,5 @@ namespace ImageKit {
                     return "";
             }
         }
-    }
-
-    /** Closed internal sequence timing choices. */
-    internal enum SequenceTiming {
-        /** Invalid external token; never a valid processing choice. */
-        INVALID,
-        /** Existing exact policy. */
-        EXACT,
-        /** Existing nearest policy. */
-        NEAREST,
-        /** Existing constant policy. */
-        CONSTANT;
-
-        /** Parses a legacy token at the compatibility boundary. */
-        internal static SequenceTiming from_token (string token) {
-            switch (token) {
-                case "exact":
-                    return EXACT;
-                case "nearest":
-                    return NEAREST;
-                case "constant":
-                    return CONSTANT;
-                default:
-                    return INVALID;
-            }
-        }
-
-#if !WORKER_PROCESS
-        /** Encodes a validated choice using the original wire token. */
-        internal string token () {
-            switch (this) {
-                case EXACT:
-                    return "exact";
-                case NEAREST:
-                    return "nearest";
-                case CONSTANT:
-                    return "constant";
-                default:
-                    return "";
-            }
-        }
-#endif
     }
 }

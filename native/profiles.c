@@ -16,6 +16,7 @@
 #include "advanced-texture.h"
 #include "bridge.h"
 #include "hdr-image-metadata.h"
+#include "hdr-icc-matrix.h"
 #include "sequence-writer.h"
 #include "collection-writer.h"
 #include "jp2-codestream.h"
@@ -23,10 +24,9 @@
 #include "sequence-codecs.h"
 #include "texture-codecs.h"
 #include "tiff-compression.h"
-#include "tiff-layout.h"
 
 /** Constructs a linear-light sRGB ICC profile for floating-point output. */
-static cmsHPROFILE create_linear_profile(void)
+cmsHPROFILE image_codec_create_linear_profile(void)
 {
     cmsCIExyY white = {.3127, .3290, 1};
     cmsCIExyYTRIPLE primaries = {{.64, .33, 1}, {.30, .60, 1}, {.15, .06, 1}};
@@ -41,7 +41,7 @@ static cmsHPROFILE create_linear_profile(void)
 /** Tags the output image with linear-light sRGB profile metadata. */
 void image_codec_tag_linear(VipsImage *image)
 {
-    cmsHPROFILE profile = create_linear_profile();
+    cmsHPROFILE profile = image_codec_create_linear_profile();
     if (!profile) {
         return;
     }
@@ -289,12 +289,12 @@ gboolean image_codec_restore_editable_icc(VipsImage *image, const guint8 *bytes,
 }
 
 /** Uses the same bounded profile and colorants as the subsequent ICC encode. */
-VipsImage *image_codec_tone_map_for_profile(VipsImage *image, int mode,
+VipsImage *image_codec_tone_map_for_profile(VipsImage *image,
                                            const char *profile_name, GError **error)
 {
-    if (!image || !profile_name || mode < 0 || mode > 2) {
+    if (!image || !profile_name) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                            "Invalid destination tone-mapping profile or mode");
+                            "Invalid destination tone-mapping profile");
         return NULL;
     }
     g_autoptr(VipsImage) linear = image_codec_to_linear(image, error);
@@ -303,7 +303,7 @@ VipsImage *image_codec_tone_map_for_profile(VipsImage *image, int mode,
     }
     if (!strcmp(profile_name, "source") &&
         !vips_image_get_typeof(linear, "majoris-image-source-icc")) {
-        return image_codec_tone_map(linear, mode, error);
+        return image_codec_tone_map(linear, error);
     }
     const void *bytes;
     size_t size;
@@ -332,12 +332,12 @@ VipsImage *image_codec_tone_map_for_profile(VipsImage *image, int mode,
         image_codec_icc_linear_matrix(bytes, size, false, &matrix);
     cmsCloseProfile(profile);
     if (valid) {
-        return image_codec_tone_map_for_matrix(linear, mode, &matrix, error);
+        return image_codec_tone_map_for_matrix(linear, &matrix, error);
     }
     if (!matrix_profile && !strcmp(profile_name, "source")) {
         // The actual relative-colorimetric output LUT is applied by export_profile.
         // Do not first discard colors outside sRGB or infer primaries from a LUT.
-        return image_codec_tone_map_for_lut(linear, mode, error);
+        return image_codec_tone_map_for_lut(linear, error);
     }
     g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                         "Cannot derive destination ICC colorants for tone mapping");
@@ -382,7 +382,7 @@ static VipsImage *export_profile(VipsImage *linear, cmsHPROFILE destination, int
     if (rgb->Bands != 3 || vips_cast(rgb, &floating, VIPS_FORMAT_FLOAT, NULL)) {
         return NULL;
     }
-    cmsHPROFILE source = create_linear_profile();
+    cmsHPROFILE source = image_codec_create_linear_profile();
     cmsHTRANSFORM transform = source ? cmsCreateTransform(source, TYPE_RGB_FLT, destination,
         depth == 16 ? TYPE_RGB_16 : TYPE_RGB_8, INTENT_RELATIVE_COLORIMETRIC,
         cmsFLAGS_NOOPTIMIZE | cmsFLAGS_NOCACHE | cmsFLAGS_BLACKPOINTCOMPENSATION) : NULL;
@@ -503,48 +503,19 @@ gboolean image_codec_j2k_write(VipsImage *image, const char *target, int quality
     return success;
 }
 
-/** Builds the standard color profile for a neutral-gray, encoded RGB, or linear RGB TIFF. */
-static void *create_layout_icc(bool gray, bool floating, cmsUInt32Number *length)
-{
-    cmsHPROFILE rgb = floating ? create_linear_profile() : cmsCreate_sRGBProfile();
-    if (!rgb) {
-        return NULL;
-    }
-    cmsHPROFILE profile = rgb;
-    if (gray) {
-        const cmsToneCurve *curve = cmsReadTag(rgb, cmsSigRedTRCTag);
-        profile = curve ? cmsCreateGrayProfile(cmsD50_xyY(), curve) : NULL;
-    }
-    void *bytes = NULL;
-    if (profile && cmsSaveProfileToMem(profile, NULL, length) && *length) {
-        bytes = g_try_malloc(*length);
-        if (bytes && !cmsSaveProfileToMem(profile, bytes, length)) {
-            g_clear_pointer(&bytes, g_free);
-        }
-    }
-    if (profile && profile != rgb) {
-        cmsCloseProfile(profile);
-    }
-    cmsCloseProfile(rgb);
-    return bytes;
-}
-
-/** Bridges normalized SDR or linear HDR pixels to explicit still layouts. */
+/** Bridges normalized SDR pixels to JPEG 2000 precision encoding. */
 gboolean image_codec_precision_write_quality(VipsImage *image, const char *target,
                                              const char *format, int depth, const char *layout,
                                              gboolean lossless, int quality, GError **error)
 {
-    gboolean tiff = !strcmp(format, "tiff");
     gboolean raw = !strcmp(format, "j2k");
     gboolean wide = image->BandFmt == VIPS_FORMAT_USHORT;
-    gboolean floating = tiff && image->BandFmt == VIPS_FORMAT_FLOAT;
-    unsigned input_depth = floating ? 32 : wide ? 16 : 8;
-    guint64 pixel_limit = (floating ? 16ULL : tiff ? 32ULL : 8ULL) * 1024 * 1024;
-    if ((!tiff && !raw && strcmp(format, "jp2")) || image->Xsize <= 0 || image->Ysize <= 0 ||
+    unsigned input_depth = wide ? 16 : 8;
+    guint64 pixel_limit = 8ULL * 1024 * 1024;
+    if ((!raw && strcmp(format, "jp2")) || image->Xsize <= 0 || image->Ysize <= 0 ||
         (guint64)image->Xsize * image->Ysize > pixel_limit ||
         (image->Bands != 3 && image->Bands != 4) ||
-        (!wide && !floating && image->BandFmt != VIPS_FORMAT_UCHAR) || depth <= 0 ||
-        (tiff && (unsigned)depth != input_depth)) {
+        (!wide && image->BandFmt != VIPS_FORMAT_UCHAR) || depth <= 0) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "Explicit sample layout exceeds its normalized raster contract");
         return FALSE;
@@ -554,30 +525,14 @@ gboolean image_codec_precision_write_quality(VipsImage *image, const char *targe
     gboolean valid = pixels && length == (size_t)image->Xsize * image->Ysize * image->Bands *
         (input_depth / 8);
     if (valid) {
-        if (tiff) {
-            cmsUInt32Number icc_size = 0;
-            g_autofree void *icc = create_layout_icc(!strncmp(layout, "grayscale", 9), floating,
-                                                       &icc_size);
-            valid = icc && image_tiff_write_layout(target, image->Xsize, image->Ysize,
-                image->Bands, input_depth, pixels, layout, icc, icc_size);
-        } else {
-            valid = image_jp2_write_samples_quality(target, image->Xsize, image->Ysize,
-                image->Bands, input_depth, pixels, depth, layout, raw, lossless, quality);
-        }
+        valid = image_jp2_write_samples_quality(target, image->Xsize, image->Ysize,
+            image->Bands, input_depth, pixels, depth, layout, raw, lossless, quality);
     }
     if (!valid) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "Cannot encode requested sample layout");
     }
     return valid;
-}
-
-/** Preserves the original reversible sample-layout adapter. */
-gboolean image_codec_precision_write(VipsImage *image, const char *target, const char *format,
-                                     int depth, const char *layout, GError **error)
-{
-    return image_codec_precision_write_quality(image, target, format, depth, layout, TRUE, 100,
-                                                error);
 }
 
 /** Reports whether the codec can encode the requested output extension. */
@@ -708,13 +663,11 @@ gboolean image_codec_write_sequence_metadata(const char *source, const char *tar
     return TRUE;
 }
 
-/** Writes explicit static HDR metadata in the final APNG header. */
+/** Writes measured HDR content light in the final APNG header. */
 gboolean image_codec_write_apng_hdr(const char *source, const char *target, int transfer,
-    const char *compression, const char *display, double minimum, double maximum,
-    int cll, int fall, GError **error)
+    const char *compression, gboolean measure_light, GError **error)
 {
-    if (!image_sequence_write_apng_hdr(source, target, transfer, compression, display,
-                                      minimum, maximum, cll, fall)) {
+    if (!image_sequence_write_apng_hdr(source, target, transfer, compression, measure_light)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "HDR APNG metadata or container verification failed");
         return FALSE;
@@ -728,30 +681,13 @@ gboolean image_codec_avif_sequence_hdr_available(void)
     return image_sequence_avif_hdr_available() && image_codec_animation_encoder_available("avif");
 }
 
-/** Writes explicit global content-light metadata into the final AVIF animation. */
-gboolean image_codec_write_avif_hdr(const char *source, const char *target, int depth,
-    int transfer, int quality, int cll, int fall, GError **error)
-{
-    if (!image_codec_avif_sequence_hdr_available()) {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                            "AVIF sequence content-light metadata is not qualified");
-        return FALSE;
-    }
-    if (!image_sequence_write_avif_hdr(source, target, depth, transfer, quality, cll, fall)) {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                            "HDR AVIF content-light metadata or container verification failed");
-        return FALSE;
-    }
-    return TRUE;
-}
-
 /** Writes and verifies standard per-sample AVIF HDR metadata before publication. */
 gboolean image_codec_write_avif_frames_hdr(const char *source, const char *target, int depth,
-    int transfer, int quality, const char *display, double minimum, double maximum,
-    int cll, int fall, gboolean retain_mastering, GError **error)
+    int transfer, int quality, gboolean measure_light,
+    gboolean retain_mastering, GError **error)
 {
-    if (!image_sequence_write_avif_frames_hdr(source, target, depth, transfer, quality, display,
-            minimum, maximum, cll, fall, retain_mastering)) {
+    if (!image_sequence_write_avif_frames_hdr(source, target, depth, transfer, quality,
+            measure_light, retain_mastering)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
             "AVIF sequence HDR metadata or container verification failed");
         return FALSE;
@@ -761,11 +697,11 @@ gboolean image_codec_write_avif_frames_hdr(const char *source, const char *targe
 
 /** Writes and verifies standard per-sample HEIF HDR metadata before publication. */
 gboolean image_codec_write_heif_sequence_hdr(const char *source, const char *target, int depth,
-    int transfer, int quality, const char *display, double minimum, double maximum,
-    int cll, int fall, gboolean retain_mastering, GError **error)
+    int transfer, int quality, gboolean measure_light,
+    gboolean retain_mastering, GError **error)
 {
-    if (!image_sequence_write_heif_hdr(source, target, depth, transfer, quality, display,
-            minimum, maximum, cll, fall, retain_mastering)) {
+    if (!image_sequence_write_heif_hdr(source, target, depth, transfer, quality,
+            measure_light, retain_mastering)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
             "HEIF sequence HDR metadata or container verification failed");
         return FALSE;
@@ -775,10 +711,9 @@ gboolean image_codec_write_heif_sequence_hdr(const char *source, const char *tar
 
 /** Retains common mastering metadata from verified staged HDR PNG records. */
 gboolean image_codec_write_apng_retaining_mastering(const char *source, const char *target,
-    int transfer, const char *compression, int cll, int fall, GError **error)
+    int transfer, const char *compression, gboolean measure_light, GError **error)
 {
-    if (!image_sequence_write_apng_retaining_mastering(source, target, transfer, compression,
-                                                        cll, fall)) {
+    if (!image_sequence_write_apng_retaining_mastering(source, target, transfer, compression, measure_light)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "APNG source mastering retention or verification failed");
         return FALSE;
@@ -786,31 +721,10 @@ gboolean image_codec_write_apng_retaining_mastering(const char *source, const ch
     return TRUE;
 }
 
-/** Checks the independent collection encoder and required normalized staging backend. */
+/** Checks the independent collection encoder and normalized staging backend. */
 gboolean image_codec_collection_available(const char *format)
 {
-    if (g_str_has_prefix(format, "advanced-")) {
-        return (g_str_has_prefix(format, "advanced-dds-array-") ||
-            g_str_has_prefix(format, "advanced-ktx-array-") ||
-            g_str_has_prefix(format, "advanced-ktx2-array-")) &&
-            image_advanced_collection_available(format);
-    }
-    char payload[24];
-    bool cube, mip;
-    bool zstd;
-    if (image_collection_texture_layout(format, payload, &cube, &mip) ||
-        g_str_has_prefix(format, "ktx2-cubemap-") ||
-        g_str_has_prefix(format, "ktx2-mip-chain-") ||
-        g_str_has_prefix(format, "ktx2-cube-mip-chain-") ||
-        g_str_has_prefix(format, "ktx2-cube-array-") ||
-        g_str_has_prefix(format, "ktx2-mip-array-")) {
-        return FALSE;
-    }
-    const char *codec = image_texture_supercompressed_bc(format, payload, &zstd) ? payload : format;
-    return image_collection_available(format) &&
-        ((strncmp(codec, "dds-bc", 6) && strncmp(codec, "ktx-bc", 6) &&
-          strncmp(codec, "ktx2-bc", 7)) || image_codec_raster_available(codec)) &&
-        (!strcmp(format, "exr") || image_codec_encoder_available("png"));
+    return image_collection_available(format) && image_codec_encoder_available("png");
 }
 
 /** Assembles an untimed collection inside the worker without publishing its destination. */
@@ -829,22 +743,11 @@ gboolean image_codec_write_collection(const char *source, const char *target, co
 
 /** Assembles a direct HDR collection with verified static metadata for every item. */
 gboolean image_codec_write_collection_hdr(const char *source, const char *target,
-    const char *format, int depth, int transfer, int quality, const char *display,
-    double minimum, double maximum, int cll, int fall, gboolean retain_mastering,
-    GError **error)
+    const char *format, int depth, int transfer, int quality, gboolean measure_light,
+    gboolean retain_mastering, GError **error)
 {
-    ImageHdrPngMetadata expected = {0};
-    gboolean measure_light = cll == -1 && fall == -1;
-    if (!image_codec_hdr_metadata_pack(display, minimum, maximum,
-        measure_light ? 0 : cll, measure_light ? 0 : fall, expected.mdcv, expected.clli)) {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                            "Invalid collection HDR metadata");
-        return FALSE;
-    }
-    expected.has_mdcv = strcmp(display, "none") != 0;
-    expected.has_clli = !measure_light && cll != 0;
     if (!image_collection_write_hdr(source, target, format, depth, transfer, quality,
-        &expected, retain_mastering, measure_light)) {
+        retain_mastering, measure_light)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "HDR collection metadata encoding or verification failed");
         return FALSE;
@@ -854,24 +757,11 @@ gboolean image_codec_write_collection_hdr(const char *source, const char *target
 
 /** Encodes independent item tags without changing the static HDR metadata contract. */
 gboolean image_codec_write_collection_descriptive(const char *source, const char *target,
-    const char *format, int depth, int transfer, int quality, const char *display,
-    double minimum, double maximum, int cll, int fall, gboolean retain_mastering,
-    GError **error)
+    const char *format, int depth, int transfer, int quality, gboolean measure_light,
+    gboolean retain_mastering, GError **error)
 {
-    ImageHdrPngMetadata expected = {0};
-    gboolean measure_light = cll == -1 && fall == -1;
-    if (!image_codec_hdr_metadata_pack(display, minimum, maximum,
-        measure_light ? 0 : cll, measure_light ? 0 : fall, expected.mdcv, expected.clli)) {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                            "Invalid collection HDR metadata");
-        return FALSE;
-    }
-    expected.has_mdcv = strcmp(display, "none") != 0;
-    expected.has_clli = !measure_light && cll != 0;
-    gboolean static_metadata = expected.has_mdcv || expected.has_clli ||
-        retain_mastering || measure_light;
     if (!image_collection_write_items(source, target, format, depth, transfer, quality,
-        static_metadata ? &expected : NULL, retain_mastering, measure_light, true)) {
+        retain_mastering, measure_light, true)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "Collection descriptive metadata encoding or verification failed");
         return FALSE;
@@ -1104,32 +994,15 @@ VipsImage *image_codec_read_jxl_sequence_known(const char *source, int page, int
     return image;
 }
 
-/** Reports whether the compiled gain-map encoder supports a container identifier. */
-gboolean image_codec_gain_map_encoder_available(int format)
+/** Reports whether the compiled gain-map encoder supports JPEG. */
+gboolean image_codec_gain_map_encoder_available(void)
 {
-    (void)format;
 #ifdef IMAGE_CODEC_UHDR_AVAILABLE
-    uhdr_codec_t container = UHDR_CODEC_JPG;
-    if (format != 0) {
-#ifdef IMAGE_CODEC_UHDR_CONTAINERS
-        if (format != 1 && format != 2) {
-            return FALSE;
-        }
-        enum heif_compression_format codec = format == 1 ?
-            heif_compression_HEVC : heif_compression_AV1;
-        if (!heif_have_encoder_for_format(codec) || !heif_have_decoder_for_format(codec)) {
-            return FALSE;
-        }
-        container = format == 1 ? UHDR_CODEC_HEIF : UHDR_CODEC_AVIF;
-#else
-        return FALSE;
-#endif
-    }
     uhdr_codec_private_t *encoder = uhdr_create_encoder();
     if (!encoder) {
         return FALSE;
     }
-    uhdr_error_info_t result = uhdr_enc_set_output_format(encoder, container);
+    uhdr_error_info_t result = uhdr_enc_set_output_format(encoder, UHDR_CODEC_JPG);
     uhdr_release_encoder(encoder);
     return result.error_code == UHDR_CODEC_OK;
 #else

@@ -31,10 +31,6 @@ namespace ImageKit {
         public bool hdr { get; private set; }
         /** Whether source HDR values have been converted for SDR presentation. */
         public bool tone_mapped { get; private set; }
-        /** Returns the effective typed tone policy for this document's SDR presentation. */
-        public ToneMappingMode tone_mapping () {
-            return options.tone_mapping ();
-        }
         /** Whether the source is vector-based rather than solely raster pixels. */
         public bool vector { get; private set; }
         /** Whether this opened document supports efficient source-region rendering. */
@@ -71,7 +67,7 @@ namespace ImageKit {
         public PixelBuffer preview { get; private set; }
         /** Decoder probe metadata used to construct this document. */
         internal ImageProbe probe { get; private set; }
-        private DecodeSettings options;
+        private DecodeOptions options;
         private WorkerClient worker;
         private string identity;
         // Never exported: one incremental Glycin decoder, owned by this document.
@@ -110,7 +106,7 @@ namespace ImageKit {
             this.source = source;
             this.probe = probe;
             this.preview = preview;
-            this.options = DecodeSettings.from_legacy (options);
+            this.options = options.copy ();
             this.worker = worker;
             this.identity = identity;
             width = probe.width;
@@ -122,27 +118,24 @@ namespace ImageKit {
             frame_timestamp_us = probe.frame_timestamp_us;
             frame_duration_us = probe.frame_duration_us > 0 ? probe.frame_duration_us
                 : (int64) frame_duration_ms * 1000;
-            page = probe.animated ? 0 : options.page;
-            frame = probe.animated ? options.page : 0;
+            page = probe.animated ? 0 : this.options.page;
+            frame = probe.animated ? this.options.page : 0;
             bit_depth = probe.depth;
             source_bit_depth = probe.source_bit_depth;
             has_alpha = probe.has_alpha;
             color_managed = probe.color_managed;
             color_diagnostic = probe.color_diagnostic;
             hdr = probe.hdr;
-            tone_mapped = hdr && options.sdr_presentation;
+            tone_mapped = hdr && this.options.sdr_presentation;
             vector = probe.vector;
-            supports_regions = options.allow_regions && probe.region && source.file.is_native ();
+            supports_regions = this.options.allow_regions && probe.region && source.file.is_native ();
             animated = probe.animated;
             timed_sequence = probe.timed_sequence;
-            raw_state = probe.raw ? (options.raw_preview_only ? RawState.RAW_PREVIEW_AVAILABLE :
-                                     RawState.RAW_DEVELOPED) : RawState.NOT_RAW;
+            raw_state = probe.raw ? RawState.RAW_DEVELOPED : RawState.NOT_RAW;
             decoder = probe.loader;
             capabilities = probe.capabilities;
             mime_type = probe.mime;
-            if (options.raw_preview_only && probe.raw) {
-                warning = "Showing the camera's embedded RAW preview";
-            } else if (probe.timed_sequence && !probe.animated) {
+            if (probe.timed_sequence && !probe.animated) {
                 warning = "The installed decoder supplied a still preview of this timed sequence";
             } else {
                 warning = DecoderRoute.from_label (probe.loader) == DecoderRoute.FALLBACK
@@ -206,9 +199,9 @@ namespace ImageKit {
         public async int64[] read_frame_durations (Cancellable? cancel = null) throws Error {
             var stop = cancel ?? new Cancellable ();
             stop.set_error_if_cancelled ();
-            var operation = DecoderTiming.frame_timing_operation (decoder, mime_type);
+            var timing = DecoderTiming.frame_timing_route (decoder, mime_type);
             if (!animated || frame_count < 2 || frame_count > 65536 || identity == "" ||
-                !worker.supports_builtin_operations () || operation == null) {
+                timing == FrameTimingRoute.UNSUPPORTED) {
                 throw new ImageError.UNSUPPORTED ("No container-only frame timing available");
             }
             yield verify_source (stop);
@@ -221,7 +214,9 @@ namespace ImageKit {
                 OperationProfile.event ("frame-timing-cache-hit");
                 return (owned) cached;
             }
-            var output = yield worker.run (source.file, operation, null, stop);
+            var output = yield worker.run (source.file, WorkerOperation.FRAME_TIMING, null, stop,
+                0, null, null, null, ExportSelection.NONE, null, WorkerInput.SOURCE, false,
+                timing == FrameTimingRoute.HEIF);
             try {
                 var parser = new Json.Parser ();
                 parser.load_from_data (yield WorkerClient.read_text (output, stop));
@@ -357,7 +352,7 @@ namespace ImageKit {
             if (route == DecoderRoute.FALLBACK && !animated && index == 0 && preview_edge == 0) {
                 return this;
             }
-            var requested = options.to_legacy ();
+            var requested = options.copy ();
             requested.page = index;
             if (preview_edge != 0) {
                 requested.preview_size = preview_edge;
@@ -397,16 +392,16 @@ namespace ImageKit {
             }
             // Re-selecting the current native page does not require another
             // worker decode. The source stamp above is still mandatory, and
-            // custom backends and different preview sizes retain their routes.
+            // different preview sizes still require decoding.
             if (!animated && index == page && identity != "" &&
-                route != DecoderRoute.FALLBACK && worker.supports_builtin_operations () &&
+                route != DecoderRoute.FALLBACK &&
                 (preview_edge == 0 || preview_edge == options.preview_size)) {
                 OperationProfile.event ("indexed-preview-cache-hit");
                 return this;
             }
             // The stamp is checked before every cache hit, including remote sources.
             var cacheable = allow_index_cache && identity != "" && route != DecoderRoute.FALLBACK &&
-                worker.supports_builtin_operations () && (animated || page_count > 1);
+                (animated || page_count > 1);
             if (cacheable) {
                 var cached = cached_index (index, requested.preview_size);
                 if (cached != null) {
@@ -434,7 +429,7 @@ namespace ImageKit {
                 return yield render_region (0, 0, width, height,
                     int.max (preview.width, preview.height), false, stop);
             }
-            var requested = options.to_legacy ();
+            var requested = options.copy ();
             requested.sdr_presentation = true;
             requested.source_hdr = 1;
             requested.page = 0;
@@ -450,30 +445,16 @@ namespace ImageKit {
                 throw new IOError.INVALID_ARGUMENT ("Invalid image region or output size");
             }
             var transform = new RenderOptions ();
-            transform.crop_x = (double) x / this.width;
-            transform.crop_y = (double) y / this.height;
-            transform.crop_width = (double) width / this.width;
-            transform.crop_height = (double) height / this.height;
+            transform.region = PixelRegion (x, y, width, height);
             return yield render_selected_edit (transform, edge, tone_map, false, cancel);
         }
 
-        /** Compatibility recipe preview; new consumers use ImageCrop.render_preview(). */
-#if PRIVATE_CODEC_TESTS
-        /** Private geometry operation used by the component and codec regression tests. */
-        public async PixelBuffer render_edit (RenderOptions transform, int edge,
-                                               bool tone_map = false,
-                                               Cancellable? cancel = null) throws Error {
-#else
         /** Private geometry operation used by the component and codec regression tests. */
         internal async PixelBuffer render_edit (RenderOptions transform, int edge,
                                                bool tone_map = false,
                                                Cancellable? cancel = null) throws Error {
-#endif
             if (edge < 1 || edge > 4096 || (timed_sequence && !animated)) {
                 throw new IOError.INVALID_ARGUMENT ("Invalid selected-image edit preview");
-            }
-            if (raw_state == RawState.RAW_PREVIEW_AVAILABLE) {
-                throw new ImageError.UNSUPPORTED ("Develop the RAW image before editing it");
             }
             return yield render_selected_edit (transform, edge, tone_map, true, cancel);
         }
@@ -489,7 +470,7 @@ namespace ImageKit {
             bool tone_map, bool require_identity, Cancellable? cancel) throws Error {
             transform.validate ();
             var recipe = transform.copy ();
-            var requested = require_identity ? export_decode_options () : options.to_legacy ();
+            var requested = require_identity ? export_decode_options () : options.copy ();
             requested.source_hdr = hdr ? 1 : 0;
             var route = DecoderRoute.from_label (decoder);
             if (identity != "" && DecoderTiming.uses_known_frame_count (decoder)) {
@@ -514,7 +495,7 @@ namespace ImageKit {
                 }
                 return fallback;
             }
-            var output = yield worker.run (source.file, "tile", recipe, stop, edge, requested);
+            var output = yield worker.run (source.file, WorkerOperation.TILE, recipe, stop, edge, requested);
             try {
                 var pixels = yield WorkerClient.read_pixels (output, stop);
                 yield verify_source (stop);
@@ -529,8 +510,7 @@ namespace ImageKit {
 
         /** Identifies bundled native raster sources with the single-job strip contract. */
         internal bool supports_native_raster_import () {
-            return worker.supports_builtin_operations () &&
-                DecoderRoute.from_label (decoder) == DecoderRoute.WORKER && !vector &&
+            return DecoderRoute.from_label (decoder) == DecoderRoute.WORKER && !vector &&
                 !(animated && mime_type == "image/apng" && decoder != "apng-native");
         }
 
@@ -541,13 +521,10 @@ namespace ImageKit {
             }
             yield verify_export_source (stop);
             var recipe = new RenderOptions ();
-            recipe.crop_x = (double) region.x / width;
-            recipe.crop_y = (double) region.y / height;
-            recipe.crop_width = (double) region.width / width;
-            recipe.crop_height = (double) region.height / height;
+            recipe.region = region;
             var requested = export_decode_options ();
             requested.source_hdr = hdr ? 1 : 0;
-            return yield worker.run (source.file, "import-raster", recipe, stop, 0, requested);
+            return yield worker.run (source.file, WorkerOperation.IMPORT_RASTER, recipe, stop, 0, requested);
         }
 
         /** Reads the bounded private metadata envelope from a completed native import. */
@@ -558,11 +535,11 @@ namespace ImageKit {
 
         /** Captures descriptive metadata for a fallback still without asserting ICC interpretation. */
         internal async EditableMetadata? capture_editable_metadata (Cancellable stop) throws Error {
-            if (!worker.supports_builtin_operations () || animated || timed_sequence || page_count != 1 || vector) {
+            if (animated || timed_sequence || page_count != 1 || vector) {
                 return null;
             }
             yield verify_export_source (stop);
-            var output = yield worker.run (source.file, "capture-editable-metadata", null, stop);
+            var output = yield worker.run (source.file, WorkerOperation.CAPTURE_EDITABLE_METADATA, null, stop);
             try {
                 return yield read_editable_metadata (output, stop);
             } finally {
@@ -572,10 +549,9 @@ namespace ImageKit {
 
         /** Copies the selected decode settings without retaining preview-only policies. */
         internal DecodeOptions export_decode_options () {
-            var request = options.to_legacy ();
+            var request = options.copy ();
             request.page = animated ? frame : page;
             request.preview_size = 0;
-            request.raw_preview_only = false;
             request.sdr_presentation = false;
             request.source_hdr = -1;
             request.sequence_frames = identity != "" && DecoderTiming.uses_known_frame_count (decoder)

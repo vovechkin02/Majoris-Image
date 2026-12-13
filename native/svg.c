@@ -5,13 +5,12 @@
 #include "bridge.h"
 
 /** Renders a bounded region of SVG source to the requested raster size. */
-VipsImage *image_codec_svg_region(const char *path, double x, double y, double width, double height,
+VipsImage *image_codec_svg_region(const char *path, int x, int y, int width, int height,
                                   int source_width, int source_height, int size, GError **error)
 {
-    if (!isfinite(x) || !isfinite(y) || !isfinite(width) || !isfinite(height) ||
-        x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1.000001 ||
-        y + height > 1.000001 || source_width <= 0 || source_height <= 0 || size < 1 ||
-        size > 4096) {
+    if (x < 0 || y < 0 || width <= 0 || height <= 0 || width > source_width ||
+        height > source_height || x > source_width - width || y > source_height - height ||
+        size < 1 || size > 4096) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid SVG region");
         return NULL;
     }
@@ -19,8 +18,8 @@ VipsImage *image_codec_svg_region(const char *path, double x, double y, double w
     if (!handle) {
         return NULL;
     }
-    double logical_width = width * source_width;
-    double logical_height = height * source_height;
+    double logical_width = width;
+    double logical_height = height;
     double scale = size / MAX(logical_width, logical_height);
     if (!isfinite(scale) || !isfinite(source_width * scale) ||
         !isfinite(source_height * scale)) {
@@ -34,7 +33,7 @@ VipsImage *image_codec_svg_region(const char *path, double x, double y, double w
     int h = CLAMP((int)ceil(logical_height * scale), 1, size);
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
     cairo_t *cr = cairo_create(surface);
-    cairo_translate(cr, -x * source_width * scale, -y * source_height * scale);
+    cairo_translate(cr, -x * scale, -y * scale);
     RsvgRectangle viewport = {0, 0, source_width * scale, source_height * scale};
     gboolean rendered = rsvg_handle_render_document(handle, cr, &viewport, error);
     cairo_destroy(cr);

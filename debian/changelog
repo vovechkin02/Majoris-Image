@@ -1,3 +1,175 @@
+majoris-image (1:0.1.62) unstable; urgency=medium
+
+  * Register all Python source and release policies through one discovery target.
+  * Consolidate obsolete worker-version rejection tests while retaining current
+    field and route validation.
+  * Test ordinary HDR TIFF strips and reject retired planar and tiled writers.
+  * Correct JPEG precision, TIFF and HDR metadata qualification registrations.
+  * Remove unreachable compressed-texture authoring test branches and the unused
+    crash stub; retain independent compressed-input and worker fault regressions.
+  * Describe current architecture and verification responsibilities without
+    historical implementation-stage documentation.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 12:50:00 +1100
+
+majoris-image (1:0.1.61) unstable; urgency=medium
+
+  * Consolidate the public encoding facade to five asynchronous methods.
+  * Use typed selection scope for source and document conversion and an optional
+    region for mutable conversion.
+  * Accept captured crops directly and remove the crop-owned encoder method.
+  * Advance the Core and GTK ABI, introspection identities and packages to 6.
+  * Update integration callers, installed binding checks and symbol inventories.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 12:40:00 +1100
+
+majoris-image (1:0.1.60) unstable; urgency=medium
+
+  * Remove native manual mastering-display and content-light authoring arguments.
+  * Derive output metadata from validated sources and measured encoded samples.
+  * Retire global AVIF authoring while retaining qualified per-sample HDR support.
+  * Keep source ICC mastering reconstruction private and synthetic fixtures test-only.
+  * Update native HDR regression coverage without changing the public API or worker protocol.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 12:30:00 +1100
+
+majoris-image (1:0.1.59) unstable; urgency=medium
+
+  * Use one DecodeOptions contract and remove legacy decoder adapters.
+  * Copy decoder preferences at document and worker dispatch boundaries.
+  * Validate the explicit decoder object and single hint storage in protocol 32.
+  * Keep automatic RAW preview selection local to thumbnail execution.
+  * Add decoder snapshot and malformed-request regressions.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 12:25:00 +1100
+
+majoris-image (1:0.1.58) unstable; urgency=medium
+
+  * Consolidate seven export commands into one typed worker operation.
+  * Share the closed operation and input transport contract across Core and worker.
+  * Use one frame-timing operation with a native adapter selector.
+  * Validate routing, metadata attachments and fallback eligibility in protocol 31.
+  * Add operation and malformed-route protocol regressions.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 12:20:00 +1100
+
+majoris-image (1:0.1.57) unstable; urgency=medium
+
+  * Use exact integer PixelRegion geometry throughout Core and native decoding.
+  * Replace legacy recipe serialization with strict worker protocol 30 fields.
+  * Separate presentation sampling from crop and rotation geometry.
+  * Migrate Glycin and SVG region processing and geometry regression tests.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 12:03:00 +1100
+
+majoris-image (1:0.1.56) unstable; urgency=medium
+
+  * Consolidate ordinary conversion capabilities in the format descriptor.
+  * Replace the private catalog projection with typed installed codec facts.
+  * Remove retired capability flags and share installation checks with discovery.
+  * Update capability protocol and integration regressions.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 14:00:00 +1100
+
+majoris-image (1:0.1.55) unstable; urgency=medium
+
+  * Resolve range and HDR representation before worker dispatch.
+  * Remove legacy alpha and selective metadata policies, including native TIFF routes.
+  * Require protocol 29 and test retired token rejection.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 13:00:00 +1100
+
+majoris-image (1:0.1.54) unstable; urgency=medium
+
+  * Remove the private Core build and legacy export adapter.
+  * Use ordinary conversion options for original-source JPEG transforms.
+  * Consolidate resolved dynamic range and retire the duplicate HDR field.
+  * Migrate decoder, headless and JPEG regression workflows.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 12:00:00 +1100
+
+majoris-image (1:0.1.53) unstable; urgency=medium
+
+  * Consolidate codec layout validation and ordinary compression discovery.
+  * Migrate four integration targets and the protocol regression away from
+    the legacy export adapter.
+  * Remove unused immutable raster export routing.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 11:00:00 +1100
+
+majoris-image (1:0.1.52) unstable; urgency=medium
+
+  * Retire specialist texture export profiles and Basis and BPTC writers.
+  * Preserve ordinary selected raster encoding and texture decoding.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 10:00:00 +1100
+
+majoris-image (1:0.1.51) unstable; urgency=medium
+
+  * Remove specialist TIFF layouts and explicit ICO and ICNS storage profiles.
+  * Remove texture collection assembly while retaining selected raster conversion.
+  * Use independent classic icon fixtures and retain ordinary page conversion.
+  * Require the current private worker protocol.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 13:00:00 +1100
+
+majoris-image (1:0.1.50) unstable; urgency=medium
+
+  * Restrict gain-map encoding to ordinary Ultra HDR JPEG.
+  * Remove numeric mastering and light-level authoring from worker requests.
+  * Remove icon collection assembly while retaining source collection decoding.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 12:00:00 +1100
+
+majoris-image (1:0.1.49) unstable; urgency=medium
+
+  * Remove PNG and JPEG XL gain-map authoring; retain existing carrier decoding.
+  * Remove legacy export resizing and use independently sized regression inputs.
+  * Require the current private worker envelope.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 11:00:00 +1100
+
+majoris-image (1:0.1.48) unstable; urgency=medium
+
+  * Retire historical qualification orchestration and ABI inventories.
+  * Keep representative performance comparisons and installed-consumer tests.
+  * Consolidate active documentation and update CI package names.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 10:00:00 +1100
+
+majoris-image (1:0.1.47) unstable; urgency=medium
+
+  * Reduce viewer playback, fit, presentation and navigation policies.
+  * Share original-pixel rectangle and orthogonal orientation transforms.
+  * Remove configurable crop guides, pixel grids and redundant editable RGB layouts.
+  * Capture original-image selections rather than encoding from the display widget.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 09:00:00 +1100
+
+majoris-image (1:0.1.46) unstable; urgency=medium
+
+  * Add explicit HDR conversion and consolidate source-aware capability discovery.
+  * Remove custom decoder registration and professional destination color selectors.
+  * Require one current worker request envelope and typed encoding settings.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sun, 13 Dec 2026 08:03:00 +1100
+
+majoris-image (1:0.1.45) unstable; urgency=medium
+
+  * Retire OpenEXR source-channel copying and multipart and specialist layout encoding.
+  * Remove signed and subsampled JPEG 2000 authoring and custom grayscale PFM encoding.
+  * Retain selected-raster conversion, ordinary compression and source decoders.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 21:00:00 +1100
+
+majoris-image (1:0.1.44) unstable; urgency=medium
+
+  * Remove configurable tone curves across the Core, GTK and native pipeline.
+  * Make RAW preview selection an internal thumbnail-decoder decision.
+  * Retire corresponding public symbols and specialist regression cases.
+
+ -- Majoris contributors <packages@majoris.invalid>  Sat, 12 Dec 2026 20:00:00 +1100
+
 majoris-image (1:0.1.43) unstable; urgency=medium
 
   * Qualify automatic editable HDR metadata through installed public consumers.

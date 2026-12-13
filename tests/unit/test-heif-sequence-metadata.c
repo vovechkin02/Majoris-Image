@@ -5,6 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "../support/hdr-metadata-fixture.h"
 #include "heif-sequence-metadata.h"
 
 /** Writes an independent network-order field. */
@@ -141,9 +142,9 @@ static void check_metadata(bool extended_offsets, bool avif)
     FILE *file = fdopen(fd, "wb");
     assert(file && fwrite(original, 1, size, file) == size && !fclose(file));
     ImageHdrPngMetadata frames[2] = {0};
-    assert(image_codec_hdr_metadata_pack("display-p3", .005, 1000, 800, 200,
+    assert(fixture_hdr_metadata_pack("display-p3", .005, 1000, 800, 200,
         frames[0].mdcv, frames[0].clli));
-    assert(image_codec_hdr_metadata_pack("rec2020", .001, 2000, 0, 0,
+    assert(fixture_hdr_metadata_pack("rec2020", .001, 2000, 0, 0,
         frames[1].mdcv, frames[1].clli));
     frames[0].has_mdcv = frames[0].has_clli = frames[1].has_mdcv = true;
     const uint8_t nclx[] = {0, 9, 0, 16, 0, 9, 128};

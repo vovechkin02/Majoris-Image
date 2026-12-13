@@ -7,25 +7,24 @@ namespace ImageKit {
         private const int DISPLAY_P3_PRIMARIES = 12;
 
         /** Converts original working pixels without modifying the source or alpha. */
-        internal static Vips.Image map (Vips.Image input,
-            ToneMappingMode mode = ToneMappingMode.AUTOMATIC) throws Error {
-            return ImageNative.tone_map (input, (int) mode);
+        internal static Vips.Image map (Vips.Image input) throws Error {
+            return ImageNative.tone_map (input);
         }
 
         /** Maps HDR in the effective SDR destination gamut, not the display gamut. */
-        internal static Vips.Image map_for_export (Vips.Image input, ToneMappingMode mode,
+        internal static Vips.Image map_for_export (Vips.Image input,
                                                    EncoderColorProfile profile) throws Error {
             switch (profile) {
                 case EncoderColorProfile.DISPLAY_P3:
-                    return ImageNative.tone_map_for_primaries (input, (int) mode, DISPLAY_P3_PRIMARIES);
+                    return ImageNative.tone_map_for_primaries (input, DISPLAY_P3_PRIMARIES);
                 case EncoderColorProfile.REC2020_SDR:
-                    return ImageNative.tone_map_for_primaries (input, (int) mode, REC2020_PRIMARIES);
+                    return ImageNative.tone_map_for_primaries (input, REC2020_PRIMARIES);
                 case EncoderColorProfile.ADOBE_RGB:
                 case EncoderColorProfile.PROPHOTO:
                 case EncoderColorProfile.SOURCE:
-                    return ImageNative.tone_map_for_profile (input, (int) mode, profile.token ());
+                    return ImageNative.tone_map_for_profile (input, profile.token ());
                 default:
-                    return map (input, mode);
+                    return map (input);
             }
         }
     }

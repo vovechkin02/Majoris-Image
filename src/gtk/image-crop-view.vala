@@ -1,17 +1,5 @@
-[CCode (gir_namespace = "ImageKitGtk", gir_version = "5.0")]
+[CCode (gir_namespace = "ImageKitGtk", gir_version = "6.0")]
 namespace ImageKit {
-    /** Optional visual crop grid; guides never change output pixels. */
-    public enum CropGuide {
-        /** A three-by-three grid. */
-        THIRDS,
-        /** A four-by-four grid. */
-        QUARTERS,
-        /** Golden-ratio guide positions. */
-        GOLDEN_RATIO,
-        /** Horizontal and vertical center lines. */
-        CENTER
-    }
-
     /**
      * Interactive, non-destructive crop surface using an ImageView for image presentation.
      * All selections are whole-pixel edges of the EXIF-oriented original image. Use on the
@@ -38,20 +26,11 @@ namespace ImageKit {
         public bool has_selection { get; private set; }
         /** Zero selects free cropping; otherwise this is the output width-to-height ratio. */
         public double aspect_ratio { get; private set; }
-        /** Whether the selected composition guides appear inside the output rectangle. */
-        public bool show_guides { get; set; default = true; }
-        /** Strongly typed composition guide; visibility is controlled by show_guides. */
-        public CropGuide crop_guide {
-            get {
-                return selected_guide;
-            }
-        }
         /** Route touch to viewer pan/pinch rather than crop handles when enabled. */
         public bool touch_navigation { get; set; }
-        private CropGuide selected_guide = CropGuide.THIRDS;
         private ImageDocument? observed_document;
-        private CropRegion selection;
-        private CropRegion drag_start;
+        private PixelRegion selection;
+        private PixelRegion drag_start;
         private int source_width;
         private int source_height;
         private int previous_turns;
@@ -106,7 +85,6 @@ namespace ImageKit {
                 () => queue_draw ());
             sampling_handler = image_view.notify["nearest-neighbor"].connect (() => queue_draw ());
             tile_handler = image_view.crop_pixels_changed.connect (() => queue_draw ());
-            notify["show-guides"].connect (() => queue_draw ());
             notify["touch-navigation"].connect (() => {
                 dragging = false;
                 crop_drag.reset ();
@@ -149,25 +127,15 @@ namespace ImageKit {
             add_controller (keys);
         }
 
-        /** Returns original-image pixel edges; false indicates no available selection. */
-        public bool get_crop (out int x, out int y, out int width, out int height) {
-            x = selection.x;
-            y = selection.y;
-            width = selection.width;
-            height = selection.height;
-            return has_selection;
-        }
-
         /** Sets exact original-image pixel edges, rejecting invalid or unavailable geometry. */
-        public void set_crop (int x, int y, int width, int height) throws Error {
-            var requested = CropRegion (x, y, width, height);
+        public void set_region (PixelRegion requested) throws Error {
             if (!has_selection || image_view.state != ViewState.READY ||
-                !requested.valid (source_width, source_height)) {
+                !requested.is_within (source_width, source_height)) {
                 throw new IOError.INVALID_ARGUMENT ("Crop must be inside the original image");
             }
             if (aspect_ratio != 0) {
                 var oriented = orient (requested);
-                if (!oriented.fit (aspect_ratio).equals (oriented)) {
+                if (!CropGeometry.equals (CropGeometry.fit (oriented, aspect_ratio), oriented)) {
                     throw new IOError.INVALID_ARGUMENT ("Crop does not match the selected ratio");
                 }
             }
@@ -181,12 +149,7 @@ namespace ImageKit {
             if (!has_selection) {
                 throw new IOError.INVALID_ARGUMENT ("No image is available for cropping");
             }
-            return PixelRegion (selection.x, selection.y, selection.width, selection.height);
-        }
-
-        /** Sets a typed original-image rectangle using the existing crop validation. */
-        public void set_region (PixelRegion region) throws Error {
-            set_crop (region.x, region.y, region.width, region.height);
+            return selection;
         }
 
         /** Changes the output aspect ratio and fits the current selection within its old bounds. */
@@ -198,7 +161,7 @@ namespace ImageKit {
             dragging = false;
             aspect_ratio = ratio;
             if (has_selection) {
-                publish_crop (unorient (orient (selection).fit (aspect_ratio)));
+                publish_crop (unorient (CropGeometry.fit (orient (selection), aspect_ratio)));
             }
         }
 
@@ -207,7 +170,7 @@ namespace ImageKit {
             if (!has_selection) {
                 throw new IOError.INVALID_ARGUMENT ("No image is available for cropping");
             }
-            var full = orient (CropRegion (0, 0, source_width, source_height));
+            var full = orient (PixelRegion (0, 0, source_width, source_height));
             constrain_ratio ((double) full.width / full.height);
         }
 
@@ -215,44 +178,9 @@ namespace ImageKit {
         public void reset_crop () {
             if (has_selection) {
                 dragging = false;
-                var full = CropRegion (0, 0, source_width, source_height);
-                publish_crop (unorient (orient (full).fit (aspect_ratio)));
+                var full = PixelRegion (0, 0, source_width, source_height);
+                publish_crop (unorient (CropGeometry.fit (orient (full), aspect_ratio)));
             }
-        }
-
-        /** Selects a supported composition grid without string-based configuration. */
-        public void set_guide (CropGuide guide) throws Error {
-            switch (guide) {
-                case CropGuide.THIRDS:
-                    break;
-                case CropGuide.QUARTERS:
-                    break;
-                case CropGuide.GOLDEN_RATIO:
-                    break;
-                case CropGuide.CENTER:
-                    break;
-                default:
-                    throw new IOError.INVALID_ARGUMENT ("Unknown crop guide mode");
-            }
-            if (selected_guide != guide) {
-                freeze_notify ();
-                selected_guide = guide;
-                notify_property ("crop-guide");
-                thaw_notify ();
-                queue_draw ();
-            }
-        }
-
-        /** Returns exact dimensions after the selected orthogonal orientation. */
-        public bool get_output_size (out int width, out int height) throws Error {
-            width = height = 0;
-            if (!has_selection) {
-                return false;
-            }
-            var region = orient (selection);
-            width = region.width;
-            height = region.height;
-            return true;
         }
 
         /** Captures the displayed original rectangle and orthogonal orientation. */
@@ -291,19 +219,19 @@ namespace ImageKit {
         }
 
         /** Maps source edges to display-oriented pixel edges using the current view orientation. */
-        private CropRegion orient (CropRegion region) {
+        private PixelRegion orient (PixelRegion region) {
             int rotation;
             bool flip_x, flip_y;
             image_view.crop_orientation (out rotation, out flip_x, out flip_y);
-            return region.orient (source_width, source_height, rotation, flip_x, flip_y);
+            return region.orient (source_width, source_height, (CropRotation) rotation, flip_x, flip_y);
         }
 
         /** Maps display-oriented pixel edges back to original image coordinates. */
-        private CropRegion unorient (CropRegion region) {
+        private PixelRegion unorient (PixelRegion region) {
             int rotation;
             bool flip_x, flip_y;
             image_view.crop_orientation (out rotation, out flip_x, out flip_y);
-            return region.unorient (source_width, source_height, rotation, flip_x, flip_y);
+            return region.unorient (source_width, source_height, (CropRotation) rotation, flip_x, flip_y);
         }
 
         /** Resets source-dependent selection and tracks orientation or viewport changes. */
@@ -338,7 +266,7 @@ namespace ImageKit {
             if (width < 1 || height < 1 || image_view.state != ViewState.READY) {
                 var had_selection = has_selection;
                 source_width = source_height = 0;
-                selection = CropRegion (0, 0, 0, 0);
+                selection = PixelRegion (0, 0, 0, 0);
                 has_selection = false;
                 if (had_selection) {
                     notify_crop ();
@@ -347,13 +275,13 @@ namespace ImageKit {
                 width != source_width || height != source_height) {
                 source_width = width;
                 source_height = height;
-                var full = CropRegion (0, 0, width, height);
-                selection = unorient (orient (full).fit (aspect_ratio));
+                var full = PixelRegion (0, 0, width, height);
+                selection = unorient (CropGeometry.fit (orient (full), aspect_ratio));
                 has_selection = true;
                 notify_crop ();
             } else if (orientation_changed) {
                 if (quarter_turn_changed && aspect_ratio != 0) {
-                    selection = unorient (orient (selection).fit (aspect_ratio));
+                    selection = unorient (CropGeometry.fit (orient (selection), aspect_ratio));
                 }
                 notify_crop ();
             }
@@ -361,8 +289,8 @@ namespace ImageKit {
         }
 
         /** Publishes changed whole-pixel geometry and schedules only the crop overlay. */
-        private void publish_crop (CropRegion requested) {
-            if (requested.valid (source_width, source_height) && !selection.equals (requested)) {
+        private void publish_crop (PixelRegion requested) {
+            if (requested.is_within (source_width, source_height) && !CropGeometry.equals (selection, requested)) {
                 selection = requested;
                 notify_crop ();
             }
@@ -450,14 +378,14 @@ namespace ImageKit {
 
             dx /= drag_scale;
             dy /= drag_scale;
-            CropRegion region;
+            PixelRegion region;
             if (new_selection) {
-                region = CropRegion.from_drag (anchor_x, anchor_y, anchor_x + dx,
+                region = CropGeometry.from_drag (anchor_x, anchor_y, anchor_x + dx,
                     anchor_y + dy, width, height, aspect_ratio);
             } else if (horizontal_handle == 0 && vertical_handle == 0) {
-                region = drag_start.move (dx, dy, width, height);
+                region = CropGeometry.move (drag_start, dx, dy, width, height);
             } else {
-                region = drag_start.resize (horizontal_handle, vertical_handle, dx, dy,
+                region = CropGeometry.resize (drag_start, horizontal_handle, vertical_handle, dx, dy,
                     width, height, aspect_ratio);
             }
             publish_crop (unorient (region));
@@ -541,10 +469,10 @@ namespace ImageKit {
             image_view.pause ();
             var region = orient (selection);
             if ((modifiers & Gdk.ModifierType.SHIFT_MASK) != 0) {
-                region = region.resize (dx != 0 ? 1 : 0, dy != 0 ? 1 : 0, dx, dy,
+                region = CropGeometry.resize (region, dx != 0 ? 1 : 0, dy != 0 ? 1 : 0, dx, dy,
                     width, height, aspect_ratio);
             } else {
-                region = region.move (dx, dy, width, height);
+                region = CropGeometry.move (region, dx, dy, width, height);
             }
             publish_crop (unorient (region));
             return true;
@@ -570,34 +498,7 @@ namespace ImageKit {
             fill (snapshot, color, x + w - BORDER_WIDTH, y, BORDER_WIDTH, h);
         }
 
-        /** Draws the chosen composition grid in the axis-aligned output rectangle. */
-        private void draw_guides (Gtk.Snapshot snapshot, Gdk.RGBA color,
-                                  double x, double y, double w, double h) {
-            if (!show_guides) {
-                return;
-            }
-            double[] positions;
-            switch (selected_guide) {
-                case CropGuide.QUARTERS:
-                    positions = { 0.25, 0.5, 0.75 };
-                    break;
-                case CropGuide.GOLDEN_RATIO:
-                    positions = { 0.38196601125, 0.61803398875 };
-                    break;
-                case CropGuide.CENTER:
-                    positions = { 0.5 };
-                    break;
-                default:
-                    positions = { 1.0 / 3, 2.0 / 3 };
-                    break;
-            }
-            foreach (var position in positions) {
-                fill (snapshot, color, x + w * position, y, BORDER_WIDTH, h);
-                fill (snapshot, color, x, y + h * position, w, BORDER_WIDTH);
-            }
-        }
-
-        /** Draws the image, rectangular crop overlay, guides and handles. */
+        /** Draws the image, rectangular crop overlay and handles. */
         protected override void snapshot (Gtk.Snapshot snapshot) {
             if (disposed) {
                 return;
@@ -618,13 +519,11 @@ namespace ImageKit {
             // Neutral light/dark overlay colors ensure contrast over arbitrary image content.
             Gdk.RGBA shade = { 0, 0, 0, 0.55f };
             Gdk.RGBA white = { 1, 1, 1, 1 };
-            Gdk.RGBA guide = { 1, 1, 1, 0.6f };
             fill (snapshot, shade, origin_x, origin_y, width * scale, y - origin_y);
             fill (snapshot, shade, origin_x, y + h, width * scale,
                 origin_y + height * scale - y - h);
             fill (snapshot, shade, origin_x, y, x - origin_x, h);
             fill (snapshot, shade, x + w, y, origin_x + width * scale - x - w, h);
-            draw_guides (snapshot, guide, x, y, w, h);
             outline (snapshot, white, x, y, w, h);
             var handle_size = touch_input ? TOUCH_HANDLE_SIZE : HANDLE_SIZE;
             for (var row = 0; row < 3; row++) {

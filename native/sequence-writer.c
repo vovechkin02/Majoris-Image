@@ -586,62 +586,23 @@ static bool tiff_hdr_profile(const unsigned char *profile, uint32_t size, int tr
     return found;
 }
 
-/** Identifies explicit sample layouts separately from ordinary compression names. */
-static bool tiff_explicit_layout(const char *layout)
-{
-    return layout && (!strcmp(layout, "grayscale") || !strcmp(layout, "grayscale-alpha") ||
-        !strcmp(layout, "planar") || !strcmp(layout, "tiled"));
-}
-
-/** Validates the staged or published TIFF directory's declared sample arrangement. */
-static bool tiff_matches_layout(TIFF *file, const char *layout)
+/** Validates the ordinary staged RGB or RGBA TIFF strip layout. */
+static bool tiff_matches_layout(TIFF *file)
 {
     uint16_t samples = 0, planar = 0, photo = 0;
-    if (!TIFFGetFieldDefaulted(file, TIFFTAG_SAMPLESPERPIXEL, &samples) ||
-        !TIFFGetFieldDefaulted(file, TIFFTAG_PLANARCONFIG, &planar) ||
-        !TIFFGetField(file, TIFFTAG_PHOTOMETRIC, &photo)) {
-        return false;
-    }
-    bool gray = layout && (!strcmp(layout, "grayscale") || !strcmp(layout, "grayscale-alpha"));
-    bool separate = layout && !strcmp(layout, "planar");
-    bool tiled = layout && !strcmp(layout, "tiled");
-    if (gray) {
-        if (photo != PHOTOMETRIC_MINISBLACK ||
-            samples != (!strcmp(layout, "grayscale-alpha") ? 2 : 1)) {
-            return false;
-        }
-    } else if (photo != PHOTOMETRIC_RGB || (samples != 3 && samples != 4)) {
-        return false;
-    }
-    if (planar != (separate ? PLANARCONFIG_SEPARATE : PLANARCONFIG_CONTIG) ||
-        !!TIFFIsTiled(file) != tiled) {
-        return false;
-    }
-    if (layout) {
-        uint16_t extra_count = 0, *extras = NULL;
-        bool alpha = samples == 4 || (gray && samples == 2);
-        bool have_extras = TIFFGetField(file, TIFFTAG_EXTRASAMPLES, &extra_count, &extras);
-        if (alpha ? (!have_extras || extra_count != 1 || !extras ||
-                     extras[0] != EXTRASAMPLE_UNASSALPHA) : (have_extras && extra_count != 0)) {
-            return false;
-        }
-    }
-    if (tiled) {
-        uint32_t width = 0, height = 0;
-        if (!TIFFGetField(file, TIFFTAG_TILEWIDTH, &width) ||
-            !TIFFGetField(file, TIFFTAG_TILELENGTH, &height) || width != 64 || height != 64) {
-            return false;
-        }
-    }
-    return true;
+    return TIFFGetFieldDefaulted(file, TIFFTAG_SAMPLESPERPIXEL, &samples) &&
+        TIFFGetFieldDefaulted(file, TIFFTAG_PLANARCONFIG, &planar) &&
+        TIFFGetField(file, TIFFTAG_PHOTOMETRIC, &photo) &&
+        (samples == 3 || samples == 4) && planar == PLANARCONFIG_CONTIG &&
+        photo == PHOTOMETRIC_RGB && !TIFFIsTiled(file);
 }
 
-/** Copies one normalized TIFF directory through bounded scanlines or tiles. */
+/** Copies one normalized TIFF directory through bounded scanlines. */
 static bool tiff_page(TIFF *output, FILE *source, size_t length,
                       int depth, int transfer, uint16_t compression, uint32_t index, uint32_t count,
                       uint64_t *total, uint32_t *page_width, uint32_t *page_height,
                       bool retain_metadata, uint32_t *metadata_crc, uint32_t *profile_crc,
-                      const char *layout, const char *target)
+                      const char *target)
 {
     // The output is private worker-owned storage. Keep the unlinked page on the
     // same filesystem without requiring a globally named scratch directory.
@@ -701,8 +662,7 @@ static bool tiff_page(TIFF *output, FILE *source, size_t length,
               TIFFGetFieldDefaulted(input, TIFFTAG_PLANARCONFIG, &planar) &&
               TIFFGetField(input, TIFFTAG_PHOTOMETRIC, &photo) &&
               TIFFGetFieldDefaulted(input, TIFFTAG_ORIENTATION, &orientation) &&
-              TIFFLastDirectory(input) && tiff_matches_layout(input, layout) && bits == depth &&
-              (!layout || depth != 32 || (uint64_t)width * height <= 16ULL * 1024 * 1024) &&
+              TIFFLastDirectory(input) && tiff_matches_layout(input) && bits == depth &&
               sample_format == (depth == 32 ? SAMPLEFORMAT_IEEEFP : SAMPLEFORMAT_UINT) &&
               orientation == ORIENTATION_TOPLEFT &&
               check_geometry(width, height, total, MAX_INCREMENTAL_PIXELS);
@@ -715,7 +675,7 @@ static bool tiff_page(TIFF *output, FILE *source, size_t length,
     if (ok) {
         *profile_crc = (uint32_t)crc32(0, profile, profile_size);
     }
-    bool alpha = samples == 4 || (photo == PHOTOMETRIC_MINISBLACK && samples == 2);
+    bool alpha = samples == 4;
     if (alpha) {
         ok = ok && TIFFGetField(input, TIFFTAG_EXTRASAMPLES, &extra_count, &extras) &&
              extra_count == 1 && (extras[0] == EXTRASAMPLE_UNASSALPHA ||
@@ -741,33 +701,14 @@ static bool tiff_page(TIFF *output, FILE *source, size_t length,
     if (!ok) {
         goto done;
     }
-    if (TIFFIsTiled(input)) {
-        const uint32_t tile_edge = 64;
-        size_t tile_size = (size_t)tile_edge * tile_edge * samples * (depth / 8);
-        ok = TIFFSetField(output, TIFFTAG_TILEWIDTH, tile_edge) &&
-            TIFFSetField(output, TIFFTAG_TILELENGTH, tile_edge) &&
-            TIFFTileSize64(input) == tile_size && TIFFTileSize64(output) == tile_size;
-        row = ok ? g_try_malloc(tile_size) : NULL;
-        ok = row != NULL;
-        for (uint32_t y = 0; y < height && ok; y += tile_edge) {
-            for (uint32_t x = 0; x < width && ok; x += tile_edge) {
-                ok = TIFFReadTile(input, row, x, y, 0, 0) == (tmsize_t)tile_size &&
-                    TIFFWriteTile(output, row, x, y, 0, 0) >= 0;
-            }
-        }
-    } else {
-        unsigned planes = planar == PLANARCONFIG_SEPARATE ? samples : 1;
-        size_t row_size = (size_t)width * (samples / planes) * (depth / 8);
-        ok = TIFFSetField(output, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(output, 0)) &&
-            TIFFScanlineSize64(input) == row_size && TIFFScanlineSize64(output) == row_size;
-        row = ok ? g_try_malloc(row_size) : NULL;
-        ok = row != NULL;
-        for (unsigned plane = 0; plane < planes && ok; plane++) {
-            for (uint32_t y = 0; y < height && ok; y++) {
-                ok = TIFFReadScanline(input, row, y, (uint16_t)plane) == 1 &&
-                    TIFFWriteScanline(output, row, y, (uint16_t)plane) == 1;
-            }
-        }
+    size_t row_size = (size_t)width * samples * (depth / 8);
+    ok = TIFFSetField(output, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(output, 0)) &&
+        TIFFScanlineSize64(input) == row_size && TIFFScanlineSize64(output) == row_size;
+    row = ok ? g_try_malloc(row_size) : NULL;
+    ok = row != NULL;
+    for (uint32_t y = 0; y < height && ok; y++) {
+        ok = TIFFReadScanline(input, row, y, 0) == 1 &&
+            TIFFWriteScanline(output, row, y, 0) == 1;
     }
     ok = ok && TIFFWriteDirectory(output) == 1;
     if (ok) {
@@ -784,7 +725,7 @@ done:
 static bool verify_tiff(const char *path, uint32_t count, int depth, int transfer,
                         const uint32_t *widths, const uint32_t *heights,
                         const uint32_t *metadata_crc, const uint32_t *profile_crc,
-                        uint16_t compression, const char *layout)
+                        uint16_t compression)
 {
     TIFF *file = TIFFOpen(path, "r");
     if (!file) {
@@ -806,7 +747,7 @@ static bool verify_tiff(const char *path, uint32_t count, int depth, int transfe
              TIFFGetField(file, TIFFTAG_PAGENUMBER, &number, &total) &&
              number == index && total == count &&
              TIFFGetFieldDefaulted(file, TIFFTAG_COMPRESSION, &method) &&
-             method == compression && tiff_matches_layout(file, layout) &&
+             method == compression && tiff_matches_layout(file) &&
              TIFFGetFieldDefaulted(file, TIFFTAG_BITSPERSAMPLE, &bits) && bits == depth &&
              TIFFGetFieldDefaulted(file, TIFFTAG_SAMPLEFORMAT, &sample) &&
              sample == (depth == 32 ? SAMPLEFORMAT_IEEEFP : SAMPLEFORMAT_UINT);
@@ -822,7 +763,7 @@ static bool verify_tiff(const char *path, uint32_t count, int depth, int transfe
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
 /** Adds a quantized full-range RGB(A) frame with explicit color and alpha signaling. */
 static bool avif_frame(avifEncoder *encoder, const Raster *raster, int depth,
-                       int transfer, uint32_t delay, const ImageHdrPngMetadata *metadata)
+                       int transfer, uint32_t delay)
 {
     avifImage *image = avifImageCreate(raster->width, raster->height, depth,
                                       AVIF_PIXEL_FORMAT_YUV444);
@@ -834,10 +775,6 @@ static bool avif_frame(avifEncoder *encoder, const Raster *raster, int depth,
     image->transferCharacteristics = (avifTransferCharacteristics)transfer;
     image->matrixCoefficients = AVIF_MATRIX_COEFFICIENTS_IDENTITY;
     image->yuvRange = AVIF_RANGE_FULL;
-    if (metadata && metadata->has_clli) {
-        image->clli.maxCLL = (uint16_t)(image_read_be32(metadata->clli) / 10000);
-        image->clli.maxPALL = (uint16_t)(image_read_be32(metadata->clli + 4) / 10000);
-    }
     avifRGBImage rgb;
     avifRGBImageSetDefaults(&rgb, image);
     rgb.format = AVIF_RGB_FORMAT_RGBA;
@@ -869,8 +806,7 @@ static bool avif_frame(avifEncoder *encoder, const Raster *raster, int depth,
 /** Independently decodes the AVIF output and checks every frame's timing and signal. */
 static bool verify_avif(const char *path, uint32_t width, uint32_t height, int depth,
                         int transfer, uint32_t count, uint32_t loops, const uint32_t *delays,
-                        uint32_t timescale,
-                        const ImageHdrPngMetadata *metadata)
+                        uint32_t timescale)
 {
     avifDecoder *decoder = avifDecoderCreate();
     if (!decoder) {
@@ -893,8 +829,6 @@ static bool verify_avif(const char *path, uint32_t width, uint32_t height, int d
                  AVIF_COLOR_PRIMARIES_BT2020) &&
              decoder->image->transferCharacteristics == transfer &&
              decoder->image->yuvRange == AVIF_RANGE_FULL &&
-             (!metadata || (decoder->image->clli.maxCLL == image_read_be32(metadata->clli) / 10000 &&
-                            decoder->image->clli.maxPALL == image_read_be32(metadata->clli + 4) / 10000)) &&
              decoder->imageTiming.timescale > 0 &&
              decoder->imageTiming.durationInTimescales <= UINT64_MAX / timescale &&
              decoder->imageTiming.timescale <= UINT64_MAX / delays[index] &&
@@ -955,10 +889,9 @@ static bool measure_frame(const Raster *raster, int depth, int transfer,
     ImageHdrPngMetadata *metadata)
 {
     int cll, fall;
-    uint8_t unused[24];
     if (raster->depth != 16 || !image_hdr_light_measure_rgba16(raster->pixels,
         (size_t)raster->width * raster->height, depth, transfer, &cll, &fall) ||
-        !image_codec_hdr_metadata_pack("none", 0, 0, cll, fall, unused, metadata->clli)) {
+        !image_codec_hdr_pack_measured_light(cll, fall, metadata->clli)) {
         return false;
     }
     metadata->has_clli = cll != 0;
@@ -1043,10 +976,9 @@ static bool measure_apng(FILE *input, unsigned count, int transfer,
             average = fall;
         }
     }
-    uint8_t unused[24];
     metadata->has_clli = maximum != 0;
     return fgetc(input) == EOF && !ferror(input) && !fseeko(input, start, SEEK_SET) &&
-        image_codec_hdr_metadata_pack("none", 0, 0, maximum, average, unused, metadata->clli);
+        image_codec_hdr_pack_measured_light(maximum, average, metadata->clli);
 }
 
 /** Resolves the ordinary PNG Deflate setting without accepting arbitrary numeric tokens. */
@@ -1072,29 +1004,24 @@ static int png_compression_level(const char *compression)
 static bool write_sequence(const char *source, const char *target, const char *format,
                            int depth, int transfer, int quality, bool lossless,
                            const char *compression, bool retain_metadata,
-                           const ImageHdrPngMetadata *metadata, bool retain_mastering, bool measure,
-                           bool automatic_hdr)
+                           bool retain_mastering, bool measure, bool automatic_hdr)
 {
     bool apng = !strcmp(format, "png"), tiff = !strcmp(format, "tiff");
     bool jxl = !strcmp(format, "jxl"), heif = !strcmp(format, "heif");
     bool avif = !strcmp(format, "avif");
-    bool independent = (automatic_hdr && (heif || avif)) ||
-        (metadata && (heif || (avif && (metadata->has_mdcv || retain_mastering || measure))));
+    bool selected_metadata = retain_mastering || measure;
 #if defined(IMAGE_CODEC_HEIF_SEQUENCE) || defined(IMAGE_CODEC_AVIF_SEQUENCE)
+    bool independent = (automatic_hdr || selected_metadata) && (heif || avif);
     bool any_optional = false;
 #endif
-    const char *tiff_layout = tiff && tiff_explicit_layout(compression) ? compression : NULL;
     uint16_t tiff_method = tiff ?
-        image_tiff_compression_from_name(tiff_layout ? "deflate" : compression) : 0;
+        image_tiff_compression_from_name(compression) : 0;
     if ((automatic_hdr && ((transfer != 16 && transfer != 18) ||
-        (!apng && !heif && !avif) || retain_metadata || metadata || retain_mastering || measure)) ||
-        (tiff_layout && retain_metadata) || (tiff && !tiff_method) ||
+        (!apng && !heif && !avif) || retain_metadata || selected_metadata)) ||
+        (tiff && !tiff_method) ||
         (apng && png_compression_level(compression) < 0) || !image_sequence_writer_available(format) ||
         (retain_metadata && !tiff) ||
-        (metadata && ((transfer == 13 || transfer == 14) || (!apng && !avif && !heif))) ||
-        (measure && ((!independent && !apng) || transfer == 13 || transfer == 14)) ||
-        (retain_mastering && ((!apng && !heif && !avif) || transfer == 13 || transfer == 14)) ||
-        (retain_mastering && metadata && metadata->has_mdcv) ||
+        (selected_metadata && ((transfer == 13 || transfer == 14) || (!apng && !avif && !heif))) ||
         quality < 1 || quality > 100 ||
         !(transfer == 13 || transfer == 14 || transfer == 16 || transfer == 18) ||
         (tiff && transfer == 14) ||
@@ -1106,12 +1033,8 @@ static bool write_sequence(const char *source, const char *target, const char *f
         return false;
     }
     ImageHdrPngMetadata retained = {0};
-    if ((retain_mastering || measure || automatic_hdr) && apng) {
-        if (metadata) {
-            retained = *metadata;
-        }
-        metadata = &retained;
-    }
+    const ImageHdrPngMetadata *metadata = apng && (selected_metadata || automatic_hdr) ?
+        &retained : NULL;
     FILE *input = fopen(source, "rb"), *output = NULL;
     TIFF *pages = NULL;
 #ifdef IMAGE_CODEC_JXL_SEQUENCE
@@ -1214,7 +1137,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
         if (tiff) {
             ok = tiff_page(pages, input, length, depth, transfer, tiff_method, index, count,
                            &total_pixels, &widths[index], &heights[index], retain_metadata,
-                           &metadata_crc[index], &profile_crc[index], tiff_layout, target);
+                           &metadata_crc[index], &profile_crc[index], target);
         } else if (apng) {
             ok = normalize_apng_delay(&delays[index], rational) &&
                 (!retain_mastering || retain_record_mastering(input, length, transfer,
@@ -1230,7 +1153,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
                     ok = read_automatic_metadata(input, length, transfer, &sample_frames[index]);
                 } else {
                     ok = image_codec_hdr_png_metadata_record(input, length, &sample_frames[index]) &&
-                        image_codec_hdr_match_item_metadata(&sample_frames[index], metadata,
+                        image_codec_hdr_validate_staged_item(&sample_frames[index],
                             transfer, retain_mastering);
                 }
             }
@@ -1281,8 +1204,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
 #endif
                 } else if (ok) {
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
-                    ok = avif_frame(encoder, &raster, depth, transfer, delays[index],
-                        independent ? NULL : metadata);
+                    ok = avif_frame(encoder, &raster, depth, transfer, delays[index]);
 #else
                     ok = false;
 #endif
@@ -1353,7 +1275,7 @@ static bool write_sequence(const char *source, const char *target, const char *f
 #ifdef IMAGE_CODEC_HEIF_SEQUENCE
     if (ok && heif) {
         ok = heif_writer && image_heif_sequence_finish(heif_writer, target, count, delays,
-            (metadata || (automatic_hdr && any_optional)) ? sample_frames : NULL);
+            (selected_metadata || (automatic_hdr && any_optional)) ? sample_frames : NULL);
     }
 #endif
     if (ok) {
@@ -1367,11 +1289,11 @@ static bool write_sequence(const char *source, const char *target, const char *f
                              metadata);
         } else if (tiff) {
             ok = verify_tiff(target, count, depth, transfer, widths, heights, metadata_crc,
-                             profile_crc, tiff_method, tiff_layout);
+                             profile_crc, tiff_method);
         } else if (!jxl && !heif) {
 #ifdef IMAGE_CODEC_AVIF_SEQUENCE
             ok = verify_avif(target, width, height, depth, transfer, count, loops, delays,
-                timescale, independent ? NULL : metadata);
+                timescale);
 #endif
         }
     }
@@ -1403,7 +1325,7 @@ bool image_sequence_write_automatic_hdr(const char *source, const char *target,
     const char *compression)
 {
     return write_sequence(source, target, format, depth, transfer, quality, lossless,
-                          compression, false, NULL, false, false, true);
+                          compression, false, false, false, true);
 }
 
 /** Preserves the existing sequence writer with optional TIFF descriptive metadata. */
@@ -1412,31 +1334,19 @@ bool image_sequence_write_metadata(const char *source, const char *target, const
                                    const char *compression, bool retain_metadata)
 {
     return write_sequence(source, target, format, depth, transfer, quality, lossless,
-                          compression, retain_metadata, NULL, false, false, false);
+                          compression, retain_metadata, false, false, false);
 }
 
-/** Writes caller-supplied sequence-wide mastering and content-light metadata. */
+/** Measures sequence-wide APNG content light. */
 bool image_sequence_write_apng_hdr(const char *source, const char *target, int transfer,
-                                   const char *compression, const char *display,
-                                   double minimum, double maximum, int cll, int fall)
+                                   const char *compression, bool measure)
 {
-    ImageHdrPngMetadata metadata = {0};
-    bool measure = cll == -1 && fall == -1;
-    if (measure) {
-        cll = fall = 0;
-    }
     if ((transfer != 16 && transfer != 18) || !compression ||
         png_compression_level(compression) < 0) {
         return false;
     }
-    if (!image_codec_hdr_metadata_pack(display, minimum, maximum, cll, fall,
-                                       metadata.mdcv, metadata.clli)) {
-        return false;
-    }
-    metadata.has_mdcv = strcmp(display, "none") != 0;
-    metadata.has_clli = cll != 0;
     return write_sequence(source, target, "png", 16, transfer, 100, false,
-                          compression, false, &metadata, false, measure, false);
+                          compression, false, false, measure, false);
 }
 
 /** Checks the opt-in qualification gate and actual AVIF codec availability. */
@@ -1449,81 +1359,41 @@ bool image_sequence_avif_hdr_available(void)
 #endif
 }
 
-/** Writes verified sequence-wide AVIF content-light values, never source measurements. */
-bool image_sequence_write_avif_hdr(const char *source, const char *target, int depth,
-                                   int transfer, int quality, int cll, int fall)
-{
-    ImageHdrPngMetadata metadata = {0};
-    if (!image_sequence_avif_hdr_available() ||
-        (transfer != 16 && transfer != 18) || (depth != 10 && depth != 12) ||
-        !image_codec_hdr_metadata_pack("none", 0, 0, cll, fall, metadata.mdcv, metadata.clli)) {
-        return false;
-    }
-    metadata.has_clli = cll != 0;
-    return write_sequence(source, target, "avif", depth, transfer, quality, false,
-                          "deflate", false, &metadata, false, false, false);
-}
-
-/** Writes explicit or independently retained mastering metadata for each AVIF sample. */
+/** Writes measured light or independently retained mastering metadata for each AVIF sample. */
 bool image_sequence_write_avif_frames_hdr(const char *source, const char *target, int depth,
-    int transfer, int quality, const char *display, double minimum, double maximum,
-    int cll, int fall, bool retain_mastering)
+    int transfer, int quality, bool measure, bool retain_mastering)
 {
-    ImageHdrPngMetadata metadata = {0};
-    bool measure = cll == -1 && fall == -1;
-    if (measure) {
-        cll = fall = 0;
-    }
-    if (!image_sequence_avif_hdr_available() || (transfer != 16 && transfer != 18) || (depth != 10 && depth != 12) ||
-        !image_codec_hdr_metadata_pack(display, minimum, maximum, cll, fall,
-            metadata.mdcv, metadata.clli)) {
+    if ((!retain_mastering && !measure) || !image_sequence_avif_hdr_available() ||
+        (transfer != 16 && transfer != 18) || (depth != 10 && depth != 12)) {
         return false;
     }
-    metadata.has_mdcv = strcmp(display, "none") != 0;
-    metadata.has_clli = cll != 0;
     return write_sequence(source, target, "avif", depth, transfer, quality, false,
-        "deflate", false, &metadata, retain_mastering, measure, false);
+        "deflate", false, retain_mastering, measure, false);
 }
 
-/** Writes explicit or independently retained mastering metadata for each HEIF sample. */
+/** Writes measured light or independently retained mastering metadata for each HEIF sample. */
 bool image_sequence_write_heif_hdr(const char *source, const char *target, int depth,
-    int transfer, int quality, const char *display, double minimum, double maximum,
-    int cll, int fall, bool retain_mastering)
+    int transfer, int quality, bool measure, bool retain_mastering)
 {
-    ImageHdrPngMetadata metadata = {0};
-    bool measure = cll == -1 && fall == -1;
-    if (measure) {
-        cll = fall = 0;
-    }
-    if ((transfer != 16 && transfer != 18) || (depth != 10 && depth != 12) ||
-        !image_codec_hdr_metadata_pack(display, minimum, maximum, cll, fall,
-            metadata.mdcv, metadata.clli)) {
+    if ((!retain_mastering && !measure) || (transfer != 16 && transfer != 18) ||
+        (depth != 10 && depth != 12)) {
         return false;
     }
-    metadata.has_mdcv = strcmp(display, "none") != 0;
-    metadata.has_clli = cll != 0;
     return write_sequence(source, target, "heif", depth, transfer, quality, false,
-        "deflate", false, &metadata, retain_mastering, measure, false);
+        "deflate", false, retain_mastering, measure, false);
 }
 
 /** Assembles HDR APNG retaining exact mastering bytes, never source content-light values. */
 bool image_sequence_write_apng_retaining_mastering(const char *source, const char *target,
                                                     int transfer, const char *compression,
-                                                    int cll, int fall)
+                                                    bool measure)
 {
-    ImageHdrPngMetadata metadata = {0};
-    bool measure = cll == -1 && fall == -1;
-    if (measure) {
-        cll = fall = 0;
-    }
     if ((transfer != 16 && transfer != 18) || !compression ||
-        png_compression_level(compression) < 0 ||
-        !image_codec_hdr_metadata_pack("none", 0, 0, cll, fall, metadata.mdcv, metadata.clli)) {
+        png_compression_level(compression) < 0) {
         return false;
     }
-    metadata.has_clli = cll != 0;
     return write_sequence(source, target, "png", 16, transfer, 100, false,
-                          compression, false, &metadata, true, measure, false);
+                          compression, false, true, measure, false);
 }
 
 /** Preserves the original sequence writer contract with descriptive metadata removed. */

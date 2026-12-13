@@ -266,15 +266,16 @@ namespace ImageKit {
         }
 
         /** Adds normalized metadata fields to the decoder probe. */
-        internal static void update_probe_metadata (string source, DecodeSettings options,
-                                                    int hdr_hint, ImageProbe probe,
+        internal static void update_probe_metadata (string source, DecodeOptions options,
+                                                    ImageProbe probe,
                                                     Vips.Image? prepared) throws Error {
-            var metadata = read (source, options.page, hdr_hint, probe, prepared);
+            var metadata = read (source, options.page, options.source_hdr, probe, prepared);
             metadata.set_int_member ("source-bit-depth", probe.source_bit_depth);
             metadata.set_int_member ("effective-bit-depth", probe.depth);
             metadata.set_int_member ("pixel-buffer-bit-depth", 32);
             metadata.set_boolean_member ("alpha", probe.has_alpha);
-            metadata.set_boolean_member ("embedded-preview", probe.raw && options.raw_preview_only);
+            // Probe and document decoding never select the thumbnail-only RAW preview.
+            metadata.set_boolean_member ("embedded-preview", false);
             var node = new Json.Node (Json.NodeType.OBJECT);
             node.set_object (metadata);
             var generator = new Json.Generator ();

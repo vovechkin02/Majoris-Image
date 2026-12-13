@@ -1,12 +1,12 @@
 namespace ImageKit {
     /** Private typed processing settings with explicit worker field serialization. */
     internal sealed class EncoderSettings : Object {
-        /** Selected encoder descriptor; null represents an invalid legacy identifier. */
+        /** Selected encoder descriptor; null represents an invalid format identifier. */
         private EncoderFormat? selected_format;
         /** Original alias or rejected token, only when it differs from the canonical identity. */
         private string? format_alias;
 
-        /** Compatibility spelling for native codec tokens and legacy alias handling. */
+        /** Native codec token, including recognized format aliases. */
         internal string format {
             owned get {
                 return format_alias ?? (selected_format != null ? selected_format.id : "png");
@@ -23,7 +23,7 @@ namespace ImageKit {
             }
         }
 
-        /** Returns the selected encoder, rejecting an invalid legacy identifier. */
+        /** Returns the selected encoder, rejecting an invalid format identifier. */
         internal EncoderFormat descriptor () throws Error {
             if (selected_format == null) {
                 if (format_alias != null) {
@@ -47,69 +47,34 @@ namespace ImageKit {
         internal int quality = 90;
         /** Requested bits per sample; zero selects automatic precision (source-aware for fidelity stills). */
         internal int bit_depth = 16;
-        /** Output resizing factor; 1 keeps the source scale. */
-        internal double scale = 1;
-        /** Requested output width in pixels; zero leaves the width unconstrained. */
-        internal int width;
-        /** Requested output height in pixels; zero leaves the height unconstrained. */
-        internal int height;
         /** Authoritative profile choice. */
         private EncoderColorProfile profile_value = EncoderColorProfile.SOURCE;
         /** Authoritative metadata choice. */
-        private ExportMetadataMode metadata_value = ExportMetadataMode.PRESERVE;
+        private ExportMetadataMode metadata_value = ExportMetadataMode.NATIVE_PRESERVE;
         /** Retain approved page-local TIFF metadata instead of container-wide tags. */
         internal bool retain_page_metadata;
         /** Retain exact source HDR mastering-display metadata, not stale content-light values. */
         internal bool retain_hdr_mastering;
-        /** Legacy HDR switch, used only when dynamic_range is "legacy". */
-        internal bool hdr;
+        /** Whether the resolved output uses HDR samples. */
+        internal bool hdr { get { return dynamic_range_value == ExportRangeMode.HDR; } }
         /** Authoritative dynamic range choice. */
-        private ExportRangeMode dynamic_range_value = ExportRangeMode.LEGACY;
-        /** Authoritative hdr representation choice. */
-        private HdrRepresentation hdr_representation_value = HdrRepresentation.LEGACY;
-        /** Authoritative mastering display choice. */
-        private MasteringDisplay mastering_display_value = MasteringDisplay.NONE;
-        /** Minimum mastering-display luminance in nits. */
-        internal double mastering_min_nits;
-        /** Maximum mastering-display luminance in nits. */
-        internal double mastering_max_nits;
-        /** Maximum content light in nits; zero omits it, -1 with MaxFALL measures it. */
-        internal int max_cll_nits;
-        /** Maximum frame-average light in nits; zero omits it, -1 with MaxCLL measures it. */
-        internal int max_fall_nits;
+        private ExportRangeMode dynamic_range_value = ExportRangeMode.SDR;
+        /** Authoritative HDR representation choice. */
+        private HdrRepresentation hdr_representation_value = HdrRepresentation.NONE;
+        /** Recalculate content-light measurements from the final encoded samples. */
+        internal bool measure_hdr_light;
         /** Authoritative alpha mode choice. */
-        private ExportAlphaMode alpha_mode_value = ExportAlphaMode.LEGACY;
+        private ExportAlphaMode alpha_mode_value = ExportAlphaMode.PRESERVE;
         /** Composite background red, encoded sRGB in the inclusive range 0 to 1. */
         internal double background_red;
         /** Composite background green, encoded sRGB in the inclusive range 0 to 1. */
         internal double background_green;
         /** Composite background blue, encoded sRGB in the inclusive range 0 to 1. */
         internal double background_blue;
-        /** Authoritative tone mode choice. */
-        private ToneMappingMode tone_mode_value = ToneMappingMode.AUTOMATIC;
         /** Request lossless output where the selected encoder supports it. */
         internal bool lossless;
-        /** Whether output resizing preserves the source aspect ratio. */
-        internal bool maintain_aspect = true;
         /** Output compression setting; supported values depend on the format. */
         internal string compression = "deflate";
-#if PRIVATE_CODEC_TESTS
-        /**
-         * Creates ordinary image-conversion settings without changing the ABI 5 defaults.
-         * Preserves source range and continuous alpha, selects source-aware precision, and
-         * retains descriptive metadata on compatible paths. Set fidelity-sdr to explicitly
-         * permit tone mapping, or composite with a chosen background for opaque formats.
-         */
-        internal static EncoderSettings for_conversion (string format) {
-            var settings = new EncoderSettings ();
-            settings.format = format.down ();
-            if (settings.format == "apng") {
-                settings.format = "png";
-            }
-            settings.apply_conversion_defaults ();
-            return settings;
-        }
-#endif
 
 #if CORE_WORKER_CLIENT
         /** Creates an ordinary conversion directly from a resolved typed format. */
@@ -124,31 +89,13 @@ namespace ImageKit {
 #if CORE_WORKER_CLIENT
         /** Applies ordinary fidelity defaults without a protocol-token round trip. */
         private void apply_conversion_defaults () {
-            set_range_mode (ExportRangeMode.FIDELITY);
+            set_range_mode (ExportRangeMode.REQUEST_AUTOMATIC);
             bit_depth = 0;
             set_alpha_policy (ExportAlphaMode.PRESERVE);
-            set_metadata_mode (ExportMetadataMode.COMPATIBLE);
-            // Preserve legacy factory behavior for aliases as well as canonical identities.
+            set_metadata_mode (ExportMetadataMode.PRESERVE);
+            // Default to lossless output where the ordinary encoder supports it.
             lossless = format in new string[] { "png", "apng", "tiff", "tif",
                 "webp", "jxl", "jp2", "j2k", "exr", "pfm" };
-        }
-#endif
-
-#if CORE_WORKER_CLIENT
-        /**
-         * Creates fidelity-first settings from the destination basename, without accessing it.
-         * A recognized extension is required; aliases are resolved to the canonical encoder.
-         * Explicitly select convert_to_sdr to permit HDR tone mapping. Codec availability and
-         * source-specific fidelity constraints are still checked by the encoder.
-         */
-        internal static EncoderSettings for_destination (File destination, bool convert_to_sdr = false)
-                                                     throws Error {
-            var target = EncoderFormat.for_destination (destination);
-            var settings = for_format (target);
-            if (convert_to_sdr) {
-                settings.set_range_mode (ExportRangeMode.FIDELITY_SDR);
-            }
-            return settings;
         }
 #endif
 
@@ -199,29 +146,6 @@ namespace ImageKit {
             hdr_representation_value = mode;
         }
 
-        /** Returns the typed mastering_display choice. */
-        internal MasteringDisplay mastering_mode () {
-            return mastering_display_value;
-        }
-
-        /** Assigns the typed mastering_display choice. */
-        internal void set_mastering_mode (MasteringDisplay mode) {
-            mastering_display_value = mode;
-        }
-
-
-#if !CORE_WORKER_CLIENT && !WORKER_PROCESS
-        /** Sets the validated tone policy directly. */
-        internal void set_tone_mapping (ToneMappingMode mode) {
-            tone_mode_value = mode;
-        }
-#endif
-
-        /** Returns the validated export tone policy without applying decode fallback. */
-        internal ToneMappingMode tone_mapping () {
-            return tone_mode_value;
-        }
-
         /** Returns the typed range choice. */
         internal ExportRangeMode range_mode () {
             return dynamic_range_value;
@@ -237,81 +161,18 @@ namespace ImageKit {
             return alpha_mode_value;
         }
 
+#if !WORKER_PROCESS
         /** Updates the typed alpha choice. */
         internal void set_alpha_policy (ExportAlphaMode mode) {
             alpha_mode_value = mode;
         }
+#endif
 
         /** Identifies Core-only policies that must be negotiated before worker serialization. */
         internal bool uses_conversion_policy () {
-            return range_mode () == ExportRangeMode.FIDELITY || range_mode () == ExportRangeMode.FIDELITY_SDR;
+            return range_mode () in new ExportRangeMode[] { ExportRangeMode.REQUEST_AUTOMATIC,
+                ExportRangeMode.REQUEST_SDR, ExportRangeMode.REQUEST_HDR };
         }
-
-#if PRIVATE_CODEC_TESTS || (!CORE_WORKER_CLIENT && !WORKER_PROCESS)
-        /** Parses private regression options once into a private independent processing request. */
-        internal static EncoderSettings from_legacy (ExportOptions legacy) {
-            var result = new EncoderSettings ();
-            result.format = legacy.format ?? "";
-            result.quality = legacy.quality;
-            result.bit_depth = legacy.bit_depth;
-            result.scale = legacy.scale;
-            result.width = legacy.width;
-            result.height = legacy.height;
-            result.profile_value = EncoderColorProfile.from_token (legacy.profile ?? "");
-            result.metadata_value = ExportMetadataMode.from_token (legacy.metadata ?? "");
-            result.retain_page_metadata = legacy.retain_page_metadata;
-            result.retain_hdr_mastering = legacy.retain_hdr_mastering;
-            result.hdr = legacy.hdr;
-            result.dynamic_range_value = ExportRangeMode.from_token (legacy.dynamic_range ?? "");
-            result.hdr_representation_value = HdrRepresentation.from_token (legacy.hdr_representation ?? "");
-            result.mastering_display_value = MasteringDisplay.from_token (legacy.mastering_display ?? "");
-            result.mastering_min_nits = legacy.mastering_min_nits;
-            result.mastering_max_nits = legacy.mastering_max_nits;
-            result.max_cll_nits = legacy.max_cll_nits;
-            result.max_fall_nits = legacy.max_fall_nits;
-            result.alpha_mode_value = ExportAlphaMode.from_token (legacy.alpha_mode ?? "");
-            result.background_red = legacy.background_red;
-            result.background_green = legacy.background_green;
-            result.background_blue = legacy.background_blue;
-            result.tone_mode_value = ToneMappingMode.from_token (legacy.tone_mode ?? "");
-            result.lossless = legacy.lossless;
-            result.maintain_aspect = legacy.maintain_aspect;
-            result.compression = legacy.compression ?? "";
-            return result;
-        }
-
-        /** Converts typed settings to the private codec regression adapter. */
-        internal ExportOptions to_legacy () {
-            var result = new ExportOptions ();
-            result.format = format;
-            result.quality = quality;
-            result.bit_depth = bit_depth;
-            result.scale = scale;
-            result.width = width;
-            result.height = height;
-            result.profile = profile_value.token ();
-            result.metadata = metadata_value.token ();
-            result.retain_page_metadata = retain_page_metadata;
-            result.retain_hdr_mastering = retain_hdr_mastering;
-            result.hdr = hdr;
-            result.dynamic_range = dynamic_range_value.token ();
-            result.hdr_representation = hdr_representation_value.token ();
-            result.mastering_display = mastering_display_value.token ();
-            result.mastering_min_nits = mastering_min_nits;
-            result.mastering_max_nits = mastering_max_nits;
-            result.max_cll_nits = max_cll_nits;
-            result.max_fall_nits = max_fall_nits;
-            result.alpha_mode = alpha_mode_value.token ();
-            result.background_red = background_red;
-            result.background_green = background_green;
-            result.background_blue = background_blue;
-            result.tone_mode = tone_mode_value.token ();
-            result.lossless = lossless;
-            result.maintain_aspect = maintain_aspect;
-            result.compression = compression;
-            return result;
-        }
-#endif
 
 #if !WORKER_PROCESS
         /** Serializes typed settings directly into the worker export object. */
@@ -320,28 +181,19 @@ namespace ImageKit {
             fields.set_string_member ("format", format);
             fields.set_int_member ("quality", quality);
             fields.set_int_member ("bit-depth", bit_depth);
-            fields.set_double_member ("scale", scale);
-            fields.set_int_member ("width", width);
-            fields.set_int_member ("height", height);
             fields.set_string_member ("profile", profile_value.token ());
             fields.set_string_member ("metadata", metadata_value.token ());
             fields.set_boolean_member ("retain-page-metadata", retain_page_metadata);
             fields.set_boolean_member ("retain-hdr-mastering", retain_hdr_mastering);
-            fields.set_boolean_member ("hdr", hdr);
             fields.set_string_member ("dynamic-range", dynamic_range_value.token ());
             fields.set_string_member ("hdr-representation", hdr_representation_value.token ());
-            fields.set_string_member ("mastering-display", mastering_display_value.token ());
-            fields.set_double_member ("mastering-min-nits", mastering_min_nits);
-            fields.set_double_member ("mastering-max-nits", mastering_max_nits);
-            fields.set_int_member ("max-cll-nits", max_cll_nits);
-            fields.set_int_member ("max-fall-nits", max_fall_nits);
+            fields.set_boolean_member ("measure-hdr-light", measure_hdr_light);
+
             fields.set_string_member ("alpha-mode", alpha_mode_value.token ());
             fields.set_double_member ("background-red", background_red);
             fields.set_double_member ("background-green", background_green);
             fields.set_double_member ("background-blue", background_blue);
-            fields.set_string_member ("tone-mode", tone_mode_value.token ());
             fields.set_boolean_member ("lossless", lossless);
-            fields.set_boolean_member ("maintain-aspect", maintain_aspect);
             fields.set_string_member ("compression", compression);
             return fields;
         }
@@ -353,96 +205,46 @@ namespace ImageKit {
             foreach (var key in new string[] { "sequence-loop-count", "sequence-timing",
                 "sequence-duration-ms", "jxl-min-nits", "jxl-linear-below",
                 "jxl-relative-to-max-display", "reference-white-nits", "peak-luminance-nits",
-                "hdr-gamut-policy" }) {
+                "hdr-gamut-policy", "scale", "width", "height", "maintain-aspect",
+                "mastering-display", "mastering-min-nits", "mastering-max-nits",
+                "max-cll-nits", "max-fall-nits", "hdr" }) {
                 if (fields.has_member (key)) {
-                    throw new ImageError.DECODE ("Specialist timing, tone, gamut and luminance authoring was retired");
+                    throw new ImageError.DECODE ("Specialist authoring and export resizing were retired");
                 }
             }
             var result = new EncoderSettings ();
-            if (fields.has_member ("format")) {
-                result.format = read_string (fields, "format");
-            }
-            if (fields.has_member ("quality")) {
-                result.quality = read_integer (fields, "quality");
-            }
-            if (fields.has_member ("bit-depth")) {
-                result.bit_depth = read_integer (fields, "bit-depth");
-            }
-            if (fields.has_member ("scale")) {
-                result.scale = read_number (fields, "scale");
-            }
-            if (fields.has_member ("width")) {
-                result.width = read_integer (fields, "width");
-            }
-            if (fields.has_member ("height")) {
-                result.height = read_integer (fields, "height");
-            }
-            if (fields.has_member ("profile")) {
-                result.profile_value = EncoderColorProfile.from_token (read_string (fields, "profile"));
-            }
-            if (fields.has_member ("metadata")) {
-                result.metadata_value = ExportMetadataMode.from_token (read_string (fields, "metadata"));
-            }
-            if (fields.has_member ("retain-page-metadata")) {
-                result.retain_page_metadata = read_boolean (fields, "retain-page-metadata");
-            }
-            if (fields.has_member ("retain-hdr-mastering")) {
-                result.retain_hdr_mastering = read_boolean (fields, "retain-hdr-mastering");
-            }
-            if (fields.has_member ("hdr")) {
-                result.hdr = read_boolean (fields, "hdr");
-            }
-            if (fields.has_member ("dynamic-range")) {
-                result.dynamic_range_value = ExportRangeMode.from_token (read_string (fields, "dynamic-range"));
-            }
-            if (fields.has_member ("hdr-representation")) {
-                result.hdr_representation_value = HdrRepresentation.from_token (read_string (fields, "hdr-representation"));
-            }
-            if (fields.has_member ("mastering-display")) {
-                result.mastering_display_value = MasteringDisplay.from_token (read_string (fields, "mastering-display"));
-            }
-            if (fields.has_member ("mastering-min-nits")) {
-                result.mastering_min_nits = read_number (fields, "mastering-min-nits");
-            }
-            if (fields.has_member ("mastering-max-nits")) {
-                result.mastering_max_nits = read_number (fields, "mastering-max-nits");
-            }
-            if (fields.has_member ("max-cll-nits")) {
-                result.max_cll_nits = read_integer (fields, "max-cll-nits");
-            }
-            if (fields.has_member ("max-fall-nits")) {
-                result.max_fall_nits = read_integer (fields, "max-fall-nits");
-            }
-            if (fields.has_member ("alpha-mode")) {
-                result.alpha_mode_value = ExportAlphaMode.from_token (read_string (fields, "alpha-mode"));
-            }
-            if (fields.has_member ("background-red")) {
-                result.background_red = read_number (fields, "background-red");
-            }
-            if (fields.has_member ("background-green")) {
-                result.background_green = read_number (fields, "background-green");
-            }
-            if (fields.has_member ("background-blue")) {
-                result.background_blue = read_number (fields, "background-blue");
-            }
-            if (fields.has_member ("tone-mode")) {
-                result.tone_mode_value = ToneMappingMode.from_token (read_string (fields, "tone-mode"));
-            }
-            if (fields.has_member ("lossless")) {
-                result.lossless = read_boolean (fields, "lossless");
-            }
-            if (fields.has_member ("maintain-aspect")) {
-                result.maintain_aspect = read_boolean (fields, "maintain-aspect");
-            }
-            if (fields.has_member ("compression")) {
-                result.compression = read_string (fields, "compression");
+            result.format = read_string (fields, "format");
+            result.quality = read_integer (fields, "quality");
+            result.bit_depth = read_integer (fields, "bit-depth");
+            result.profile_value = EncoderColorProfile.from_token (read_string (fields, "profile"));
+            result.metadata_value = ExportMetadataMode.from_token (read_string (fields, "metadata"));
+            result.retain_page_metadata = read_boolean (fields, "retain-page-metadata");
+            result.retain_hdr_mastering = read_boolean (fields, "retain-hdr-mastering");
+            result.dynamic_range_value = ExportRangeMode.from_token (read_string (fields, "dynamic-range"));
+            result.hdr_representation_value = HdrRepresentation.from_token (read_string (fields, "hdr-representation"));
+            result.measure_hdr_light = read_boolean (fields, "measure-hdr-light");
+
+            result.alpha_mode_value = ExportAlphaMode.from_token (read_string (fields, "alpha-mode"));
+            result.background_red = read_number (fields, "background-red");
+            result.background_green = read_number (fields, "background-green");
+            result.background_blue = read_number (fields, "background-blue");
+            result.lossless = read_boolean (fields, "lossless");
+            result.compression = read_string (fields, "compression");
+            if (result.range_mode () == ExportRangeMode.INVALID ||
+                result.get_alpha_policy () == ExportAlphaMode.INVALID ||
+                result.metadata_mode () == ExportMetadataMode.INVALID ||
+                result.color_profile () == EncoderColorProfile.INVALID ||
+                result.representation_mode () == HdrRepresentation.INVALID ||
+                (result.hdr && result.representation_mode () == HdrRepresentation.NONE) ||
+                (!result.hdr && result.representation_mode () != HdrRepresentation.NONE)) {
+                throw new ImageError.DECODE ("Invalid or unresolved encoder policy");
             }
             return result;
         }
 
         /** Reads a required scalar, rejecting null and structured values. */
         private static unowned Json.Node read_scalar (Json.Object fields, string key) throws Error {
-            unowned Json.Node? node = fields.get_member (key);
+            unowned Json.Node? node = fields.has_member (key) ? fields.get_member (key) : null;
             if (node == null || node.get_node_type () != Json.NodeType.VALUE) {
                 throw new ImageError.DECODE ("Invalid encoder request field: " + key);
             }
@@ -498,28 +300,19 @@ namespace ImageKit {
             copy.format_alias = format_alias;
             copy.quality = quality;
             copy.bit_depth = bit_depth;
-            copy.scale = scale;
-            copy.width = width;
-            copy.height = height;
             copy.profile_value = profile_value;
             copy.metadata_value = metadata_value;
             copy.retain_page_metadata = retain_page_metadata;
             copy.retain_hdr_mastering = retain_hdr_mastering;
-            copy.hdr = hdr;
             copy.dynamic_range_value = dynamic_range_value;
             copy.hdr_representation_value = hdr_representation_value;
-            copy.mastering_display_value = mastering_display_value;
-            copy.mastering_min_nits = mastering_min_nits;
-            copy.mastering_max_nits = mastering_max_nits;
-            copy.max_cll_nits = max_cll_nits;
-            copy.max_fall_nits = max_fall_nits;
+            copy.measure_hdr_light = measure_hdr_light;
+
             copy.alpha_mode_value = alpha_mode_value;
             copy.background_red = background_red;
             copy.background_green = background_green;
             copy.background_blue = background_blue;
-            copy.tone_mode_value = tone_mode_value;
             copy.lossless = lossless;
-            copy.maintain_aspect = maintain_aspect;
             copy.compression = compression;
             return copy;
         }
@@ -531,12 +324,11 @@ namespace ImageKit {
         internal void validate () throws Error {
             if (quality < 1 || quality > 100 || !(bit_depth in new int[] {
                 0, 1, 8, 10, 12, 16, 32
-            }) || !scale.is_finite () || scale <= 0 || scale > 8 || width < 0 || height < 0) {
+            })) {
                 throw new ImageError.EXPORT (_("Invalid export options."));
             }
             if (range_mode () == ExportRangeMode.INVALID ||
                 get_alpha_policy () == ExportAlphaMode.INVALID ||
-                tone_mapping () == ToneMappingMode.INVALID ||
                 metadata_mode () == ExportMetadataMode.INVALID || !valid_background (background_red) ||
                 !valid_background (background_green) || !valid_background (background_blue)) {
                 throw new ImageError.EXPORT (_("Invalid export policy."));
@@ -548,21 +340,17 @@ namespace ImageKit {
                 !(format.down () in new string[] { "tif", "tiff" })) ||
                 retain_hdr_mastering && (!(format.down () in new string[] {
                     "png", "heif", "heic", "avif", "tiff", "tif" }) ||
-                    mastering_mode () != MasteringDisplay.NONE || retain_page_metadata)) {
+                    retain_page_metadata)) {
                 throw new ImageError.EXPORT ("Incompatible source metadata retention policy");
             }
             // Reject retired authoring before a fidelity plan or worker stages source pixels.
             if (compression == "generate-mipmaps" || compression.has_prefix ("generate-mipmaps-")) {
                 throw new ImageError.EXPORT ("Generating texture mipmaps was retired; export an existing image or texture surface instead");
             }
-            validate_hdr_metadata ();
             var capability = descriptor ();
             if (uses_conversion_policy ()) {
 #if CORE_WORKER_CLIENT
                 // Actual source-dependent checks happen in the registry before dispatch.
-                if (hdr || get_alpha_policy () == ExportAlphaMode.LEGACY) {
-                    throw new ImageError.EXPORT ("Fidelity conversion requires an explicit alpha policy and no legacy HDR switch");
-                }
                 capability.validate_conversion (this);
 #else
                 throw new ImageError.EXPORT ("Unresolved Core conversion policy");
@@ -588,66 +376,11 @@ namespace ImageKit {
             return -1;
         }
 
-        /** Identifies static HDR metadata explicitly supplied by the caller. */
-        internal bool has_hdr_metadata () {
-            return mastering_mode () != MasteringDisplay.NONE || mastering_min_nits != 0 ||
-                mastering_max_nits != 0 || max_cll_nits != 0 || max_fall_nits != 0;
-        }
-
-        /** Selects automatic measurement only when both fields request it. */
-        internal bool measures_hdr_light () {
-            return max_cll_nits == -1 && max_fall_nits == -1;
-        }
-
-        /** Validates metadata ranges and the explicit automatic measurement policy. */
-        private void validate_hdr_metadata () throws Error {
-            if (mastering_mode () == MasteringDisplay.INVALID ||
-                !mastering_min_nits.is_finite () || !mastering_max_nits.is_finite () ||
-                mastering_min_nits < 0 || mastering_max_nits > 10000 ||
-                (mastering_mode () == MasteringDisplay.NONE ? mastering_min_nits != 0 || mastering_max_nits != 0 :
-                    mastering_max_nits < 1 || mastering_min_nits >= mastering_max_nits ||
-                    (mastering_min_nits > 0 && mastering_min_nits < 0.0001)) ||
-                (!measures_hdr_light () && (max_cll_nits < 0 || max_cll_nits > 10000 ||
-                    max_fall_nits < 0 || max_fall_nits > max_cll_nits ||
-                    ((max_cll_nits == 0) != (max_fall_nits == 0))))) {
-                throw new ImageError.EXPORT ("Invalid static HDR metadata policy");
-            }
-        }
-
-        /** Marks the new direct HDR modes and policies that require wire version 8. */
+        /** Identifies direct HDR modes requiring extended metadata handling. */
         internal bool requires_extended_hdr_protocol () {
-            return has_hdr_metadata () ||
+            return measure_hdr_light ||
                 ((representation_mode () == HdrRepresentation.PQ || representation_mode () == HdrRepresentation.HLG) &&
                     (format.down () in new string[] { "jxl", "tif", "tiff" }));
-        }
-
-        /** Marks policies that an older worker would silently ignore or misinterpret. */
-        internal bool requires_policy_protocol () {
-            return range_mode () != ExportRangeMode.LEGACY || get_alpha_policy () != ExportAlphaMode.LEGACY || bit_depth == 0 ||
-                color_profile () == EncoderColorProfile.LINEAR_SRGB ||
-                color_profile () == EncoderColorProfile.REC2020 ||
-                color_profile () == EncoderColorProfile.REC2020_SDR ||
-                metadata_mode () == ExportMetadataMode.COMPATIBLE;
-        }
-
-        /** Identifies HLG-base gain maps that require worker protocol 15. */
-        internal bool uses_hlg_gain_map_profile () {
-            return representation_mode () == HdrRepresentation.GAIN_MAP_HLG_BASE ||
-                representation_mode () == HdrRepresentation.GAIN_MAP_HLG_BASE_RGB;
-        }
-
-        /** Identifies JPEG XL gain-map profiles that require worker protocol 14 or newer. */
-        internal bool uses_extended_gain_map_profile () {
-            switch (representation_mode ()) {
-                case HdrRepresentation.GAIN_MAP_HDR_BASE:
-                case HdrRepresentation.GAIN_MAP_RGB:
-                case HdrRepresentation.GAIN_MAP_HDR_BASE_RGB:
-                case HdrRepresentation.GAIN_MAP_HLG_BASE:
-                case HdrRepresentation.GAIN_MAP_HLG_BASE_RGB:
-                    return true;
-                default:
-                    return false;
-            }
         }
 
         /** Returns the existing worker output suffix, including the Ultra HDR JPEG carrier. */
@@ -655,17 +388,9 @@ namespace ImageKit {
             return format == "uhdr" ? "jpg" : format;
         }
 
-        /** Requires a worker that understands the selected HDR representation. */
-        internal bool requires_hdr_protocol () {
-            return requires_extended_hdr_protocol () || representation_mode () != HdrRepresentation.LEGACY ||
-                (format == "png" &&
-                (range_mode () == ExportRangeMode.PRESERVE || output_hdr (false)));
-        }
-
-        /** Resolves the output range against the source without changing the caller's options. */
-        internal bool output_hdr (bool source_hdr) {
-            return range_mode () == ExportRangeMode.PRESERVE ? source_hdr :
-                range_mode () == ExportRangeMode.LEGACY ? hdr : range_mode () == ExportRangeMode.HDR;
+        /** Identifies the resolved HDR output range. */
+        internal bool output_hdr () {
+            return range_mode () == ExportRangeMode.HDR;
         }
 
         /** Checks one encoded-sRGB component before it reaches the worker. */

@@ -132,33 +132,3 @@ bool image_icon_indexed_decode(const uint8_t *data, size_t length, unsigned widt
     }
     return true;
 }
-
-/** Packs only exact fixed-palette RGB colors; the caller separately serializes alpha. */
-bool image_icon_indexed_encode(const uint8_t *rgba, unsigned width, unsigned height,
-                               unsigned depth, uint8_t *data, size_t length)
-{
-    if (!rgba || !data || !valid_indexed(width, height, depth, length)) {
-        return false;
-    }
-    memset(data, 0, length);
-    for (size_t index = 0; index < (size_t)width * height; index++) {
-        unsigned entry = 0;
-        unsigned entries = 1U << depth;
-        for (; entry < entries; entry++) {
-            uint8_t rgb[3];
-            palette_color(depth, entry, rgb);
-            if (!memcmp(rgb, rgba + index * 4, 3)) {
-                break;
-            }
-        }
-        if (entry == entries) {
-            return false;
-        }
-        if (depth == 8) {
-            data[index] = (uint8_t)entry;
-        } else {
-            data[index / 2] |= (uint8_t)(entry << (index % 2 ? 0 : 4));
-        }
-    }
-    return true;
-}

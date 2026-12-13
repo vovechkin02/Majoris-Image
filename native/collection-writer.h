@@ -36,44 +36,31 @@ void image_collection_close(CollectionInput *input);
 /** Decodes the existing normalized sequence PNG contract. */
 bool image_collection_decode_png(const unsigned char *data, size_t size, unsigned depth,
                                  int transfer, CollectionRaster *raster, uint64_t *total);
-/** Resolves a supported texture layout to its payload codec and geometry. */
-bool image_collection_texture_layout(const char *format, char payload[24], bool *cube,
-                                      bool *mip);
-/** Recognizes staged legacy icon collection profiles. */
-bool image_icon_collection_available(const char *format);
-/** Combines validated normalized single-icon records. */
-bool image_icon_collection_write(CollectionInput *input, const char *target, const char *format);
 /** Checks availability of the exact collection codec. */
 bool image_collection_available(const char *format);
 /** Writes and verifies an untimed collection using the private staging transaction. */
 bool image_collection_write(const char *source, const char *target, const char *format,
                             int depth, int transfer, int quality, bool lossless);
 /** Writes HEIF/AVIF collections with verified static metadata on every selected item.
- * An explicit policy is checked against every staged PNG; retained mastering may
- * vary between items, while content-light data must always match the policy.
+ * Retained mastering may vary between items; content light is measured from output samples.
  */
 bool image_collection_write_hdr(const char *source, const char *target, const char *format,
                                 int depth, int transfer, int quality,
-                                const ImageHdrPngMetadata *expected, bool retain_mastering,
-                                bool measure_light);
+                                bool retain_mastering, bool measure_light);
 /** Writes independent items with bounded descriptive tags and optional static HDR metadata. */
 bool image_collection_write_items(const char *source, const char *target, const char *format,
                                   int depth, int transfer, int quality,
-                                  const ImageHdrPngMetadata *expected, bool retain_mastering,
-                                  bool measure_light, bool retain_descriptive);
+                                  bool retain_mastering, bool measure_light, bool retain_descriptive);
 /** Checks availability of the image-item encoder and decoder for the selected codec. */
 bool image_heif_collection_available(bool avif);
 /** Encodes independent HEIF/AVIF items from the shared input stream. */
 bool image_heif_collection_write(CollectionInput *input, const char *target, bool avif,
                                  int depth, int transfer, int quality,
-                                 const ImageHdrPngMetadata *expected, bool retain_mastering,
-                                bool measure_light);
+                                 bool retain_mastering, bool measure_light);
 /** Encodes independent items and optionally verifies their descriptive payloads. */
 bool image_heif_collection_write_descriptive(CollectionInput *input, const char *target, bool avif,
-    int depth, int transfer, int quality, const ImageHdrPngMetadata *expected,
-    bool retain_mastering, bool measure_light, bool retain_descriptive);
-/** Assembles normalized scanline OpenEXR parts. */
-bool image_exr_collection_write(const char *source, const char *target, int depth);
+    int depth, int transfer, int quality, bool retain_mastering, bool measure_light,
+    bool retain_descriptive);
 #ifdef __cplusplus
 }
 #endif

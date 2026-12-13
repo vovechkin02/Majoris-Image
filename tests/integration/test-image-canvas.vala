@@ -156,7 +156,6 @@ private async void verify_canvas (ImageCanvas canvas) throws Error {
     assert (clear_data[3] <= 5);
     uint64 revision = buffer.revision;
     canvas.show_transparency = true;
-    canvas.show_pixel_grid = true;
     canvas.zoom_to (8);
     canvas.pan_by (100, -60);
     double x, y, image_x, image_y;
@@ -190,7 +189,6 @@ private async void verify_canvas (ImageCanvas canvas) throws Error {
     var small_hdr = new MutablePixelBuffer (7, 9, PixelFormat.RGBA16F, ImageDynamicRange.HDR);
     small_hdr.fill_region (PixelRegion (0, 0, 7, 9), PixelColor (2, 2, 2, 1));
     canvas.show_transparency = false;
-    canvas.show_pixel_grid = false;
     canvas.buffer = small_hdr;
     count = 0;
     yield wait_for (() => count == 1);
@@ -212,8 +210,8 @@ private async void verify_canvas (ImageCanvas canvas) throws Error {
     yield delay (100);
     assert (count == 1 && canvas.error_message == "");
     // Exercise all packed and canonical storage paths through real GTK textures.
-    foreach (var format in new PixelFormat[] { PixelFormat.RGB8, PixelFormat.RGBA8,
-        PixelFormat.RGB16, PixelFormat.RGBA16, PixelFormat.RGBA16F, PixelFormat.RGBA32F }) {
+    foreach (var format in new PixelFormat[] { PixelFormat.RGBA8,
+        PixelFormat.RGBA16, PixelFormat.RGBA16F, PixelFormat.RGBA32F }) {
         var raster = new MutablePixelBuffer (11, 13, format, ImageDynamicRange.SDR);
         raster.fill_region (PixelRegion (0, 0, 11, 13), red);
         count = 0;

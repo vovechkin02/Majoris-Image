@@ -14,9 +14,7 @@
 /** Owns or borrows a bounded, seekable memory stream for OpenJPEG. */
 typedef struct {
     const uint8_t *input;
-    uint8_t *output;
     size_t length;
-    size_t capacity;
     size_t position;
 } IconJp2Buffer;
 
@@ -42,50 +40,12 @@ static OPJ_SIZE_T read_buffer(void *target, OPJ_SIZE_T length, void *user_data)
     return count;
 }
 
-/** Reserves bounded output storage, including zero-filled forward seeks. */
-static bool extend_buffer(IconJp2Buffer *buffer, size_t end)
-{
-    if (end > JP2_ICON_BYTE_LIMIT) {
-        return false;
-    }
-    if (end > buffer->capacity) {
-        size_t capacity = buffer->capacity ? buffer->capacity : 4096;
-        while (capacity < end) {
-            capacity *= 2;
-        }
-        uint8_t *output = g_try_realloc(buffer->output, capacity);
-        if (!output) {
-            return false;
-        }
-        buffer->output = output;
-        buffer->capacity = capacity;
-    }
-    if (end > buffer->length) {
-        memset(buffer->output + buffer->length, 0, end - buffer->length);
-        buffer->length = end;
-    }
-    return true;
-}
-
-/** Stores encoded bytes while enforcing the per-icon output budget. */
-static OPJ_SIZE_T write_buffer(void *source, OPJ_SIZE_T length, void *user_data)
-{
-    IconJp2Buffer *buffer = user_data;
-    if (length > JP2_ICON_BYTE_LIMIT - buffer->position ||
-        !extend_buffer(buffer, buffer->position + length)) {
-        return (OPJ_SIZE_T)-1;
-    }
-    memcpy(buffer->output + buffer->position, source, length);
-    buffer->position += length;
-    return length;
-}
-
 /** Moves to an absolute stream position within the input or output budget. */
 static OPJ_BOOL seek_buffer(OPJ_OFF_T offset, void *user_data)
 {
     IconJp2Buffer *buffer = user_data;
     if (offset < 0 || (uint64_t)offset > JP2_ICON_BYTE_LIMIT ||
-        (buffer->input ? (size_t)offset > buffer->length : !extend_buffer(buffer, (size_t)offset))) {
+        (size_t)offset > buffer->length) {
         return OPJ_FALSE;
     }
     buffer->position = (size_t)offset;
@@ -107,19 +67,15 @@ static OPJ_OFF_T skip_buffer(OPJ_OFF_T offset, void *user_data)
 /** Creates a borrowed bounded stream for one encode or decode transaction. */
 static opj_stream_t *create_stream(IconJp2Buffer *buffer)
 {
-    opj_stream_t *stream = opj_stream_create(32768, buffer->input != NULL);
+    opj_stream_t *stream = opj_stream_create(32768, OPJ_TRUE);
     if (!stream) {
         return NULL;
     }
     opj_stream_set_user_data(stream, buffer, NULL);
-    opj_stream_set_user_data_length(stream, buffer->input ? buffer->length : JP2_ICON_BYTE_LIMIT);
+    opj_stream_set_user_data_length(stream, buffer->length);
     opj_stream_set_seek_function(stream, seek_buffer);
     opj_stream_set_skip_function(stream, skip_buffer);
-    if (buffer->input) {
-        opj_stream_set_read_function(stream, read_buffer);
-    } else {
-        opj_stream_set_write_function(stream, write_buffer);
-    }
+    opj_stream_set_read_function(stream, read_buffer);
     return stream;
 }
 
@@ -245,67 +201,4 @@ bool image_icon_jp2_probe(const uint8_t *data, size_t length, unsigned edge)
 bool image_icon_jp2_decode(MagickWand *wand, const uint8_t *data, size_t length, unsigned edge)
 {
     return wand && read_icon(wand, data, length, edge);
-}
-
-/** Writes a reversible JP2 with explicit sRGB and unassociated alpha signaling. */
-uint8_t *image_icon_jp2_encode(MagickWand *wand, unsigned edge, size_t *length)
-{
-    *length = 0;
-    if (!edge || edge > JP2_ICON_EDGE_LIMIT || MagickGetImageWidth(wand) != edge ||
-        MagickGetImageHeight(wand) != edge) {
-        return NULL;
-    }
-    opj_image_cmptparm_t components[4] = {0};
-    for (unsigned channel = 0; channel < 4; channel++) {
-        components[channel].dx = components[channel].dy = 1;
-        components[channel].w = components[channel].h = edge;
-        components[channel].prec = 8;
-    }
-    opj_image_t *image = opj_image_create(4, components, OPJ_CLRSPC_SRGB);
-    size_t pixels = (size_t)edge * edge;
-    uint8_t *samples = g_try_malloc(pixels * 4);
-    bool valid = image && samples && MagickExportImagePixels(wand, 0, 0, edge, edge,
-        "RGBA", CharPixel, samples) != MagickFalse;
-    if (valid) {
-        image->x1 = image->y1 = edge;
-        image->comps[3].alpha = 1;
-        for (size_t pixel = 0; pixel < pixels; pixel++) {
-            for (unsigned channel = 0; channel < 4; channel++) {
-                image->comps[channel].data[pixel] = samples[pixel * 4 + channel];
-            }
-        }
-    }
-    g_free(samples);
-    IconJp2Buffer buffer = {0};
-    opj_stream_t *stream = valid ? create_stream(&buffer) : NULL;
-    opj_codec_t *codec = valid ? opj_create_compress(OPJ_CODEC_JP2) : NULL;
-    opj_cparameters_t parameters;
-    opj_set_default_encoder_parameters(&parameters);
-    parameters.tcp_numlayers = 1;
-    parameters.tcp_rates[0] = 0;
-    parameters.cp_disto_alloc = 1;
-    parameters.irreversible = 0;
-    parameters.tcp_mct = 1;
-    parameters.numresolution = 1;
-    for (unsigned size = edge; size >= 2 && parameters.numresolution < 6; size /= 2) {
-        parameters.numresolution++;
-    }
-    valid = valid && codec && stream && opj_setup_encoder(codec, &parameters, image) &&
-        opj_start_compress(codec, image, stream) && opj_encode(codec, stream) &&
-        opj_end_compress(codec, stream);
-    if (stream) {
-        opj_stream_destroy(stream);
-    }
-    if (codec) {
-        opj_destroy_codec(codec);
-    }
-    if (image) {
-        opj_image_destroy(image);
-    }
-    if (!valid || !image_icon_jp2_probe(buffer.output, buffer.length, edge)) {
-        g_free(buffer.output);
-        return NULL;
-    }
-    *length = buffer.length;
-    return buffer.output;
 }

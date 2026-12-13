@@ -1,6 +1,12 @@
 namespace ImageKit {
-    /** Public decoder preferences. */
+    /** Decoder preferences and private execution hints, copied before asynchronous use. */
     public sealed class DecodeOptions : Object {
+        private const ImageCapabilities SUPPORTED_CAPABILITIES = ImageCapabilities.STILL |
+            ImageCapabilities.ANIMATION | ImageCapabilities.MULTI_IMAGE | ImageCapabilities.HIGH_DEPTH |
+            ImageCapabilities.HDR | ImageCapabilities.REGION | ImageCapabilities.THUMBNAIL |
+            ImageCapabilities.EMBEDDED_PREVIEW | ImageCapabilities.METADATA | ImageCapabilities.ENCODE |
+            ImageCapabilities.VECTOR | ImageCapabilities.GAIN_MAP | ImageCapabilities.COLOR_MANAGED;
+
         /** Zero-based page index requested or represented by this image. */
         public int page { get; set; }
         /** Decoder capability flags required for this request. */
@@ -11,12 +17,6 @@ namespace ImageKit {
         public bool allow_regions { get; set; default = true; }
         /** Maximum preview edge in pixels passed to the decoder. */
         public int preview_size { get; set; default = 1600; }
-        /** Whether embedded RAW previews are preferred before full development. */
-        public bool raw_preview_first { get; set; default = true; }
-        /** Whether RAW decoding must stop at an embedded preview. */
-        public bool raw_preview_only { get; set; }
-        /** Typed SDR presentation tone curve. */
-        public ToneMappingMode tone_policy { get; set; default = ToneMappingMode.AUTOMATIC; }
         /** Whether decoding should target an SDR presentation. */
         public bool sdr_presentation { get; set; }
 
@@ -25,100 +25,82 @@ namespace ImageKit {
         /** Internal hint describing HDR state of the source; -1 means unknown. */
         internal int source_hdr { get; set; default = -1; }
 
-        /** Returns the effective typed tone curve, preserving the decode fallback contract. */
-        public ToneMappingMode tone_mapping () {
-            return tone_policy == ToneMappingMode.INVALID ? ToneMappingMode.AUTOMATIC : tone_policy;
-        }
-
-        /** Sets a known tone curve without requiring a wire-format string. */
-        public void set_tone_mapping (ToneMappingMode mode) throws ImageError {
-            if (mode != ToneMappingMode.AUTOMATIC && mode != ToneMappingMode.HIGHLIGHTS &&
-                mode != ToneMappingMode.BRIGHT) {
-                throw new ImageError.UNSUPPORTED ("Invalid tone mapping mode");
-            }
-            tone_policy = mode;
-        }
-
         /** Returns a separately mutable options snapshot with identical effective values. */
         public DecodeOptions copy () {
-            var copy = new DecodeOptions ();
-            copy.page = page;
-            copy.required_capabilities = required_capabilities;
-            copy.preview_size = preview_size;
-            copy.allow_regions = allow_regions;
-            copy.raw_preview_first = raw_preview_first;
-            copy.raw_preview_only = raw_preview_only;
-
-            copy.tone_policy = tone_policy;
-            copy.sdr_presentation = sdr_presentation;
-            copy.source_hdr = source_hdr;
-            copy.sequence_frames = sequence_frames;
-            return copy;
-        }
-    }
-
-    /** Private decode snapshot with authoritative typed color interpretation. */
-    internal sealed class DecodeSettings : Object {
-        /** Selected original page or frame. */
-        internal int page;
-        /** Required decoder capabilities. */
-        internal ImageCapabilities required_capabilities = ImageCapabilities.STILL;
-        /** Allow native region decoding. */
-        internal bool allow_regions = true;
-        /** Requested preview edge. */
-        internal int preview_size = 1600;
-        /** Prefer embedded RAW previews. */
-        internal bool raw_preview_first = true;
-        /** Stop at an embedded RAW preview. */
-        internal bool raw_preview_only;
-        /** Effective typed tone policy. */
-        private ToneMappingMode tone_value = ToneMappingMode.AUTOMATIC;
-        /** Map decoded HDR samples to SDR for presentation only. */
-        internal bool sdr_presentation;
-
-        /** Known frame-count hint. */
-        internal int sequence_frames;
-        /** Source HDR hint; -1 denotes unknown. */
-        internal int source_hdr = -1;
-
-        /** Captures the complete legacy request once without retaining a mutable adapter. */
-        internal static DecodeSettings from_legacy (DecodeOptions legacy) {
-            var settings = new DecodeSettings ();
-            settings.page = legacy.page;
-            settings.required_capabilities = legacy.required_capabilities;
-            settings.allow_regions = legacy.allow_regions;
-            settings.preview_size = legacy.preview_size;
-            settings.raw_preview_first = legacy.raw_preview_first;
-            settings.raw_preview_only = legacy.raw_preview_only;
-
-            settings.tone_value = legacy.tone_mapping ();
-            settings.sdr_presentation = legacy.sdr_presentation;
-            settings.sequence_frames = legacy.sequence_frames;
-            settings.source_hdr = legacy.source_hdr;
-            return settings;
+            var result = new DecodeOptions ();
+            result.page = page;
+            result.required_capabilities = required_capabilities;
+            result.allow_regions = allow_regions;
+            result.preview_size = preview_size;
+            result.sdr_presentation = sdr_presentation;
+            result.sequence_frames = sequence_frames;
+            result.source_hdr = source_hdr;
+            return result;
         }
 
-        /** Returns the executable curve without parsing a compatibility token. */
-        internal ToneMappingMode tone_mapping () {
-            return tone_value == ToneMappingMode.INVALID ? ToneMappingMode.AUTOMATIC : tone_value;
+        /** Checks decoder bounds and the closed capability mask before execution. */
+        internal void validate () throws Error {
+            if (page < 0 || page > 100000 || preview_size < 0 || preview_size > 4096 ||
+                ((uint) required_capabilities & ~(uint) SUPPORTED_CAPABILITIES) != 0 ||
+                sequence_frames < 0 || sequence_frames > 10000 || source_hdr < -1 || source_hdr > 1) {
+                throw new ImageError.DECODE ("Invalid decoder options");
+            }
         }
 
 #if !WORKER_PROCESS
-        /** Creates an independent compatibility request for a later decode operation. */
-        internal DecodeOptions to_legacy () {
-            var legacy = new DecodeOptions ();
-            legacy.page = page;
-            legacy.required_capabilities = required_capabilities;
-            legacy.allow_regions = allow_regions;
-            legacy.preview_size = preview_size;
-            legacy.raw_preview_first = raw_preview_first;
-            legacy.raw_preview_only = raw_preview_only;
+        /** Writes a complete decoder snapshot with explicit integer and Boolean fields. */
+        internal Json.Object serialize_fields () {
+            var fields = new Json.Object ();
+            fields.set_int_member ("page", page);
+            fields.set_int_member ("required-capabilities", (uint) required_capabilities);
+            fields.set_boolean_member ("allow-regions", allow_regions);
+            fields.set_int_member ("preview-size", preview_size);
+            fields.set_boolean_member ("sdr-presentation", sdr_presentation);
+            fields.set_int_member ("sequence-frames", sequence_frames);
+            fields.set_int_member ("source-hdr", source_hdr);
+            return fields;
+        }
+#endif
 
-            legacy.tone_policy = tone_value;
-            legacy.sdr_presentation = sdr_presentation;
-            legacy.sequence_frames = sequence_frames;
-            legacy.source_hdr = source_hdr;
-            return legacy;
+#if !CORE_WORKER_CLIENT
+        /** Reads a required integer within bounds before narrowing its width. */
+        private static int read_integer (Json.Object fields, string name, int minimum,
+                                         int maximum) throws Error {
+            var node = fields.has_member (name) ? fields.get_member (name) : null;
+            if (node == null || node.get_node_type () != Json.NodeType.VALUE ||
+                node.get_value_type () != typeof (int64) || node.get_int () < minimum ||
+                node.get_int () > maximum) {
+                throw new ImageError.DECODE ("Invalid decoder integer: %s", name);
+            }
+            return (int) node.get_int ();
+        }
+
+        /** Reads a required Boolean without coercion. */
+        private static bool read_boolean (Json.Object fields, string name) throws Error {
+            var node = fields.has_member (name) ? fields.get_member (name) : null;
+            if (node == null || node.get_node_type () != Json.NodeType.VALUE ||
+                node.get_value_type () != typeof (bool)) {
+                throw new ImageError.DECODE ("Invalid decoder Boolean: %s", name);
+            }
+            return node.get_boolean ();
+        }
+
+        /** Restores exactly the current decoder contract, rejecting unknown or retired fields. */
+        internal static DecodeOptions deserialize_fields (Json.Object fields) throws Error {
+            if (fields.get_size () != 7) {
+                throw new ImageError.DECODE ("Invalid decoder fields");
+            }
+            var result = new DecodeOptions ();
+            result.page = read_integer (fields, "page", 0, int.MAX);
+            result.required_capabilities = (ImageCapabilities) read_integer (fields,
+                "required-capabilities", 0, int.MAX);
+            result.allow_regions = read_boolean (fields, "allow-regions");
+            result.preview_size = read_integer (fields, "preview-size", 0, int.MAX);
+            result.sdr_presentation = read_boolean (fields, "sdr-presentation");
+            result.sequence_frames = read_integer (fields, "sequence-frames", 0, int.MAX);
+            result.source_hdr = read_integer (fields, "source-hdr", -1, 1);
+            result.validate ();
+            return result;
         }
 #endif
     }

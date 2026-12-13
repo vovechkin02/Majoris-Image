@@ -68,7 +68,7 @@ created with the LittleCMS `cmsCreateRGBProfile` API. D65 white (0.3127,
 and channel gamma values 1.8, 2.2, 2.4. Creation timestamp normalized to
 2026-01-01 UTC; profile ID remains unspecified. This synthetic fixture is not
 an external production profile. It verifies custom bases independently of
-the gain-map writer's own profile handling.
+the component's profile handling.
 
 
 `custom-rgb-pq.icc` and `custom-rgb-hlg.icc`: independent 25,220-byte ICC.1
@@ -78,3 +78,9 @@ ST 2084 EOTF (PQ) or inverse BT.2100 OETF (HLG). Set full-range RGB custom
 CICP (2, 16/18, 0, 1), `lumi` Y to 10000/1000 respectively, and compute
 the profile ID using LittleCMS. Preserve the original D65 custom colorants.
 These are generated reference fixtures, not external production images.
+
+`collection-pages.tiff` and `basis-pages.tiff` are independently sized CC0
+regression inputs derived from `multipage.tiff` and `named-planes.tiff` using
+nearest-neighbor sample replication (64 × 64 and 24 × 16 respectively).
+`sequence-conversion.gif` contains three solid RGB frames at 64 × 64, with
+100 ms delays and one loop. These inputs avoid export-resizing dependencies.

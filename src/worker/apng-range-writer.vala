@@ -6,12 +6,12 @@ namespace ImageKit {
                                     throws Error {
             var settings = request.processing_options;
             var capability = settings.descriptor ();
-            var hdr = request.hdr_hint == 1;
+            var hdr = request.options.source_hdr == 1;
             capability.validate_animation (settings, hdr);
-            if (!capability.supports_animation () || request.sequence_frames < 2 ||
-                request.sequence_frames > capability.sequence_image_limit () ||
-                request.options.page < 0 || !(request.hdr_hint in new int[] { 0, 1 }) ||
-                request.options.raw_preview_only || request.options.sdr_presentation) {
+            if (!capability.supports_animation () || request.options.sequence_frames < 2 ||
+                request.options.sequence_frames > capability.sequence_image_limit () ||
+                request.options.page < 0 || !(request.options.source_hdr in new int[] { 0, 1 }) ||
+                request.options.sdr_presentation) {
                 throw new ImageError.EXPORT ("Invalid APNG range export policy");
             }
             var resolved = capability.resolve (settings, hdr);
@@ -28,7 +28,7 @@ namespace ImageKit {
                 // Do not retain graphs referencing earlier canvases in the operation cache.
                 Vips.cache_set_max (0);
                 var valid = ImageNative.visit_apng (source, request.options.page,
-                    request.sequence_frames, (input, index, source_count, source_loops,
+                    request.options.sequence_frames, (input, index, source_count, source_loops,
                                               source_hdr, duration_us) => {
                     try {
                         if (index != request.options.page + completed ||
@@ -41,7 +41,7 @@ namespace ImageKit {
                             manifest.set_int_member ("source-loops", source_loops);
                             manifest.set_boolean_member ("source-hdr", source_hdr);
                             stream.put_uint32 (capability.sequence_magic ());
-                            stream.put_uint32 ((uint32) request.sequence_frames);
+                            stream.put_uint32 ((uint32) request.options.sequence_frames);
                             stream.put_uint32 ((uint32) source_loops);
                         }
                         int64 pixels = (int64) input.width () * input.height ();
@@ -105,7 +105,7 @@ namespace ImageKit {
                 if (failure != null) {
                     throw (owned) failure;
                 }
-                if (!valid || completed != request.sequence_frames) {
+                if (!valid || completed != request.options.sequence_frames) {
                     throw new ImageError.CORRUPT ("Invalid or unsupported native APNG range");
                 }
                 stream.close ();

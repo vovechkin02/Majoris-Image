@@ -1,18 +1,17 @@
 encoder_contract_sources = files(
   'export/encoder-format.vala',
-  'export/encoder-layouts.vala',
   'export/encoder-policies.vala',
   'export/encoder-settings.vala',
 )
 worker_contract = files(
-  'color/tone-mapping-mode.vala',
   'color/working-color.vala',
   'image-error.vala',
   'decoding/decoder-types.vala',
-  'decoding/decoder-backend.vala',
   'decoding/image-probe.vala',
   'render-options.vala',
+  'pixel-region.vala',
   'decoding/decode-options.vala',
+  'execution/worker-operation.vala',
   'execution/worker-request.vala',
   'execution/worker-failure.vala',
 ) + encoder_contract_sources
@@ -24,7 +23,6 @@ core_sources = files(
   'mutable-pixel-buffer.vala',
   'pixel-buffer.vala',
   'pixel-format.vala',
-  'pixel-region.vala',
   'pixel-storage.vala',
   'image-metadata.vala',
   'image-document.vala',
@@ -53,7 +51,7 @@ core_dependencies = [gio, gee, json, math, dependency('zlib')]
 core_vala_args = [
   # Worker-only contract methods remain available to the worker and protocol tests.
   '--define=CORE_WORKER_CLIENT',
-  '--shared-library=libmajoris-image.so.5',
+  '--shared-library=libmajoris-image.so.6',
   '--hide-internal',
 ]
 if glycin.found()
@@ -70,14 +68,14 @@ core_library = shared_library(
   core_sources,
   dependencies: core_dependencies,
   include_directories: include_directories('../..', '../../native', 'execution', 'export'),
-  # ABI 5 is the scope-reduced development interface.
+  # ABI 6 is the scope-reduced development interface.
   version: abi_library_version,
-  soversion: '5',
+  soversion: '6',
   install: true,
   vala_args: core_vala_args,
   vala_header: 'majoris-image.h',
   vala_vapi: 'majoris-image-1.vapi',
-  vala_gir: 'ImageKit-5.0.gir',
+  vala_gir: 'ImageKit-6.0.gir',
   install_dir: [
     get_option('libdir'),
     false,
@@ -89,8 +87,8 @@ core_gir_dir = meson.current_build_dir()
 if gir_compiler.found()
   core_typelib = custom_target(
     'ImageKit typelib',
-    output: 'ImageKit-5.0.typelib',
-    command: [gir_compiler, '-o', '@OUTPUT@', core_gir_dir / 'ImageKit-5.0.gir'],
+    output: 'ImageKit-6.0.typelib',
+    command: [gir_compiler, '-o', '@OUTPUT@', core_gir_dir / 'ImageKit-6.0.gir'],
     depends: core_library,
     install: true,
     install_dir: get_option('libdir') / 'girepository-1.0',

@@ -43,7 +43,7 @@ namespace ImageKit {
         /** Guards synchronous notification against reentrant mutation. */
         private bool notifying;
 
-        /** Creates black storage, transparent for alpha formats and opaque otherwise. */
+        /** Creates transparent black storage. */
         public MutablePixelBuffer (int width, int height, PixelFormat format = PixelFormat.RGBA8,
                                    ImageDynamicRange dynamic_range = ImageDynamicRange.SDR)
                                    throws Error {
@@ -345,9 +345,9 @@ namespace ImageKit {
             publish_change (region);
         }
 
-        /** Clears to transparent black, or opaque black for RGB-only storage. */
+        /** Clears to transparent black. */
         public void clear_region (PixelRegion region) throws Error {
-            fill_region (region, PixelColor (0, 0, 0, format.has_alpha () ? 0 : 1));
+            fill_region (region, PixelColor (0, 0, 0, 0));
         }
 
         /** Returns independent canonical pixels for rendering or export, without tone mapping. */
@@ -368,10 +368,9 @@ namespace ImageKit {
             // Small reads avoid table setup; larger snapshots reuse exact transfer values.
             float[] srgb8 = {};
             if ((int64) region.width * region.height >= 256 &&
-                (format == PixelFormat.RGB8 || format == PixelFormat.RGBA8)) {
+                format == PixelFormat.RGBA8) {
                 srgb8 = PixelStorage.srgb8_lookup ();
             }
-            bool has_alpha = format.has_alpha ();
             for (var y = 0; y < region.height; y++) {
                 cancel?.set_error_if_cancelled ();
                 int input_offset = (region.y + y) * stride + region.x * pixel_bytes;
@@ -381,7 +380,7 @@ namespace ImageKit {
                     for (var x = 0; x < region.width; x++) {
                         int offset = input_offset + x * pixel_bytes;
                         var color = srgb8.length != 0 ?
-                            PixelStorage.read_srgb8 (storage, offset, has_alpha, srgb8) :
+                            PixelStorage.read_srgb8 (storage, offset, srgb8) :
                             PixelStorage.read (format, storage, offset);
                         PixelStorage.write (PixelFormat.RGBA32F, result,
                             y * output_stride + x * 16, color);
@@ -419,10 +418,9 @@ namespace ImageKit {
             var result = new uint8[output_width * output_height * 16];
             float[] srgb8 = {};
             if ((!nearest || (int64) output_width * output_height >= 256) &&
-                (format == PixelFormat.RGB8 || format == PixelFormat.RGBA8)) {
+                format == PixelFormat.RGBA8) {
                 srgb8 = PixelStorage.srgb8_lookup ();
             }
-            bool has_alpha = format.has_alpha ();
             for (var y = 0; y < output_height; y++) {
                 cancel?.set_error_if_cancelled ();
                 int top = region.y + y * step;
@@ -434,7 +432,7 @@ namespace ImageKit {
                     if (nearest) {
                         int offset = (top + rows / 2) * stride + (left + columns / 2) * pixel_bytes;
                         color = srgb8.length != 0 ?
-                            PixelStorage.read_srgb8 (storage, offset, has_alpha, srgb8) :
+                            PixelStorage.read_srgb8 (storage, offset, srgb8) :
                             PixelStorage.read (format, storage, offset);
                     } else {
                         color = average_block (left, top, columns, rows, srgb8, cancel);
@@ -453,14 +451,13 @@ namespace ImageKit {
         private PixelColor average_block (int left, int top, int columns, int rows,
                                           float[] srgb8, Cancellable? cancel) throws Error {
             double red = 0, green = 0, blue = 0, alpha = 0;
-            bool has_alpha = format.has_alpha ();
             for (var y = 0; y < rows; y++) {
                 cancel?.set_error_if_cancelled ();
                 int offset = (top + y) * stride + left * pixel_bytes;
                 for (var x = 0; x < columns; x++) {
                     int index = offset + x * pixel_bytes;
                     var color = srgb8.length != 0 ?
-                        PixelStorage.read_srgb8 (storage, index, has_alpha, srgb8) :
+                        PixelStorage.read_srgb8 (storage, index, srgb8) :
                         PixelStorage.read (format, storage, index);
                     red += (double) color.red * color.alpha;
                     green += (double) color.green * color.alpha;

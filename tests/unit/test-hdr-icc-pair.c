@@ -23,7 +23,7 @@ static uint8_t *read_profile(const char *path, size_t *size)
     return bytes;
 }
 
-/** Verifies both ISO endpoints in native and working spaces, including the signed ratios. */
+/** Verifies independently supplied ICC white endpoints in native light. */
 static void check_pair(const char *path, int transfer)
 {
     size_t size;
@@ -31,36 +31,13 @@ static void check_pair(const char *path, int transfer)
     ImageIccPairProfile profile = {0};
     assert(image_icc_pair_init(&profile, bytes, size, transfer));
     assert(!image_icc_pair_init(&profile, bytes, size, transfer));
-    const double low[] = {.65, .15, .02}, high[] = {2.6, .1, .4};
-    double working_low[3], working_high[3];
-    assert(image_codec_hdr_apply_matrix(profile.matrix.rgb, low, working_low));
-    assert(image_codec_hdr_apply_matrix(profile.matrix.rgb, high, working_high));
-    uint16_t codes[3], map[3];
-    double peak;
-    assert(image_icc_pair_author(&profile, working_low, working_high, codes, map, &peak));
-    assert(fabs(peak - 2.6) < 1e-8);
-    double decoded[3], gain[3], reconstructed[3];
-    assert(image_icc_pair_decode(&profile, codes, decoded));
+    const uint16_t white[3] = {UINT16_MAX, UINT16_MAX, UINT16_MAX};
+    double decoded[3];
+    assert(image_icc_pair_decode(&profile, white, decoded));
+    double expected = transfer == 13 ? 1 : transfer == 16 ? 10000.0 / 203 : 1000.0 / 203;
     for (unsigned c = 0; c < 3; c++) {
-        gain[c] = map[c] / 65535.0;
-        assert(fabs(decoded[c] - (transfer == 13 ? low[c] : high[c])) < .001);
+        assert(fabs(decoded[c] - expected) < .02);
     }
-    uint8_t metadata[77];
-    ImageGainMapMetadata parameters;
-    assert(image_codec_gain_map_pack_pair(log2(peak), transfer != 13, metadata));
-    assert(image_codec_gain_map_parse(metadata, sizeof(metadata), &parameters));
-    double headroom = transfer == 13 ? parameters.alternate_headroom : parameters.base_headroom;
-    assert(image_codec_gain_map_apply(&parameters, decoded, gain, headroom, reconstructed));
-    for (unsigned c = 0; c < 3; c++) {
-        assert(fabs(reconstructed[c] - high[c]) < .002);
-    }
-    assert(image_codec_gain_map_apply(&parameters, decoded, gain, 0, reconstructed));
-    for (unsigned c = 0; c < 3; c++) {
-        assert(fabs(reconstructed[c] - low[c]) < .002);
-    }
-    double invalid[3] = {NAN, 0, 0};
-    assert(!image_icc_pair_author(&profile, invalid, working_high, codes, map, &peak));
-    assert(!image_icc_pair_author(&profile, working_high, working_low, codes, map, &peak));
     image_icc_pair_clear(&profile);
     assert(!image_icc_pair_init(&profile, bytes, size - 1, transfer));
     assert(!image_icc_pair_init(&profile, bytes, size, transfer == 13 ? 16 : 13));
@@ -77,6 +54,6 @@ int main(int argc, char **argv)
     check_pair(argv[1], 13);
     check_pair(argv[2], 16);
     check_pair(argv[3], 18);
-    puts("Custom ICC SDR/PQ/HLG native pair endpoints: passed");
+    puts("Custom ICC SDR/PQ/HLG decoding endpoints: passed");
     return 0;
 }

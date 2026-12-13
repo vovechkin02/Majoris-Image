@@ -8,25 +8,25 @@ import gi
 def check_builder() -> None:
     """Creates a GtkBuilder image widget through installed GObject Introspection."""
     gi.require_version("Gtk", "4.0")
-    gi.require_version("ImageKit", "5.0")
-    gi.require_version("ImageKitGtk", "5.0")
+    gi.require_version("ImageKit", "6.0")
+    gi.require_version("ImageKitGtk", "6.0")
     from gi.repository import Gio, Gtk, ImageKit, ImageKitGtk
 
     Gtk.init()
     assert ImageKit.DecoderRegistry()
     decode = ImageKit.DecodeOptions()
-    assert decode.props.tone_policy == ImageKit.ToneMappingMode.AUTOMATIC
-    assert decode.tone_mapping() == ImageKit.ToneMappingMode.AUTOMATIC
-    decode.set_tone_mapping(ImageKit.ToneMappingMode.BRIGHT)
-    assert decode.props.tone_policy == ImageKit.ToneMappingMode.BRIGHT
+    assert not hasattr(ImageKit, "ToneMappingMode")
+    assert not hasattr(decode.props, "tone_policy")
+    assert not hasattr(decode.props, "raw_preview_first")
+    assert not hasattr(decode.props, "raw_preview_only")
+    decode.props.page = 2
     copied_decode = decode.copy()
-    decode.props.tone_policy = ImageKit.ToneMappingMode.AUTOMATIC
-    assert decode.tone_mapping() == ImageKit.ToneMappingMode.AUTOMATIC
-    assert copied_decode.tone_mapping() == ImageKit.ToneMappingMode.BRIGHT
+    decode.props.page = 0
+    assert copied_decode.props.page == 2
     assert int(ImageKit.CropRotation.CLOCKWISE_270) == 3
     conversion = ImageKit.ConversionOptions.for_destination(Gio.File.new_for_path("photo.TIF"))
     assert conversion.props.format == ImageKit.ImageFormat.TIFF
-    assert conversion.props.dynamic_range == ImageKit.DynamicRangePolicy.PRESERVE
+    assert conversion.props.dynamic_range == ImageKit.DynamicRangePolicy.AUTOMATIC
     for retired in ("ExportOptions", "EncoderRegistry", "RenderOptions"):
         assert not hasattr(ImageKit, retired)
     assert not hasattr(ImageKit.ImageDocument, "render_edit")
@@ -40,28 +40,29 @@ def check_builder() -> None:
     assert not hasattr(decode.props, "icc_visualization_profile")
     assert not hasattr(decode.props, "tone_mode")
     assert conversion.props.compression_method == ImageKit.CompressionMethod.AUTOMATIC
-    assert not conversion.supports_quality()
     png = ImageKit.ConversionOptions.for_destination(Gio.File.new_for_path("photo.png"))
-    assert png.supports_compression_level()
     assert png.props.compression_level == -1
     png.props.compression_level = 3
     assert png.props.compression_level == 3
     png.validate()
-    assert ImageKit.SampleDepth.BIT_16 in png.supported_sample_depths(False)
-    assert ImageKit.CompressionMethod.DEFLATE in png.supported_compression_methods()
-    assert ImageKit.CompressionPolicy.LOSSLESS in png.supported_compression_policies(False)
-    jpeg = ImageKit.ConversionOptions.for_destination(Gio.File.new_for_path("photo.jpg"))
-    assert jpeg.supports_quality() and not jpeg.supports_compression_level()
-    assert ImageKit.SampleDepth.BIT_32 not in jpeg.supported_sample_depths(False)
+    png.props.dynamic_range = ImageKit.DynamicRangePolicy.HDR
+    png.validate()
+    assert not hasattr(ImageKit.ConversionColorSpace, "ADOBE_RGB")
     for method in ("supports_still", "supports_animation", "supports_multipage",
                    "supports_quality", "supports_compression_level", "supported_sample_depths",
                    "supported_compression_methods", "supported_compression_policies"):
         assert callable(getattr(ImageKit.OutputFormatInfo, method))
     for method in ("supported_sample_depths", "supported_compression_methods",
                    "supported_compression_policies", "supported_color_spaces", "supports_quality"):
-        assert callable(getattr(ImageKit.ImageConverter, method))
-    assert callable(ImageKitGtk.ImageView.export_image)
-    assert callable(ImageKitGtk.ImageView.export_image_finish)
+        assert callable(getattr(ImageKit.FormatRegistry, method))
+        assert not hasattr(ImageKit.ImageConverter, method)
+        assert not hasattr(ImageKit.ConversionOptions, method)
+    assert callable(ImageKitGtk.ImageView.capture_image)
+    for retired in ("export_image", "set_document", "configure_playback", "set_playback",
+                    "rotate_clockwise", "rotate_counterclockwise"):
+        assert not hasattr(ImageKitGtk.ImageView, retired), retired
+    assert not hasattr(ImageKit.PixelFormat, "RGB8")
+    assert not hasattr(ImageKit.PixelFormat, "RGB16")
     assert not hasattr(ImageKitGtk.ImageView, "export_still")
     assert callable(ImageKit.ImageDocument.read_frame_durations)
     assert callable(ImageKit.ImageDocument.read_frame_durations_finish)
@@ -71,7 +72,6 @@ def check_builder() -> None:
     ImageKitGtk.ImageView.register_type()
     builder = Gtk.Builder.new_from_string(
         "<interface><object class='ImageKitView' id='view'>"
-        "<property name='scroll-zoom-mode'>control</property>"
         "<property name='nearest-neighbor'>true</property>"
         "<property name='accessible-description'>Selected image</property>"
         "</object></interface>",
@@ -79,11 +79,15 @@ def check_builder() -> None:
     )
     view = builder.get_object("view")
     assert isinstance(view, ImageKitGtk.ImageView)
-    assert view.props.scroll_zoom_mode == ImageKitGtk.ScrollZoomMode.CONTROL
+    for retired in ("scroll_zoom_mode", "playback_rate", "playback_loop_mode",
+                    "minimum_zoom", "maximum_zoom", "decoder", "presentation_diagnostic"):
+        assert not hasattr(view.props, retired), retired
+    assert not hasattr(ImageKitGtk.FitMode, "COVER")
+    assert not hasattr(ImageKitGtk.PresentationPolicy, "HDR_PREFERRED")
     assert view.props.nearest_neighbor
     assert view.props.accessible_description == "Selected image"
     assert view.get_accessible_role() == Gtk.AccessibleRole.IMG
-    assert ImageKitGtk.PresentationStatus.EXTERNAL_UNVERIFIED
+    assert int(ImageKitGtk.PresentationStatus.EXTERNAL_UNVERIFIED) == 5
     assert int(ImageKitGtk.PresentationStatus.HDR_SUBMITTED) == 6
     assert view.props.selected_document is None
     ImageKitGtk.ImageCropView.register_type()
@@ -92,11 +96,14 @@ def check_builder() -> None:
         "</interface>", -1
     ).get_object("crop")
     assert isinstance(crop, ImageKitGtk.ImageCropView)
-    crop.set_guide(ImageKitGtk.CropGuide.CENTER)
-    assert crop.props.crop_guide == ImageKitGtk.CropGuide.CENTER
+    assert not hasattr(crop, "set_guide")
+    assert not hasattr(crop, "get_crop")
+    assert not hasattr(crop, "set_crop")
+    assert not hasattr(crop, "get_output_size")
     for retired in (
         "ImageFrameSelector", "CropEdit", "MediaEdit",
-        "IndexedSelection", "SequenceSelection",
+        "IndexedSelection", "SequenceSelection", "CropGuide",
+        "PlaybackLoopMode", "ScrollZoomMode",
     ):
         assert not hasattr(ImageKitGtk, retired)
     ImageKitGtk.ImageCanvas.register_type()
@@ -105,6 +112,8 @@ def check_builder() -> None:
         "</interface>", -1
     ).get_object("canvas")
     assert isinstance(canvas, ImageKitGtk.ImageCanvas)
+    assert not hasattr(canvas.props, "show_pixel_grid")
+    assert not hasattr(canvas, "refresh")
     assert canvas.props.buffer is None and canvas.props.show_transparency
     assert canvas.get_accessible_role() == Gtk.AccessibleRole.IMG
     assert callable(ImageKit.MutablePixelBuffer.snapshot)
@@ -117,14 +126,17 @@ def check_builder() -> None:
     assert callable(ImageKit.MutablePixelBuffer.from_document)
     assert callable(ImageKit.MutablePixelBuffer.from_crop)
     assert callable(ImageKit.ImageCrop.render_region)
-    assert callable(ImageKit.ImageConverter.convert_mutable)
-    assert callable(ImageKit.ImageConverter.convert_mutable_finish)
-    assert callable(ImageKit.ImageConverter.convert_mutable_region)
-    assert callable(ImageKit.ImageConverter.convert_mutable_region_finish)
-    assert callable(ImageKit.ImageConverter.convert_pixels)
-    assert callable(ImageKit.ImageConverter.convert_pixels_finish)
+    for method in ("convert", "convert_document", "convert_crop", "convert_mutable", "convert_pixels"):
+        assert callable(getattr(ImageKit.ImageConverter, method))
+        assert callable(getattr(ImageKit.ImageConverter, method + "_finish"))
+    for retired in ("convert_source", "convert_complete_document", "convert_mutable_region"):
+        assert not hasattr(ImageKit.ImageConverter, retired), retired
+        assert not hasattr(ImageKit.ImageConverter, retired + "_finish"), retired
+    assert not hasattr(ImageKit.ImageCrop, "export_to")
+    assert not hasattr(ImageKit.ImageCrop, "export_to_finish")
+    assert not hasattr(ImageKit.ImageCrop, "create_geometry")
     assert callable(ImageKitGtk.ImageCropView.capture_crop)
-    assert ImageKit.PixelFormat.RGBA8
+    assert int(ImageKit.PixelFormat.RGBA8) == 0
     assert len(ImageKit.FormatRegistry().output_formats()) == 34
 
 

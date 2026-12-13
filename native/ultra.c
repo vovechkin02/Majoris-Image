@@ -195,12 +195,12 @@ done:
     return linear;
 }
 
-/** Encodes an image into the requested Ultra HDR output representation. */
-gboolean image_codec_ultra_encode(VipsImage *image, const char *path, int format, int quality,
+/** Encodes an image as ordinary Ultra HDR JPEG. */
+gboolean image_codec_ultra_encode(VipsImage *image, const char *path, int quality,
                                   GError **error)
 {
     if (!image || !path || quality < 1 || quality > 100 ||
-        !image_codec_gain_map_encoder_available(format)) {
+        !image_codec_gain_map_encoder_available()) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "Invalid or unavailable Ultra HDR encoder settings");
         return FALSE;
@@ -279,24 +279,8 @@ gboolean image_codec_ultra_encode(VipsImage *image, const char *path, int format
     raw.h = linear->Ysize;
     raw.planes[0] = buffer;
     raw.stride[0] = raw.w;
-#ifndef IMAGE_CODEC_UHDR_CONTAINERS
-    if (format != 0) {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                            "Installed gain-map codec only supports JPEG output");
-        goto done;
-    }
-#endif
-    uhdr_codec_t container = UHDR_CODEC_JPG;
-#ifdef IMAGE_CODEC_UHDR_CONTAINERS
-    if (format == 1) {
-        container = UHDR_CODEC_HEIF;
-    }
-    if (format == 2) {
-        container = UHDR_CODEC_AVIF;
-    }
-#endif
     if (vips_image_get_typeof(image, "imagekit-metadata-donor")) {
-        if (format != 0 || vips_image_get_string(image, "imagekit-metadata-donor", &donor) ||
+        if (vips_image_get_string(image, "imagekit-metadata-donor", &donor) ||
             !image_metadata_payload_read(donor, &descriptive) || !descriptive.exif ||
             descriptive.xmp) {
             g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
@@ -311,7 +295,7 @@ gboolean image_codec_ultra_encode(VipsImage *image, const char *path, int format
         }
     }
     if (ultra_error(uhdr_enc_set_raw_image(encoder, &raw, UHDR_HDR_IMG), error) ||
-        ultra_error(uhdr_enc_set_output_format(encoder, container), error) ||
+        ultra_error(uhdr_enc_set_output_format(encoder, UHDR_CODEC_JPG), error) ||
         ultra_error(uhdr_enc_set_quality(encoder, quality, UHDR_BASE_IMG), error) ||
         ultra_error(uhdr_encode(encoder), error)) {
         goto done;
@@ -354,115 +338,4 @@ done:
     }
     return ok;
 }
-
-#ifdef IMAGE_CODEC_TEST_FIXTURES
-/** Encodes independently supplied opaque renditions in an explicit supported RGB gamut. */
-gboolean image_codec_ultra_encode_pair_primaries(VipsImage *sdr, VipsImage *hdr, const char *path,
-    int format, int primaries, GError **error)
-{
-    if (!sdr || !hdr || !path || sdr->Xsize < 8 || sdr->Ysize < 8 ||
-        sdr->Xsize != hdr->Xsize || sdr->Ysize != hdr->Ysize ||
-        sdr->Bands != 4 || hdr->Bands != 4 || sdr->BandFmt != VIPS_FORMAT_FLOAT ||
-        hdr->BandFmt != VIPS_FORMAT_FLOAT || sdr->Xsize > 8192 || sdr->Ysize > 8192 ||
-        (guint64)sdr->Xsize * sdr->Ysize > 160u * 1024u * 1024u / 32 ||
-        (primaries != 1 && primaries != 9 && primaries != 12) ||
-        !image_codec_gain_map_encoder_available(format)) {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-            "Invalid or unavailable Ultra HDR rendition pair");
-        return FALSE;
-    }
-    size_t count = (size_t)sdr->Xsize * sdr->Ysize;
-    g_autofree uint8_t *base = g_try_malloc_n(count, 4);
-    g_autofree uint16_t *high = g_try_malloc_n(count, 8);
-    VipsRegion *low_region = vips_region_new(sdr);
-    VipsRegion *high_region = vips_region_new(hdr);
-    uhdr_codec_private_t *encoder = uhdr_create_encoder();
-    gboolean ok = base && high && low_region && high_region && encoder;
-    for (int y = 0; ok && y < sdr->Ysize; y++) {
-        VipsRect row = {0, y, sdr->Xsize, 1};
-        ok = !vips_region_prepare(low_region, &row) &&
-            !vips_region_prepare(high_region, &row);
-        if (!ok) {
-            break;
-        }
-        const float *low_pixels = (const float *)VIPS_REGION_ADDR(low_region, 0, y);
-        const float *high_pixels = (const float *)VIPS_REGION_ADDR(high_region, 0, y);
-        for (int x = 0; ok && x < sdr->Xsize; x++) {
-            size_t index = ((size_t)y * sdr->Xsize + x) * 4;
-            float values[4];
-            ok = image_codec_gain_map_ultra_samples_primaries(low_pixels + 4 * x,
-                high_pixels + 4 * x, primaries, base + index, values);
-            if (ok) {
-                for (unsigned c = 0; c < 4; c++) {
-                    HalfFloat half = (HalfFloat)values[c];
-                    memcpy(high + index + c, &half, sizeof(half));
-                }
-            }
-        }
-    }
-    uhdr_raw_image_t low = {0}, upper = {0};
-    low.fmt = UHDR_IMG_FMT_32bppRGBA8888;
-    low.cg = upper.cg = primaries == 9 ? UHDR_CG_BT_2100 :
-        primaries == 12 ? UHDR_CG_DISPLAY_P3 : UHDR_CG_BT_709;
-    low.ct = UHDR_CT_SRGB;
-    low.range = upper.range = UHDR_CR_FULL_RANGE;
-    low.w = upper.w = sdr->Xsize;
-    low.h = upper.h = sdr->Ysize;
-    low.planes[0] = base;
-    low.stride[0] = upper.stride[0] = low.w;
-    upper.fmt = UHDR_IMG_FMT_64bppRGBAHalfFloat;
-    upper.ct = UHDR_CT_LINEAR;
-    upper.planes[0] = high;
-    uhdr_codec_t container = UHDR_CODEC_JPG;
-#ifdef IMAGE_CODEC_UHDR_CONTAINERS
-    if (format == 1) {
-        container = UHDR_CODEC_HEIF;
-    } else if (format == 2) {
-        container = UHDR_CODEC_AVIF;
-    }
-#endif
-    if (ok) {
-        ok = !ultra_error(uhdr_enc_set_raw_image(encoder, &upper, UHDR_HDR_IMG), error) &&
-            !ultra_error(uhdr_enc_set_raw_image(encoder, &low, UHDR_SDR_IMG), error) &&
-            !ultra_error(uhdr_enc_set_output_format(encoder, container), error) &&
-            !ultra_error(uhdr_enc_set_quality(encoder, 100, UHDR_BASE_IMG), error) &&
-            !ultra_error(uhdr_enc_set_quality(encoder, 100, UHDR_GAIN_MAP_IMG), error) &&
-            !ultra_error(uhdr_enc_set_using_multi_channel_gainmap(encoder, 1), error) &&
-            !ultra_error(uhdr_enc_set_gainmap_scale_factor(encoder, 1), error) &&
-            !ultra_error(uhdr_encode(encoder), error);
-    }
-    if (ok) {
-        uhdr_compressed_image_t *encoded = uhdr_get_encoded_stream(encoder);
-        ok = encoded && encoded->data && encoded->data_sz &&
-            encoded->data_sz <= 256u * 1024u * 1024u &&
-            g_file_set_contents(path, encoded->data, encoded->data_sz, error);
-    }
-    if (encoder) {
-        uhdr_release_encoder(encoder);
-    }
-    g_clear_object(&low_region);
-    g_clear_object(&high_region);
-    // Publication requires an actual gain-map carrier and both decoded renditions.
-    if (ok) {
-        ok = image_codec_ultra_probe(path);
-        for (unsigned rendition = 0; ok && rendition < 2; rendition++) {
-            VipsImage *decoded = image_codec_ultra_decode(path, rendition == 0, error);
-            ok = decoded && decoded->Xsize == sdr->Xsize && decoded->Ysize == sdr->Ysize;
-            g_clear_object(&decoded);
-        }
-    }
-    if (!ok && (!error || !*error)) {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-            "Ultra HDR rendition pair validation or readback failed");
-    }
-    return ok;
-}
-
-/** Preserves the original opaque sRGB rendition-pair entry point. */
-gboolean image_codec_ultra_encode_pair(VipsImage *sdr, VipsImage *hdr, const char *path,
-    int format, GError **error)
-{
-    return image_codec_ultra_encode_pair_primaries(sdr, hdr, path, format, 1, error);
-}
-#endif
 

@@ -1,37 +1,27 @@
 namespace ImageKit {
-    /** Private range policy; public ABI and wire tokens remain unchanged. */
+    /** Private requested or resolved dynamic range. */
     internal enum ExportRangeMode {
         /** Unrecognized external token. */
         INVALID,
-        /** Existing legacy policy. */
-        LEGACY,
-        /** Existing preserve policy. */
-        PRESERVE,
-        /** Existing sdr policy. */
+        /** Resolved SDR output. */
         SDR,
-        /** Existing hdr policy. */
+        /** Resolved HDR output. */
         HDR,
-        /** Existing fidelity policy. */
-        FIDELITY,
-        /** Existing fidelity-sdr policy. */
-        FIDELITY_SDR;
+        /** Core-only automatic conversion request. */
+        REQUEST_AUTOMATIC,
+        /** Core-only explicit SDR request. */
+        REQUEST_SDR,
+        /** Core-only explicit ordinary HDR request. */
+        REQUEST_HDR;
 
-#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
+#if !CORE_WORKER_CLIENT
         /** Maps the existing protocol token to a closed internal choice. */
         internal static ExportRangeMode from_token (string token) {
             switch (token) {
-                case "legacy":
-                    return LEGACY;
-                case "preserve":
-                    return PRESERVE;
                 case "sdr":
                     return SDR;
                 case "hdr":
                     return HDR;
-                case "fidelity":
-                    return FIDELITY;
-                case "fidelity-sdr":
-                    return FIDELITY_SDR;
                 default:
                     return INVALID;
             }
@@ -42,18 +32,10 @@ namespace ImageKit {
         /** Produces the stable protocol token for a validated internal choice. */
         internal string token () {
             switch (this) {
-                case LEGACY:
-                    return "legacy";
-                case PRESERVE:
-                    return "preserve";
                 case SDR:
                     return "sdr";
                 case HDR:
                     return "hdr";
-                case FIDELITY:
-                    return "fidelity";
-                case FIDELITY_SDR:
-                    return "fidelity-sdr";
                 default:
                     return "";
             }
@@ -61,29 +43,21 @@ namespace ImageKit {
 #endif
     }
 
-    /** Private alpha policy; public ABI and wire tokens remain unchanged. */
+    /** Resolved transparency policy. */
     internal enum ExportAlphaMode {
         /** Unrecognized external token. */
         INVALID,
-        /** Existing legacy policy. */
-        LEGACY,
-        /** Existing automatic policy. */
-        AUTOMATIC,
-        /** Existing preserve policy. */
+        /** Preserve source transparency. */
         PRESERVE,
-        /** Existing composite policy. */
+        /** Composite against the requested background. */
         COMPOSITE,
-        /** Existing discard policy. */
+        /** Discard source transparency. */
         DISCARD;
 
-#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
+#if !CORE_WORKER_CLIENT
         /** Maps the existing protocol token to a closed internal choice. */
         internal static ExportAlphaMode from_token (string token) {
             switch (token) {
-                case "legacy":
-                    return LEGACY;
-                case "automatic":
-                    return AUTOMATIC;
                 case "preserve":
                     return PRESERVE;
                 case "composite":
@@ -100,10 +74,6 @@ namespace ImageKit {
         /** Produces the stable protocol token for a validated internal choice. */
         internal string token () {
             switch (this) {
-                case LEGACY:
-                    return "legacy";
-                case AUTOMATIC:
-                    return "automatic";
                 case PRESERVE:
                     return "preserve";
                 case COMPOSITE:
@@ -138,8 +108,8 @@ namespace ImageKit {
         /** Existing linear-srgb policy. */
         LINEAR_SRGB;
 
-#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
-        /** Parses a legacy token at the compatibility boundary. */
+#if !CORE_WORKER_CLIENT
+        /** Parses a validated token at the worker boundary. */
         internal static EncoderColorProfile from_token (string token) {
             switch (token) {
                 case "source":
@@ -195,7 +165,7 @@ namespace ImageKit {
         }
 #endif
 
-        /** Encodes a validated choice using the original wire token. */
+        /** Encodes a validated choice for the worker. */
         internal string token () {
             switch (this) {
                 case SOURCE:
@@ -220,107 +190,77 @@ namespace ImageKit {
         }
     }
 
-    /** Closed internal metadata choices. */
+    /** Resolved metadata execution routes for preserve or remove requests. */
     internal enum ExportMetadataMode {
         /** Invalid external token; never a valid processing choice. */
         INVALID,
-        /** Existing preserve policy. */
+        /** Transfer verified compatible descriptive metadata. */
         PRESERVE,
-        /** Existing remove-all policy. */
+        /** Remove optional descriptive metadata. */
         REMOVE_ALL,
-        /** Existing remove-gps policy. */
-        REMOVE_GPS,
-        /** Existing remove-identifying policy. */
-        REMOVE_IDENTIFYING,
-        /** Existing compatible policy. */
-        COMPATIBLE;
+        /** Native preservation route for original coefficients or supported raster carriers. */
+        NATIVE_PRESERVE;
 
-#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
-        /** Parses a legacy token at the compatibility boundary. */
+#if !CORE_WORKER_CLIENT
+        /** Parses a validated token at the worker boundary. */
         internal static ExportMetadataMode from_token (string token) {
             switch (token) {
                 case "preserve":
                     return PRESERVE;
+                case "native-preserve":
+                    return NATIVE_PRESERVE;
                 case "remove-all":
                     return REMOVE_ALL;
-                case "remove-gps":
-                    return REMOVE_GPS;
-                case "remove-identifying":
-                    return REMOVE_IDENTIFYING;
-                case "compatible":
-                    return COMPATIBLE;
                 default:
                     return INVALID;
             }
         }
 #endif
 
-        /** Encodes a validated choice using the original wire token. */
+#if !WORKER_PROCESS
+        /** Encodes a validated choice for the worker. */
         internal string token () {
             switch (this) {
                 case PRESERVE:
                     return "preserve";
+                case NATIVE_PRESERVE:
+                    return "native-preserve";
                 case REMOVE_ALL:
                     return "remove-all";
-                case REMOVE_GPS:
-                    return "remove-gps";
-                case REMOVE_IDENTIFYING:
-                    return "remove-identifying";
-                case COMPATIBLE:
-                    return "compatible";
                 default:
                     return "";
             }
         }
+#endif
     }
 
-    /** Closed internal hdr representation choices. */
+    /** Explicit HDR representation for the resolved output. */
     internal enum HdrRepresentation {
         /** Invalid external token; never a valid processing choice. */
         INVALID,
-        /** Existing legacy policy. */
-        LEGACY,
-        /** Existing pq policy. */
+        /** No HDR representation (SDR or an unplanned Core request). */
+        NONE,
+        /** PQ transfer encoding. */
         PQ,
-        /** Existing hlg policy. */
+        /** HLG transfer encoding. */
         HLG,
-        /** Existing gain-map policy. */
+        /** Gain-map encoding. */
         GAIN_MAP,
-        /** Existing gain-map-hdr-base policy. */
-        GAIN_MAP_HDR_BASE,
-        /** Existing gain-map-rgb policy. */
-        GAIN_MAP_RGB,
-        /** Existing gain-map-hdr-base-rgb policy. */
-        GAIN_MAP_HDR_BASE_RGB,
-        /** Existing gain-map-hlg-base policy. */
-        GAIN_MAP_HLG_BASE,
-        /** Existing gain-map-hlg-base-rgb policy. */
-        GAIN_MAP_HLG_BASE_RGB,
-        /** Existing linear policy. */
+        /** Linear HDR encoding. */
         LINEAR;
 
-#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
-        /** Parses a legacy token at the compatibility boundary. */
+#if !CORE_WORKER_CLIENT
+        /** Parses a validated token at the worker boundary. */
         internal static HdrRepresentation from_token (string token) {
             switch (token) {
-                case "legacy":
-                    return LEGACY;
+                case "none":
+                    return NONE;
                 case "pq":
                     return PQ;
                 case "hlg":
                     return HLG;
                 case "gain-map":
                     return GAIN_MAP;
-                case "gain-map-hdr-base":
-                    return GAIN_MAP_HDR_BASE;
-                case "gain-map-rgb":
-                    return GAIN_MAP_RGB;
-                case "gain-map-hdr-base-rgb":
-                    return GAIN_MAP_HDR_BASE_RGB;
-                case "gain-map-hlg-base":
-                    return GAIN_MAP_HLG_BASE;
-                case "gain-map-hlg-base-rgb":
-                    return GAIN_MAP_HLG_BASE_RGB;
                 case "linear":
                     return LINEAR;
                 default:
@@ -330,27 +270,17 @@ namespace ImageKit {
 #endif
 
 #if !WORKER_PROCESS
-        /** Encodes a validated choice using the original wire token. */
+        /** Encodes a validated choice for the worker. */
         internal string token () {
             switch (this) {
-                case LEGACY:
-                    return "legacy";
+                case NONE:
+                    return "none";
                 case PQ:
                     return "pq";
                 case HLG:
                     return "hlg";
                 case GAIN_MAP:
                     return "gain-map";
-                case GAIN_MAP_HDR_BASE:
-                    return "gain-map-hdr-base";
-                case GAIN_MAP_RGB:
-                    return "gain-map-rgb";
-                case GAIN_MAP_HDR_BASE_RGB:
-                    return "gain-map-hdr-base-rgb";
-                case GAIN_MAP_HLG_BASE:
-                    return "gain-map-hlg-base";
-                case GAIN_MAP_HLG_BASE_RGB:
-                    return "gain-map-hlg-base-rgb";
                 case LINEAR:
                     return "linear";
                 default:
@@ -358,53 +288,5 @@ namespace ImageKit {
             }
         }
 #endif
-    }
-
-    /** Closed internal mastering display choices. */
-    internal enum MasteringDisplay {
-        /** Invalid external token; never a valid processing choice. */
-        INVALID,
-        /** Existing none policy. */
-        NONE,
-        /** Existing rec2020 policy. */
-        REC2020,
-        /** Existing display-p3 policy. */
-        DISPLAY_P3,
-        /** Existing srgb policy. */
-        SRGB;
-
-#if !CORE_WORKER_CLIENT || PRIVATE_CODEC_TESTS
-        /** Parses a legacy token at the compatibility boundary. */
-        internal static MasteringDisplay from_token (string token) {
-            switch (token) {
-                case "none":
-                    return NONE;
-                case "rec2020":
-                    return REC2020;
-                case "display-p3":
-                    return DISPLAY_P3;
-                case "srgb":
-                    return SRGB;
-                default:
-                    return INVALID;
-            }
-        }
-#endif
-
-        /** Encodes a validated choice using the original wire token. */
-        internal string token () {
-            switch (this) {
-                case NONE:
-                    return "none";
-                case REC2020:
-                    return "rec2020";
-                case DISPLAY_P3:
-                    return "display-p3";
-                case SRGB:
-                    return "srgb";
-                default:
-                    return "";
-            }
-        }
     }
 }

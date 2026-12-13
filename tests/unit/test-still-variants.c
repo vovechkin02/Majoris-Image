@@ -11,12 +11,14 @@
 
 #include <zlib.h>
 
+#include "binary-fields.h"
 #include "icon-container.h"
 #include "icon-jpeg2000.h"
 #include "icon-legacy.h"
 #include "jp2-codestream.h"
 #include "raster-variants.h"
-#include "texture-codecs.h"
+#include "texture-fixtures.h"
+#include "dds-fixtures.h"
 
 /** Builds bounded legacy RGB RLE planes and checks valid and truncated input. */
 static void legacy_reference(void)
@@ -55,38 +57,60 @@ static void icon_roundtrip(const char *path)
     DestroyMagickWand(wand);
 }
 
-/** Verifies lossless JPEG 2000-backed ICNS RGBA and rejects mismatched dimensions. */
+/** Reads an independently encoded JPEG 2000 element and rejects incorrect geometry. */
 static void jp2_icon_roundtrip(const char *path)
 {
-    enum { EDGE = 32, BYTES = EDGE * EDGE * 4 };
-    uint8_t pixels[BYTES], decoded[BYTES];
-    for (size_t index = 0; index < sizeof(pixels); index++) {
-        pixels[index] = (uint8_t)(index * 19 + index / 23);
-    }
+    const uint8_t blob[] = {
+        0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20, 0x0d, 0x0a, 0x87, 0x0a,
+        0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x6a, 0x70, 0x32, 0x20,
+        0x00, 0x00, 0x00, 0x00, 0x6a, 0x70, 0x32, 0x20, 0x00, 0x00, 0x00, 0x4f,
+        0x6a, 0x70, 0x32, 0x68, 0x00, 0x00, 0x00, 0x16, 0x69, 0x68, 0x64, 0x72,
+        0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x20, 0x00, 0x04, 0x07, 0x07,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x63, 0x6f, 0x6c, 0x72, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x22, 0x63, 0x64, 0x65,
+        0x66, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+        0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x03, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xba, 0x6a, 0x70, 0x32, 0x63, 0xff,
+        0x4f, 0xff, 0x51, 0x00, 0x32, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
+        0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x04, 0x07, 0x01, 0x01, 0x07, 0x01, 0x01, 0x07,
+        0x01, 0x01, 0x07, 0x01, 0x01, 0xff, 0x52, 0x00, 0x0c, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x05, 0x04, 0x04, 0x00, 0x01, 0xff, 0x5c, 0x00, 0x13, 0x40,
+        0x40, 0x48, 0x48, 0x50, 0x48, 0x48, 0x50, 0x48, 0x48, 0x50, 0x48, 0x48,
+        0x50, 0x48, 0x48, 0x50, 0xff, 0x64, 0x00, 0x25, 0x00, 0x01, 0x43, 0x72,
+        0x65, 0x61, 0x74, 0x65, 0x64, 0x20, 0x62, 0x79, 0x20, 0x4f, 0x70, 0x65,
+        0x6e, 0x4a, 0x50, 0x45, 0x47, 0x20, 0x76, 0x65, 0x72, 0x73, 0x69, 0x6f,
+        0x6e, 0x20, 0x32, 0x2e, 0x35, 0x2e, 0x34, 0xff, 0x90, 0x00, 0x0a, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x30, 0x00, 0x01, 0xff, 0x93, 0xcf, 0xb4, 0x08,
+        0x08, 0xbf, 0xcf, 0xb4, 0x08, 0x07, 0x5f, 0xc0, 0x21, 0x07, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0xff, 0xd9
+    };
+    uint8_t header[16] = {'i', 'c', 'n', 's', 0, 0, 0, 0, 'i', 'c', 'p', '5'};
+    image_write_be32(header + 4, sizeof(blob) + 16);
+    image_write_be32(header + 12, sizeof(blob) + 8);
+    assert(image_icon_jp2_probe(blob, sizeof(blob), 32));
+    assert(!image_icon_jp2_probe(blob, sizeof(blob), 64));
     MagickWand *wand = NewMagickWand();
-    assert(MagickConstituteImage(wand, EDGE, EDGE, "RGBA", CharPixel, pixels));
-    size_t length = 0;
-    uint8_t *blob = image_icon_jp2_encode(wand, EDGE, &length);
-    assert(blob && length > 24 && image_icon_jp2_signature(blob, length));
-    assert(image_icon_jp2_probe(blob, length, EDGE));
-    assert(!image_icon_jp2_probe(blob, length, EDGE * 2));
+    assert(!image_icon_jp2_decode(wand, blob, sizeof(blob) / 2, 32));
     ClearMagickWand(wand);
-    assert(!image_icon_jp2_decode(wand, blob, length / 2, EDGE));
-    g_free(blob);
-    ClearMagickWand(wand);
-    assert(MagickConstituteImage(wand, EDGE, EDGE, "RGBA", CharPixel, pixels));
-    assert(image_icon_write_jp2(wand, path));
-    ClearMagickWand(wand);
+    FILE *file = fopen(path, "wb");
+    assert(file && fwrite(header, 1, sizeof(header), file) == sizeof(header));
+    assert(fwrite(blob, 1, sizeof(blob), file) == sizeof(blob) && !fclose(file));
     size_t pages = 0;
     assert(image_icon_read(wand, path, 0, &pages) && pages == 1);
-    assert(MagickExportImagePixels(wand, 0, 0, EDGE, EDGE, "RGBA", CharPixel, decoded));
-    assert(!memcmp(pixels, decoded, BYTES));
+    uint8_t decoded[32 * 32 * 4];
+    assert(MagickExportImagePixels(wand, 0, 0, 32, 32, "RGBA", CharPixel, decoded));
+    for (size_t index = 0; index < 32 * 32; index++) {
+        assert(!memcmp(decoded + 4 * index, "\x1f\x3f\x7f\x80", 4));
+    }
     ClearMagickWand(wand);
     assert(!image_icon_read(wand, path, 1, &pages));
     DestroyMagickWand(wand);
 }
 
-/** Verifies exact one-bit ICNS colors and masks and rejects nonbinary input. */
+/** Reads independently framed one-bit ICNS colors and masks. */
 static void monochrome_icon(const char *path)
 {
     for (unsigned size = 16; size <= 48; size += 16) {
@@ -96,16 +120,29 @@ static void monochrome_icon(const char *path)
             pixels[4 * index + 3] = index % 3 ? 255 : 0;
         }
         MagickWand *wand = NewMagickWand();
-        assert(MagickConstituteImage(wand, size, size, "RGBA", CharPixel, pixels));
-        assert(image_icon_write_monochrome(wand, path));
+        uint8_t header[16] = {'i', 'c', 'n', 's'};
+        uint8_t data[48 * 48 / 4] = {0};
+        size_t count = size * size, length = count / 4;
+        memcpy(header + 8, size == 16 ? "ics#" : size == 32 ? "ICN#" : "ich#", 4);
+        image_write_be32(header + 4, length + 16);
+        image_write_be32(header + 12, length + 8);
+        for (size_t index = 0; index < count; index++) {
+            uint8_t bit = 0x80U >> (index % 8);
+            if (index % 2 == 0) {
+                data[index / 8] |= bit;
+            }
+            if (index % 3) {
+                data[count / 8 + index / 8] |= bit;
+            }
+        }
+        FILE *file = fopen(path, "wb");
+        assert(file && fwrite(header, 1, sizeof(header), file) == sizeof(header));
+        assert(fwrite(data, 1, length, file) == length && !fclose(file));
         ClearMagickWand(wand);
         size_t pages = 0;
         assert(image_icon_read(wand, path, 0, &pages) && pages == 1);
         assert(MagickExportImagePixels(wand, 0, 0, size, size, "RGBA", CharPixel, decoded));
         assert(!memcmp(pixels, decoded, size * size * 4));
-        pixels[0] = 17;
-        assert(MagickImportImagePixels(wand, 0, 0, size, size, "RGBA", CharPixel, pixels));
-        assert(!image_icon_write_monochrome(wand, path));
         DestroyMagickWand(wand);
     }
     FILE *file = fopen(path, "r+b");
@@ -155,7 +192,38 @@ static void bitmap_icon(const char *path)
     }
     MagickWand *wand = NewMagickWand();
     assert(MagickConstituteImage(wand, WIDTH, HEIGHT, "RGBA", CharPixel, pixels));
-    assert(image_raster_write_ico_dib(wand, path));
+    uint8_t dib[62] = {0};
+    dib[2] = dib[4] = 1;
+    dib[6] = WIDTH;
+    dib[7] = HEIGHT;
+    dib[10] = 1;
+    dib[12] = 32;
+    image_write_le32(dib + 14, 40 + (WIDTH * 4 + 4) * HEIGHT);
+    image_write_le32(dib + 18, 22);
+    image_write_le32(dib + 22, 40);
+    image_write_le32(dib + 26, WIDTH);
+    image_write_le32(dib + 30, HEIGHT * 2);
+    dib[34] = 1;
+    dib[36] = 32;
+    FILE *fixture = fopen(path, "wb");
+    assert(fixture && fwrite(dib, 1, sizeof(dib), fixture) == sizeof(dib));
+    for (int y = HEIGHT - 1; y >= 0; y--) {
+        for (unsigned x = 0; x < WIDTH; x++) {
+            const uint8_t *pixel = pixels + (y * WIDTH + x) * 4;
+            uint8_t bgra[] = {pixel[2], pixel[1], pixel[0], pixel[3]};
+            assert(fwrite(bgra, 1, 4, fixture) == 4);
+        }
+    }
+    for (int y = HEIGHT - 1; y >= 0; y--) {
+        uint8_t mask[4] = {0};
+        for (unsigned x = 0; x < WIDTH; x++) {
+            if (!pixels[(y * WIDTH + x) * 4 + 3]) {
+                mask[x / 8] |= 0x80U >> (x % 8);
+            }
+        }
+        assert(fwrite(mask, 1, 4, fixture) == 4);
+    }
+    assert(!fclose(fixture));
     FILE *file = fopen(path, "rb");
     uint8_t header[62];
     assert(file && fread(header, 1, sizeof(header), file) == sizeof(header));
@@ -220,7 +288,7 @@ static void indexed_bitmap_roundtrip(const char *path)
     MagickWand *wand = NewMagickWand();
     for (unsigned mode = 0; mode < 3; mode++) {
         unsigned depth = depths[mode];
-        for (unsigned icon = 0; icon < 2; icon++) {
+        for (unsigned icon = 0; icon < 1; icon++) {
             for (size_t index = 0; index < WIDTH * HEIGHT; index++) {
                 unsigned color = index % (1U << depth);
                 pixels[index * 4] = (uint8_t)color;
@@ -230,7 +298,7 @@ static void indexed_bitmap_roundtrip(const char *path)
             }
             ClearMagickWand(wand);
             assert(MagickConstituteImage(wand, WIDTH, HEIGHT, "RGBA", CharPixel, pixels));
-            assert(image_raster_write_indexed(wand, path, depth, icon));
+            assert(image_raster_write_indexed(wand, path, depth));
             FILE *file = fopen(path, "rb");
             uint8_t header[62];
             assert(file && fread(header, 1, sizeof(header), file) == sizeof(header));
@@ -254,14 +322,13 @@ static void indexed_bitmap_roundtrip(const char *path)
     const uint8_t too_many[] = {0, 0, 0, 255, 1, 2, 3, 255, 4, 5, 6, 255};
     ClearMagickWand(wand);
     assert(MagickConstituteImage(wand, 3, 1, "RGBA", CharPixel, too_many));
-    assert(!image_raster_write_indexed(wand, path, 1, false));
+    assert(!image_raster_write_indexed(wand, path, 1));
     assert(access(path, F_OK) != 0);
     const uint8_t partial[] = {10, 20, 30, 128};
     ClearMagickWand(wand);
     assert(MagickConstituteImage(wand, 1, 1, "RGBA", CharPixel, partial));
-    assert(!image_raster_write_indexed(wand, path, 8, true));
-    assert(!image_raster_write_indexed(wand, path, 8, false));
-    assert(!image_raster_write_indexed(wand, path, 2, false));
+    assert(!image_raster_write_indexed(wand, path, 8));
+    assert(!image_raster_write_indexed(wand, path, 2));
     assert(access(path, F_OK) != 0);
     DestroyMagickWand(wand);
 }
@@ -447,7 +514,7 @@ static void ktx_bc_roundtrip(const char *path)
                 samples[layer][index + 3] = mode ? (layer ? 187 : 68) : 255;
             }
         }
-        assert(image_texture_write(path, formats[mode], WIDTH, HEIGHT, samples[0]));
+        assert(fixture_texture_write(path, formats[mode], WIDTH, HEIGHT, samples[0]));
         uint32_t width, height, count;
         uint8_t *pixels = image_texture_read_page(path, "ktx", 0, &width, &height, &count);
         assert(pixels && width == WIDTH && height == HEIGHT && count == 1);
@@ -501,7 +568,7 @@ static void ktx2_bc_roundtrip(const char *path)
                 samples[layer][index + 3] = mode ? 68 : 255;
             }
         }
-        assert(image_texture_write(path, formats[mode], WIDTH, HEIGHT, samples[0]));
+        assert(fixture_texture_write(path, formats[mode], WIDTH, HEIGHT, samples[0]));
         uint32_t width, height, count;
         uint8_t *pixels = image_texture_read_page(path, "ktx2", 0, &width, &height, &count);
         assert(pixels && width == WIDTH && height == HEIGHT && count == 1);

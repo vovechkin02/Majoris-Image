@@ -6,39 +6,6 @@ private extern void arm_output_fault (Cancellable? cancel);
 [CCode (cname = "worker_output_fault_finish", cheader_filename = "worker-output-fault.h")]
 private extern bool finish_output_fault ();
 
-private class FaultBackend : Object, DecoderBackend {
-    public string id {
-        get {
-            return "test-fault";
-        }
-    }
-    public string executable {
-        get {
-            return path;
-        }
-    }
-    public ImageCapabilities capabilities {
-        get {
-            return ImageCapabilities.METADATA | ImageCapabilities.STILL;
-        }
-    }
-    public string[] mime_types {
-        owned get {
-            return { "text/plain" };
-        }
-    }
-
-    private string path;
-
-    public FaultBackend (string path) {
-        this.path = path;
-    }
-
-    public bool accepts (string mime, Bytes signature) {
-        return signature.get_size () > 0;
-    }
-}
-
 private string configure_launcher_fixture () throws Error {
     string launcher = Environment.find_program_in_path ("bwrap");
     if (launcher == null) {
@@ -194,7 +161,7 @@ async void verify_worker_failures_and_isolation (string worker_path, string laun
     throws Error {
     var registry = new DecoderRegistry ();
     registry.timeout_seconds = 1;
-    registry.register_backend (new FaultBackend (worker_path));
+    Environment.set_variable ("MAJORIS_IMAGE_WORKER", worker_path, true);
     var dir = DirUtils.make_tmp ("majoris-worker-test-XXXXXX");
     var input = Path.build_filename (dir, "original");
     var secret = Path.build_filename (dir, "app-data");
@@ -296,7 +263,8 @@ async void verify_worker_failures_and_isolation (string worker_path, string laun
         yield verify_launcher_cancellation (registry, source, launcher_directory);
         yield verify_replacement_during_decode (registry, source);
         var unavailable = new DecoderRegistry ();
-        unavailable.register_backend (new FaultBackend (Path.build_filename (dir, "nonexistent-worker")));
+        Environment.set_variable ("MAJORIS_IMAGE_WORKER",
+            Path.build_filename (dir, "nonexistent-worker"), true);
         try {
             yield unavailable.inspect (source);
             assert_not_reached ();

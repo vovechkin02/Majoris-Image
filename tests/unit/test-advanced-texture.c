@@ -11,7 +11,7 @@
 
 #include "advanced-texture.h"
 #include "bptc-reference.h"
-#include "texture-codecs.h"
+#include "texture-fixtures.h"
 
 /** Exercises all finite binary16 bit patterns and round-to-nearest tie cases. */
 static void verify_half(void)
@@ -40,21 +40,18 @@ static unsigned field(const unsigned char *bytes)
         (unsigned)bytes[3] << 24;
 }
 
-/** Checks each new profile's container identifiers, samples and malformed payload rejection. */
+/** Checks ordinary floating-point texture headers, samples and malformed payload rejection. */
 static void verify_profile(const char *path, const char *family, ImageAdvancedTextureFormat profile)
 {
     enum { WIDTH = 7, HEIGHT = 5 };
     float samples[WIDTH * HEIGHT * 4];
-    bool compressed = profile >= IMAGE_TEXTURE_BC6H_UFLOAT;
+    assert(profile == IMAGE_TEXTURE_RGBA16F || profile == IMAGE_TEXTURE_RGBA32F);
     for (unsigned pixel = 0; pixel < WIDTH * HEIGHT; pixel++) {
         float value = (float)(pixel % 4) / 3;
-        samples[4 * pixel] = profile == IMAGE_TEXTURE_BC7_SRGB ? value :
-            profile == IMAGE_TEXTURE_BC6H_SFLOAT ? -0.25f :
-            compressed ? 2.0f : -0.25f + value;
-        samples[4 * pixel + 1] = profile == IMAGE_TEXTURE_BC7_SRGB ? value : 1.5f;
-        samples[4 * pixel + 2] = profile == IMAGE_TEXTURE_BC7_SRGB ? value : 4.0f;
-        samples[4 * pixel + 3] = profile == IMAGE_TEXTURE_BC6H_UFLOAT ||
-            profile == IMAGE_TEXTURE_BC6H_SFLOAT ? 1 : 0.75f;
+        samples[4 * pixel] = -0.25f + value;
+        samples[4 * pixel + 1] = 1.5f;
+        samples[4 * pixel + 2] = 4.0f;
+        samples[4 * pixel + 3] = 0.75f;
     }
     assert(image_advanced_texture_write(path, family, profile, WIDTH, HEIGHT, 4, samples));
     assert(image_advanced_texture_format(path, family) == profile);
@@ -62,16 +59,16 @@ static void verify_profile(const char *path, const char *family, ImageAdvancedTe
     unsigned char header[148];
     assert(file && fread(header, 1, sizeof(header), file) == sizeof(header));
     unsigned index = (unsigned)profile - 1;
-    const unsigned dxgi[] = {10, 2, 95, 96, 99};
-    const unsigned gl[] = {0x881a, 0x8814, 0x8e8f, 0x8e8e, 0x8e8d};
-    const unsigned vk[] = {97, 109, 143, 144, 146};
+    const unsigned dxgi[] = {10, 2};
+    const unsigned gl[] = {0x881a, 0x8814};
+    const unsigned vk[] = {97, 109};
     if (!strcmp(family, "dds")) {
         assert(field(header + 128) == dxgi[index]);
     } else if (!strcmp(family, "ktx")) {
         assert(field(header + 28) == gl[index]);
     } else {
         assert(field(header + 12) == vk[index]);
-        assert(header[104 + 14] == (profile == IMAGE_TEXTURE_BC7_SRGB ? 2 : 1));
+        assert(header[104 + 14] == 1);
     }
     assert(!fseek(file, 0, SEEK_END));
     long length = ftell(file);
@@ -81,18 +78,11 @@ static void verify_profile(const char *path, const char *family, ImageAdvancedTe
     float *decoded = image_advanced_texture_read(path, family, 0, &width, &height, &count, &actual);
     assert(decoded && width == WIDTH && height == HEIGHT && count == 1 && actual == profile);
     for (unsigned sample = 0; sample < WIDTH * HEIGHT * 4; sample++) {
-        float tolerance = profile == IMAGE_TEXTURE_RGBA32F ? 0 :
-            profile == IMAGE_TEXTURE_RGBA16F ? 0.0005f :
-            profile == IMAGE_TEXTURE_BC7_SRGB ? 0.04f : 0.20f;
+        float tolerance = profile == IMAGE_TEXTURE_RGBA32F ? 0 : 0.0005f;
         assert(fabsf(decoded[sample] - samples[sample]) <= tolerance);
     }
     g_free(decoded);
     assert(!image_advanced_texture_read(path, family, 1, &width, &height, &count, &actual));
-    if (compressed) {
-        file = fopen(path, "r+b");
-        assert(file && !fseek(file, -16, SEEK_END) && fputc(profile == IMAGE_TEXTURE_BC7_SRGB ? 0 : 19, file) != EOF && !fclose(file));
-        assert(!image_advanced_texture_read(path, family, 0, &width, &height, &count, &actual));
-    }
     assert(!truncate(path, length - 1));
     assert(!image_advanced_texture_read(path, family, 0, &width, &height, &count, &actual));
     assert(!unlink(path));
@@ -293,120 +283,13 @@ static void verify_bptc_modes(const char *path)
             g_free(pixels);
         }
     }
-    assert(reference == 36 && !unlink(path));
-}
-
-/** Writes an unsigned big-endian IAS1 field independently of the collection parser. */
-static void stage_number(FILE *file, uint32_t number)
-{
-    uint8_t bytes[] = {number >> 24, number >> 16, number >> 8, number};
-    assert(fwrite(bytes, 1, sizeof(bytes), file) == sizeof(bytes));
-}
-
-/** Returns a distinguishable straight RGBA sample within the chosen storage range. */
-static void collection_color(float color[4], unsigned page, ImageAdvancedTextureFormat format)
-{
-    bool bc6 = format == IMAGE_TEXTURE_BC6H_SFLOAT || format == IMAGE_TEXTURE_BC6H_UFLOAT;
-    bool bc7 = image_advanced_texture_is_sdr(format);
-    color[0] = bc7 ? (page + 1) / 64.0f :
-        format == IMAGE_TEXTURE_BC6H_SFLOAT ? -(float)(page + 1) / 8.0f : (page + 1) / 8.0f;
-    color[1] = bc7 ? 0.25f : 2.0f;
-    color[2] = bc7 ? 0.75f : 4.0f;
-    color[3] = bc6 ? 1.0f : 0.5f;
-}
-
-/** Generates preencoded staged records with exact geometry or one deliberately wrong surface. */
-static void stage_collection(const char *source, const char *scratch, const char *family,
-                             ImageAdvancedTextureFormat format, unsigned layers, unsigned faces,
-                             unsigned levels, bool invalid)
-{
-    FILE *file = fopen(source, "wb");
-    assert(file);
-    stage_number(file, 0x49415331);
-    stage_number(file, layers * faces * levels);
-    stage_number(file, 0);
-    for (unsigned page = 0; page < layers * faces * levels; page++) {
-        unsigned level = page / (layers * faces);
-        unsigned width = 5U >> level ? 5U >> level : 1;
-        unsigned height = width;
-        if (invalid && page == 1) {
-            width++;
-        }
-        float color[4], samples[6 * 6 * 4];
-        collection_color(color, page, format);
-        for (unsigned pixel = 0; pixel < width * height; pixel++) {
-            memcpy(samples + 4 * pixel, color, sizeof(color));
-        }
-        assert(image_advanced_texture_write(scratch, family, format, width, height, 4, samples));
-        FILE *record = fopen(scratch, "rb");
-        assert(record && !fseek(record, 0, SEEK_END));
-        long length = ftell(record);
-        assert(length > 0 && length < 4096 && !fseek(record, 0, SEEK_SET));
-        uint8_t bytes[4096];
-        assert(fread(bytes, 1, (size_t)length, record) == (size_t)length && !fclose(record));
-        stage_number(file, 0);
-        stage_number(file, (uint32_t)length);
-        assert(fwrite(bytes, 1, (size_t)length, file) == (size_t)length);
-    }
-    assert(!fclose(file) && !unlink(scratch));
-}
-
-/** Checks collection authoring, exact layout fields, selected pages and transactional failures. */
-static void verify_collection(const char *source, const char *target, const char *family,
-                              ImageAdvancedTextureFormat format, const char *geometry,
-                              unsigned layers, unsigned faces, unsigned levels, unsigned scheme)
-{
-    const char *compression = format == IMAGE_TEXTURE_BC7_LINEAR ? "bc7-linear" :
-        format == IMAGE_TEXTURE_BC7_SRGB ? "bc7-mode6" :
-        format == IMAGE_TEXTURE_BC6H_UFLOAT ? "bc6h-ufloat-mode11" :
-        format == IMAGE_TEXTURE_BC6H_SFLOAT ? "bc6h-sfloat-mode11" : "none";
-    unsigned depth = format == IMAGE_TEXTURE_RGBA32F ? 32 :
-        image_advanced_texture_is_sdr(format) ? 8 : 16;
-    char id[96];
-    assert(snprintf(id, sizeof(id), "advanced-%s-%s-%s%s", family, geometry, compression,
-        scheme == 2 ? "-zstd" : scheme == 3 ? "-zlib" : "") > 0);
-    assert(image_advanced_collection_available(id));
-    stage_collection(source, target, family, format, layers, faces, levels, false);
-    bool lossless = format == IMAGE_TEXTURE_RGBA32F;
-    assert(image_advanced_collection_write(source, target, id, depth, 13, lossless));
-    unsigned count = layers * faces * levels;
-    for (unsigned page = 0; page < count; page++) {
-        uint32_t width, height, pages;
-        ImageAdvancedTextureFormat actual;
-        float *pixels = image_advanced_texture_read(target, family, page, &width, &height,
-            &pages, &actual);
-        unsigned expected_width = 5U >> (page / (layers * faces));
-        assert(pixels && pages == count && width == expected_width && height == expected_width &&
-            actual == format);
-        float expected[4];
-        collection_color(expected, page, format);
-        if (format == IMAGE_TEXTURE_BC7_LINEAR) {
-            for (unsigned channel = 0; channel < 3; channel++) {
-                float sample = expected[channel];
-                expected[channel] = sample <= 0.04045f ? sample / 12.92f :
-                    powf((sample + 0.055f) / 1.055f, 2.4f);
-            }
-        }
-        for (unsigned index = 0; index < width * height * 4; index++) {
-            float tolerance = format == IMAGE_TEXTURE_RGBA32F || format == IMAGE_TEXTURE_RGBA16F ?
-                0 : image_advanced_texture_is_sdr(format) ? 0.008f : 0.20f;
-            assert(fabsf(pixels[index] - expected[index % 4]) <= tolerance);
-        }
-        g_free(pixels);
-    }
-    uint32_t w, h, n;
+    assert(reference == 36);
+    FILE *file = fopen(path, "r+b");
+    assert(file && !fseek(file, -16, SEEK_END) && fputc(19, file) != EOF && !fclose(file));
+    uint32_t width, height, count;
     ImageAdvancedTextureFormat actual;
-    assert(!image_advanced_texture_read(target, family, count, &w, &h, &n, &actual));
-    assert(!unlink(target));
-    stage_collection(source, target, family, format, layers, faces, levels, true);
-    assert(!image_advanced_collection_write(source, target, id, depth, 13, lossless));
-    assert(access(target, F_OK) != 0);
-    if (!lossless) {
-        stage_collection(source, target, family, format, layers, faces, levels, false);
-        assert(!image_advanced_collection_write(source, target, id, depth, 13, true));
-        assert(access(target, F_OK) != 0);
-    }
-    assert(!unlink(source));
+    assert(!image_advanced_texture_read(path, "dds", 0, &width, &height, &count, &actual));
+    assert(!unlink(path));
 }
 
 /** Tests legacy RGBA8 and BC4 mip levels with each outer compressor. */
@@ -453,44 +336,6 @@ static void verify_legacy_supercompression(const char *path)
             }
         }
     }
-}
-
-/** Compares the original encoder with its improved multi-mode strategy. */
-static void verify_balanced(const char *path, const char *family,
-    ImageAdvancedTextureFormat baseline, ImageAdvancedTextureFormat balanced)
-{
-    float pixels[64];
-    bool sdr = baseline == IMAGE_TEXTURE_BC7_SRGB;
-    for (unsigned index = 0; index < 16; index++) {
-        float value = (float)(index % 4) / 3;
-        pixels[index * 4] = sdr ? value : (index < 8 ? 0.125f : 8.0f) + value;
-        pixels[index * 4 + 1] = sdr ? value : (index < 8 ? 5.0f : 0.125f) + value;
-        pixels[index * 4 + 2] = sdr ? value : 2.0f + value;
-        pixels[index * 4 + 3] = sdr ? (float)(index / 4) / 3 : 1;
-    }
-    if (baseline == IMAGE_TEXTURE_BC6H_SFLOAT) {
-        for (unsigned index = 0; index < 16; index++) {
-            pixels[4 * index] -= 4;
-        }
-    }
-    double errors[2] = {0};
-    ImageAdvancedTextureFormat formats[] = {baseline, balanced};
-    for (unsigned choice = 0; choice < 2; choice++) {
-        assert(image_advanced_texture_write(path, family, formats[choice], 4, 4, 4, pixels));
-        uint32_t width, height, count;
-        ImageAdvancedTextureFormat actual;
-        float *decoded = image_advanced_texture_read(path, family, 0, &width, &height,
-            &count, &actual);
-        assert(decoded && width == 4 && height == 4 && count == 1 && actual == baseline);
-        for (unsigned index = 0; index < 64; index++) {
-            double difference = (double)decoded[index] - pixels[index];
-            errors[choice] += difference * difference;
-        }
-        g_free(decoded);
-    }
-    assert(errors[1] <= errors[0] + 1e-8);
-    assert(errors[1] < errors[0]);
-    assert(!unlink(path));
 }
 
 /** Reverses a single field in an independently constructed big-endian fixture. */
@@ -545,63 +390,6 @@ static void verify_big_endian(const char *path, ImageAdvancedTextureFormat profi
     assert(!memcmp(decoded, pixels, sizeof(pixels)));
     g_free(decoded);
     assert(!unlink(path));
-}
-
-/** Tests standard linear BC7 identifiers and transfer-correct samples across containers. */
-static void verify_linear_bc7(const char *path, const char *family)
-{
-    float samples[16 * 4];
-    for (unsigned index = 0; index < 16; index++) {
-        samples[index * 4] = 0.5f;
-        samples[index * 4 + 1] = 0.25f;
-        samples[index * 4 + 2] = 0.75f;
-        samples[index * 4 + 3] = 0.5f;
-    }
-    ImageAdvancedTextureFormat selected = image_advanced_texture_selector(family, 8, "bc7-linear");
-    assert(selected == IMAGE_TEXTURE_BC7_LINEAR_BALANCED);
-    assert(image_advanced_texture_write(path, family, selected, 4, 4, 4, samples));
-    FILE *file = fopen(path, "rb");
-    uint8_t header[148] = {0};
-    size_t header_size = !strcmp(family, "dds") ? 148 : !strcmp(family, "ktx") ? 64 : 80;
-    assert(file && fread(header, 1, header_size, file) == header_size && !fclose(file));
-    assert(!strcmp(family, "dds") ? field(header + 128) == 98 :
-        !strcmp(family, "ktx") ? field(header + 28) == 0x8e8c : field(header + 12) == 145);
-    uint32_t width, height, count;
-    ImageAdvancedTextureFormat actual;
-    float *pixels = image_advanced_texture_read(path, family, 0, &width, &height,
-        &count, &actual);
-    assert(pixels && actual == IMAGE_TEXTURE_BC7_LINEAR && count == 1);
-    assert(width == 4 && height == 4);
-    assert(fabsf(pixels[0] - 0.214041f) < 0.008f);
-    assert(fabsf(pixels[1] - 0.050876f) < 0.008f);
-    assert(fabsf(pixels[2] - 0.522522f) < 0.008f);
-    assert(fabsf(pixels[3] - 0.5f) < 0.008f);
-    g_free(pixels);
-    assert(!unlink(path));
-}
-
-/** Checks that the balanced encoder can select the new dual-index BC7 mode. */
-static void verify_bc7_mode4_authoring(const char *path)
-{
-    bool found = false;
-    for (unsigned seed = 0; seed < 32 && !found; seed++) {
-        float samples[64];
-        for (unsigned pixel = 0; pixel < 16; pixel++) {
-            float gray = (float)((pixel + seed) % 8) / 7;
-            samples[4 * pixel] = gray;
-            samples[4 * pixel + 1] = gray * 0.25f;
-            samples[4 * pixel + 2] = gray * 0.75f;
-            samples[4 * pixel + 3] = (float)((pixel * 3 + seed) % 5) / 4;
-        }
-        assert(image_advanced_texture_write(path, "dds", IMAGE_TEXTURE_BC7_BALANCED,
-            4, 4, 4, samples));
-        FILE *file = fopen(path, "rb");
-        assert(file && !fseek(file, 148, SEEK_SET));
-        int prefix = fgetc(file);
-        assert(prefix != EOF && !fclose(file));
-        found = (prefix & 31) == 16;
-    }
-    assert(found && !unlink(path));
 }
 
 /** Exercises independent orientation, channel mapping and premultiplied-alpha fixtures. */
@@ -670,50 +458,24 @@ int main(void)
     assert(descriptor >= 0 && !close(descriptor));
     verify_half();
     verify_external_metadata(path);
-    verify_bc7_mode4_authoring(path);
+
     verify_big_endian(path, IMAGE_TEXTURE_RGBA16F);
     verify_big_endian(path, IMAGE_TEXTURE_RGBA32F);
     verify_legacy_supercompression(path);
     verify_bptc_modes(path);
-    char source[] = "/tmp/imagekit-advanced-collection-XXXXXX";
-    descriptor = mkstemp(source);
-    assert(descriptor >= 0 && !close(descriptor));
     const char *families[] = {"dds", "ktx", "ktx2"};
     for (unsigned family = 0; family < 3; family++) {
         verify_layout(path, families[family]);
-        verify_linear_bc7(path, families[family]);
-        verify_collection(source, path, families[family], IMAGE_TEXTURE_BC7_LINEAR,
-            "cube-array-mip-chain", 2, 6, 3, family == 2 ? 2 : 0);
-        verify_balanced(path, families[family], IMAGE_TEXTURE_BC6H_UFLOAT,
-            IMAGE_TEXTURE_BC6H_UFLOAT_BALANCED);
-        verify_balanced(path, families[family], IMAGE_TEXTURE_BC6H_SFLOAT,
-            IMAGE_TEXTURE_BC6H_SFLOAT_BALANCED);
-        verify_balanced(path, families[family], IMAGE_TEXTURE_BC7_SRGB,
-            IMAGE_TEXTURE_BC7_BALANCED);
-        for (unsigned profile = IMAGE_TEXTURE_RGBA16F; profile <= IMAGE_TEXTURE_BC7_SRGB; profile++) {
+
+        for (unsigned profile = IMAGE_TEXTURE_RGBA16F; profile <= IMAGE_TEXTURE_RGBA32F; profile++) {
             ImageAdvancedTextureFormat format = (ImageAdvancedTextureFormat)profile;
             verify_profile(path, families[family], format);
-            verify_collection(source, path, families[family], format, "array", 2, 1, 1, 0);
-            verify_collection(source, path, families[family], format, "cubemap", 1, 6, 1, 0);
-            verify_collection(source, path, families[family], format, "mip-chain", 1, 1, 3, 0);
-            verify_collection(source, path, families[family], format, "cube-mip-chain", 1, 6, 3, 0);
-            verify_collection(source, path, families[family], format, "cube-array", 2, 6, 1, 0);
-            verify_collection(source, path, families[family], format, "mip-array", 2, 1, 3, 0);
-            verify_collection(source, path, families[family], format, "cube-array-mip-chain", 2, 6, 3, 0);
-            if (family == 2) {
-                for (unsigned scheme = 2; scheme <= 3; scheme++) {
-                    verify_collection(source, path, families[family], format,
-                        "cube-array-mip-chain", 2, 6, 3, scheme);
-                    verify_collection(source, path, families[family], format,
-                        "mip-array", 2, 1, 3, scheme);
-                }
-            }
         }
     }
-    assert(image_advanced_texture_selector("dds", 8, "bc7-mode6") == IMAGE_TEXTURE_BC7_SRGB);
-    assert(image_advanced_texture_selector("dds", 16, "bc6h-sfloat-mode11") == IMAGE_TEXTURE_BC6H_SFLOAT);
+    assert(image_advanced_texture_selector("dds", 8, "bc7-mode6") == IMAGE_TEXTURE_UNRECOGNIZED);
+    assert(image_advanced_texture_selector("dds", 16, "bc6h-sfloat-mode11") == IMAGE_TEXTURE_UNRECOGNIZED);
     assert(image_advanced_texture_selector("ktx", 32, "none") == IMAGE_TEXTURE_RGBA32F);
-    assert(image_advanced_texture_selector("ktx2", 16, "astc-hdr-12x12") == IMAGE_TEXTURE_ASTC_HDR_12X12);
+    assert(image_advanced_texture_selector("ktx2", 16, "astc-hdr-12x12") == IMAGE_TEXTURE_UNRECOGNIZED);
     assert(image_advanced_texture_selector("ktx2", 32, "bc6h-sfloat-mode11") == IMAGE_TEXTURE_UNRECOGNIZED);
     assert(image_advanced_texture_selector("dds", 16, "astc-hdr-4x4") == IMAGE_TEXTURE_UNRECOGNIZED);
     return 0;

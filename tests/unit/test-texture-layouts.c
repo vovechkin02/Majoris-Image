@@ -7,7 +7,7 @@
 
 #include <glib.h>
 
-#include "texture-codecs.h"
+#include "texture-fixtures.h"
 
 /** Writes and checks all surfaces of a single cube or mip chain in public page order. */
 static void verify_layout(const char *path, const char *format, bool cube)
@@ -71,7 +71,7 @@ static void verify_signed(const char *path, const char *family, unsigned channel
         source[4 * pixel + 2] = 0;
         source[4 * pixel + 3] = 255;
     }
-    assert(image_texture_write(path, format, 7, 5, source));
+    assert(fixture_texture_write(path, format, 7, 5, source));
     uint32_t w, h, count;
     uint8_t *pixels = image_texture_read_page(path, family, 0, &w, &h, &count);
     assert(pixels && w == 7 && h == 5 && count == 1);
@@ -108,7 +108,7 @@ static void verify_signed(const char *path, const char *family, unsigned channel
         assert(!fclose(file));
     }
     source[2] = 1;
-    assert(!image_texture_write(path, format, 7, 5, source));
+    assert(!fixture_texture_write(path, format, 7, 5, source));
 }
 
 /** Exercises the supported layout and signed-normalized profiles without external codecs. */

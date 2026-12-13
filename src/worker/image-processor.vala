@@ -15,15 +15,13 @@ namespace ImageKit {
         internal static Vips.Image render_image (Vips.Image input, RenderOptions recipe,
             int preview = 0) throws Error {
             Vips.Image image = input;
-            recipe.validate ();
             Vips.Image next;
             check (Vips.autorot (image, out next, null));
             image = next;
-            int x, y, w, h;
-            resolve_crop (recipe, image.width (), image.height (), out x, out y, out w, out h);
-            check (Vips.crop (image, out next, x, y, w, h, null));
+            var region = recipe.resolve_region (image.width (), image.height ());
+            check (Vips.crop (image, out next, region.x, region.y, region.width, region.height, null));
             image = next;
-            var rotation = recipe.rotation ();
+            var rotation = recipe.rotation;
             if (rotation != CropRotation.NONE) {
                 check (Vips.rot (image, out next, (int) rotation, null));
                 image = next;
@@ -48,19 +46,10 @@ namespace ImageKit {
                 }
                 if (factor < 1.0 / 16 && (int64) image.width () * image.height () > 16777216) {
                     // Narrow the raster before the vertical filter requests a deep source window.
-                    if (recipe.nearest_neighbor) {
-                        check (Vips.resize (image, out next, factor, "vscale", 1.0, "kernel", 0, null));
-                        check (Vips.resize (next, out image, 1.0, "vscale", factor, "kernel", 0, null));
-                    } else {
-                        check (Vips.resize (image, out next, factor, "vscale", 1.0, null));
-                        check (Vips.resize (next, out image, 1.0, "vscale", factor, null));
-                    }
+                    check (Vips.resize (image, out next, factor, "vscale", 1.0, null));
+                    check (Vips.resize (next, out image, 1.0, "vscale", factor, null));
                 } else {
-                    if (recipe.nearest_neighbor) {
-                        check (Vips.resize (image, out next, factor, "kernel", 0, null));
-                    } else {
-                        check (Vips.resize (image, out next, factor, null));
-                    }
+                    check (Vips.resize (image, out next, factor, null));
                     image = next;
                 }
                 if (alpha) {
@@ -72,19 +61,5 @@ namespace ImageKit {
             next.set_int ("majoris-image-working-linear", 1);
             return next;
         }
-
-        /** Resolves normalized crop coordinates using the original raster's pixel edges. */
-        internal static void resolve_crop (RenderOptions recipe, int image_width, int image_height,
-            out int x, out int y, out int width, out int height) {
-            x = int.min (image_width - 1,
-                (int) Math.floor (recipe.crop_x * image_width + 1e-7));
-            y = int.min (image_height - 1,
-                (int) Math.floor (recipe.crop_y * image_height + 1e-7));
-            width = int.max (1, int.min (image_width - x,
-                (int) Math.floor (recipe.crop_width * image_width + 1e-7)));
-            height = int.max (1, int.min (image_height - y,
-                (int) Math.floor (recipe.crop_height * image_height + 1e-7)));
-        }
-
     }
 }

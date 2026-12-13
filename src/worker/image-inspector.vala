@@ -637,9 +637,10 @@ namespace ImageKit {
         }
 
         /** Opens decoded pixels from the selected native codec path. */
-        internal static Vips.Image open_pixels (string source, ImageProbe probe, DecodeSettings options) throws Error {
+        internal static Vips.Image open_pixels (string source, ImageProbe probe, int page,
+                                                bool raw_preview) throws Error {
             if (probe.raw) {
-                if (options.raw_preview_only) {
+                if (raw_preview) {
                     ImageNative.raw_preview (source, "/job/embedded-preview.jpg");
                     source = "/job/embedded-preview.jpg";
                 } else {
@@ -665,7 +666,7 @@ namespace ImageKit {
                 return ImageNative.ultra_decode (source, false);
             }
             if (probe.loader == "tiff-material-native") {
-                var material = ImageNative.material_tiff_read (source, options.page);
+                var material = ImageNative.material_tiff_read (source, page);
                 if (material == null) {
                     throw new ImageError.CORRUPT ("Original material TIFF raster disappeared");
                 }
@@ -675,10 +676,10 @@ namespace ImageKit {
                 return ImageNative.jpeg_precision_read (source);
             }
             if (WorkerLoaderPolicy.uses_native_exr (probe.loader)) {
-                return ImageNative.exr_image (source, options.page);
+                return ImageNative.exr_image (source, page);
             }
-            var image = options.page == 0 ? Vips.Image.from_file (source, "fail_on", 2, null) :
-                Vips.Image.from_file (source, "page", options.page, "n", 1, "fail_on", 2, null);
+            var image = page == 0 ? Vips.Image.from_file (source, "fail_on", 2, null) :
+                Vips.Image.from_file (source, "page", page, "n", 1, "fail_on", 2, null);
             if (image == null) {
                 throw new ImageError.CORRUPT ("%s", Vips.error_buffer ());
             }
@@ -688,7 +689,7 @@ namespace ImageKit {
             if (probe.loader.contains ("tiffload")) {
                 ImageNative.annotate_tiff_hdr (image);
             }
-            if (probe.raw && !options.raw_preview_only) {
+            if (probe.raw && !raw_preview) {
                 image.set_int ("majoris-image-transfer", 8);
                 image.set_int ("majoris-image-primaries", 1);
             }

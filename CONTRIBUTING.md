@@ -6,7 +6,7 @@ Apply Majoris Cross-Project Engineering Standards v1.8 using the
 This pinned copy permits offline development and source-archive review; the
 organization's approved master remains authoritative for future revisions.
 The [current project architecture decisions](docs/architecture.md)
-and [historical adoption evidence](docs/verification/verification-gof-vala.md) record its application.
+describe its application.
 README files also follow the standards v1.8 §15.5 organization-wide template;
 keep format and public API claims sourced from the current implementation.
 
@@ -35,15 +35,14 @@ class, method, property, signal, and function (§15.2). Verify coverage with
 Use four spaces in C, C++, Vala, and Python, and two spaces in Meson.
 Keep control-flow bodies multiline and braced in C, C++, and Vala.
 Use American English for new internal names and diagnostics. Keep existing
-external spellings and identifiers, including the version 1 worker keys
+external spellings and identifiers, including the existing worker keys
 `colour-managed`, `colour-diagnostic`, the `colour-probe` operation, and the
-`colour` metadata key. See [the current API contract](docs/api-0.1.md) and
-[current scope](docs/abi4-scope.md).
+`colour` metadata key. See [the current API contract](docs/api.md) and
+[current scope](docs/architecture.md).
 
 On Linux, use the formatter versions from the test workflow. The pinned Meson
 formatter is a development tool. Building the project still requires Meson 1.4
-or later. The Ruff 0.17.5 result in the Core worker verification report records
-that run. The workflow pin below is the supported contributor version.
+or later. Use the workflow pins below.
 
 ```sh
 python3 -m pip install clang-format==21.1.8 ruff==0.15.0 meson==1.12.1
@@ -76,10 +75,10 @@ Meson compiles the worker entry point directly into the worker executable.
 The versioned public libraries and introspection interfaces are built
 independently.
 
-See [test and release qualification](docs/TESTING.md) for required fixture
+See [test and release qualification](docs/testing.md) for required fixture
 sets, installed-consumer checks, release profiles, and environment setup.
 
-For the current release process, use [release readiness](docs/RELEASE.md). The
+For the current release process, use [release readiness](docs/release.md). The
 source archive helper supports a POSIX checkout or extracted ZIP and retains
 all tracked project source inputs; historical build products are not release
 inputs. Test and package qualification must refer to the same source contents.

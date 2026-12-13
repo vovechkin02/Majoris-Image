@@ -51,20 +51,20 @@ private async void verify_crop (ImageCropView crop, File directory, File sdr) th
     yield view.load_file (input, options);
     assert (view.hdr_source && view.document.has_alpha && view.document.bit_depth == 32);
     assert (view.image_width == 12 && view.image_height == 8 && view.document.preview.width == 2);
-    crop.set_crop (5, 3, 3, 2);
+    crop.set_region (PixelRegion (5, 3, 3, 2));
     var edit = crop.capture_crop ();
     var expected = yield edit.render_preview (32);
     assert (expected.width == 3 && expected.height == 2);
     assert (Math.fabs (sample (expected, 0, 0, 0) - 1.625) < 0.001);
     var settings = ConversionOptions.for_destination (output);
-    var plan = converter.plan (edit.document, settings);
+    var plan = new FormatRegistry ().plan (edit.document, settings);
     assert (plan.dynamic_range == ImageDynamicRange.HDR && plan.sample_depth == SampleDepth.BIT_16);
-    assert (settings.dynamic_range == DynamicRangePolicy.PRESERVE &&
+    assert (settings.dynamic_range == DynamicRangePolicy.AUTOMATIC &&
         settings.sample_depth == SampleDepth.AUTOMATIC);
     view.clear ();
     var png_options = new ConversionOptions (ImageFormat.PNG);
     yield view.load_file (sdr);
-    yield edit.export_to (output, png_options);
+    yield new ImageConverter ().convert_crop (edit, output, png_options);
     var result = yield decoder.open (new ImageSource (output));
     assert (result.hdr && result.has_alpha && result.bit_depth == 16);
     compare (expected, result.preview, 0.005);
@@ -73,7 +73,7 @@ private async void verify_crop (ImageCropView crop, File directory, File sdr) th
     var existing = directory.get_child ("existing.webp");
     FileUtils.set_contents (existing.get_path (), "existing destination");
     try {
-        yield edit.export_to (existing, new ConversionOptions (ImageFormat.WEBP));
+        yield new ImageConverter ().convert_crop (edit, existing, new ConversionOptions (ImageFormat.WEBP));
         assert_not_reached ();
     } catch (ImageError.EXPORT error) {
         string retained;
@@ -82,13 +82,13 @@ private async void verify_crop (ImageCropView crop, File directory, File sdr) th
     }
     var sdr_settings = new ConversionOptions (ImageFormat.WEBP);
     sdr_settings.dynamic_range = DynamicRangePolicy.SDR;
-    yield edit.export_to (existing, sdr_settings);
+    yield new ImageConverter ().convert_crop (edit, existing, sdr_settings);
     var converted = yield decoder.open (new ImageSource (existing));
     assert (!converted.hdr && converted.has_alpha && converted.width == 3 && converted.height == 2);
     var canceled = new Cancellable ();
     canceled.cancel ();
     try {
-        yield edit.export_to (output, png_options, canceled);
+        yield new ImageConverter ().convert_crop (edit, output, png_options, canceled);
         assert_not_reached ();
     } catch (IOError.CANCELLED error) {
         var intact = yield decoder.open (new ImageSource (output));
@@ -110,21 +110,22 @@ private async void verify_animation (ImageView view, File animation, File direct
     var selected = view.selected_document;
     var decoder = new DecoderRegistry ();
     var still = directory.get_child ("displayed.TIF");
-    view.rotate_clockwise ();
-    yield view.export_image (still);
+    view.rotate (CropRotation.CLOCKWISE_90);
+    var captured = view.capture_image ();
+    yield new ImageConverter ().convert_crop (captured, still, ConversionOptions.for_destination (still));
     var rotated = yield decoder.open (new ImageSource (still));
     var selection = new ImageCrop (selected, PixelRegion (0, 0, selected.width, selected.height),
         CropRotation.CLOCKWISE_90);
     var expected = yield selection.render_preview (4096);
     assert (rotated.hdr && rotated.has_alpha);
     compare (expected, rotated.preview, 0.001);
-    view.rotate_counterclockwise ();
+    view.rotate (CropRotation.CLOCKWISE_270);
     var converter = new ImageConverter ();
     var incompatible = directory.get_child ("complete.tiff");
     FileUtils.set_contents (incompatible.get_path (), "unchanged");
     try {
-        yield converter.convert_complete_document (selected, incompatible,
-            ConversionOptions.for_destination (incompatible));
+        yield converter.convert_document (selected, incompatible,
+            ConversionOptions.for_destination (incompatible), ConversionScope.COMPLETE);
         assert_not_reached ();
     } catch (ImageError.EXPORT error) {
         string contents;
@@ -132,8 +133,8 @@ private async void verify_animation (ImageView view, File animation, File direct
         assert (contents == "unchanged");
     }
     var complete = directory.get_child ("complete.apng");
-    yield converter.convert_complete_document (selected, complete,
-        ConversionOptions.for_destination (complete));
+    yield converter.convert_document (selected, complete, ConversionOptions.for_destination (complete),
+        ConversionScope.COMPLETE);
     var restored = yield decoder.open (new ImageSource (complete));
     assert (restored.animated && restored.hdr && restored.has_alpha && restored.frame_count == 4);
     assert (restored.loop_count == selected.loop_count);
@@ -144,7 +145,7 @@ private async void verify_animation (ImageView view, File animation, File direct
     }
     view.clear ();
     try {
-        yield view.export_image (still);
+        view.capture_image ();
         assert_not_reached ();
     } catch (IOError.INVALID_ARGUMENT error) {
         var intact = yield decoder.open (new ImageSource (still));

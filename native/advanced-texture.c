@@ -9,7 +9,6 @@
 
 #include "advanced-texture.h"
 #include "bptc-tables.h"
-#include "collection-writer.h"
 #include "texture-codecs.h"
 
 #define ADVANCED_BYTE_LIMIT (128ULL * 1024 * 1024)
@@ -79,11 +78,7 @@ static const TextureProfile profiles[] = {
     {IMAGE_TEXTURE_ASTC_LINEAR_10X10, 0, 0x93bb, 179, 16, 162, 1, 10, 10},
     {IMAGE_TEXTURE_ASTC_LINEAR_12X10, 0, 0x93bc, 181, 16, 162, 1, 12, 10},
     {IMAGE_TEXTURE_ASTC_LINEAR_12X12, 0, 0x93bd, 183, 16, 162, 1, 12, 12},
-    {IMAGE_TEXTURE_BC6H_UFLOAT_BALANCED, 95, 0x8e8f, 143, 16, 133, 1, 4, 4},
-    {IMAGE_TEXTURE_BC6H_SFLOAT_BALANCED, 96, 0x8e8e, 144, 16, 133, 1, 4, 4},
-    {IMAGE_TEXTURE_BC7_BALANCED, 99, 0x8e8d, 146, 16, 134, 2, 4, 4},
     {IMAGE_TEXTURE_BC7_LINEAR, 98, 0x8e8c, 145, 16, 134, 1, 4, 4},
-    {IMAGE_TEXTURE_BC7_LINEAR_BALANCED, 98, 0x8e8c, 145, 16, 134, 1, 4, 4},
 };
 
 /** Represents bounded two-dimensional array, face and level geometry. */
@@ -152,92 +147,32 @@ static const TextureProfile *find_profile(const char *family, uint32_t identifie
 ImageAdvancedTextureFormat image_advanced_texture_selector(const char *family, int depth,
                                                            const char *compression)
 {
-    if (strcmp(family, "dds") && strcmp(family, "ktx") && strcmp(family, "ktx2") &&
-        strcmp(family, "astc")) {
+    if (strcmp(compression, "none") && strcmp(compression, "deflate") && strcmp(compression, "lzw")) {
         return IMAGE_TEXTURE_UNRECOGNIZED;
-    }
-    if (strcmp(family, "astc") && depth == 8 && !strcmp(compression, "bc7-linear")) {
-        return IMAGE_TEXTURE_BC7_LINEAR_BALANCED;
-    }
-    if (strcmp(family, "astc") && depth == 8 && !strcmp(compression, "bc7-balanced")) {
-        return IMAGE_TEXTURE_BC7_BALANCED;
-    }
-    if (strcmp(family, "astc") && depth == 16 && !strcmp(compression, "bc6h-ufloat-balanced")) {
-        return IMAGE_TEXTURE_BC6H_UFLOAT_BALANCED;
-    }
-    if (strcmp(family, "astc") && depth == 16 && !strcmp(compression, "bc6h-sfloat-balanced")) {
-        return IMAGE_TEXTURE_BC6H_SFLOAT_BALANCED;
-    }
-    if (strcmp(family, "astc") && depth == 8 && !strcmp(compression, "bc7-mode6")) {
-        return IMAGE_TEXTURE_BC7_SRGB;
-    }
-    if (strcmp(family, "astc") && depth == 16 && !strcmp(compression, "bc6h-ufloat-mode11")) {
-        return IMAGE_TEXTURE_BC6H_UFLOAT;
-    }
-    if (strcmp(family, "astc") && depth == 16 && !strcmp(compression, "bc6h-sfloat-mode11")) {
-        return IMAGE_TEXTURE_BC6H_SFLOAT;
-    }
-    if ((!strcmp(family, "ktx") || !strcmp(family, "ktx2") || !strcmp(family, "astc"))) {
-        static const char *footprints[] = {"4x4", "5x4", "5x5", "6x5", "6x6", "8x5", "8x6", "8x8", "10x5", "10x6", "10x8", "10x10", "12x10", "12x12"};
-        const char *prefix = NULL;
-        ImageAdvancedTextureFormat first = IMAGE_TEXTURE_UNRECOGNIZED;
-        if (depth == 16 && strcmp(family, "ktx") && !strncmp(compression, "astc-hdr-", 9)) {
-            prefix = "astc-hdr-";
-            first = IMAGE_TEXTURE_ASTC_HDR_4X4;
-        } else if (depth == 8 && !strncmp(compression, "astc-srgb-", 10)) {
-            prefix = "astc-srgb-";
-            first = IMAGE_TEXTURE_ASTC_SRGB_4X4;
-        } else if (depth == 8 && strcmp(family, "astc") && !strncmp(compression, "astc-linear-", 12)) {
-            prefix = "astc-linear-";
-            first = IMAGE_TEXTURE_ASTC_LINEAR_4X4;
-        }
-        for (unsigned index = 0; prefix && index < sizeof(footprints) / sizeof(footprints[0]); index++) {
-            if (!strcmp(compression + strlen(prefix), footprints[index])) {
-                return (ImageAdvancedTextureFormat)(first + index);
-            }
-        }
     }
     if (!strcmp(family, "astc")) {
+        return depth == 16 ? IMAGE_TEXTURE_ASTC_HDR_4X4 : IMAGE_TEXTURE_UNRECOGNIZED;
+    }
+    if (strcmp(family, "dds") && strcmp(family, "ktx") && strcmp(family, "ktx2")) {
         return IMAGE_TEXTURE_UNRECOGNIZED;
     }
-    if (!strcmp(compression, "none") || !strcmp(compression, "deflate") ||
-        !strcmp(compression, "lzw")) {
-        return depth == 16 ? IMAGE_TEXTURE_RGBA16F : depth == 32 ? IMAGE_TEXTURE_RGBA32F :
-            IMAGE_TEXTURE_UNRECOGNIZED;
-    }
-    return IMAGE_TEXTURE_UNRECOGNIZED;
+    return depth == 16 ? IMAGE_TEXTURE_RGBA16F : depth == 32 ? IMAGE_TEXTURE_RGBA32F :
+        IMAGE_TEXTURE_UNRECOGNIZED;
 }
 
 /** Distinguishes sRGB BC7 samples from linear floating-point formats. */
 bool image_advanced_texture_is_sdr(ImageAdvancedTextureFormat format)
 {
-    return format == IMAGE_TEXTURE_BC7_SRGB || format == IMAGE_TEXTURE_BC7_BALANCED ||
-        format == IMAGE_TEXTURE_BC7_LINEAR || format == IMAGE_TEXTURE_BC7_LINEAR_BALANCED ||
+    return format == IMAGE_TEXTURE_BC7_SRGB ||
+        format == IMAGE_TEXTURE_BC7_LINEAR ||
         (format >= IMAGE_TEXTURE_ASTC_SRGB_4X4 && format <= IMAGE_TEXTURE_ASTC_LINEAR_12X12);
 }
 
 /** Identifies SDR formats whose stored samples use a linear transfer. */
 bool image_advanced_texture_is_linear_sdr(ImageAdvancedTextureFormat format)
 {
-    return format == IMAGE_TEXTURE_BC7_LINEAR || format == IMAGE_TEXTURE_BC7_LINEAR_BALANCED ||
+    return format == IMAGE_TEXTURE_BC7_LINEAR ||
         (format >= IMAGE_TEXTURE_ASTC_LINEAR_4X4 && format <= IMAGE_TEXTURE_ASTC_LINEAR_12X12);
-}
-
-/** Resolves an encoder effort selector to the standard on-disk representation. */
-static ImageAdvancedTextureFormat stored_format(ImageAdvancedTextureFormat format)
-{
-    switch (format) {
-    case IMAGE_TEXTURE_BC6H_UFLOAT_BALANCED:
-        return IMAGE_TEXTURE_BC6H_UFLOAT;
-    case IMAGE_TEXTURE_BC6H_SFLOAT_BALANCED:
-        return IMAGE_TEXTURE_BC6H_SFLOAT;
-    case IMAGE_TEXTURE_BC7_BALANCED:
-        return IMAGE_TEXTURE_BC7_SRGB;
-    case IMAGE_TEXTURE_BC7_LINEAR_BALANCED:
-        return IMAGE_TEXTURE_BC7_LINEAR;
-    default:
-        return format;
-    }
 }
 
 /** Selects an explicit ASTC library interpretation from a validated format. */
@@ -426,8 +361,8 @@ static size_t descriptor(const TextureProfile *profile, uint8_t data[92])
     if (is_block(profile)) {
         data[30] = 127;
         data[31] = image_advanced_texture_is_sdr(profile->format) ? 0 :
-            stored_format(profile->format) == IMAGE_TEXTURE_BC6H_SFLOAT || profile->model == 162 ? 0xc0 : 0x80;
-        write_le(data + 36, stored_format(profile->format) == IMAGE_TEXTURE_BC6H_SFLOAT ||
+            profile->format == IMAGE_TEXTURE_BC6H_SFLOAT || profile->model == 162 ? 0xc0 : 0x80;
+        write_le(data + 36, profile->format == IMAGE_TEXTURE_BC6H_SFLOAT ||
             (profile->model == 162 && !image_advanced_texture_is_sdr(profile->format)) ? 0xbf800000 : 0, 4);
         write_le(data + 40, image_advanced_texture_is_sdr(profile->format) ? UINT32_MAX : 0x3f800000, 4);
     } else {
@@ -688,14 +623,6 @@ static unsigned get_bits(const uint8_t block[16], unsigned *position, unsigned c
     return result;
 }
 
-/** Writes low-bit-first fields to a zero-initialized BPTC block. */
-static void put_bits(uint8_t block[16], unsigned *position, unsigned count, unsigned value)
-{
-    for (unsigned bit = 0; bit < count; bit++, (*position)++) {
-        block[*position / 8] |= (uint8_t)(((value >> bit) & 1) << (*position % 8));
-    }
-}
-
 /** Converts a stored two's-complement field to a signed integer. */
 static int sign_extend(unsigned value, unsigned bits)
 {
@@ -719,12 +646,6 @@ static int unquantize_bc6(unsigned encoded, unsigned bits, bool signed_mode)
     return value < 0 ? -(int)expanded : (int)expanded;
 }
 
-/** Expands the encoder's explicit ten-bit endpoint profile. */
-static int bc6_endpoint(unsigned encoded, bool signed_mode)
-{
-    return unquantize_bc6(encoded, 10, signed_mode);
-}
-
 /** Returns a standard six-bit interpolation weight for a two-, three- or four-bit index. */
 static unsigned interpolation_weight(unsigned bits, unsigned index)
 {
@@ -741,12 +662,6 @@ static float interpolate_bc6(int a, int b, unsigned weight, bool signed_mode)
     value = value < 0 ? -((-value + 63) / 64) : value / 64;
     unsigned magnitude = (unsigned)abs(value) * 31 / (signed_mode ? 32 : 64);
     return image_texture_half_to_float((uint16_t)(magnitude | (value < 0 ? 0x8000 : 0)));
-}
-
-/** Interpolates endpoints using the encoder's four-bit indices. */
-static float bc6_sample(int a, int b, unsigned index, bool signed_mode)
-{
-    return interpolate_bc6(a, b, weights[index], signed_mode);
 }
 
 /** Locates a pixel's subset in the standardized partition masks. */
@@ -948,402 +863,9 @@ static bool decode_bc7(const uint8_t block[16], float samples[64])
     return position == 128;
 }
 
-/** Quantizes one BC6H endpoint to the nearest representable finite value. */
-static unsigned quantize_bc6_bits(float sample, bool signed_mode, unsigned bits)
-{
-    unsigned maximum = (1U << (bits - signed_mode)) - 1;
-    unsigned low = 0, high = maximum;
-    float magnitude = fabsf(sample);
-    while (low < high) {
-        unsigned middle = low + (high - low) / 2;
-        int expanded = unquantize_bc6(middle, bits, signed_mode);
-        if (bc6_sample(expanded, expanded, 0, signed_mode) < magnitude) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    if (low) {
-        int upper = unquantize_bc6(low, bits, signed_mode);
-        int lower = unquantize_bc6(low - 1, bits, signed_mode);
-        if (magnitude - bc6_sample(lower, lower, 0, signed_mode) <=
-            bc6_sample(upper, upper, 0, signed_mode) - magnitude) {
-            low--;
-        }
-    }
-    return sample < 0 && low ? (1U << bits) - low : low;
-}
-
-/** Preserves the original ten-bit BC6H endpoint selector. */
-static unsigned quantize_bc6(float sample, bool signed_mode)
-{
-    return quantize_bc6_bits(sample, signed_mode, 10);
-}
-
-/** Chooses the nearest shared interpolation index for a color vector. */
-static unsigned best_index(const float *sample, const float palette[16][4], unsigned channels)
-{
-    double best = DBL_MAX;
-    unsigned result = 0;
-    for (unsigned index = 0; index < 16; index++) {
-        double error = 0;
-        for (unsigned channel = 0; channel < channels; channel++) {
-            double delta = (double)sample[channel] - palette[index][channel];
-            error += delta * delta;
-        }
-        if (error < best) {
-            best = error;
-            result = index;
-        }
-    }
-    return result;
-}
-
-/** Chooses endpoint candidates from the most separated source color pair. */
-static void endpoint_pair(const float samples[64], unsigned channels, unsigned *first, unsigned *last)
-{
-    double best = -1;
-    *first = *last = 0;
-    for (unsigned a = 0; a < 16; a++) {
-        for (unsigned b = a; b < 16; b++) {
-            double distance = 0;
-            for (unsigned channel = 0; channel < channels; channel++) {
-                double delta = (double)samples[4 * a + channel] - samples[4 * b + channel];
-                distance += delta * delta;
-            }
-            if (distance > best) {
-                best = distance;
-                *first = a;
-                *last = b;
-            }
-        }
-    }
-}
-
-/** Encodes the standardized explicit single-subset BC6H mode 11. */
-static void encode_bc6(const float samples[64], uint8_t block[16], bool signed_mode)
-{
-    unsigned first, last, endpoints[2][3], indices[16];
-    endpoint_pair(samples, 3, &first, &last);
-    float palette[16][4] = {{0}};
-    for (unsigned channel = 0; channel < 3; channel++) {
-        endpoints[0][channel] = quantize_bc6(samples[first * 4 + channel], signed_mode);
-        endpoints[1][channel] = quantize_bc6(samples[last * 4 + channel], signed_mode);
-        int a = bc6_endpoint(endpoints[0][channel], signed_mode);
-        int b = bc6_endpoint(endpoints[1][channel], signed_mode);
-        for (unsigned index = 0; index < 16; index++) {
-            palette[index][channel] = bc6_sample(a, b, index, signed_mode);
-        }
-    }
-    for (unsigned pixel = 0; pixel < 16; pixel++) {
-        indices[pixel] = best_index(samples + 4 * pixel, palette, 3);
-    }
-    bool reverse = indices[0] >= 8;
-    unsigned position = 0;
-    memset(block, 0, 16);
-    put_bits(block, &position, 5, 3);
-    for (unsigned endpoint = 0; endpoint < 2; endpoint++) {
-        for (unsigned channel = 0; channel < 3; channel++) {
-            put_bits(block, &position, 10, endpoints[endpoint ^ reverse][channel]);
-        }
-    }
-    for (unsigned pixel = 0; pixel < 16; pixel++) {
-        put_bits(block, &position, pixel ? 4 : 3, reverse ? 15 - indices[pixel] : indices[pixel]);
-    }
-}
-
-/** Encodes mode 6 with a common p-bit chosen independently for each endpoint. */
-static void encode_bc7(const float samples[64], uint8_t block[16])
-{
-    unsigned first, last, endpoints[2][4], indices[16], pbits[2];
-    endpoint_pair(samples, 4, &first, &last);
-    for (unsigned endpoint = 0; endpoint < 2; endpoint++) {
-        const float *source = samples + 4 * (endpoint ? last : first);
-        double best = DBL_MAX;
-        for (unsigned p = 0; p < 2; p++) {
-            unsigned values[4];
-            double error = 0;
-            for (unsigned channel = 0; channel < 4; channel++) {
-                long q = lround((source[channel] * 255 - p) / 2);
-                q = q < 0 ? 0 : q > 127 ? 127 : q;
-                values[channel] = (unsigned)q * 2 + p;
-                double delta = source[channel] * 255 - values[channel];
-                error += delta * delta;
-            }
-            if (error < best) {
-                best = error;
-                pbits[endpoint] = p;
-                memcpy(endpoints[endpoint], values, sizeof(values));
-            }
-        }
-    }
-    float palette[16][4];
-    for (unsigned index = 0; index < 16; index++) {
-        for (unsigned channel = 0; channel < 4; channel++) {
-            unsigned value = (endpoints[0][channel] * (64 - weights[index]) +
-                endpoints[1][channel] * weights[index] + 32) / 64;
-            palette[index][channel] = value / 255.0f;
-        }
-    }
-    for (unsigned pixel = 0; pixel < 16; pixel++) {
-        indices[pixel] = best_index(samples + 4 * pixel, palette, 4);
-    }
-    bool reverse = indices[0] >= 8;
-    unsigned position = 0;
-    memset(block, 0, 16);
-    put_bits(block, &position, 7, 64);
-    for (unsigned channel = 0; channel < 4; channel++) {
-        for (unsigned endpoint = 0; endpoint < 2; endpoint++) {
-            put_bits(block, &position, 7, endpoints[endpoint ^ reverse][channel] / 2);
-        }
-    }
-    put_bits(block, &position, 1, pbits[reverse]);
-    put_bits(block, &position, 1, pbits[!reverse]);
-    for (unsigned pixel = 0; pixel < 16; pixel++) {
-        put_bits(block, &position, pixel ? 4 : 3, reverse ? 15 - indices[pixel] : indices[pixel]);
-    }
-}
-
-/** Finds endpoints for one standardized two-subset partition. */
-static void subset_pair(const float samples[64], unsigned partition, unsigned subset,
-                         unsigned channels, unsigned *first, unsigned *last)
-{
-    double best = -1;
-    *first = *last = 0;
-    for (unsigned a = 0; a < 16; a++) {
-        if (bptc_subset(2, partition, a) != subset) {
-            continue;
-        }
-        for (unsigned b = a; b < 16; b++) {
-            if (bptc_subset(2, partition, b) != subset) {
-                continue;
-            }
-            double distance = 0;
-            for (unsigned c = 0; c < channels; c++) {
-                double delta = (double)samples[a * 4 + c] - samples[b * 4 + c];
-                distance += delta * delta;
-            }
-            if (distance > best) {
-                *first = a;
-                *last = b;
-                best = distance;
-            }
-        }
-    }
-}
-
-/** Measures the decoded block error in its actual sample domain. */
-static double block_error(const float original[64], const float decoded[64], unsigned channels)
-{
-    double error = 0;
-    for (unsigned pixel = 0; pixel < 16; pixel++) {
-        for (unsigned channel = 0; channel < channels; channel++) {
-            double delta = (double)original[4 * pixel + channel] - decoded[4 * pixel + channel];
-            error += delta * delta;
-        }
-    }
-    return error;
-}
-
-/** Packs the direct two-subset BC6H mode 10 using its standardized field placements. */
-static void encode_bc6_partition(const float samples[64], uint8_t block[16], bool signed_mode,
-                                 unsigned partition)
-{
-    unsigned endpoints[4][3], indices[16] = {0};
-    for (unsigned subset = 0; subset < 2; subset++) {
-        unsigned first, last;
-        subset_pair(samples, partition, subset, 3, &first, &last);
-        for (unsigned c = 0; c < 3; c++) {
-            endpoints[2 * subset][c] = quantize_bc6_bits(samples[4 * first + c], signed_mode, 6);
-            endpoints[2 * subset + 1][c] = quantize_bc6_bits(samples[4 * last + c], signed_mode, 6);
-        }
-        for (unsigned pixel = 0; pixel < 16; pixel++) {
-            if (bptc_subset(2, partition, pixel) != subset) {
-                continue;
-            }
-            double best = DBL_MAX;
-            for (unsigned index = 0; index < 8; index++) {
-                double error = 0;
-                for (unsigned c = 0; c < 3; c++) {
-                    int a = unquantize_bc6(endpoints[2 * subset][c], 6, signed_mode);
-                    int b = unquantize_bc6(endpoints[2 * subset + 1][c], 6, signed_mode);
-                    float value = interpolate_bc6(a, b, interpolation_weight(3, index), signed_mode);
-                    double delta = (double)samples[4 * pixel + c] - value;
-                    error += delta * delta;
-                }
-                if (error < best) {
-                    best = error;
-                    indices[pixel] = index;
-                }
-            }
-        }
-        unsigned anchor = subset ? anchor2[partition] : 0;
-        if (indices[anchor] >= 4) {
-            for (unsigned c = 0; c < 3; c++) {
-                unsigned value = endpoints[2 * subset][c];
-                endpoints[2 * subset][c] = endpoints[2 * subset + 1][c];
-                endpoints[2 * subset + 1][c] = value;
-            }
-            for (unsigned pixel = 0; pixel < 16; pixel++) {
-                if (bptc_subset(2, partition, pixel) == subset) {
-                    indices[pixel] = 7 - indices[pixel];
-                }
-            }
-        }
-    }
-    memset(block, 0, 16);
-    unsigned position = 0;
-    put_bits(block, &position, 5, 30);
-    for (unsigned i = 0; i < sizeof(bc6_fields_30) / sizeof(bc6_fields_30[0]); i++) {
-        unsigned field = bc6_fields_30[i], endpoint = (field >> 8) & 15;
-        put_bits(block, &position, (field & 15) + 1,
-            endpoints[endpoint / 3][endpoint % 3] >> ((field >> 4) & 15));
-    }
-    put_bits(block, &position, 5, partition);
-    for (unsigned pixel = 0; pixel < 16; pixel++) {
-        put_bits(block, &position, 3 - bptc_anchor(2, partition, pixel), indices[pixel]);
-    }
-}
-
-/** Selects BC6H mode 11 or the best of all 32 direct mode-10 partitions. */
-static void encode_bc6_balanced(const float samples[64], uint8_t block[16], bool signed_mode)
-{
-    encode_bc6(samples, block, signed_mode);
-    float decoded[64];
-    if (!decode_bc6(block, decoded, signed_mode)) {
-        return;
-    }
-    double best = block_error(samples, decoded, 3);
-    for (unsigned partition = 0; partition < 32 && best > 0; partition++) {
-        uint8_t candidate[16];
-        encode_bc6_partition(samples, candidate, signed_mode, partition);
-        if (decode_bc6(candidate, decoded, signed_mode)) {
-            double error = block_error(samples, decoded, 3);
-            if (error < best) {
-                best = error;
-                memcpy(block, candidate, 16);
-            }
-        }
-    }
-}
-
-/** Encodes BC7 mode 4 or 5 with independently interpolated color and alpha. */
-static void encode_bc7_dual(const float samples[64], uint8_t block[16], unsigned rotation,
-                            bool mode4, unsigned selection)
-{
-    float rotated[64];
-    memcpy(rotated, samples, sizeof(rotated));
-    unsigned first, last, endpoints[2][4], indices[2][16];
-    if (rotation) {
-        for (unsigned pixel = 0; pixel < 16; pixel++) {
-            float value = rotated[pixel * 4 + 3];
-            rotated[pixel * 4 + 3] = rotated[pixel * 4 + rotation - 1];
-            rotated[pixel * 4 + rotation - 1] = value;
-        }
-    }
-    unsigned color_bits = mode4 ? 5 : 7;
-    unsigned alpha_bits = mode4 ? 6 : 8;
-    unsigned color_max = (1U << color_bits) - 1;
-    unsigned alpha_max = (1U << alpha_bits) - 1;
-    unsigned index_bits[2] = {mode4 && selection ? 3 : 2,
-        mode4 && !selection ? 3 : 2};
-    endpoint_pair(rotated, 3, &first, &last);
-    for (unsigned c = 0; c < 3; c++) {
-        endpoints[0][c] = (unsigned)lroundf(rotated[4 * first + c] * color_max);
-        endpoints[1][c] = (unsigned)lroundf(rotated[4 * last + c] * color_max);
-    }
-    endpoints[0][3] = alpha_max;
-    endpoints[1][3] = 0;
-    for (unsigned pixel = 0; pixel < 16; pixel++) {
-        unsigned alpha = (unsigned)lroundf(rotated[4 * pixel + 3] * alpha_max);
-        if (alpha < endpoints[0][3]) {
-            endpoints[0][3] = alpha;
-        }
-        if (alpha > endpoints[1][3]) {
-            endpoints[1][3] = alpha;
-        }
-    }
-    for (unsigned stream = 0; stream < 2; stream++) {
-        unsigned start = stream ? 3 : 0, end = stream ? 4 : 3;
-        unsigned bits = index_bits[stream], maximum = (1U << bits) - 1;
-        for (unsigned pixel = 0; pixel < 16; pixel++) {
-            double best = DBL_MAX;
-            for (unsigned index = 0; index <= maximum; index++) {
-                double error = 0;
-                unsigned weight = interpolation_weight(bits, index);
-                for (unsigned c = start; c < end; c++) {
-                    unsigned a = expand_unorm(endpoints[0][c], c == 3 ? alpha_bits : color_bits);
-                    unsigned b = expand_unorm(endpoints[1][c], c == 3 ? alpha_bits : color_bits);
-                    unsigned value = (a * (64 - weight) + b * weight + 32) / 64;
-                    double delta = rotated[4 * pixel + c] * 255 - value;
-                    error += delta * delta;
-                }
-                if (error < best) {
-                    best = error;
-                    indices[stream][pixel] = index;
-                }
-            }
-        }
-        if (indices[stream][0] >= (1U << (bits - 1))) {
-            for (unsigned c = start; c < end; c++) {
-                unsigned value = endpoints[0][c];
-                endpoints[0][c] = endpoints[1][c];
-                endpoints[1][c] = value;
-            }
-            for (unsigned pixel = 0; pixel < 16; pixel++) {
-                indices[stream][pixel] = maximum - indices[stream][pixel];
-            }
-        }
-    }
-    memset(block, 0, 16);
-    unsigned position = 0;
-    put_bits(block, &position, mode4 ? 5 : 6, mode4 ? 16 : 32);
-    put_bits(block, &position, 2, rotation);
-    if (mode4) {
-        put_bits(block, &position, 1, selection);
-    }
-    for (unsigned c = 0; c < 4; c++) {
-        for (unsigned endpoint = 0; endpoint < 2; endpoint++) {
-            put_bits(block, &position, c == 3 ? alpha_bits : color_bits, endpoints[endpoint][c]);
-        }
-    }
-    for (unsigned stream = 0; stream < 2; stream++) {
-        unsigned component = stream ^ selection;
-        for (unsigned pixel = 0; pixel < 16; pixel++) {
-            put_bits(block, &position, index_bits[component] - (pixel == 0),
-                indices[component][pixel]);
-        }
-    }
-}
-
-/** Selects the lowest-error candidate from mode 6 and both dual-index modes. */
-static void encode_bc7_balanced(const float samples[64], uint8_t block[16])
-{
-    encode_bc7(samples, block);
-    float decoded[64];
-    if (!decode_bc7(block, decoded)) {
-        return;
-    }
-    double best = block_error(samples, decoded, 4);
-    for (unsigned rotation = 0; rotation < 4 && best > 0; rotation++) {
-        for (unsigned choice = 0; choice < 3; choice++) {
-            uint8_t candidate[16];
-            encode_bc7_dual(samples, candidate, rotation, choice != 0, choice == 2);
-            if (decode_bc7(candidate, decoded)) {
-                double error = block_error(samples, decoded, 4);
-                if (error < best) {
-                    best = error;
-                    memcpy(block, candidate, 16);
-                }
-            }
-        }
-    }
-}
-
 /** Validates finite color, alpha, and the numeric range of the selected representation. */
 static bool valid_sample(float value, unsigned channel, ImageAdvancedTextureFormat format)
 {
-    format = stored_format(format);
     return isfinite(value) && (channel != 3 || (value >= 0 && value <= 1)) &&
         (format != IMAGE_TEXTURE_RGBA16F || fabsf(value) <= 65504) &&
         (format != IMAGE_TEXTURE_BC6H_SFLOAT || (fabsf(value) <= 65504 && (channel != 3 || value == 1))) &&
@@ -1376,7 +898,7 @@ static bool read_samples(FILE *file, const TextureProfile *profile, uint32_t wid
                 float samples[64];
                 if (fread(block, 1, sizeof(block), file) != sizeof(block) ||
                     !(profile->model == 134 ? decode_bc7(block, samples) :
-                        decode_bc6(block, samples, stored_format(profile->format) == IMAGE_TEXTURE_BC6H_SFLOAT))) {
+                        decode_bc6(block, samples, profile->format == IMAGE_TEXTURE_BC6H_SFLOAT))) {
                     return false;
                 }
                 for (unsigned row = 0; row < 4 && y + row < height; row++) {
@@ -1550,122 +1072,83 @@ float *image_advanced_texture_read(const char *path, const char *family, unsigne
     return pixels;
 }
 
-/** Writes the standard container framing and returns offsets in level/layer/face order. */
-static bool write_layout_header(FILE *file, const char *family, const TextureLayout *layout,
-                                long offsets[ADVANCED_SURFACE_LIMIT])
+/** Writes one ordinary still header and returns its payload offset. */
+static bool write_still_header(FILE *file, const char *family, const TextureLayout *layout,
+                               long *offset)
 {
     const TextureProfile *profile = layout->profile;
     uint32_t width = layout->width, height = layout->height;
-    unsigned surfaces = layout->layers * layout->faces;
     uint64_t stored = surface_bytes(profile, width, height);
-    bool cube = layout->faces == 6;
     if (!strcmp(family, "astc")) {
-        uint8_t header[16] = {0x13, 0xab, 0xa1, 0x5c, profile->block_x, profile->block_y, 1};
+        uint8_t header[16] = {0x13, 0xab, 0xa1, 0x5c, 4, 4, 1};
         write_le(header + 7, width, 3);
         write_le(header + 10, height, 3);
         write_le(header + 13, 1, 3);
-        offsets[0] = sizeof(header);
+        *offset = sizeof(header);
         return fwrite(header, 1, sizeof(header), file) == sizeof(header);
     }
     if (!strcmp(family, "dds")) {
         uint8_t h[148] = {'D', 'D', 'S', ' '};
         write_le(h + 4, 124, 4);
-        write_le(h + 8, (is_block(profile) ? 0x81007 : 0x100f) |
-            (layout->levels > 1 ? 0x20000 : 0), 4);
+        write_le(h + 8, 0x100f, 4);
         write_le(h + 12, height, 4);
         write_le(h + 16, width, 4);
-        write_le(h + 20, is_block(profile) ? stored : width * profile->bytes, 4);
-        write_le(h + 28, layout->levels > 1 ? layout->levels : 0, 4);
+        write_le(h + 20, width * profile->bytes, 4);
         write_le(h + 76, 32, 4);
         write_le(h + 80, 4, 4);
         memcpy(h + 84, "DX10", 4);
-        write_le(h + 108, 0x1000 | (surfaces > 1 || layout->levels > 1 ? 8 : 0) |
-            (layout->levels > 1 ? 0x400000 : 0), 4);
-        write_le(h + 112, cube ? 0xfe00 : 0, 4);
+        write_le(h + 108, 0x1000, 4);
         write_le(h + 128, profile->dxgi, 4);
         write_le(h + 132, 3, 4);
-        write_le(h + 136, cube ? 4 : 0, 4);
-        write_le(h + 140, layout->layers, 4);
-        write_le(h + 144, profile->model == 133 ? 3 : 1, 4);
-        uint64_t chain = 0;
-        for (unsigned level = 0; level < layout->levels; level++) {
-            offsets[level * surfaces] = (long)(148 + chain);
-            chain += surface_bytes(profile, edge(width, level), edge(height, level));
-        }
-        for (unsigned level = 0; level < layout->levels; level++) {
-            for (unsigned surface = 1; surface < surfaces; surface++) {
-                offsets[level * surfaces + surface] = offsets[level * surfaces] +
-                    (long)(chain * surface);
-            }
-        }
+        write_le(h + 140, 1, 4);
+        write_le(h + 144, 1, 4);
+        *offset = sizeof(h);
         return fwrite(h, 1, sizeof(h), file) == sizeof(h);
     }
-    unsigned type_size = is_block(profile) ? 1 : profile->bytes / 4;
+    unsigned type_size = profile->bytes / 4;
     if (!strcmp(family, "ktx")) {
         uint8_t h[64] = {0}, kv[28] = {0}, field[4];
         const char orientation[] = "KTXorientation\0S=r,T=d";
         memcpy(h, ktx_magic, 12);
         write_le(h + 12, 0x04030201, 4);
-        write_le(h + 16, is_block(profile) ? 0 : type_size == 2 ? 0x140b : 0x1406, 4);
+        write_le(h + 16, type_size == 2 ? 0x140b : 0x1406, 4);
         write_le(h + 20, type_size, 4);
-        write_le(h + 24, is_block(profile) ? 0 : 0x1908, 4);
+        write_le(h + 24, 0x1908, 4);
         write_le(h + 28, profile->gl, 4);
-        write_le(h + 32, profile->model == 133 ? 0x1907 : 0x1908, 4);
+        write_le(h + 32, 0x1908, 4);
         write_le(h + 36, width, 4);
         write_le(h + 40, height, 4);
-        write_le(h + 48, layout->array ? layout->layers : 0, 4);
-        write_le(h + 52, layout->faces, 4);
-        write_le(h + 56, layout->levels, 4);
+        write_le(h + 52, 1, 4);
+        write_le(h + 56, 1, 4);
         write_le(h + 60, sizeof(kv), 4);
         write_le(kv, sizeof(orientation), 4);
         memcpy(kv + 4, orientation, sizeof(orientation));
-        if (fwrite(h, 1, sizeof(h), file) != sizeof(h) ||
-            fwrite(kv, 1, sizeof(kv), file) != sizeof(kv)) {
-            return false;
-        }
-        long position = sizeof(h) + sizeof(kv);
-        for (unsigned level = 0; level < layout->levels; level++) {
-            uint64_t size = surface_bytes(profile, edge(width, level), edge(height, level));
-            write_le(field, !layout->array && cube ? size : size * surfaces, 4);
-            if (fseek(file, position, SEEK_SET) || fwrite(field, 1, 4, file) != 4) {
-                return false;
-            }
-            position += 4;
-            for (unsigned surface = 0; surface < surfaces; surface++) {
-                offsets[level * surfaces + surface] = position;
-                position += (long)size;
-            }
-        }
-        return true;
+        write_le(field, stored, 4);
+        *offset = sizeof(h) + sizeof(kv) + sizeof(field);
+        return fwrite(h, 1, sizeof(h), file) == sizeof(h) &&
+            fwrite(kv, 1, sizeof(kv), file) == sizeof(kv) &&
+            fwrite(field, 1, sizeof(field), file) == sizeof(field);
     }
-    uint8_t h[80] = {0}, dfd[92], indices[ADVANCED_MIP_LIMIT][24] = {{0}};
+    uint8_t h[80] = {0}, dfd[92], index[24] = {0};
     size_t dfd_size = descriptor(profile, dfd);
-    uint32_t dfd_offset = sizeof(h) + 24 * layout->levels;
+    uint32_t dfd_offset = sizeof(h) + sizeof(index);
     uint64_t position = dfd_offset + dfd_size;
+    position = (position + profile->bytes - 1) & ~(uint64_t)(profile->bytes - 1);
     memcpy(h, ktx2_magic, 12);
     write_le(h + 12, profile->vk, 4);
     write_le(h + 16, type_size, 4);
     write_le(h + 20, width, 4);
     write_le(h + 24, height, 4);
-    write_le(h + 32, layout->array ? layout->layers : 0, 4);
-    write_le(h + 36, layout->faces, 4);
-    write_le(h + 40, layout->levels, 4);
+    write_le(h + 36, 1, 4);
+    write_le(h + 40, 1, 4);
     write_le(h + 48, dfd_offset, 4);
     write_le(h + 52, dfd_size, 4);
-    for (unsigned index = layout->levels; index > 0; index--) {
-        unsigned level = index - 1;
-        uint64_t size = surface_bytes(profile, edge(width, level), edge(height, level));
-        position = (position + profile->bytes - 1) & ~(uint64_t)(profile->bytes - 1);
-        write_le(indices[level], position, 8);
-        write_le(indices[level] + 8, size * surfaces, 8);
-        write_le(indices[level] + 16, size * surfaces, 8);
-        for (unsigned surface = 0; surface < surfaces; surface++) {
-            offsets[level * surfaces + surface] = (long)(position + size * surface);
-        }
-        position += size * surfaces;
-    }
+    write_le(index, position, 8);
+    write_le(index + 8, stored, 8);
+    write_le(index + 16, stored, 8);
+    *offset = (long)position;
     return fwrite(h, 1, sizeof(h), file) == sizeof(h) &&
-        fwrite(indices, 24, layout->levels, file) == layout->levels &&
+        fwrite(index, 1, sizeof(index), file) == sizeof(index) &&
         fwrite(dfd, 1, dfd_size, file) == dfd_size;
 }
 
@@ -1674,68 +1157,21 @@ static bool write_surface(FILE *file, const TextureProfile *profile, uint32_t wi
                           uint32_t height, unsigned bands, const float *samples)
 {
     bool valid = true;
-    ImageAdvancedTextureFormat format = profile->format;
     if (profile->model == 162) {
         size_t size = (size_t)surface_bytes(profile, width, height);
-        uint8_t *blocks = valid ? g_try_malloc(size) : NULL;
-        bool linear = image_advanced_texture_is_linear_sdr(format);
-        float *rgba = (bands == 3 || linear) && valid ? g_try_malloc((size_t)width * height * 16) : NULL;
+        uint8_t *blocks = g_try_malloc(size);
+        float *rgba = bands == 3 ? g_try_malloc((size_t)width * height * 16) : NULL;
         if (rgba) {
             for (size_t pixel = 0; pixel < (size_t)width * height; pixel++) {
-                for (unsigned channel = 0; channel < 3; channel++) {
-                    float value = samples[pixel * bands + channel];
-                    rgba[pixel * 4 + channel] = linear ? (value <= 0.04045f ? value / 12.92f :
-                        powf((value + 0.055f) / 1.055f, 2.4f)) : value;
-                }
-                rgba[pixel * 4 + 3] = bands == 4 ? samples[pixel * bands + 3] : 1;
+                memcpy(rgba + pixel * 4, samples + pixel * 3, 3 * sizeof(float));
+                rgba[pixel * 4 + 3] = 1;
             }
         }
-        valid = valid && blocks && ((bands == 4 && !linear) || rgba) &&
-            image_texture_astc_encode_profile(width, height, profile->block_x, profile->block_y,
-                rgba ? rgba : samples, blocks, size, astc_profile(format)) &&
-            fwrite(blocks, 1, size, file) == size;
+        valid = blocks && (bands == 4 || rgba) &&
+            image_texture_astc_hdr_encode(width, height, rgba ? rgba : samples,
+                blocks, size) && fwrite(blocks, 1, size, file) == size;
         g_free(rgba);
         g_free(blocks);
-    } else if (is_block(profile)) {
-        for (uint32_t y = 0; valid && y < height; y += 4) {
-            for (uint32_t x = 0; valid && x < width; x += 4) {
-                float block_samples[64];
-                uint8_t block[16];
-                for (unsigned row = 0; row < 4; row++) {
-                    for (unsigned column = 0; column < 4; column++) {
-                        uint32_t sy = y + row < height ? y + row : height - 1;
-                        uint32_t sx = x + column < width ? x + column : width - 1;
-                        const float *pixel = samples + ((size_t)sy * width + sx) * bands;
-                        float *destination = block_samples + (row * 4 + column) * 4;
-                        memcpy(destination, pixel, bands * sizeof(float));
-                        if (image_advanced_texture_is_linear_sdr(format)) {
-                            for (unsigned channel = 0; channel < 3; channel++) {
-                                float value = destination[channel];
-                                destination[channel] = value <= 0.04045f ? value / 12.92f :
-                                    powf((value + 0.055f) / 1.055f, 2.4f);
-                            }
-                        }
-                        if (bands == 3) {
-                            destination[3] = 1;
-                        }
-                    }
-                }
-                if (profile->model == 134) {
-                    if (format == IMAGE_TEXTURE_BC7_BALANCED ||
-                        format == IMAGE_TEXTURE_BC7_LINEAR_BALANCED) {
-                        encode_bc7_balanced(block_samples, block);
-                    } else {
-                        encode_bc7(block_samples, block);
-                    }
-                } else if (format == IMAGE_TEXTURE_BC6H_UFLOAT_BALANCED ||
-                    format == IMAGE_TEXTURE_BC6H_SFLOAT_BALANCED) {
-                    encode_bc6_balanced(block_samples, block, format == IMAGE_TEXTURE_BC6H_SFLOAT_BALANCED);
-                } else {
-                    encode_bc6(block_samples, block, format == IMAGE_TEXTURE_BC6H_SFLOAT);
-                }
-                valid = fwrite(block, 1, sizeof(block), file) == sizeof(block);
-            }
-        }
     } else {
         unsigned bytes = profile->bytes / 4;
         uint8_t row[4096];
@@ -1777,13 +1213,11 @@ bool image_advanced_texture_write(const char *path, const char *family,
     }
     TextureLayout layout = {.width = width, .height = height, .layers = 1, .faces = 1,
         .levels = 1, .profile = profile};
+    bool astc = !strcmp(family, "astc");
     if (!profile || !samples || (bands != 3 && bands != 4) || !valid_layout(&layout) ||
-        (strcmp(family, "dds") && strcmp(family, "ktx") && strcmp(family, "ktx2") &&
-            strcmp(family, "astc")) ||
-        (!strcmp(family, "dds") && !profile->dxgi) ||
-        (!strcmp(family, "ktx") && !profile->gl) ||
-        (!strcmp(family, "astc") && (profile->model != 162 ||
-            image_advanced_texture_is_linear_sdr(format)))) {
+        (astc ? format != IMAGE_TEXTURE_ASTC_HDR_4X4 :
+            ((format != IMAGE_TEXTURE_RGBA16F && format != IMAGE_TEXTURE_RGBA32F) ||
+                (strcmp(family, "dds") && strcmp(family, "ktx") && strcmp(family, "ktx2"))))) {
         return false;
     }
     for (size_t index = 0; index < (size_t)width * height * bands; index++) {
@@ -1792,9 +1226,9 @@ bool image_advanced_texture_write(const char *path, const char *family,
         }
     }
     FILE *file = fopen(path, "wb");
-    long offsets[ADVANCED_SURFACE_LIMIT];
-    bool valid = file && write_layout_header(file, family, &layout, offsets);
-    valid = valid && !fseek(file, offsets[0], SEEK_SET) &&
+    long offset;
+    bool valid = file && write_still_header(file, family, &layout, &offset);
+    valid = valid && !fseek(file, offset, SEEK_SET) &&
         write_surface(file, profile, width, height, bands, samples);
     if (file) {
         valid = fclose(file) == 0 && valid;
@@ -1809,181 +1243,3 @@ bool image_advanced_texture_write(const char *path, const char *family,
     return valid;
 }
 
-/** Identifies the arrangement of an explicitly staged advanced texture collection. */
-typedef enum {
-    ADVANCED_ARRAY,
-    ADVANCED_CUBE,
-    ADVANCED_MIPS,
-    ADVANCED_CUBE_MIPS,
-    ADVANCED_CUBE_ARRAY,
-    ADVANCED_MIP_ARRAY,
-    ADVANCED_CUBE_MIP_ARRAY,
-} AdvancedArrangement;
-
-/** Holds the exact native collection selector and its validated storage profile. */
-typedef struct {
-    const char *family;
-    ImageAdvancedTextureFormat format;
-    AdvancedArrangement arrangement;
-    unsigned scheme;
-} AdvancedCollection;
-
-/** Parses only known advanced collection identifiers, independent of input geometry. */
-static bool collection_selector(const char *id, int depth, AdvancedCollection *collection)
-{
-    if (!id || strncmp(id, "advanced-", 9)) {
-        return false;
-    }
-    const char *mode = id + 9;
-    collection->family = !strncmp(mode, "dds-", 4) ? "dds" :
-        !strncmp(mode, "ktx2-", 5) ? "ktx2" : !strncmp(mode, "ktx-", 4) ? "ktx" : NULL;
-    if (!collection->family) {
-        return false;
-    }
-    mode += strlen(collection->family) + 1;
-    static const struct {
-        const char *name;
-        AdvancedArrangement arrangement;
-    } arrangements[] = {
-        {"cube-array-mip-chain-", ADVANCED_CUBE_MIP_ARRAY},
-        {"cube-mip-chain-", ADVANCED_CUBE_MIPS}, {"cube-array-", ADVANCED_CUBE_ARRAY},
-        {"mip-array-", ADVANCED_MIP_ARRAY}, {"mip-chain-", ADVANCED_MIPS},
-        {"cubemap-", ADVANCED_CUBE}, {"array-", ADVANCED_ARRAY},
-    };
-    for (unsigned index = 0; index < sizeof(arrangements) / sizeof(arrangements[0]); index++) {
-        size_t length = strlen(arrangements[index].name);
-        if (!strncmp(mode, arrangements[index].name, length)) {
-            collection->arrangement = arrangements[index].arrangement;
-            char selector[64];
-            collection->scheme = image_texture_split_supercompression(mode + length, selector);
-            if (collection->scheme && strcmp(collection->family, "ktx2")) {
-                return false;
-            }
-            collection->format = image_advanced_texture_selector(collection->family, depth,
-                selector);
-            return collection->format != IMAGE_TEXTURE_UNRECOGNIZED;
-        }
-    }
-    return false;
-}
-
-/** Reports whether the compiled advanced writer recognizes an exact collection selector. */
-bool image_advanced_collection_available(const char *id)
-{
-    AdvancedCollection collection;
-    return collection_selector(id, 8, &collection) || collection_selector(id, 16, &collection) ||
-        collection_selector(id, 32, &collection);
-}
-
-/** Resolves the first surface and count to one bounded level/layer/face layout. */
-static bool collection_geometry(TextureLayout *layout, AdvancedArrangement arrangement,
-                                unsigned count)
-{
-    layout->faces = arrangement == ADVANCED_CUBE || arrangement == ADVANCED_CUBE_MIPS ||
-        arrangement == ADVANCED_CUBE_ARRAY || arrangement == ADVANCED_CUBE_MIP_ARRAY ? 6 : 1;
-    unsigned levels = 1;
-    if (arrangement == ADVANCED_MIPS || arrangement == ADVANCED_CUBE_MIPS) {
-        levels = count / layout->faces;
-        if (levels < 2) {
-            return false;
-        }
-    } else if (arrangement == ADVANCED_MIP_ARRAY || arrangement == ADVANCED_CUBE_MIP_ARRAY) {
-        while (edge(layout->width, levels - 1) > 1 || edge(layout->height, levels - 1) > 1) {
-            levels++;
-        }
-        if (levels < 2) {
-            return false;
-        }
-    }
-    bool array = arrangement == ADVANCED_ARRAY || arrangement == ADVANCED_CUBE_ARRAY ||
-        arrangement == ADVANCED_MIP_ARRAY || arrangement == ADVANCED_CUBE_MIP_ARRAY;
-    layout->levels = levels;
-    layout->layers = array ? count / (layout->faces * levels) : 1;
-    layout->array = array;
-    return (!array || layout->layers >= 2) && count == layout->layers * layout->faces * levels &&
-        valid_layout(layout);
-}
-
-/** Assembles validated single-surface records, preserving their already encoded payloads. */
-bool image_advanced_collection_write(const char *source, const char *target, const char *id,
-                                     int depth, int transfer, bool lossless)
-{
-    AdvancedCollection collection;
-    if (!collection_selector(id, depth, &collection) || transfer != 13 ||
-        (lossless && collection.format != IMAGE_TEXTURE_RGBA32F)) {
-        return false;
-    }
-    CollectionInput input;
-    if (!image_collection_open(&input, source)) {
-        return false;
-    }
-    FILE *output = fopen(target, "wb");
-    TextureLayout layout = {0};
-    long offsets[ADVANCED_SURFACE_LIMIT];
-    bool valid = output != NULL;
-    for (unsigned page = 0; valid && page < input.count; page++) {
-        uint32_t length = 0;
-        unsigned char *data = image_collection_next(&input, &length);
-        FILE *record = data ? fmemopen(data, length, "rb") : NULL;
-        TextureLayout staged = {0};
-        long offset = -1;
-        staged.profile = record ? probe(record, collection.family) : NULL;
-        valid = staged.profile && staged.profile->format == stored_format(collection.format) &&
-            (!strcmp(collection.family, "dds") ? dds_layout(record, &staged, 0, &offset) :
-                ktx_layout(record, &staged, !strcmp(collection.family, "ktx2"), 0, &offset)) &&
-            staged.layers == 1 && staged.faces == 1 && staged.levels == 1 && !staged.flip &&
-            !staged.scheme && !staged.swap && !staged.mirror && !staged.premultiplied &&
-            !staged.opaque && !staged.swizzle[0];
-        if (valid && page == 0) {
-            layout = staged;
-            valid = collection_geometry(&layout, collection.arrangement, input.count) &&
-                write_layout_header(output, collection.family, &layout, offsets);
-        }
-        if (valid) {
-            unsigned level = page / (layout.layers * layout.faces);
-            valid = staged.width == edge(layout.width, level) &&
-                staged.height == edge(layout.height, level);
-        }
-        if (valid) {
-            size_t size = (size_t)surface_bytes(staged.profile, staged.width, staged.height);
-            float *samples = g_try_malloc((size_t)staged.width * staged.height * 16);
-            valid = samples && offset >= 0 && (uint64_t)offset + size == length &&
-                !fseek(record, offset, SEEK_SET) &&
-                read_samples(record, staged.profile, staged.width, staged.height, samples, false) &&
-                !fseek(output, offsets[page], SEEK_SET) &&
-                fwrite(data + offset, 1, size, output) == size;
-            g_free(samples);
-        }
-        if (record) {
-            fclose(record);
-        }
-        g_free(data);
-    }
-    valid = valid && image_collection_complete(&input);
-    image_collection_close(&input);
-    if (output) {
-        valid = fclose(output) == 0 && valid;
-    }
-    if (valid && collection.scheme) {
-        valid = image_texture_supercompress_file(target, collection.scheme);
-    }
-    if (valid) {
-        output = fopen(target, "rb");
-        TextureLayout verified = {0};
-        long offset;
-        verified.profile = output ? probe(output, collection.family) : NULL;
-        valid = verified.profile == layout.profile &&
-            (!strcmp(collection.family, "dds") ? dds_layout(output, &verified, 0, &offset) :
-                ktx_layout(output, &verified, !strcmp(collection.family, "ktx2"), 0, &offset)) &&
-            verified.width == layout.width && verified.height == layout.height &&
-            verified.layers == layout.layers && verified.faces == layout.faces &&
-            verified.levels == layout.levels && verified.scheme == collection.scheme;
-        if (output) {
-            fclose(output);
-        }
-    }
-    if (!valid) {
-        remove(target);
-    }
-    return valid;
-}

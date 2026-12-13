@@ -4,6 +4,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <lcms2.h>
+
+/** Constructs the linear sRGB matrix-shaper profile used for floating-point output. */
+cmsHPROFILE image_codec_create_linear_profile(void);
 
 /** Holds an ICC-derived linear RGB to working RGB matrix and native luminance weights. */
 typedef struct {

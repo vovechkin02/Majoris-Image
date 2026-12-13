@@ -40,27 +40,26 @@ static bool convert_linear(const float pixel[4], int primaries, double ceiling, 
 }
 
 /** Tone maps in the destination gamut, retaining luminance and fitting chroma around neutral. */
-static bool tone_map_linear(const float pixel[4], int primaries, ImagePresentationTone tone,
+static bool tone_map_linear(const float pixel[4], int primaries, 
     double result[3])
 {
     const double rgb[] = {pixel[0], pixel[1], pixel[2]};
     if (!image_codec_hdr_convert_primaries(rgb, 1, primaries, result)) {
         return false;
     }
-    return image_codec_tone_map_rgb(result, primaries, (int)tone, result);
+    return image_codec_tone_map_rgb(result, primaries, result);
 }
 
 /** Converts packed straight-alpha reference-white samples to a declared output encoding. */
-bool image_presentation_convert_with_tone(const void *input, void *output, size_t size,
-    ImagePresentationEncoding encoding, ImagePresentationTone tone,
+bool image_presentation_convert_rgba(const void *input, void *output, size_t size,
+    ImagePresentationEncoding encoding, 
     ImageHdrCanceled canceled, void *data)
 {
     const unsigned char *source = input;
     unsigned char *target = output;
     if (!source || !target || !size || size > MAX_PRESENTATION_BYTES ||
         size % (4 * sizeof(float)) || encoding < IMAGE_PRESENTATION_PQ ||
-        encoding > IMAGE_PRESENTATION_SRGB_TONE_MAPPED || tone < IMAGE_TONE_AUTOMATIC ||
-        tone > IMAGE_TONE_BRIGHT) {
+        encoding > IMAGE_PRESENTATION_SRGB_TONE_MAPPED) {
         return false;
     }
     for (size_t offset = 0; offset < size; offset += 4 * sizeof(float)) {
@@ -89,16 +88,16 @@ bool image_presentation_convert_with_tone(const void *input, void *output, size_
             break;
         }
         case IMAGE_PRESENTATION_SRGB_TONE_MAPPED:
-            converted = tone_map_linear(pixel, 1, tone, codes);
+            converted = tone_map_linear(pixel, 1, codes);
             break;
         case IMAGE_PRESENTATION_P3_TONE_MAPPED:
         case IMAGE_PRESENTATION_BT2020_TONE_MAPPED:
             converted = tone_map_linear(pixel,
-                encoding == IMAGE_PRESENTATION_P3_TONE_MAPPED ? 12 : 9, tone, codes);
+                encoding == IMAGE_PRESENTATION_P3_TONE_MAPPED ? 12 : 9, codes);
             break;
         case IMAGE_PRESENTATION_HLG_TONE_MAPPED: {
             double bounded[3];
-            converted = tone_map_linear(pixel, 9, tone, bounded) &&
+            converted = tone_map_linear(pixel, 9, bounded) &&
                 image_codec_hdr_hlg_encode_rec2020(bounded, codes);
             break;
         }
@@ -116,14 +115,6 @@ bool image_presentation_convert_with_tone(const void *input, void *output, size_
         memcpy(target + offset, pixel, sizeof(pixel));
     }
     return !canceled || !canceled(data);
-}
-
-/** Uses the default luminance placement for the existing conversion entry point. */
-bool image_presentation_convert_rgba(const void *input, void *output, size_t size,
-    ImagePresentationEncoding encoding, ImageHdrCanceled canceled, void *data)
-{
-    return image_presentation_convert_with_tone(input, output, size, encoding,
-        IMAGE_TONE_AUTOMATIC, canceled, data);
 }
 
 /** Retains the original PQ conversion contract for existing callers. */

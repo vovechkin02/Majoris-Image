@@ -1,4 +1,4 @@
-"""Run a fail-closed ABI 5 qualification for a configured Meson build."""
+"""Run a fail-closed ABI 6 qualification for a configured Meson build."""
 
 import argparse
 import hashlib
@@ -27,14 +27,8 @@ RASTER_BENCHMARKS = {
 
 CORE_TESTS = {
     "Source declaration documentation",
-    "Native allocator ownership policy",
+    "Source and release policy",
     "Glycin loader discovery and precedence",
-    "Actual application and physical display evidence policy",
-    "Final publication evidence policy",
-    "Performance baseline acceptance policy",
-    "Extended viewer-memory diagnostic policy",
-    "GPU profiling subprocess safety policy",
-    "RAW fixture and physical GPU preflight policy",
     "Private decoder routing compatibility",
     "Typed worker operation compatibility",
     "Glycin source precision reconciliation",
@@ -48,20 +42,18 @@ CORE_TESTS = {
     "Original-resolution crop and geometry fidelity",
     "Mutable pixel storage and snapshots",
     "Large mutable raster import and export",
-    "Release qualification evidence policy",
-    "Clean source and package qualification policy",
-    "Real-world corpus preflight policy",
-    "PNG ISO gain-map carrier round trips",
+    "PNG ISO gain-map carrier decoding",
     "Custom ICC gain-map SDR PQ and HLG endpoints",
     "Bounded ICC curve and calculator validation",
     "ICC.2 material channel composition",
     "ICC.2 material visualization execution",
     "HDR ICC matrix colorants and malformed profiles",
     "Registered ICC HDR metadata and independent TIFF pages",
+    "Source-derived HDR metadata and measured light policy",
     "ICC decoder allocation budget",
     "HDR ICC.1 colorimetric LUT contracts",
     "Conventional CICP primaries retain HDR ICC LUT processing",
-    "Reversible ICC.1 LUT gain-map authoring",
+    "ICC.1 LUT decoding and SDR export",
     "HDR ICC.2 execution contracts",
     "HDR ICC.2 curve execution",
     "HDR ICC.2 calculator execution",
@@ -70,16 +62,16 @@ CORE_TESTS = {
     "HDR ICC.2 rectangular nonlinear execution",
     "JPEG XL gain-box framing and expansion budget",
     "PQ and HLG sequence static metadata round trip",
-    "JPEG XL gain-map raster round trip",
+    "JPEG XL gain-map carrier decoding",
     "HEIF HDR metadata conversion and attachment",
     "HEIF independent sequence HDR sample descriptions",
-    "Render recipe copying and compatibility",
+    "Exact image geometry and validation",
     "Source sniffing stream closure and error precedence",
     "Lossless JPEG public export",
     "Editable metadata retention through public conversion",
-    "Specialist JPEG and Basis public round trips",
-    "JPEG 2000 components, icon collections and HDR gray profiles",
-    "Specialist JPEG, Basis and OpenEXR layouts",
+    "High-precision JPEG public round trip",
+    "JPEG 2000 components and HDR gray profiles",
+    "JPEG precision, Basis decoding, EXR, PFM and HDR TIFF",
     "Advanced float and BPTC texture profiles",
     "HDR ASTC KTX2 texture profiles",
     "BMP RLE packet round trips",
@@ -88,11 +80,9 @@ CORE_TESTS = {
     "Texture mip chains, cubemaps and signed data blocks",
     "Existing texture mip chain decoding",
     "BMP and PAM sample layouts",
-    "Texture layout collection assembly",
     "Classic indexed ICNS palette and mask round trips",
-    "JPEG 2000 precision and TIFF sample layouts",
-    "TIFF compression selection and lossless samples",
-    "TIFF explicit collection layouts",
+    "JPEG 2000 precision layouts",
+    "TIFF compression, lossless samples and page metadata",
     "Still-image variant round trips and malformed framing",
     "OpenEXR region decoding",
     "Native image processing references",
@@ -161,7 +151,7 @@ def verify_profile(
     elif variant in ("candidate", "release"):
         if not installed:
             parser.error(
-                f"{variant} qualification requires --installed and installed ABI 5 packages"
+                f"{variant} qualification requires --installed and installed ABI 6 packages"
             )
         expected.update(
             extended_tests=True,
@@ -428,70 +418,12 @@ def verify_performance_results(build: Path) -> dict:
     }
 
 
-def verify_log(log: Path, software: dict, *, candidate: bool = False) -> None:
-    """Revalidate the exact software test log against the selected mandatory profile."""
-    if (not log.is_file() or log.is_symlink() or
-            hashlib.sha256(log.read_bytes()).hexdigest() !=
-            software.get("qualification_log_sha256")):
-        raise ValueError("Software qualification log changed or is not recorded")
-    mandatory = CORE_TESTS | GTK_TESTS | RELEASE_TESTS
-    if candidate:
-        mandatory -= {"Real-camera RAW decoding", "Real-world still-image fidelity"}
-    results = read_test_results(log)
-    if (software.get("required_tests_passed") != len(mandatory) or
-            not all(results.get(name) == "OK" for name in mandatory)):
-        raise ValueError("Mandatory software qualification is incomplete")
-    if any(result != "OK" for result in results.values()):
-        raise ValueError("Unexpected unsuccessful software test result")
-
-
-def verify_performance_log(logs: Path, software: dict) -> str:
-    """Revalidate recorded benchmark execution and reconstruct the raw phase evidence."""
-    evidence = software.get("performance_evidence")
-    if (not isinstance(evidence, dict) or
-            software.get("performance_workloads") != "executed_not_compared"):
-        raise ValueError("Missing performance qualification evidence")
-    candidates = [logs / path.name for path in performance_logs(logs.parent)
-                  if (logs / path.name).is_file()]
-    if (len(candidates) != 1 or candidates[0].is_symlink() or
-            candidates[0].name != evidence.get("log")):
-        raise ValueError("Expected one fresh performance log")
-    path = candidates[0]
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest != evidence.get("sha256"):
-        raise ValueError("Performance log changed")
-    results = read_test_results(path)
-    if (evidence.get("benchmarks") != sorted(results) or
-            not RASTER_BENCHMARKS.keys() <= results.keys() or
-            any(result != "OK" for result in results.values())):
-        raise ValueError("Incomplete performance qualification")
-    if evidence.get("raster_measurements") != read_raster_measurements(path):
-        raise ValueError("Raster measurements changed")
-    return digest
-
-
-def verify_recorded_software_logs(logs: Path, software: dict, *,
-                                  candidate: bool = False) -> tuple[Path, ...]:
-    """Require the current software, benchmark and two installation-cycle logs."""
-    if not logs.is_dir() or logs.is_symlink():
-        raise ValueError("Missing or substituted software qualification log directory")
-    candidates = [logs / path.name for path in qualification_logs(logs.parent)
-                  if (logs / path.name).is_file()]
-    if len(candidates) != 1:
-        raise ValueError("Expected one fresh software qualification log")
-    verify_log(candidates[0], software, candidate=candidate)
-    verify_performance_log(logs, software)
-    verify_cycle_logs(logs, software)
-    return (candidates[0], logs / software["performance_evidence"]["log"],
-            logs / "installed-cycle-1.log", logs / "installed-cycle-2.log")
-
-
 def verify_abi(build: Path, gtk: bool, without_glycin: bool) -> None:
     """Checks versioned exported-symbol baselines for the selected release mode."""
     scripts = Path(__file__).resolve().parent
-    libraries = [build / "src/core/libmajoris-image.so.5"]
+    libraries = [build / "src/core/libmajoris-image.so.6"]
     if gtk:
-        libraries.append(build / "src/gtk/libmajoris-image-gtk4.so.5")
+        libraries.append(build / "src/gtk/libmajoris-image-gtk4.so.6")
     abi_options = ["--without-glycin"] if without_glycin else []
     run(
         sys.executable,

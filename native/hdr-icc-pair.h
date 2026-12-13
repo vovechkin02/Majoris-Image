@@ -36,8 +36,4 @@ void image_icc_pair_clear(ImageIccPairProfile *profile);
 bool image_icc_pair_decode(const ImageIccPairProfile *profile, const uint16_t codes[3],
     double native[3]);
 
-/** Encodes independent working-light samples and quantization-aware signed gain. */
-bool image_icc_pair_author(const ImageIccPairProfile *profile, const double sdr[3],
-    const double hdr[3], uint16_t codes[3], uint16_t gain[3], double *peak);
-
 #endif

@@ -9,7 +9,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "collection-writer.h"
 #include "hdr-transfer.h"
 #include "jp2-precision.h"
 
@@ -21,18 +20,23 @@ static void put(uint8_t *bytes, uint32_t value, unsigned count, bool big)
     }
 }
 
-/** Checks JPEG 2000 component signs, geometry and precision with OpenJPEG itself. */
+/** Checks ordinary unsigned JPEG 2000 sample grids and rejects retired authoring layouts. */
 static void verify_components(const char *path)
 {
     uint16_t samples[5 * 3 * 3];
     for (unsigned index = 0; index < 45; index++) {
         samples[index] = 32768;
     }
-    const char *layouts[] = {"signed-rgb", "signed-gray", "ycbcr422", "ycbcr420"};
-    for (unsigned index = 0; index < 4; index++) {
-        bool signed_samples = index < 2;
-        assert(image_jp2_write_samples_quality(path, 5, 3, 3, 16, samples, 12,
-            layouts[index], false, signed_samples, 95));
+    const char *retired[] = {"signed-rgb", "signed-gray", "ycbcr422", "ycbcr420"};
+    for (unsigned index = 0; index < G_N_ELEMENTS(retired); index++) {
+        assert(!image_jp2_write_samples_quality(path, 5, 3, 3, 16, samples, 12,
+            retired[index], false, false, 95));
+    }
+    const unsigned depths[] = {10, 12, 16};
+    for (unsigned index = 0; index < G_N_ELEMENTS(depths); index++) {
+        unsigned depth = depths[index];
+        assert(image_jp2_write_samples_quality(path, 5, 3, 3, 16, samples, depth,
+            "rgb", false, true, 100));
         opj_dparameters_t parameters;
         opj_set_default_decoder_parameters(&parameters);
         opj_codec_t *codec = opj_create_decompress(OPJ_CODEC_JP2);
@@ -41,83 +45,17 @@ static void verify_components(const char *path)
         assert(codec && stream && opj_setup_decoder(codec, &parameters));
         assert(opj_read_header(stream, codec, &image) && opj_decode(codec, stream, image));
         assert(opj_end_decompress(codec, stream));
-        assert(image->numcomps == (index == 1 ? 1U : 3U));
+        assert(image->numcomps == 3);
         for (unsigned channel = 0; channel < image->numcomps; channel++) {
             opj_image_comp_t *component = &image->comps[channel];
-            unsigned dx = index >= 2 && channel ? 2 : 1;
-            unsigned dy = index == 3 && channel ? 2 : 1;
-            assert(component->prec == 12 && component->sgnd == signed_samples);
-            assert(component->dx == dx && component->dy == dy);
-            assert(component->w == (5 + dx - 1) / dx && component->h == (3 + dy - 1) / dy);
-            if (signed_samples) {
-                assert(component->data[0] == 0);
-            }
-        }
-        if (!signed_samples) {
-            assert(image->color_space == OPJ_CLRSPC_SYCC);
-            assert(!image_jp2_write_samples_quality(path, 5, 3, 3, 16, samples, 12,
-                layouts[index], true, false, 95));
+            assert(component->prec == depth && !component->sgnd);
+            assert(component->dx == 1 && component->dy == 1);
+            assert(component->w == 5 && component->h == 3);
+            assert(component->data[0] == (int32_t)(1U << (depth - 1)));
         }
         opj_image_destroy(image);
         opj_stream_destroy(stream);
         opj_destroy_codec(codec);
-    }
-}
-
-/** Creates a canonical one-entry DIB icon for collection-directory verification. */
-static void stage_ico(FILE *file, unsigned edge, unsigned depth)
-{
-    unsigned colors = depth == 32 ? 0 : 1U << depth;
-    unsigned length = 62 + colors * 4 + (((edge * depth + 31) / 32 +
-        (edge + 31) / 32) * 4) * edge;
-    uint8_t *icon = g_try_malloc0_n(length, 1);
-    assert(icon);
-    icon[2] = 1;
-    icon[4] = 1;
-    icon[6] = icon[7] = (uint8_t)edge;
-    icon[8] = (uint8_t)colors;
-    icon[10] = 1;
-    icon[12] = (uint8_t)depth;
-    put(icon + 14, length - 22, 4, false);
-    icon[18] = 22;
-    icon[22] = 40;
-    put(icon + 26, edge, 4, false);
-    put(icon + 30, edge * 2, 4, false);
-    icon[34] = 1;
-    icon[36] = (uint8_t)depth;
-    uint8_t record[8] = {0};
-    put(record + 4, length, 4, true);
-    assert(fwrite(record, 1, 8, file) == 8 && fwrite(icon, 1, length, file) == length);
-    g_free(icon);
-}
-
-/** Verifies combined ICO entries and rejects duplicate dimensions. */
-static void verify_icons(const char *source, const char *target)
-{
-    const unsigned depths[] = {1, 4, 8, 32};
-    const char *formats[] = {"ico-indexed1", "ico-indexed4", "ico-indexed8", "ico-dib"};
-    for (unsigned index = 0; index < 4; index++) {
-        for (unsigned duplicate = 0; duplicate <= 1; duplicate++) {
-            FILE *file = fopen(source, "wb");
-            const uint8_t header[12] = {'I','A','S','1',0,0,0,2,0,0,0,0};
-            assert(file && fwrite(header, 1, 12, file) == 12);
-            stage_ico(file, 16, depths[index]);
-            stage_ico(file, duplicate ? 16 : 32, depths[index]);
-            assert(!fclose(file));
-            CollectionInput input;
-            assert(image_collection_open(&input, source));
-            assert(image_icon_collection_write(&input, target, formats[index]) == !duplicate);
-            image_collection_close(&input);
-            if (!duplicate) {
-                file = fopen(target, "rb");
-                uint8_t directory[38];
-                assert(file && fread(directory, 1, sizeof(directory), file) == sizeof(directory));
-                assert(directory[4] == 2 && directory[6] == 16 && directory[22] == 32);
-                fclose(file);
-            } else {
-                assert(access(target, F_OK) != 0);
-            }
-        }
     }
 }
 
@@ -162,19 +100,14 @@ static void verify_gray_profile(void)
     g_free(profile);
 }
 
-/** Exercises final native sample, icon and HDR profile contracts. */
+/** Exercises final native sample and HDR profile contracts. */
 int main(void)
 {
-    char source[] = "/tmp/imagekit-final-source-XXXXXX";
     char target[] = "/tmp/imagekit-final-target-XXXXXX";
-    int descriptor = mkstemp(source);
-    assert(descriptor >= 0 && !close(descriptor));
-    descriptor = mkstemp(target);
+    int descriptor = mkstemp(target);
     assert(descriptor >= 0 && !close(descriptor));
     verify_components(target);
-    verify_icons(source, target);
     verify_gray_profile();
-    unlink(source);
     unlink(target);
     return 0;
 }

@@ -1,17 +1,19 @@
 #define _POSIX_C_SOURCE 200809L
 #undef NDEBUG
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#include "binary-fields.h"
 #include "icon-container.h"
 #include "icon-legacy.h"
 
 /** Verifies independent known indices from the cube, primary ramps, gray ramp, and 16-color palette. */
 static void verify_palette(void)
 {
-    uint8_t indices[256] = {0}, rgba[256 * 4], encoded[256];
+    uint8_t indices[256] = {0}, rgba[256 * 4];
     for (unsigned index = 0; index < 256; index++) {
         indices[index] = (uint8_t)index;
     }
@@ -23,15 +25,13 @@ static void verify_palette(void)
     assert(!memcmp(rgba + 4 * 235, "\0\0\xee\xff", 4));
     assert(!memcmp(rgba + 4 * 245, "\xee\xee\xee\xff", 4));
     assert(!memcmp(rgba + 4 * 255, "\0\0\0\xff", 4));
-    assert(image_icon_indexed_encode(rgba, 16, 16, 8, encoded, sizeof(encoded)));
-    assert(!memcmp(encoded, indices, sizeof(indices)));
     memset(indices, 0x12, 128);
     assert(image_icon_indexed_decode(indices, 128, 16, 16, 4, NULL, 0, rgba));
     assert(!memcmp(rgba, "\xfc\xf3\x05\xff\xff\x64\x02\xff", 8));
     assert(!image_icon_indexed_decode(indices, 127, 16, 16, 4, NULL, 0, rgba));
 }
 
-/** Round-trips each indexed element geometry, its exact alpha, and malformed lengths. */
+/** Reads each independently framed indexed element geometry, its exact alpha, and malformed lengths. */
 static void verify_icon(const char *path, unsigned width, unsigned height, unsigned depth)
 {
     size_t pixels = (size_t)width * height, length = pixels * depth / 8;
@@ -44,7 +44,27 @@ static void verify_icon(const char *path, unsigned width, unsigned height, unsig
     assert(image_icon_indexed_decode(indices, length, width, height, depth, mask, pixels, source));
     MagickWand *wand = NewMagickWand();
     assert(wand && MagickConstituteImage(wand, width, height, "RGBA", CharPixel, source));
-    assert(image_icon_write_indexed(wand, path, depth));
+    uint8_t header[16] = {'i', 'c', 'n', 's', 0, 0, 0, 0, 'i', 'c'};
+    uint8_t mask_header[8], mini_mask[48] = {0};
+    size_t mask_length = mini ? pixels / 4 : pixels;
+    header[10] = mini ? 'm' : width == 16 ? 's' : width == 32 ? 'l' : 'h';
+    header[11] = depth == 4 ? '4' : '8';
+    memcpy(mask_header, mini ? "icm#" : width == 16 ? "s8mk" : width == 32 ? "l8mk" : "h8mk", 4);
+    image_write_be32(header + 4, 24 + length + mask_length);
+    image_write_be32(header + 12, 8 + length);
+    image_write_be32(mask_header + 4, 8 + mask_length);
+    if (mini) {
+        for (size_t index = 0; index < pixels; index++) {
+            if (mask[index]) {
+                mini_mask[pixels / 8 + index / 8] |= 0x80U >> (index % 8);
+            }
+        }
+    }
+    FILE *fixture = fopen(path, "wb");
+    assert(fixture && fwrite(header, 1, sizeof(header), fixture) == sizeof(header));
+    assert(fwrite(indices, 1, length, fixture) == length);
+    assert(fwrite(mask_header, 1, sizeof(mask_header), fixture) == sizeof(mask_header));
+    assert(fwrite(mini ? mini_mask : mask, 1, mask_length, fixture) == mask_length && !fclose(fixture));
     ClearMagickWand(wand);
     size_t pages = 0;
     assert(image_icon_read(wand, path, 0, &pages) && pages == (mini ? 2 : 1));
@@ -61,11 +81,6 @@ static void verify_icon(const char *path, unsigned width, unsigned height, unsig
         }
     }
     ClearMagickWand(wand);
-    source[0] = 1;
-    source[1] = 2;
-    source[2] = 3;
-    assert(MagickConstituteImage(wand, width, height, "RGBA", CharPixel, source));
-    assert(!image_icon_write_indexed(wand, path, depth));
     FILE *file = fopen(path, "rb");
     assert(file && !fseek(file, 0, SEEK_END));
     long size = ftell(file);

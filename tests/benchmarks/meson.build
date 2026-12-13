@@ -9,7 +9,7 @@ scheduler_benchmark = executable(
   ['benchmark-scheduler.vala', scheduler_source],
   dependencies: [gio, gee],
 )
-foreach count : ['120', '1200', '4800']
+foreach count : ['1200']
   benchmark(
     'Scheduler cancellation-heavy queue ' + count,
     scheduler_benchmark,
@@ -66,7 +66,6 @@ workloads = [
   'large-tiff=' + (fixture_build_dir / 'large.tiff'),
   'pages=' + (fixture_dir / 'multipart.exr'),
   'stream=' + (fixture_dir / 'rgb16.png'),
-  'custom=' + (fixture_dir / 'rgb16.png'),
   'cancel=' + (fixture_dir / 'corrupt.bin'),
   'thumbnail=' + (fixture_build_dir / 'photo-workload.jpg'),
   'icc=' + (
@@ -116,15 +115,12 @@ if get_option('glycin').enabled()
     'fallback=' + (fixture_build_dir / 'fallback.qoi'),
     'fallback16=' + (fixture_build_dir / 'glycin-rgb16.png'),
     'animation-apng=' + (fixture_build_dir / 'partial.apng'),
-    'animation-apng-10=' + (fixture_build_dir / 'animation-10.apng'),
     'animation-apng-50=' + (fixture_build_dir / 'animation-50.apng'),
-    'animation-apng-100=' + (fixture_build_dir / 'animation-100.apng'),
     'animation-apng-composite=' + (fixture_build_dir / 'animation-composite.apng'),
   ]
 endif
 if get_option('raw_fixtures') != ''
   workloads += [
-    'raw-preview=' + (get_option('raw_fixtures') / '350D.CR2'),
     'raw-develop=' + (
       get_option('raw_fixtures') / '350D.CR2'
     ),
@@ -164,20 +160,10 @@ benchmark(
     '--executable',
     native_benchmark,
     '--native',
-    'mif1-3b-small',
-    'mif1-3b-1mp',
-    'mif1-3b-4mp',
-    'mif1-3b-8mp',
     'mif1-3b-16mp',
-    'mif1-4b-small',
-    'mif1-4b-1mp',
-    'mif1-4b-4mp',
-    'mif1-4b-8mp',
     'mif1-4b-16mp',
     'mif1-lazy-16mp',
-    'jxl-rgb-4mp',
     'jxl-rgb-16mp',
-    'jxl-rgba-4mp',
     'jxl-rgba-16mp',
     'jxl-hdr-lossless',
   ],
@@ -254,7 +240,7 @@ if get_option('gtk')
     )
     if get_option('raw_fixtures') != ''
       benchmark(
-        'GTK RAW preview and full development latency',
+        'GTK RAW full development latency',
         python,
         suite: 'performance',
         timeout: 300,
@@ -269,7 +255,7 @@ if get_option('gtk')
           worker,
           '--executable',
           image_view_benchmark,
-          'raw-first=' + (get_option('raw_fixtures') / '350D.CR2'),
+          'raw-develop=' + (get_option('raw_fixtures') / '350D.CR2'),
         ],
         depends: [worker],
         env: view_benchmark_env,
@@ -280,27 +266,10 @@ endif
 
 if glycin.found()
   foreach workload : [
-    'small-rgb8',
     'large-rgb8',
-    'rgba8',
-    'premultiplied-rgba8',
-    'gray8',
-    'small-rgb16',
-    'threshold-rgb16',
-    'rgb16',
     'rgba16',
-    'gray16',
-    'gray-alpha16',
-    'premultiplied-rgba16',
-    'premultiplied-gray-alpha16',
     'linear-rgb16',
-    'fractional-rgb16',
-    'concurrent-rgb16',
-    'concurrent-rgb16-gray16',
-    'linear-rgb',
     'large-downscale',
-    'fractional-crop',
-    'concurrent',
   ]
     benchmark(
       'Glycin pixel conversion (' + workload + ')',
@@ -312,10 +281,6 @@ if glycin.found()
   endforeach
   foreach fixture : [
     ['RGB16 PNG', extra_formats[27], 'srgb'],
-    ['RGBA16 PNG', extra_formats[28], 'srgb'],
-    ['Grayscale16 PNG', extra_formats[29], 'srgb'],
-    ['Grayscale-alpha16 PNG', extra_formats[30], 'srgb'],
-    ['Profiled grayscale PNG', fixtures[7], 'gray-icc'],
     ['Profiled TIFF', fixtures[5], 'srgb'],
   ]
     benchmark(
@@ -327,28 +292,3 @@ if glycin.found()
     )
   endforeach
 endif
-
-render_options_source = configure_file(
-  input: '../../src/core/render-options.vala',
-  output: 'render-options-impl.vala',
-  copy: true,
-)
-render_error_source = configure_file(
-  input: '../../src/core/image-error.vala',
-  output: 'image-error-impl.vala',
-  copy: true,
-)
-render_options_benchmark = executable(
-  'benchmark-render-options',
-  ['benchmark-render-options.vala', render_options_source, render_error_source],
-  dependencies: [gio, json, math],
-  vala_args: ['--define=RENDER_OPTIONS_BENCHMARK'],
-)
-foreach workload : ['copy', 'default-comparison']
-  benchmark(
-    'Render recipe ' + workload,
-    render_options_benchmark,
-    args: [workload],
-    suite: 'performance',
-  )
-endforeach

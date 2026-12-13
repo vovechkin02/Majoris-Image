@@ -7,7 +7,7 @@
 
 #include <glib.h>
 
-#include "texture-codecs.h"
+#include "texture-fixtures.h"
 
 /** Generates exact endpoint samples with partial edge blocks and distinct layers. */
 static void fill_layer(uint8_t pixels[140], unsigned channels, unsigned layer)
@@ -26,7 +26,7 @@ static void verify_container(const char *path, const char *format, const char *f
 {
     uint8_t source[140];
     fill_layer(source, channels, 0);
-    assert(image_texture_write(path, format, 7, 5, source));
+    assert(fixture_texture_write(path, format, 7, 5, source));
     uint32_t width, height, count;
     uint8_t *actual = image_texture_read_page(path, family, 0, &width, &height, &count);
     assert(actual && width == 7 && height == 5 && count == 1);
@@ -58,14 +58,14 @@ static void verify_container(const char *path, const char *format, const char *f
     assert(!truncate(path, length - 1));
     assert(!image_texture_read_page(path, family, 0, &width, &height, &count));
     source[2] = 1;
-    assert(!image_texture_write(path, format, 7, 5, source));
+    assert(!fixture_texture_write(path, format, 7, 5, source));
     source[2] = 0;
     source[3] = 254;
-    assert(!image_texture_write(path, format, 7, 5, source));
+    assert(!fixture_texture_write(path, format, 7, 5, source));
     if (channels == 1) {
         source[3] = 255;
         source[1] = 1;
-        assert(!image_texture_write(path, format, 7, 5, source));
+        assert(!fixture_texture_write(path, format, 7, 5, source));
     }
 }
 

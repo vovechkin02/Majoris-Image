@@ -85,10 +85,10 @@ namespace ImageKit {
         }
 #if HAVE_GLYCIN
         /** Converts a Glycin frame to ImageKit pixel storage with a bounded preview edge. */
-        [CCode (cname = "image_glycin_pixels_profile_async", finish_name = "image_glycin_pixels_finish",
+        [CCode (cname = "image_glycin_region_pixels_async", finish_name = "image_glycin_pixels_finish",
             cheader_filename = "decoding/glycin-pixels.h")]
-        private extern static async Bytes convert (Gly.Frame frame, int edge, double left, double top,
-                                                   double crop_width, double crop_height, bool nearest,
+        private extern static async Bytes convert (Gly.Frame frame, int edge, int left, int top,
+                                                   int crop_width, int crop_height, bool nearest,
                                                    bool gray_icc, bool linear_rgb, Cancellable stop,
                                                    out int w, out int h, out int depth) throws Error;
 
@@ -100,10 +100,10 @@ namespace ImageKit {
             out int w, out int h, out int depth) throws Error;
 
         /** Stages only the selected source rectangle for a full-resolution geometry preview. */
-        [CCode (cname = "image_glycin_stage_crop_async", finish_name = "image_glycin_pixels_finish",
+        [CCode (cname = "image_glycin_stage_region_async", finish_name = "image_glycin_pixels_finish",
             cheader_filename = "decoding/glycin-pixels.h")]
         private extern static async Bytes stage_crop (Gly.Frame frame, OutputStream storage,
-            double left, double top, double width, double height, bool gray_icc, bool linear_rgb,
+            int left, int top, int width, int height, bool gray_icc, bool linear_rgb,
             Cancellable stop, out int w, out int h, out int depth) throws Error;
 
         /** Tests whether a Glycin loader can read a given MIME type. */
@@ -121,7 +121,7 @@ namespace ImageKit {
             bool strict = false) throws Error {
             string? path = null;
             try {
-                path = yield new WorkerClient ().run (source.file, "colour-probe", null, stop);
+                path = yield new WorkerClient ().run (source.file, WorkerOperation.COLOR_PROBE, null, stop);
                 var parser = new Json.Parser ();
                 parser.load_from_data (yield WorkerClient.read_text (path, stop));
                 var root = parser.get_root ();
@@ -319,6 +319,9 @@ namespace ImageKit {
                 profile_started = OperationProfile.begin ();
                 Bytes bytes;
                 var gray_icc = color.get_boolean_member_with_default ("gray-icc", false);
+                var frame_width = (int) frame.get_width ();
+                var frame_height = (int) frame.get_height ();
+                var region = view.resolve_region (frame_width, frame_height);
                 if (export_storage != null) {
                     // Glycin 1 cannot attest ICC-converted output. Never label it as verified
                     // sRGB or reattach the original ICC after conversion.
@@ -328,35 +331,34 @@ namespace ImageKit {
                     }
                     // Apply the original-resolution crop before transport. Rotation and
                     // mirroring still run in the worker on these exact selected samples.
-                    if (view.crop_x == 0 && view.crop_y == 0 &&
-                        view.crop_width == 1 && view.crop_height == 1) {
+                    if (view.region == null) {
                         yield stage_frame (frame, export_storage, gray_icc, qoi_transfer == 1,
                             job, out width, out height, out depth);
-                        if (width != (int) frame.get_width () || height != (int) frame.get_height ()) {
+                        if (width != frame_width || height != frame_height) {
                             throw new ImageError.INVALID_RESPONSE ("Incomplete fallback frame staging");
                         }
                     } else {
-                        yield stage_crop (frame, export_storage, view.crop_x, view.crop_y,
-                            view.crop_width, view.crop_height, gray_icc, qoi_transfer == 1,
+                        yield stage_crop (frame, export_storage, region.x, region.y,
+                            region.width, region.height, gray_icc, qoi_transfer == 1,
                             job, out width, out height, out depth);
                     }
                     // Internal export callers use the document's geometry and provenance only.
                     // Keep a real, bounded sample instead of materializing another full frame.
                     int sample_depth;
-                    bytes = yield convert (frame, 1, 0, 0, 1, 1, true, gray_icc,
+                    bytes = yield convert (frame, 1, 0, 0, frame_width, frame_height, true, gray_icc,
                         qoi_transfer == 1, job, out width, out height, out sample_depth);
                 } else if (geometry_storage != null) {
                     // Preview-only transport. It does not promote an unverified ICC state
                     // to an exportable source, and never exposes staged pixels to consumers.
-                    yield stage_crop (frame, geometry_storage, view.crop_x, view.crop_y,
-                        view.crop_width, view.crop_height, gray_icc, qoi_transfer == 1,
+                    yield stage_crop (frame, geometry_storage, region.x, region.y,
+                        region.width, region.height, gray_icc, qoi_transfer == 1,
                         job, out width, out height, out depth);
                     int sample_depth;
-                    bytes = yield convert (frame, 1, 0, 0, 1, 1, true, gray_icc,
+                    bytes = yield convert (frame, 1, 0, 0, frame_width, frame_height, true, gray_icc,
                         qoi_transfer == 1, job, out width, out height, out sample_depth);
                 } else {
-                    bytes = yield convert (frame, request.preview_size, view.crop_x, view.crop_y,
-                        view.crop_width, view.crop_height, view.nearest_neighbor, gray_icc,
+                    bytes = yield convert (frame, request.preview_size, region.x, region.y,
+                        region.width, region.height, false, gray_icc,
                         qoi_transfer == 1, job, out width, out height, out depth);
                 }
                 OperationProfile.record ("glycin-pixel-conversion", profile_started);
@@ -487,7 +489,7 @@ namespace ImageKit {
             var edits = transform.copy ();
             var requested = options.copy ();
             var edge = requested.preview_size;
-            var needs_geometry = edits.rotation () != CropRotation.NONE || edits.flip_x ||
+            var needs_geometry = edits.rotation != CropRotation.NONE || edits.flip_x ||
                 edits.flip_y;
             if (!needs_geometry) {
                 var document = yield open (source, requested, stop, original, seconds,
@@ -515,12 +517,11 @@ namespace ImageKit {
                     }
                 }
             }
-            edits.crop_x = edits.crop_y = 0;
-            edits.crop_width = edits.crop_height = 1;
+            edits.region = null;
             var buffer_options = new DecodeOptions ();
             buffer_options.source_hdr = 0;
-            var output = yield new WorkerClient (null, seconds).run (pixels.file,
-                "render-buffer", edits, stop, edge, buffer_options);
+            var output = yield new WorkerClient (seconds).run (pixels.file,
+                WorkerOperation.RENDER_BUFFER, edits, stop, edge, buffer_options);
             try {
                 var result = yield WorkerClient.read_pixels (output, stop);
                 stop.set_error_if_cancelled ();

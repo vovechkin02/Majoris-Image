@@ -16,55 +16,51 @@ static void verify_worker_mapping(void)
         {-.1f, .2f, 3, 1},
     };
     const int width = G_N_ELEMENTS(samples);
-    const double placements[] = {1.6, .9, 2.4};
     g_autoptr(VipsImage) source = vips_image_new_from_memory_copy(samples,
         sizeof(samples), width, 1, 4, VIPS_FORMAT_FLOAT);
     g_assert_nonnull(source);
     source->Type = VIPS_INTERPRETATION_scRGB;
     vips_image_set_int(source, "majoris-image-working-linear", 1);
     vips_image_set_int(source, "majoris-image-hdr", 1);
-    for (int mode = 0; mode < 3; mode++) {
-        g_autoptr(GError) error = NULL;
-        g_autoptr(VipsImage) output = image_codec_tone_map(source, mode, &error);
-        g_assert_no_error(error);
-        g_assert_nonnull(output);
-        int hdr = -1;
-        int mapped = 0;
-        g_assert_cmpint(vips_image_get_int(output, "majoris-image-hdr", &hdr), ==, 0);
-        g_assert_cmpint(hdr, ==, 0);
-        g_assert_cmpint(vips_image_get_int(output, "majoris-image-tone-mapped", &mapped), ==, 0);
-        g_assert_cmpint(mapped, ==, 1);
-        g_assert_cmpint(output->Bands, ==, 4);
-        g_assert_cmpint(output->BandFmt, ==, VIPS_FORMAT_FLOAT);
-        for (int x = 0; x < width; x++) {
-            g_autofree double *pixel = NULL;
-            int count = 0;
-            const double rgb[] = {samples[x][0], samples[x][1], samples[x][2]};
-            double expected[3];
-            g_assert_true(image_codec_tone_map_rgb(rgb, 1, mode, expected));
-            g_assert_cmpint(vips_getpoint(output, &pixel, &count, x, 0, NULL), ==, 0);
-            g_assert_cmpint(count, ==, 4);
-            for (int channel = 0; channel < 3; channel++) {
-                g_assert_cmpfloat_with_epsilon(pixel[channel], expected[channel], 1e-6);
-                g_assert_cmpfloat(pixel[channel], >=, 0);
-                g_assert_cmpfloat(pixel[channel], <=, 1);
-            }
-            g_assert_cmpfloat(pixel[3], ==, samples[x][3]);
-            if (x < 4) {
-                double value = rgb[0] * placements[mode];
-                g_assert_cmpfloat_with_epsilon(pixel[0], value / (1 + value), 1e-6);
-            }
+    g_autoptr(GError) error = NULL;
+    g_autoptr(VipsImage) output = image_codec_tone_map(source, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(output);
+    int hdr = -1;
+    int mapped = 0;
+    g_assert_cmpint(vips_image_get_int(output, "majoris-image-hdr", &hdr), ==, 0);
+    g_assert_cmpint(hdr, ==, 0);
+    g_assert_cmpint(vips_image_get_int(output, "majoris-image-tone-mapped", &mapped), ==, 0);
+    g_assert_cmpint(mapped, ==, 1);
+    g_assert_cmpint(output->Bands, ==, 4);
+    g_assert_cmpint(output->BandFmt, ==, VIPS_FORMAT_FLOAT);
+    for (int x = 0; x < width; x++) {
+        g_autofree double *pixel = NULL;
+        int count = 0;
+        const double rgb[] = {samples[x][0], samples[x][1], samples[x][2]};
+        double expected[3];
+        g_assert_true(image_codec_tone_map_rgb(rgb, 1, expected));
+        g_assert_cmpint(vips_getpoint(output, &pixel, &count, x, 0, NULL), ==, 0);
+        g_assert_cmpint(count, ==, 4);
+        for (int channel = 0; channel < 3; channel++) {
+            g_assert_cmpfloat_with_epsilon(pixel[channel], expected[channel], 1e-6);
+            g_assert_cmpfloat(pixel[channel], >=, 0);
+            g_assert_cmpfloat(pixel[channel], <=, 1);
+        }
+        g_assert_cmpfloat(pixel[3], ==, samples[x][3]);
+        if (x < 4) {
+            double value = rgb[0] * 1.6;
+            g_assert_cmpfloat_with_epsilon(pixel[0], value / (1 + value), 1e-6);
         }
     }
-    int hdr = 0;
+    hdr = 0;
     g_assert_cmpint(vips_image_get_int(source, "majoris-image-hdr", &hdr), ==, 0);
     g_assert_cmpint(hdr, ==, 1);
     g_autofree double *original = NULL;
     int count = 0;
     g_assert_cmpint(vips_getpoint(source, &original, &count, 3, 0, NULL), ==, 0);
     g_assert_cmpfloat(original[0], ==, 10);
-    g_autoptr(GError) error = NULL;
-    g_assert_null(image_codec_tone_map(source, 3, &error));
+    g_assert_null(image_codec_tone_map(NULL, &error));
     g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
 }
 
@@ -82,7 +78,7 @@ static void verify_wide_worker_mapping(void)
     vips_image_set_int(source, "majoris-image-working-linear", 1);
     vips_image_set_int(source, "majoris-image-hdr", 1);
     g_autoptr(GError) error = NULL;
-    g_autoptr(VipsImage) output = image_codec_tone_map_for_primaries(source, 0, 9, &error);
+    g_autoptr(VipsImage) output = image_codec_tone_map_for_primaries(source, 9, &error);
     g_assert_no_error(error);
     g_assert_nonnull(output);
     g_autofree double *pixel = NULL;
@@ -94,11 +90,11 @@ static void verify_wide_worker_mapping(void)
     double actual[3];
     double expected[3];
     g_assert_true(image_codec_hdr_convert_primaries(pixel, 1, 9, actual));
-    g_assert_true(image_codec_tone_map_rgb(green, 9, 0, expected));
+    g_assert_true(image_codec_tone_map_rgb(green, 9, expected));
     for (unsigned channel = 0; channel < 3; channel++) {
         g_assert_cmpfloat_with_epsilon(actual[channel], expected[channel], 1e-6);
     }
-    g_assert_null(image_codec_tone_map_for_primaries(source, 0, 99, &error));
+    g_assert_null(image_codec_tone_map_for_primaries(source, 99, &error));
     g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
 }
 
@@ -117,7 +113,7 @@ static void verify_profile_mapping(void)
         vips_image_set_int(source, "majoris-image-working-linear", 1);
         vips_image_set_int(source, "majoris-image-hdr", 1);
         g_autoptr(GError) error = NULL;
-        g_autoptr(VipsImage) mapped = image_codec_tone_map_for_profile(source, 0,
+        g_autoptr(VipsImage) mapped = image_codec_tone_map_for_profile(source,
             profiles[index], &error);
         g_assert_no_error(error);
         g_assert_nonnull(mapped);
@@ -144,7 +140,7 @@ static void verify_profile_mapping(void)
         size_t size = 0;
         g_assert_cmpint(vips_image_get_blob(encoded, VIPS_META_ICC_NAME, &profile, &size), ==, 0);
         vips_image_set_blob_copy(source, "majoris-image-source-icc", profile, size);
-        g_autoptr(VipsImage) custom = image_codec_tone_map_for_profile(source, 0, "source", &error);
+        g_autoptr(VipsImage) custom = image_codec_tone_map_for_profile(source, "source", &error);
         g_assert_no_error(error);
         g_assert_nonnull(custom);
         g_autofree double *actual = NULL;
@@ -152,7 +148,7 @@ static void verify_profile_mapping(void)
         for (unsigned channel = 0; channel < 4; channel++) {
             g_assert_cmpfloat_with_epsilon(actual[channel], pixel[channel], 1e-6);
         }
-        g_assert_null(image_codec_tone_map_for_profile(source, 0, "invalid-profile", &error));
+        g_assert_null(image_codec_tone_map_for_profile(source, "invalid-profile", &error));
         g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
     }
 }

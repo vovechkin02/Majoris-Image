@@ -9,7 +9,7 @@
 
 #include <MagickWand/MagickWand.h>
 
-#include "texture-codecs.h"
+#include "texture-fixtures.h"
 
 /** Writes fixed per-level samples for decoder tests without generating reduced pixels. */
 static void write_fixture(const char *path, const char *format, unsigned width,

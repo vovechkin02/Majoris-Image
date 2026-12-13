@@ -382,9 +382,9 @@ gboolean image_codec_restore_editable_mastering(VipsImage *image, const guint8 *
 
 /** Transfers verified descriptive fields from the exact selected TIFF directory. */
 gboolean image_codec_transfer_tiff_metadata(const char *source, int page, const char *target,
-                                             const char *policy, GError **error)
+                                             GError **error)
 {
-    if (page < 0 || !image_tiff_transfer_page_metadata(source, (unsigned)page, target, policy)) {
+    if (page < 0 || !image_tiff_transfer_page_metadata(source, (unsigned)page, target)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                             "Cannot safely retain selected TIFF page metadata");
         return FALSE;

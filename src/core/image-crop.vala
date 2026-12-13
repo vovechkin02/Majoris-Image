@@ -38,8 +38,7 @@ namespace ImageKit {
                 (int) rotation < 0 || (int) rotation > 3) {
                 throw new IOError.INVALID_ARGUMENT ("Invalid original-image crop geometry");
             }
-            if (document.raw_state == RawState.RAW_PREVIEW_AVAILABLE ||
-                (document.timed_sequence && !document.animated)) {
+            if (document.timed_sequence && !document.animated) {
                 throw new ImageError.UNSUPPORTED ("The original selected pixels are unavailable");
             }
             this.document = document;
@@ -49,23 +48,23 @@ namespace ImageKit {
             this.flip_y = flip_y;
         }
 
-        /** Builds the private compatibility recipe from the validated integer rectangle. */
-        private RenderOptions create_recipe () {
-            var recipe = new RenderOptions ();
-            recipe.crop_x = (double) region.x / document.width;
-            recipe.crop_y = (double) region.y / document.height;
-            recipe.crop_width = (double) region.width / document.width;
-            recipe.crop_height = (double) region.height / document.height;
-            recipe.turns = (int) rotation;
-            recipe.flip_x = flip_x;
-            recipe.flip_y = flip_y;
-            return recipe;
+        /** Builds exact source geometry from the validated selection. */
+        internal RenderOptions create_geometry () {
+            var geometry = new RenderOptions ();
+            if (region.x != 0 || region.y != 0 || region.width != document.width ||
+                region.height != document.height) {
+                geometry.region = region;
+            }
+            geometry.rotation = rotation;
+            geometry.flip_x = flip_x;
+            geometry.flip_y = flip_y;
+            return geometry;
         }
 
         /** Renders original pixels into a bounded preview without converting HDR to SDR. */
         public async PixelBuffer render_preview (int edge = 1600,
                                                 Cancellable? cancel = null) throws Error {
-            return yield document.render_edit (create_recipe (), edge, false, cancel);
+            return yield document.render_edit (create_geometry (), edge, false, cancel);
         }
 
         /** Returns exact canonical pixels or fails when the immutable-buffer budget is exceeded. */
@@ -83,9 +82,9 @@ namespace ImageKit {
             if (fallback && edge <= 4096) {
                 // The file-backed fallback geometry route requires a positive edge.
                 // An edge equal to the exact output extent must not resample the crop.
-                pixels = yield document.render_edit (create_recipe (), edge, false, cancel);
+                pixels = yield document.render_edit (create_geometry (), edge, false, cancel);
             } else {
-                pixels = yield document.render_crop_pixels (create_recipe (), cancel);
+                pixels = yield document.render_crop_pixels (create_geometry (), cancel);
             }
             if (pixels.width != width || pixels.height != height) {
                 throw new ImageError.INVALID_RESPONSE ("Crop did not return its exact pixel dimensions");
@@ -102,26 +101,7 @@ namespace ImageKit {
             if (!PixelBuffer.supports_dimensions (selection.width, selection.height)) {
                 throw new ImageError.MEMORY ("Crop region exceeds the canonical snapshot budget");
             }
-            // Undo output-axis mirrors before undoing the quarter turn on pixel edges.
-            int x = flip_x ? width - selection.x - selection.width : selection.x;
-            int y = flip_y ? height - selection.y - selection.height : selection.y;
-            int w = selection.width;
-            int h = selection.height;
-            PixelRegion original;
-            switch (rotation) {
-                case CropRotation.CLOCKWISE_90:
-                    original = PixelRegion (y, region.height - x - w, h, w);
-                    break;
-                case CropRotation.CLOCKWISE_180:
-                    original = PixelRegion (region.width - x - w, region.height - y - h, w, h);
-                    break;
-                case CropRotation.CLOCKWISE_270:
-                    original = PixelRegion (region.width - y - h, x, h, w);
-                    break;
-                default:
-                    original = PixelRegion (x, y, w, h);
-                    break;
-            }
+            var original = selection.unorient (region.width, region.height, rotation, flip_x, flip_y);
             original.x += region.x;
             original.y += region.y;
             var part = new ImageCrop (document, original, rotation, flip_x, flip_y);
@@ -137,14 +117,6 @@ namespace ImageKit {
                 throw new ImageError.INVALID_RESPONSE ("Crop region did not return exact dimensions");
             }
             return pixels;
-        }
-
-        /** Exports directly from the selected original source using the typed encoder policy. */
-        public async void export_to (File destination, ConversionOptions options,
-                                     Cancellable? cancel = null) throws Error {
-            var settings = options.to_encoder_options ();
-            yield new EncoderRegistry ().encode_document_typed (document, destination, settings,
-                create_recipe (), cancel);
         }
     }
 }

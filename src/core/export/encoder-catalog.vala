@@ -1,8 +1,125 @@
 namespace ImageKit {
-    /** Validates worker capabilities and preserves the public version-1 encoder catalog. */
+    /** Validated installation facts for one format; encoding policy belongs to EncoderFormat. */
+    internal sealed class EncoderAvailability : Object {
+        /** Authoritative format descriptor in stable catalog order. */
+        internal EncoderFormat format { get; private set; }
+        /** Installed SDR still encoder. */
+        internal bool sdr { get; private set; }
+        /** Installed ordinary HDR still encoder. */
+        internal bool hdr { get; private set; }
+        /** Installed direct PQ/HLG still encoder. */
+        internal bool direct_hdr { get; private set; }
+        /** Installed timed sequence encoder. */
+        internal bool animation { get; private set; }
+        /** Installed independent collection encoder. */
+        internal bool multipage { get; private set; }
+        /** Installed TIFF PackBits compression. */
+        internal bool packbits { get; private set; }
+        /** Installed TIFF or KTX2 Zstandard compression. */
+        internal bool zstd { get; private set; }
+        /** Installed BMP RLE8 compression. */
+        internal bool rle { get; private set; }
+        /** Installed BMP alpha-bearing layout. */
+        internal bool alpha_layout { get; private set; }
+        /** Installed BMP RGB555 layout. */
+        internal bool rgb555 { get; private set; }
+        /** Installed BMP RLE4 compression. */
+        internal bool rle4 { get; private set; }
+        /** Installed PAM grayscale layouts. */
+        internal bool gray_layout { get; private set; }
+        /** Installed timed HDR metadata writer. */
+        internal bool animation_hdr_metadata { get; private set; }
+
+        /** Reads a complete record and rejects claims inconsistent with the format contract. */
+        internal EncoderAvailability (EncoderFormat format, Json.Object facts) throws Error {
+            this.format = format;
+            var id = facts.has_member ("id") ? facts.get_member ("id") : null;
+            if (id == null || id.get_node_type () != Json.NodeType.VALUE || id.get_value_type () != typeof (string) ||
+                id.get_string () != format.id) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid encoder identity or order");
+            }
+            sdr = read_flag (facts, "sdr");
+            hdr = read_flag (facts, "hdr");
+            direct_hdr = read_flag (facts, "direct-hdr");
+            animation = read_flag (facts, "animation");
+            multipage = read_flag (facts, "multipage");
+            packbits = read_flag (facts, "packbits");
+            zstd = read_flag (facts, "zstd");
+            rle = read_flag (facts, "rle");
+            alpha_layout = read_flag (facts, "alpha-layout");
+            rgb555 = read_flag (facts, "rgb555");
+            rle4 = read_flag (facts, "rle4");
+            gray_layout = read_flag (facts, "gray-layout");
+            animation_hdr_metadata = read_flag (facts, "animation-hdr-metadata");
+            if ((sdr && format.sdr_depths.length == 0) || (hdr && !format.supports_hdr ()) ||
+                (direct_hdr && !format.supports_direct_hdr ()) ||
+                (animation && (!sdr || !format.supports_animation ())) ||
+                (multipage && ((!sdr && !hdr) || !format.supports_multipage ())) ||
+                (packbits && (!sdr || format.kind != ImageFormat.TIFF)) ||
+                (zstd && !((format.kind == ImageFormat.TIFF && (sdr || hdr)) ||
+                    (format.kind == ImageFormat.KTX2 && sdr))) ||
+                ((rle || alpha_layout || rgb555 || rle4) && (!sdr || format.kind != ImageFormat.BMP)) ||
+                (gray_layout && (!sdr || format.kind != ImageFormat.PAM)) ||
+                (animation_hdr_metadata && (!animation || !(format.kind in new ImageFormat[] {
+                    ImageFormat.PNG, ImageFormat.HEIF, ImageFormat.AVIF })))) {
+                throw new ImageError.INVALID_RESPONSE ("Inconsistent installed encoder facts: %s", format.id);
+            }
+        }
+
+        /** Returns whether a complete timed or independent-image conversion mode is installed. */
+        internal bool supports_container (bool pages, bool output_hdr, bool direct = false) {
+            if (!pages) {
+                return animation && (!output_hdr || direct_hdr);
+            }
+            return multipage && (output_hdr ?
+                (format.kind == ImageFormat.TIFF && !direct ? hdr : direct_hdr) : sdr);
+        }
+
+        /** Checks only installation-dependent compression or layout choices. */
+        internal bool supports_compression (string token) {
+            switch (format.kind) {
+                case ImageFormat.TIFF:
+                    return token == "packbits" ? packbits : token == "zstd" ? zstd : true;
+                case ImageFormat.KTX2:
+                    return token != "zstd" || zstd;
+                case ImageFormat.BMP:
+                    switch (token) {
+                        case "rgb555":
+                            return rgb555;
+                        case "bgra":
+                            return alpha_layout;
+                        case "rle4":
+                            return rle4;
+                        case "rle8":
+                            return rle;
+                        default:
+                            return true;
+                    }
+                case ImageFormat.PAM:
+                    return !(token in new string[] { "grayscale", "grayscale-alpha" }) || gray_layout;
+                default:
+                    return true;
+            }
+        }
+
+        /** Reads a required Boolean without accepting numeric, string or missing values. */
+        private static bool read_flag (Json.Object object, string key) throws Error {
+            var node = object.has_member (key) ? object.get_member (key) : null;
+            if (node == null || node.get_node_type () != Json.NodeType.VALUE ||
+                node.get_value_type () != typeof (bool)) {
+                throw new ImageError.INVALID_RESPONSE ("Invalid encoder capability: %s", key);
+            }
+            return node.get_boolean ();
+        }
+    }
+
+    /** Single validated snapshot of the private worker's installed encoder facts. */
     internal sealed class EncoderCatalog : Object {
-        /** Validates installation facts before building the catalog from Core's format policy. */
-        internal static string describe (string response) throws Error {
+        /** Records indexed by the stable ImageFormat identity. */
+        private EncoderAvailability[] records;
+
+        /** Parses the current envelope without rebuilding or reserializing format policy. */
+        internal EncoderCatalog (string response) throws Error {
             var parser = new Json.Parser ();
             try {
                 parser.load_from_data (response);
@@ -14,620 +131,39 @@ namespace ImageKit {
                 throw new ImageError.INVALID_RESPONSE ("Invalid encoder catalog root");
             }
             var object = root.get_object ();
-            if (!object.has_member ("version") || !object.has_member ("encoders")) {
-                throw new ImageError.INVALID_RESPONSE ("Incomplete encoder catalog envelope");
-            }
-            var version = object.get_member ("version");
-            var encoders = object.get_member ("encoders");
-            if (version == null || version.get_value_type () != typeof (int64) ||
-                version.get_int () != 1 || encoders == null ||
+            var version = object.has_member ("version") ? object.get_member ("version") : null;
+            var encoders = object.has_member ("encoders") ? object.get_member ("encoders") : null;
+            if (version == null || version.get_node_type () != Json.NodeType.VALUE ||
+                version.get_value_type () != typeof (int64) ||
+                version.get_int () != EncoderFormat.AVAILABILITY_VERSION || encoders == null ||
                 encoders.get_node_type () != Json.NodeType.ARRAY) {
                 throw new ImageError.INVALID_RESPONSE ("Unsupported encoder catalog schema");
             }
-            var advanced_textures = read_capability (object, "advanced-still-textures");
-            var bptc_modes = read_capability (object, "bptc-all-mode-decode");
-            var supports_bptc_modes = advanced_textures && bptc_modes;
-            var advanced_collections = read_capability (object, "advanced-texture-collections");
-            var supports_advanced_collections = advanced_textures &&
-                advanced_collections;
-            var compressed_ktx = read_capability (object, "ktx2-collection-zlib");
-            var zstd_ktx = read_capability (object, "ktx2-zstd");
-            var tiff_packbits = read_capability (object, "tiff-packbits");
-            var tiff_zstd = read_capability (object, "tiff-zstd");
-            var bc_data = read_capability (object, "bc-data-textures");
-            var bc_signed = read_capability (object, "bc-signed-textures");
-            var bc_supercompression = read_capability (object, "ktx2-bc-supercompression");
-            read_capability (object, "generated-mipmaps");
-            var parity_closure = read_capability (object, "priority2-parity-closure");
-            var advanced_profiles = read_capability (object, "priority2-advanced-profiles");
-            var specialist_layouts = read_capability (object, "priority2-specialist-layouts");
-            var final_layouts = read_capability (object, "priority2-final-layouts");
-            read_capability (object, "generated-bc-mipmaps");
-            var jp2_precision_layouts = read_capability (object, "jp2-precision-layouts");
-            var jp2_lossy_layouts = read_capability (object, "jp2-lossy-precision-layouts");
-            var tiff_sample_layouts = read_capability (object, "tiff-sample-layouts");
-            var tiff_linear_layouts = read_capability (object, "tiff-linear-sample-layouts");
-            var tiff_linear_gray = read_capability (object, "tiff-linear-gray-layouts");
-            var tiff_collection_layouts = read_capability (object, "tiff-collection-layouts");
-            var bmp_bitfields = read_capability (object, "bmp-bitfield-variants");
-            var pam_gray = read_capability (object, "pam-gray");
-            var bc_ktx = read_capability (object, "ktx-bc");
-            var bc_ktx2 = read_capability (object, "ktx2-bc");
-            var bc2 = read_capability (object, "dds-bc2");
-            var bc_collections = read_capability (object, "dds-bc-collections");
-            var jp2_icon = read_capability (object, "icns-jp2");
-            var icns_indexed = read_capability (object, "icns-indexed");
-            var legacy_icons = read_capability (object, "legacy-icon-variants");
-            var rgb565 = read_capability (object, "bmp-rgb565");
-            var bmp_rle = read_capability (object, "bmp-rle");
-            var indexed = read_capability (object, "indexed-bitmap-variants");
-            var supports_bc_signed = bc_data && bc_signed;
-            var incremental = read_capability (object, "incremental-sequence");
-            var extended_hdr = read_capability (object, "extended-hdr");
-            var measured_light = read_capability (object, "measured-hdr-light");
-            var measured_items = read_capability (object, "measured-hdr-items");
-            var extended_sequence = read_capability (object, "extended-sequence-hdr");
-            var supports_extended_sequence = extended_hdr && extended_sequence;
-            var avif_light = read_capability (object, "avif-sequence-content-light");
-            var avif_frame_hdr = read_capability (object, "avif-sequence-frame-hdr");
-            var apng_static = read_capability (object, "apng-static-hdr");
-            var apng_mastering = read_capability (object, "apng-source-mastering");
-            var heif_sequence_hdr = read_capability (object, "heif-sequence-static-hdr");
-            var heif_collection_hdr = read_capability (object, "heif-collection-static-hdr");
-            var apng_range = read_capability (object, "apng-range");
-            var source_metadata = read_capability (object, "source-metadata");
-            var sequence_metadata = read_capability (object, "sequence-descriptive-metadata");
-            var webp_metadata = read_capability (object, "webp-animation-metadata") && sequence_metadata;
-            var heif_static_hdr = read_capability (object, "heif-static-hdr");
-            var supports_heif_static_hdr = extended_hdr && heif_static_hdr;
-            var tiff_static_hdr = read_capability (object, "tiff-icc-static-hdr");
-            var supports_tiff_static_hdr = extended_hdr && tiff_static_hdr;
-            var png_gain_map = read_capability (object, "png-gain-map");
-            var jxl_gain_map = read_capability (object, "jxl-gain-map");
-            var jxl_profiles = read_capability (object, "jxl-gain-map-profiles");
-            var supports_jxl_profiles = jxl_gain_map && jxl_profiles;
-            var jxl_hlg = read_capability (object, "jxl-gain-map-hlg");
-            var supports_jxl_hlg = supports_jxl_profiles && jxl_hlg;
             var entries = encoders.get_array ();
             var formats = EncoderFormat.all ();
             if (entries.get_length () != formats.length) {
                 throw new ImageError.INVALID_RESPONSE ("Incomplete encoder catalog");
             }
-            var result = new Json.Array ();
-            for (uint index = 0; index < entries.get_length (); index++) {
+            records = new EncoderAvailability[formats.length];
+            for (var index = 0; index < formats.length; index++) {
                 var entry = entries.get_element (index);
                 if (entry.get_node_type () != Json.NodeType.OBJECT) {
                     throw new ImageError.INVALID_RESPONSE ("Invalid encoder catalog entry");
                 }
-                var facts = entry.get_object ();
-                if (!facts.has_member ("id") || !facts.has_member ("sdr") ||
-                    !facts.has_member ("hdr")) {
-                    throw new ImageError.INVALID_RESPONSE ("Incomplete encoder availability facts");
-                }
-                var id = facts.get_member ("id");
-                var sdr = facts.get_member ("sdr");
-                var hdr = facts.get_member ("hdr");
-                var format = formats[index];
-                if (id == null || id.get_value_type () != typeof (string) ||
-                    id.get_string () != format.id || sdr == null || hdr == null ||
-                    sdr.get_value_type () != typeof (bool) ||
-                    hdr.get_value_type () != typeof (bool)) {
-                    throw new ImageError.INVALID_RESPONSE ("Invalid encoder availability facts");
-                }
-                if ((sdr.get_boolean () && format.sdr_depths.length == 0) ||
-                    (hdr.get_boolean () && !format.supports_hdr ())) {
-                    throw new ImageError.INVALID_RESPONSE ("Unimplemented encoder mode advertised");
-                }
-                // Legacy workers do not advertise the sequence protocol.
-                var animation = facts.has_member ("animation") ? facts.get_member ("animation")
-                    : null;
-                if (animation != null && (animation.get_value_type () != typeof (bool) ||
-                    (animation.get_boolean () && (!format.supports_animation () ||
-                    !sdr.get_boolean ())))) {
-                    throw new ImageError.INVALID_RESPONSE ("Invalid animation availability fact");
-                }
-                var direct = facts.has_member ("direct-hdr") ? facts.get_member ("direct-hdr")
-                    : null;
-                if (direct != null && (direct.get_value_type () != typeof (bool) ||
-                    (direct.get_boolean () && !format.supports_direct_hdr ()))) {
-                    throw new ImageError.INVALID_RESPONSE ("Invalid direct HDR availability fact");
-                }
-                var multipage = facts.has_member ("multipage") ? facts.get_member ("multipage")
-                    : null;
-                if (multipage != null && (multipage.get_value_type () != typeof (bool) ||
-                    (multipage.get_boolean () && (!format.supports_multipage () ||
-                    (!sdr.get_boolean () && !hdr.get_boolean ()))))) {
-                    throw new ImageError.INVALID_RESPONSE ("Invalid multipage availability fact");
-                }
-                var description = format.describe (sdr.get_boolean (), hdr.get_boolean (),
-                    animation != null && animation.get_boolean (),
-                    direct != null && direct.get_boolean (),
-                    multipage != null && multipage.get_boolean (), incremental,
-                    extended_hdr, source_metadata, supports_extended_sequence,
-                    supports_heif_static_hdr, jxl_gain_map, supports_jxl_profiles,
-                    supports_jxl_hlg, png_gain_map, supports_tiff_static_hdr);
-                if (EncoderLayouts.supports_advanced_textures (format) && !advanced_textures) {
-                    var hdr_mode = description.get_object_member ("hdr");
-                    hdr_mode.set_boolean_member ("available", false);
-                    hdr_mode.set_boolean_member ("implemented", false);
-                    hdr_mode.set_boolean_member ("required-baseline", false);
-                    hdr_mode.set_boolean_member ("advanced-still-textures", false);
-                    hdr_mode.set_boolean_member ("hdr-astc", false);
-                    hdr_mode.remove_member ("bptc-decoder-scope");
-                    hdr_mode.remove_member ("half-float-quantized");
-                    hdr_mode.remove_member ("bc6h-alpha");
-                    hdr_mode.set_array_member ("bit-depths", new Json.Array ());
-                    hdr_mode.set_array_member ("compression-options", new Json.Array ());
-                    hdr_mode.set_array_member ("profiles", new Json.Array ());
-                    hdr_mode.set_int_member ("automatic-bit-depth", 0);
-                    hdr_mode.set_boolean_member ("continuous-alpha", false);
-                    hdr_mode.set_string_member ("lossless", "unsupported");
-                    hdr_mode.set_string_member ("sample-type", "none");
-                    description.get_object_member ("hdr-representations").remove_member ("linear");
-                    var sdr_mode = description.get_object_member ("sdr");
-                    var original = sdr_mode.get_array_member ("compression-options");
-                    var filtered = new Json.Array ();
-                    for (uint option = 0; option < original.get_length (); option++) {
-                        var token = original.get_string_element (option);
-                        if (token != "bc7-mode6") {
-                            filtered.add_string_element (token);
-                        }
-                    }
-                    sdr_mode.set_array_member ("compression-options", filtered);
-                    sdr_mode.set_boolean_member ("advanced-still-textures", false);
-                    sdr_mode.remove_member ("bptc-decoder-scope");
-                }
-                if (EncoderLayouts.supports_advanced_textures (format) && supports_bptc_modes) {
-                    description.get_object_member ("hdr").set_string_member (
-                        "bptc-decoder-scope", "bc6h-all-modes");
-                    description.get_object_member ("sdr").set_string_member (
-                        "bptc-decoder-scope", "bc7-all-modes");
-                }
-                var animation_description = description.get_object_member ("animation");
-                if (animation_description.get_boolean_member ("available") && format.supports_animation_metadata () &&
-                    (format.kind == ImageFormat.WEBP ? webp_metadata : sequence_metadata)) {
-                    animation_description.set_string_member ("metadata", "compatible");
-                }
-                var collection = description.get_object_member ("multipage");
-                if (format.kind == ImageFormat.OPEN_EXR) {
-                    collection.set_boolean_member ("named-float-channels", parity_closure &&
-                        collection.get_boolean_member ("available"));
-                }
-                if (format.kind in new ImageFormat[] { ImageFormat.ICO, ImageFormat.ICNS }) {
-                    var icon_profiles = new Json.Array ();
-                    if (final_layouts && collection.get_boolean_member ("available")) {
-                        foreach (var token in format.kind == ImageFormat.ICO ?
-                            new string[] { "dib", "indexed1", "indexed4", "indexed8" } :
-                            new string[] { "mono", "jp2", "indexed4", "indexed8" }) {
-                            icon_profiles.add_string_element (token);
-                        }
-                    }
-                    collection.set_array_member ("legacy-layout-options", icon_profiles);
-                }
-                if (format.kind in new ImageFormat[] { ImageFormat.DDS, ImageFormat.KTX,
-                    ImageFormat.KTX2 }) {
-                    var advanced_available = supports_advanced_collections &&
-                        collection.get_boolean_member ("available");
-                    collection.set_boolean_member ("advanced-texture-collections", advanced_available);
-                    collection.set_boolean_member ("hdr-available", advanced_available && hdr.get_boolean ());
-                }
-                if (format.kind == ImageFormat.DDS) {
-                    collection.set_boolean_member ("block-compression", bc_collections &&
-                        collection.get_boolean_member ("available"));
-                }
-                if (format.kind == ImageFormat.KTX) {
-                    collection.set_boolean_member ("block-compression", bc_ktx &&
-                        collection.get_boolean_member ("available"));
-                    if (!bc_ktx) {
-                        var mode = description.get_object_member ("sdr");
-                        var compression = new Json.Array ();
-                        compression.add_string_element ("none");
-                        if (advanced_textures) {
-                            compression.add_string_element ("bc7-mode6");
-                        }
-                        mode.set_array_member ("compression-options", compression);
-                        mode.remove_member ("block-compression-lossy");
-                        mode.remove_member ("bc1-continuous-alpha");
-                        mode.remove_member ("bc2-alpha-bits");
-                        mode.remove_member ("bc3-continuous-alpha");
-                    }
-                }
-                if (format.kind == ImageFormat.KTX2) {
-                    collection.set_boolean_member ("block-compression", bc_ktx2 &&
-                        collection.get_boolean_member ("available"));
-                    if (!bc_ktx2) {
-                        var mode = description.get_object_member ("sdr");
-                        var original = mode.get_array_member ("compression-options");
-                        var filtered = new Json.Array ();
-                        for (uint option = 0; option < original.get_length (); option++) {
-                            var token = original.get_string_element (option);
-                            if (!token.has_prefix ("bc") ||
-                                (advanced_textures && token == "bc7-mode6")) {
-                                filtered.add_string_element (token);
-                            }
-                        }
-                        mode.set_array_member ("compression-options", filtered);
-                        mode.remove_member ("block-compression-lossy");
-                        mode.remove_member ("bc1-continuous-alpha");
-                        mode.remove_member ("bc2-alpha-bits");
-                        mode.remove_member ("bc3-continuous-alpha");
-                    }
-                    collection.set_boolean_member ("bc-supercompression", bc_supercompression &&
-                        collection.get_boolean_member ("available"));
-                    if (!bc_supercompression) {
-                        var mode = description.get_object_member ("sdr");
-                        var original = mode.get_array_member ("compression-options");
-                        var filtered = new Json.Array ();
-                        for (uint option = 0; option < original.get_length (); option++) {
-                            var token = original.get_string_element (option);
-                            if (token.has_prefix ("bc") && (token.has_suffix ("-zlib") ||
-                                token.has_suffix ("-zstd"))) {
-                                continue;
-                            }
-                            filtered.add_string_element (token);
-                        }
-                        mode.set_array_member ("compression-options", filtered);
-                    }
-                    collection.set_boolean_member ("zlib-compression", compressed_ktx &&
-                        collection.get_boolean_member ("available"));
-                    collection.set_boolean_member ("zstd-compression", zstd_ktx &&
-                        collection.get_boolean_member ("available"));
-                }
-                if ((format.kind == ImageFormat.KTX2 && !zstd_ktx) ||
-                    (format.kind == ImageFormat.DDS && !bc2) ||
-                    (format.kind == ImageFormat.ICNS && !jp2_icon)) {
-                    var mode = description.get_object_member ("sdr");
-                    var original = mode.get_array_member ("compression-options");
-                    var filtered = new Json.Array ();
-                    var unavailable = format.kind == ImageFormat.KTX2 ? "zstd" :
-                        format.kind == ImageFormat.DDS ? "bc2" : "jp2";
-                    for (uint option = 0; option < original.get_length (); option++) {
-                        var token = original.get_string_element (option);
-                        if (token != unavailable) {
-                            filtered.add_string_element (token);
-                        }
-                    }
-                    mode.set_array_member ("compression-options", filtered);
-                    if (format.kind == ImageFormat.DDS) {
-                        mode.remove_member ("bc2-alpha-bits");
-                    }
-                }
-                if ((!legacy_icons && (format.kind == ImageFormat.ICO ||
-                    format.kind == ImageFormat.ICNS)) ||
-                    (!rgb565 && format.kind == ImageFormat.BMP)) {
-                    var compression = new Json.Array ();
-                    description.get_object_member ("sdr").set_array_member (
-                        "compression-options", compression);
-                    description.get_object_member ("sdr").remove_member ("rgb565-lossy");
-                    description.get_object_member ("sdr").remove_member ("mono-binary-samples-only");
-                }
-                if (!icns_indexed && format.kind == ImageFormat.ICNS) {
-                    var mode = description.get_object_member ("sdr");
-                    var original = mode.get_array_member ("compression-options");
-                    var filtered = new Json.Array ();
-                    for (uint option = 0; option < original.get_length (); option++) {
-                        var token = original.get_string_element (option);
-                        if (!token.has_prefix ("indexed")) {
-                            filtered.add_string_element (token);
-                        }
-                    }
-                    mode.set_array_member ("compression-options", filtered);
-                    mode.remove_member ("indexed-fixed-palette-only");
-                    mode.remove_member ("indexed-mini-binary-alpha");
-                }
-                if (!indexed && (format.kind == ImageFormat.BMP ||
-                    format.kind == ImageFormat.ICO)) {
-                    var mode = description.get_object_member ("sdr");
-                    var original = mode.get_array_member ("compression-options");
-                    var filtered = new Json.Array ();
-                    for (uint option = 0; option < original.get_length (); option++) {
-                        var token = original.get_string_element (option);
-                        if (!token.has_prefix ("indexed")) {
-                            filtered.add_string_element (token);
-                        }
-                    }
-                    mode.set_array_member ("compression-options", filtered);
-                    mode.remove_member ("indexed-exact-palette-only");
-                    mode.remove_member ("indexed-binary-alpha");
-                }
-                if (format.kind == ImageFormat.BMP && !bmp_rle) {
-                    var mode = description.get_object_member ("sdr");
-                    var original = mode.get_array_member ("compression-options");
-                    var filtered = new Json.Array ();
-                    for (uint option = 0; option < original.get_length (); option++) {
-                        var token = original.get_string_element (option);
-                        if (token != "rle4" && token != "rle8") {
-                            filtered.add_string_element (token);
-                        }
-                    }
-                    mode.set_array_member ("compression-options", filtered);
-                }
-                if ((!bc_data || !supports_bc_signed) && (format.kind == ImageFormat.DDS ||
-                    format.kind == ImageFormat.KTX || format.kind == ImageFormat.KTX2)) {
-                    var mode = description.get_object_member ("sdr");
-                    var original = mode.get_array_member ("compression-options");
-                    var filtered = new Json.Array ();
-                    for (uint option = 0; option < original.get_length (); option++) {
-                        var token = original.get_string_element (option);
-                        if ((bc_data || (token != "bc4" && token != "bc5")) &&
-                            (supports_bc_signed || (token != "bc4-snorm" && token != "bc5-snorm"))) {
-                            filtered.add_string_element (token);
-                        }
-                    }
-                    mode.set_array_member ("compression-options", filtered);
-                }
-                if (format.kind in new ImageFormat[] { ImageFormat.DDS, ImageFormat.KTX,
-                    ImageFormat.KTX2, ImageFormat.BMP, ImageFormat.PAM }) {
-                    var mode = description.get_object_member ("sdr");
-                    var original = mode.get_array_member ("compression-options");
-                    var filtered = new Json.Array ();
-                    for (uint option = 0; option < original.get_length (); option++) {
-                        var token = original.get_string_element (option);
-                        if ((!bmp_bitfields && token in new string[] { "rgb555", "bgra" }) ||
-                            (!pam_gray && token in new string[] { "grayscale", "grayscale-alpha" })) {
-                            continue;
-                        }
-                        filtered.add_string_element (token);
-                    }
-                    mode.set_array_member ("compression-options", filtered);
-                    if (format.kind == ImageFormat.BMP) {
-                        mode.set_boolean_member ("bgra-alpha", bmp_bitfields &&
-                            mode.get_boolean_member ("available"));
-                    } else if (format.kind == ImageFormat.PAM) {
-                        mode.set_boolean_member ("exact-gray-samples", pam_gray &&
-                            mode.get_boolean_member ("available"));
-                    } else {
-                        mode.set_boolean_member ("generated-mipmaps", false);
-                    }
-                }
-                if (format.kind == ImageFormat.TIFF) {
-                    foreach (var range in new string[] { "sdr", "hdr" }) {
-                        var mode = description.get_object_member (range);
-                        var original = mode.get_array_member ("compression-options");
-                        var filtered = new Json.Array ();
-                        for (uint option = 0; option < original.get_length (); option++) {
-                            var token = original.get_string_element (option);
-                            if ((token != "packbits" || tiff_packbits) &&
-                                (token != "zstd" || tiff_zstd) &&
-                                (tiff_sample_layouts || !(token in new string[] {
-                                    "grayscale", "grayscale-alpha", "planar", "tiled" })) &&
-                                (range != "hdr" || tiff_linear_layouts ||
-                                    !(token in new string[] { "planar", "tiled" })) &&
-                                (range != "hdr" || tiff_linear_gray ||
-                                    !(token in new string[] { "grayscale", "grayscale-alpha" }))) {
-                                filtered.add_string_element (token);
-                            }
-                        }
-                        mode.set_array_member ("compression-options", filtered);
-                    }
-                }
-                if (format.kind == ImageFormat.JPEG_2000 || format.kind == ImageFormat.JPEG_2000_CODESTREAM) {
-                    var mode = description.get_object_member ("sdr");
-                    mode.set_boolean_member ("precision-layouts", jp2_precision_layouts &&
-                        mode.get_boolean_member ("available"));
-                    mode.set_boolean_member ("lossy-precision-layouts", jp2_lossy_layouts &&
-                        mode.get_boolean_member ("available"));
-                    if (!jp2_precision_layouts) {
-                        var depths = new Json.Array ();
-                        depths.add_int_element (8);
-                        depths.add_int_element (16);
-                        mode.set_array_member ("bit-depths", depths);
-                        var compression = new Json.Array ();
-                        foreach (var token in new string[] { "none", "deflate", "lzw" }) {
-                            compression.add_string_element (token);
-                        }
-                        mode.set_array_member ("compression-options", compression);
-                    }
-                }
-                if (format.kind == ImageFormat.KTX2) {
-                    foreach (var range in new string[] { "sdr", "hdr" }) {
-                        description.get_object_member (range).set_boolean_member (
-                            "level-supercompression", final_layouts);
-                    }
-                    description.get_object_member ("multipage").set_boolean_member (
-                        "level-supercompression", final_layouts);
-                }
-                if (!final_layouts) {
-                    foreach (var range in new string[] { "sdr", "hdr" }) {
-                        var mode = description.get_object_member (range);
-                        var original = mode.get_array_member ("compression-options");
-                        var filtered = new Json.Array ();
-                        for (uint option = 0; option < original.get_length (); option++) {
-                            var token = original.get_string_element (option);
-                            if (token.has_prefix ("signed-") || token.has_prefix ("ycbcr")) {
-                                continue;
-                            }
-                            filtered.add_string_element (token);
-                        }
-                        mode.set_array_member ("compression-options", filtered);
-                    }
-                }
-                if (!specialist_layouts) {
-                    foreach (var range in new string[] { "sdr", "hdr" }) {
-                        var mode = description.get_object_member (range);
-                        var original = mode.get_array_member ("compression-options");
-                        var filtered = new Json.Array ();
-                        for (uint option = 0; option < original.get_length (); option++) {
-                            var token = original.get_string_element (option);
-                            if (token == "predictive" || token.has_prefix ("basis-") ||
-                                (format.kind == ImageFormat.OPEN_EXR && !(token in
-                                    new string[] { "none", "deflate", "lzw" })) ||
-                                (format.kind == ImageFormat.PFM && token == "grayscale")) {
-                                continue;
-                            }
-                            filtered.add_string_element (token);
-                        }
-                        mode.set_array_member ("compression-options", filtered);
-                    }
-                    if (format.kind == ImageFormat.JPEG) {
-                        var depths = new Json.Array ();
-                        depths.add_int_element (8);
-                        description.get_object_member ("sdr").set_array_member ("bit-depths", depths);
-                    }
-                }
-                if (!parity_closure) {
-                    var mode = description.get_object_member ("sdr");
-                    var original = mode.get_array_member ("compression-options");
-                    var filtered = new Json.Array ();
-                    for (uint option = 0; option < original.get_length (); option++) {
-                        var token = original.get_string_element (option);
-                        if (token != "bc7-linear") {
-                            filtered.add_string_element (token);
-                        }
-                    }
-                    mode.set_array_member ("compression-options", filtered);
-                }
-                if (!advanced_profiles) {
-                    foreach (var range in new string[] { "sdr", "hdr" }) {
-                        var mode = description.get_object_member (range);
-                        var original = mode.get_array_member ("compression-options");
-                        var filtered = new Json.Array ();
-                        for (uint option = 0; option < original.get_length (); option++) {
-                            var token = original.get_string_element (option);
-                            if (token.contains ("astc-srgb-") || token.contains ("astc-linear-") ||
-                                token.has_suffix ("-balanced") ||
-                                token == "source-channels") {
-                                continue;
-                            }
-                            filtered.add_string_element (token);
-                        }
-                        mode.set_array_member ("compression-options", filtered);
-                    }
-                    if (format.kind == ImageFormat.ASTC) {
-                        var mode = description.get_object_member ("hdr");
-                        mode.set_boolean_member ("available", false);
-                        mode.set_boolean_member ("implemented", false);
-                        mode.set_boolean_member ("required-baseline", false);
-                        mode.set_array_member ("bit-depths", new Json.Array ());
-                        mode.set_array_member ("compression-options", new Json.Array ());
-                        description.get_object_member ("hdr-representations").remove_member ("linear");
-                    } else {
-                        var representations = description.get_object_member ("hdr-representations");
-                        if (representations.has_member ("linear")) {
-                            representations.get_object_member ("linear").set_array_member (
-                                "compression-options", description.get_object_member ("hdr")
-                                    .get_array_member ("compression-options"));
-                        }
-                    }
-                }
-                var tiff_item_metadata = format.kind == ImageFormat.TIFF &&
-                    supports_tiff_static_hdr && supports_extended_sequence &&
-                    collection.get_boolean_member_with_default ("direct-hdr-available", false);
-                var item_metadata = tiff_item_metadata || ((format.kind == ImageFormat.HEIF ||
-                    format.kind == ImageFormat.AVIF) && source_metadata &&
-                    supports_extended_sequence && supports_heif_static_hdr &&
-                    heif_collection_hdr &&
-                    collection.get_boolean_member_with_default ("hdr-available", false));
-                collection.set_boolean_member ("static-hdr-metadata", item_metadata);
-                collection.set_boolean_member ("source-mastering-retention", item_metadata &&
-                    source_metadata);
-                collection.set_boolean_member ("measured-hdr-light", item_metadata &&
-                    (tiff_item_metadata ? measured_light :
-                        measured_items));
-                if (format.kind == ImageFormat.HEIF || format.kind == ImageFormat.AVIF) {
-                    collection.set_boolean_member ("extended-hdr-policies", item_metadata);
-                }
-                if (format.kind == ImageFormat.HEIF || format.kind == ImageFormat.AVIF) {
-                    var sequence = description.get_object_member ("animation");
-                    var frame_metadata = source_metadata && supports_extended_sequence &&
-                        (format.kind == ImageFormat.HEIF ?
-                            heif_sequence_hdr :
-                            avif_frame_hdr) &&
-                        sequence.get_boolean_member_with_default ("hdr-available", false);
-                    sequence.set_boolean_member ("static-hdr-metadata", frame_metadata);
-                    sequence.set_boolean_member ("source-mastering-retention", frame_metadata);
-                }
-                result.add_object_element (description);
+                records[index] = new EncoderAvailability (formats[index], entry.get_object ());
             }
-            var catalog = new Json.Object ();
-            catalog.set_int_member ("version", 1);
-            catalog.set_boolean_member ("incremental-sequence", incremental);
-            catalog.set_boolean_member ("tiff-packbits", tiff_packbits);
-            catalog.set_boolean_member ("tiff-zstd", tiff_zstd);
-            catalog.set_boolean_member ("bc-data-textures", bc_data);
-            catalog.set_boolean_member ("bc-signed-textures", supports_bc_signed);
-            catalog.set_boolean_member ("advanced-still-textures", advanced_textures);
-            catalog.set_boolean_member ("bptc-all-mode-decode", supports_bptc_modes);
-            catalog.set_boolean_member ("advanced-texture-collections", supports_advanced_collections);
-            catalog.set_boolean_member ("ktx2-bc-supercompression", bc_supercompression);
-            catalog.set_boolean_member ("generated-mipmaps", false);
-            catalog.set_boolean_member ("generated-bc-mipmaps", false);
-            catalog.set_boolean_member ("priority2-parity-closure", parity_closure);
-            catalog.set_boolean_member ("priority2-advanced-profiles", advanced_profiles);
-            catalog.set_boolean_member ("priority2-specialist-layouts", specialist_layouts);
-            catalog.set_boolean_member ("priority2-final-layouts", final_layouts);
-            catalog.set_boolean_member ("jp2-precision-layouts", jp2_precision_layouts);
-            catalog.set_boolean_member ("jp2-lossy-precision-layouts", jp2_lossy_layouts);
-            catalog.set_boolean_member ("tiff-sample-layouts", tiff_sample_layouts);
-            catalog.set_boolean_member ("tiff-linear-sample-layouts", tiff_linear_layouts);
-            catalog.set_boolean_member ("tiff-linear-gray-layouts", tiff_linear_gray);
-            catalog.set_boolean_member ("tiff-collection-layouts", tiff_collection_layouts);
-            catalog.set_boolean_member ("bmp-bitfield-variants", bmp_bitfields);
-            catalog.set_boolean_member ("pam-gray", pam_gray);
-            catalog.set_boolean_member ("ktx2-bc", bc_ktx2);
-            catalog.set_boolean_member ("bmp-rle", bmp_rle);
-            catalog.set_boolean_member ("icns-indexed", icns_indexed);
-            catalog.set_boolean_member ("apng-range", apng_range);
-            catalog.set_boolean_member ("sequence-descriptive-metadata", sequence_metadata);
-            catalog.set_boolean_member ("webp-animation-metadata", webp_metadata);
-            catalog.set_boolean_member ("extended-hdr", extended_hdr);
-            catalog.set_boolean_member ("heif-static-hdr", supports_heif_static_hdr);
-            catalog.set_boolean_member ("tiff-icc-static-hdr", supports_tiff_static_hdr);
-            catalog.set_boolean_member ("extended-sequence-hdr", supports_extended_sequence);
-            catalog.set_boolean_member ("measured-hdr-light", extended_hdr &&
-                measured_light);
-            catalog.set_boolean_member ("avif-sequence-content-light", supports_extended_sequence &&
-                avif_light);
-            catalog.set_boolean_member ("avif-sequence-frame-hdr", supports_extended_sequence &&
-                source_metadata && avif_frame_hdr);
-            catalog.set_boolean_member ("apng-static-hdr", supports_extended_sequence &&
-                apng_static);
-            catalog.set_boolean_member ("apng-source-mastering", source_metadata &&
-                supports_extended_sequence && apng_mastering);
-            catalog.set_boolean_member ("heif-sequence-static-hdr", source_metadata &&
-                supports_extended_sequence && heif_sequence_hdr);
-            catalog.set_boolean_member ("measured-hdr-items", supports_extended_sequence &&
-                source_metadata && supports_heif_static_hdr &&
-                heif_collection_hdr &&
-                measured_items);
-            catalog.set_boolean_member ("heif-collection-static-hdr", source_metadata &&
-                supports_extended_sequence && supports_heif_static_hdr &&
-                heif_collection_hdr);
-            catalog.set_boolean_member ("png-gain-map", png_gain_map);
-            foreach (var carrier in new string[] { "png", "jxl", "uhdr", "heif", "avif" }) {
-                var flag = carrier + "-gain-map-pair";
-                read_capability (object, flag);
-                catalog.set_boolean_member (flag, false);
-                read_capability (object, flag + "-primaries");
-                catalog.set_boolean_member (flag + "-primaries", false);
-                if (carrier == "png" || carrier == "jxl") {
-                    foreach (var suffix in new string[] { "-icc", "-icc-hdr" }) {
-                        read_capability (object, flag + suffix);
-                        catalog.set_boolean_member (flag + suffix, false);
-                    }
-                }
-            }
-            catalog.set_boolean_member ("jxl-gain-map", jxl_gain_map);
-            catalog.set_boolean_member ("jxl-gain-map-profiles", supports_jxl_profiles);
-            catalog.set_boolean_member ("jxl-gain-map-hlg", supports_jxl_hlg);
-            catalog.set_boolean_member ("source-metadata", source_metadata);
-            catalog.set_array_member ("encoders", result);
-            var node = new Json.Node (Json.NodeType.OBJECT);
-            node.set_object (catalog);
-            return Json.to_string (node, false);
         }
 
-        /** Reads an optional worker flag without accepting non-Boolean JSON values. */
-        private static bool read_capability (Json.Object object, string key) throws Error {
-            var node = object.get_member (key);
-            if (node == null) {
-                return false;
-            }
-            if (node.get_value_type () != typeof (bool)) {
-                throw new ImageError.INVALID_RESPONSE ("Invalid encoder capability: %s", key);
-            }
-            return node.get_boolean ();
+#if CORE_WORKER_CLIENT
+        /** Returns a copy of the ordered record array without repeating descriptor discovery. */
+        internal EncoderAvailability[] entries () {
+            return records;
         }
+#endif
 
+        /** Returns the installed facts for an already validated format descriptor. */
+        internal EncoderAvailability lookup (EncoderFormat format) {
+            return records[(int) format.kind];
+        }
     }
 }

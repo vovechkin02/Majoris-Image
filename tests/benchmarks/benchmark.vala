@@ -1,42 +1,5 @@
 using ImageKit;
 
-private class BenchmarkBackend : Object, DecoderBackend {
-    private string worker;
-
-    public BenchmarkBackend (string worker) {
-        this.worker = worker;
-    }
-
-    public string id {
-        get {
-            return "benchmark-png";
-        }
-    }
-
-    public string executable {
-        get {
-            return worker;
-        }
-    }
-
-    public ImageCapabilities capabilities {
-        get {
-            return ImageCapabilities.STILL | ImageCapabilities.METADATA |
-                ImageCapabilities.COLOR_MANAGED;
-        }
-    }
-
-    public string[] mime_types {
-        owned get {
-            return { "image/png" };
-        }
-    }
-
-    public bool accepts (string mime, Bytes signature) {
-        return mime == "image/png" && signature.get_size () >= 8;
-    }
-}
-
 private void record_phase (string stage, int64 started) {
     stdout.printf ("ImageKit-profile %s %" + int64.FORMAT + " 1\n",
         stage, get_monotonic_time () - started);
@@ -73,7 +36,7 @@ private async void measure_export (string workload, ImageSource source, File? re
         // The shared large TIFF fixture contributes a 2500 × 1250 region.
         var region = PixelRegion (0, 0, int.max (1, document.width / 8),
             int.max (1, document.height / 8));
-        yield new ImageCrop (document, region).export_to (destination, options, cancel);
+        yield new ImageConverter ().convert_crop (new ImageCrop (document, region), destination, options, cancel);
         if (action == "cancel-after-success") {
             cancel.cancel ();
         }
@@ -231,25 +194,20 @@ private async void measure (string mode, ImageSource source, File? remote) throw
         if (mode == "stream") {
             source = yield stage_stream (source.file);
         }
-        if (mode == "custom") {
-            registry.register_backend (new BenchmarkBackend (
-                Environment.get_variable ("MAJORIS_IMAGE_WORKER") ?? ""));
-        }
         if (mode == "fallback16") {
             string? fault_worker = Environment.get_variable ("IMAGEKIT_BENCHMARK_FAULT_WORKER");
             if (fault_worker == null) {
                 throw new IOError.INVALID_ARGUMENT ("An RGB16 fallback benchmark needs a fault worker");
             }
-            registry.register_backend (new BenchmarkBackend (fault_worker));
+            Environment.set_variable ("IMAGEKIT_TEST_DECODE_FAULT", fault_worker, true);
             options.required_capabilities |= ImageCapabilities.COLOR_MANAGED;
         }
         if (mode == "gvfs") {
             assert (!source.file.is_native ());
         }
-        if (mode == "custom" || mode == "gvfs") {
+        if (mode == "gvfs") {
             yield registry.inspect (source);
         }
-        options.raw_preview_only = mode == "raw-preview";
         options.sdr_presentation = mode == "hdr-sdr";
         if (mode == "full") {
             options.preview_size = 4096;
@@ -357,13 +315,11 @@ private async void measure (string mode, ImageSource source, File? remote) throw
                 report_pixels (document.preview);
                 return;
             case "stream":
-            case "custom":
             case "gvfs":
             case "icc":
             case "full":
             case "large-tiff":
             case "hdr-sdr":
-            case "raw-preview":
             case "raw-develop":
                 break;
             default:

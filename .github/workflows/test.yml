@@ -82,13 +82,16 @@ jobs:
           if [ "$VARIANT" = full ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
             runuser -u nobody -- meson test -C "$build" --suite extended --print-errorlogs
             runuser -u nobody -- meson test -C "$build" --benchmark --verbose --logbase benchmark
-            python3 -c 'import json, sys; print(json.loads(open(sys.argv[1]).readline())["stdout"])' "$build/meson-logs/benchmark.json" > benchmark.json
+            mkdir -p benchmark-logs
+            find "$build/meson-logs" -maxdepth 1 -type f -name "*benchmark*.json" \
+              -exec cp {} benchmark-logs/ \;
+            test -n "$(ls -A benchmark-logs)"
           fi
       - uses: actions/upload-artifact@v4
         if: matrix.variant == 'full' && github.event_name == 'schedule'
         with:
           name: nightly-performance
-          path: benchmark.json
+          path: benchmark-logs/
 
   package:
     runs-on: ubuntu-latest
@@ -112,15 +115,15 @@ jobs:
             cd "$work/source"
             runuser -u nobody -- dpkg-buildpackage -Ppkg.majoris-image.nogainmap -us -uc -b
           )
-          set -- "$work"/libmajoris-image3_*.deb "$work"/libmajoris-image-gtk4-3_*.deb \
+          set -- "$work"/libmajoris-image6_*.deb "$work"/libmajoris-image-gtk4-6_*.deb \
             "$work"/libmajoris-image-dev_*.deb "$work"/majoris-image-worker_*.deb \
             "$work"/majoris-image-thumbnailer_*.deb
           apt-get install -y "$@"
           fixture=$(find "$work/source" -path '*/tests/large.tiff' -print -quit)
           test -n "$fixture"
           runuser -u nobody -- python3 tests/release/installed_consumers.py "$fixture"
-          apt-get remove -y libmajoris-image-dev libmajoris-image-gtk4-3 \
-            majoris-image-thumbnailer libmajoris-image3 majoris-image-worker
+          apt-get remove -y libmajoris-image-dev libmajoris-image-gtk4-6 \
+            majoris-image-thumbnailer libmajoris-image6 majoris-image-worker
           test ! -e /usr/libexec/majoris-image-worker
           apt-get install -y "$@"
           runuser -u nobody -- python3 tests/release/installed_consumers.py "$fixture"

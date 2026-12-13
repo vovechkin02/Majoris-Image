@@ -5,22 +5,15 @@ namespace ImageKit {
         [CCode (cname = "image_worker_path")]
         private extern static unowned string installed_worker ();
 
-        private string? backend;
         private uint timeout_seconds;
-        /** Configures a client for the selected trusted worker executable. */
-        internal WorkerClient (string? backend = null, uint timeout_seconds = 120) {
-            this.backend = backend;
+        /** Configures the bundled worker execution timeout. */
+        internal WorkerClient (uint timeout_seconds = 120) {
             this.timeout_seconds = timeout_seconds.clamp (1, 120);
-        }
-
-        /** Indicates whether this client uses the bundled worker operation contract. */
-        internal bool supports_builtin_operations () {
-            return backend == null;
         }
 
         /** Resolves a trusted backend executable without accepting arbitrary paths. */
         private string resolve_executable () {
-            return backend ?? Environment.get_variable ("MAJORIS_IMAGE_WORKER") ?? installed_worker ();
+            return Environment.get_variable ("MAJORIS_IMAGE_WORKER") ?? installed_worker ();
         }
 
         /** Reads worker diagnostic output into a bounded error description. */
@@ -47,16 +40,40 @@ namespace ImageKit {
         /**
          * Starts the requested sandboxed worker operation with cancellation and resource limits.
          */
-        internal async string run (File? source, string operation, RenderOptions? transform,
+        internal async string run (File? source, WorkerOperation operation, RenderOptions? transform,
                                    Cancellable cancel, int size = 0, DecodeOptions? options = null,
                                    EncoderSettings? encoding = null,
                                    void* protected_source = null,
-                                   ExportSelection export_selection = ExportSelection.NONE, File? metadata_source = null) throws Error {
+                                   ExportSelection export_selection = ExportSelection.NONE,
+                                   File? metadata_source = null,
+                                   WorkerInput input_kind = WorkerInput.SOURCE,
+                                   bool stage_frame = false, bool heif_timing = false) throws Error {
+            if (encoding != null && (encoding.uses_conversion_policy () ||
+                encoding.range_mode () == ExportRangeMode.INVALID ||
+                (encoding.hdr && encoding.representation_mode () == HdrRepresentation.NONE) ||
+                (!encoding.hdr && encoding.representation_mode () != HdrRepresentation.NONE))) {
+                throw new ImageError.EXPORT ("Conversion policy must be resolved before dispatch");
+            }
             if (size < 0 || size > 4096) {
                 throw new IOError.INVALID_ARGUMENT ("Image output edge must be at most 4096 pixels");
             }
-            int priority = operation == "thumbnail" ? JobScheduler.THUMBNAIL_PRIORITY
-                : operation == "tile" ? JobScheduler.TILE_PRIORITY
+            var geometry = (transform ?? new RenderOptions ()).copy ();
+            geometry.validate ();
+            var request = new WorkerRequest ();
+            request.transform = geometry;
+            request.options = (options ?? new DecodeOptions ()).copy ();
+            request.options.validate ();
+            request.processing_options = encoding ?? new EncoderSettings ();
+            request.set_selection_mode (export_selection);
+            request.input_kind = input_kind.token ();
+            request.stage_frame = stage_frame;
+            request.heif_timing = heif_timing;
+            request.validate_route (operation, metadata_source != null);
+            if (operation.is_export () && size != 0) {
+                throw new ImageError.EXPORT ("Conversion requires original pixels");
+            }
+            int priority = operation == WorkerOperation.THUMBNAIL ? JobScheduler.THUMBNAIL_PRIORITY
+                : operation == WorkerOperation.TILE ? JobScheduler.TILE_PRIORITY
                 : JobScheduler.FOREGROUND_PRIORITY;
             var scheduler = JobScheduler.shared ();
             int64 admission = OperationProfile.begin ();
@@ -66,18 +83,17 @@ namespace ImageKit {
                 OperationProfile.record ("scheduler-admission", admission);
             }
             try {
-                return yield execute (source, operation, transform, cancel, size, options,
-                    encoding, protected_source, export_selection, metadata_source);
+                return yield execute (source, operation, request, cancel, size, protected_source,
+                    metadata_source);
             } finally {
                 scheduler.release ();
             }
         }
 
         /** Executes the configured worker process and classifies its result. */
-        private async string execute (File? source, string operation, RenderOptions? transform,
-                                      Cancellable cancel, int size, DecodeOptions? options,
-                                      EncoderSettings? encoding, void* protected_source,
-                                      ExportSelection export_selection, File? metadata_source)
+        private async string execute (File? source, WorkerOperation operation, WorkerRequest request,
+                                      Cancellable cancel, int size, void* protected_source,
+                                      File? metadata_source)
             throws Error {
             int64 started = OperationProfile.begin ();
             var job = DirUtils.make_tmp ("majoris-image-XXXXXX");
@@ -86,7 +102,7 @@ namespace ImageKit {
             var request_path = Path.build_filename (job, "request.json");
             try {
                 string? input = null;
-                var thumbnail = operation == "thumbnail";
+                var thumbnail = operation == WorkerOperation.THUMBNAIL;
                 var mtime = "";
                 if (source != null && protected_source == null) {
                     input = source.get_path ();
@@ -112,17 +128,10 @@ namespace ImageKit {
                     }
                 }
                 started = OperationProfile.begin ();
-                var request = new WorkerRequest ();
-                request.transform = transform ?? new RenderOptions ();
-                request.options = options ?? new DecodeOptions ();
-                request.hdr_hint = request.options.source_hdr;
-                request.sequence_frames = request.options.sequence_frames;
                 if (thumbnail && source != null) {
                     request.thumbnail_uri = source.get_uri ();
                     request.thumbnail_mtime = mtime;
                 }
-                request.processing_options = encoding ?? new EncoderSettings ();
-                request.set_selection_mode (export_selection);
                 FileUtils.set_contents (request_path, request.serialize ());
 
                 string[] argv = { "bwrap", "--unshare-all", "--die-with-parent", "--new-session",
@@ -147,8 +156,7 @@ namespace ImageKit {
                 }
                 if (metadata_source != null) {
                     var metadata_path = metadata_source.get_path ();
-                    if (!(operation in new string[] { "export-staged", "export-animation", "export-editable" }) ||
-                        metadata_path == null) {
+                    if (metadata_path == null) {
                         throw new IOError.INVALID_ARGUMENT ("Invalid fallback metadata source");
                     }
                     argv += "--ro-bind";
@@ -158,7 +166,7 @@ namespace ImageKit {
                 foreach (var arg in new string[] {
                     "/usr/bin/prlimit", "--as=2147483648", "--cpu=90",
                           "--nofile=128", "--fsize=1073741824", "--core=0",
-                          "/worker", operation, "/source", "/job/output", "/job/request.json", size.to_string ()
+                          "/worker", operation.token (), "/source", "/job/output", "/job/request.json", size.to_string ()
                 }) {
                     argv += arg;
                 }
@@ -237,7 +245,7 @@ namespace ImageKit {
                     if (diagnostic.has_prefix ("bwrap:") || diagnostic.has_prefix ("prlimit:")) {
                         throw new ImageError.SANDBOX ("%s", diagnostic.strip ());
                     }
-                    throw WorkerFailure.deserialize (diagnostic, operation == "export");
+                    throw WorkerFailure.deserialize (diagnostic, request.allows_source_fallback (operation));
                 }
                 if (started != 0) {
                     // Diagnostics may precede the profiling lines. Forward only the
@@ -387,12 +395,11 @@ namespace ImageKit {
 
         /** Stages a stable mutable rectangle in bounded MIF2 strips without a full canonical copy. */
         internal static async ImageSource stage_mutable_pixels (MutablePixelBuffer buffer,
-            PixelRegion region, Cancellable stop) throws Error {
+            PixelRegion region, uint64 revision, Cancellable stop) throws Error {
             if (!region.is_within (buffer.width, buffer.height)) {
                 throw new IOError.INVALID_ARGUMENT ("Export region is outside the mutable raster");
             }
             stop.set_error_if_cancelled ();
-            uint64 revision = buffer.revision;
             int64 started = OperationProfile.begin ();
             FileIOStream storage;
             var source = ImageSource.own_temporary (File.new_tmp (
@@ -452,7 +459,7 @@ namespace ImageKit {
             throws Error {
             var staged = yield stage_pixels (pixels, stop);
             var output = yield run (staged.file,
-                "render-buffer", transform, stop, edge, options);
+                WorkerOperation.RENDER_BUFFER, transform, stop, edge, options);
             try {
                 var result = yield WorkerClient.read_pixels (output, stop);
                 result.record_color_provenance (pixels.color_provenance);

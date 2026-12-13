@@ -253,24 +253,14 @@ namespace ImageKit {
             }
         }
 
-        /** Restarts the current frame timer after a preview preference change. */
-        internal void refresh_timing (bool repeat_changed) {
-            if (repeat_changed && view != null) {
-                frames_presented = view.current_frame + 1;
-            }
-            stop_timer ();
-            schedule_frame ();
-        }
-
         /** Handles end-of-sequence repeat or stop behavior. */
         private bool playback_finished () {
             var owner = view;
             var source = owner?.document;
-            if (owner == null || source == null || source.frame_count <= 1 ||
-                owner.playback_loop_mode == PlaybackLoopMode.REPEAT) {
+            if (owner == null || source == null || source.frame_count <= 1) {
                 return false;
             }
-            var loops = owner.playback_loop_mode == PlaybackLoopMode.ONCE ? 1 : source.loop_count;
+            var loops = source.loop_count;
             return loops > 0 && frames_presented >= (int64) source.frame_count * loops;
         }
 
@@ -281,7 +271,7 @@ namespace ImageKit {
                 animation_timer != 0 || advance_due) {
                 return;
             }
-            var delay_ms = (frame_delay_us / (1000.0 * view.playback_rate)).clamp (10, uint.MAX);
+            var delay_ms = (frame_delay_us / 1000.0).clamp (10, uint.MAX);
             animation_timer = Timeout.add ((uint) delay_ms, () => {
                 animation_timer = 0;
                 if (playback_finished ()) {

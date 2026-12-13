@@ -7,7 +7,6 @@
 
 #include <ktx.h>
 
-#include "collection-writer.h"
 #include "ktx-basis.h"
 
 #define BASIS_BYTE_LIMIT (128ULL * 1024 * 1024)
@@ -17,7 +16,7 @@
 /** Describes the exact bounded two-dimensional texture arrangement and encoder. */
 typedef struct {
     uint32_t width, height, levels, layers, faces;
-    bool array, mip_array, mip, cube, uastc, zstd;
+    bool array;
 } BasisLayout;
 
 /** Returns a mip dimension, bounded below by one texel. */
@@ -25,38 +24,6 @@ static uint32_t edge(uint32_t value, unsigned level)
 {
     value >>= level;
     return value ? value : 1;
-}
-
-/** Parses a fixed selector without accepting arbitrary compressor options. */
-static bool parse_selector(const char *selector, BasisLayout *layout)
-{
-    if (strncmp(selector, "ktx2-", 5)) {
-        return false;
-    }
-    const char *mode = selector + 5;
-    static const struct { const char *prefix; bool array, cube, mip, mip_array; } arrangements[] = {
-        {"cube-array-mip-chain-", true, true, true, true},
-        {"mip-array-", true, false, true, true},
-        {"cube-mip-chain-", false, true, true, false},
-        {"cube-array-", true, true, false, false},
-        {"cubemap-", false, true, false, false},
-        {"mip-chain-", false, false, true, false},
-    };
-    memset(layout, 0, sizeof(*layout));
-    for (unsigned index = 0; index < sizeof(arrangements) / sizeof(arrangements[0]); index++) {
-        size_t length = strlen(arrangements[index].prefix);
-        if (!strncmp(mode, arrangements[index].prefix, length)) {
-            layout->array = arrangements[index].array;
-            layout->cube = arrangements[index].cube;
-            layout->mip = arrangements[index].mip;
-            layout->mip_array = arrangements[index].mip_array;
-            mode += length;
-            break;
-        }
-    }
-    layout->uastc = !strcmp(mode, "basis-uastc") || !strcmp(mode, "basis-uastc-zstd");
-    layout->zstd = !strcmp(mode, "basis-uastc-zstd");
-    return layout->uastc || !strcmp(mode, "basis-etc1s");
 }
 
 /** Checks aggregate surface count and uncompressed memory before library allocation. */
@@ -215,150 +182,4 @@ uint8_t *image_basis_read(const char *path, unsigned page, uint32_t *width,
         ktxTexture_Destroy(ktxTexture(texture));
     }
     return pixels;
-}
-
-/** Resolves a valid selector for the mandatory Basis encoder. */
-bool image_basis_available(const char *selector)
-{
-    BasisLayout layout;
-    return parse_selector(selector, &layout);
-}
-
-/** Allocates a libktx texture from an already bounded layout. */
-static ktxTexture2 *create_texture(const BasisLayout *layout)
-{
-    if (!valid_layout(layout)) {
-        return NULL;
-    }
-    ktxTextureCreateInfo info = {0};
-    info.vkFormat = 43; // VK_FORMAT_R8G8B8A8_SRGB
-    info.baseWidth = layout->width;
-    info.baseHeight = layout->height;
-    info.baseDepth = 1;
-    info.numDimensions = 2;
-    info.numLevels = layout->levels;
-    info.numLayers = layout->layers;
-    info.numFaces = layout->faces;
-    info.isArray = layout->array;
-    ktxTexture2 *texture = NULL;
-    if (ktxTexture2_Create(&info, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &texture) != KTX_SUCCESS) {
-        return NULL;
-    }
-    return texture;
-}
-
-/** Compresses a complete texture and verifies that its last surface is readable. */
-static bool finish_texture(ktxTexture2 *texture, const BasisLayout *layout, const char *path)
-{
-    ktxBasisParams params = {0};
-    params.structSize = sizeof(params);
-    params.uastc = layout->uastc;
-    params.threadCount = 1;
-    params.compressionLevel = KTX_ETC1S_DEFAULT_COMPRESSION_LEVEL;
-    params.qualityLevel = 128;
-    params.uastcFlags = KTX_PACK_UASTC_LEVEL_DEFAULT;
-    bool valid = ktxTexture2_CompressBasisEx(texture, &params) == KTX_SUCCESS &&
-        (!layout->zstd || ktxTexture2_DeflateZstd(texture, 3) == KTX_SUCCESS) &&
-        ktxTexture_WriteToNamedFile(ktxTexture(texture), path) == KTX_SUCCESS;
-    if (valid) {
-        uint32_t width, height, count;
-        unsigned pages = layout->levels * layout->layers * layout->faces;
-        uint8_t *pixels = image_basis_read(path, pages - 1, &width, &height, &count);
-        valid = pixels && count == pages && width == edge(layout->width, layout->levels - 1) &&
-            height == edge(layout->height, layout->levels - 1);
-        g_free(pixels);
-    }
-    if (!valid) {
-        remove(path);
-    }
-    return valid;
-}
-
-/** Writes a single explicit Basis texture from normalized RGBA8. */
-bool image_basis_write(const char *path, const char *selector, uint32_t width,
-                        uint32_t height, const uint8_t *pixels)
-{
-    BasisLayout layout;
-    if (!parse_selector(selector, &layout) || layout.array || layout.cube || layout.mip || !pixels) {
-        return false;
-    }
-    layout.width = width;
-    layout.height = height;
-    layout.layers = layout.faces = layout.levels = 1;
-    ktxTexture2 *texture = create_texture(&layout);
-    bool valid = texture && ktxTexture_SetImageFromMemory(ktxTexture(texture), 0, 0, 0,
-        pixels, (size_t)width * height * 4) == KTX_SUCCESS && finish_texture(texture, &layout, path);
-    if (texture) {
-        ktxTexture_Destroy(ktxTexture(texture));
-    }
-    return valid;
-}
-
-/** Resolves supplied level/layer/face geometry using the first staged image. */
-static bool collection_geometry(BasisLayout *layout, unsigned count)
-{
-    layout->faces = layout->cube ? 6 : 1;
-    layout->levels = 1;
-    if (layout->mip_array) {
-        while (edge(layout->width, layout->levels - 1) > 1 ||
-               edge(layout->height, layout->levels - 1) > 1) {
-            layout->levels++;
-        }
-    } else if (layout->mip) {
-        layout->levels = count / layout->faces;
-    } else if (!layout->cube) {
-        layout->array = true;
-    }
-    if (!layout->levels || (layout->mip && layout->levels < 2)) {
-        return false;
-    }
-    layout->layers = layout->array ? count / (layout->levels * layout->faces) : 1;
-    return (!layout->array || layout->layers >= 2) && valid_layout(layout) &&
-        count == layout->layers * layout->faces * layout->levels;
-}
-
-/** Writes a normalized staged Basis collection with bounded aggregate memory. */
-bool image_basis_collection_write(const char *source, const char *target, const char *selector)
-{
-    BasisLayout layout;
-    CollectionInput input;
-    if (!parse_selector(selector, &layout) || !image_collection_open(&input, source)) {
-        return false;
-    }
-    ktxTexture2 *texture = NULL;
-    bool valid = true;
-    uint64_t total = 0;
-    for (unsigned index = 0; valid && index < input.count; index++) {
-        uint32_t length = 0;
-        uint8_t *data = image_collection_next(&input, &length);
-        CollectionRaster raster = {0};
-        valid = data && image_collection_decode_png(data, length, 8, 13, &raster, &total);
-        if (valid && !index) {
-            layout.width = raster.width;
-            layout.height = raster.height;
-            valid = collection_geometry(&layout, input.count);
-            texture = valid ? create_texture(&layout) : NULL;
-            valid = texture != NULL;
-        }
-        if (valid) {
-            unsigned surfaces = layout.layers * layout.faces;
-            unsigned level = index / surfaces, surface = index % surfaces;
-            valid = raster.width == edge(layout.width, level) &&
-                raster.height == edge(layout.height, level) &&
-                ktxTexture_SetImageFromMemory(ktxTexture(texture), level, surface / layout.faces,
-                    surface % layout.faces, raster.pixels, (size_t)raster.width * raster.height * 4) ==
-                    KTX_SUCCESS;
-        }
-        g_free(data);
-        g_free(raster.pixels);
-    }
-    valid = valid && image_collection_complete(&input) && finish_texture(texture, &layout, target);
-    if (texture) {
-        ktxTexture_Destroy(ktxTexture(texture));
-    }
-    image_collection_close(&input);
-    if (!valid) {
-        remove(target);
-    }
-    return valid;
 }

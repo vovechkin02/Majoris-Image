@@ -8,14 +8,12 @@ private async void verify_files_preview_workflow (ImageView view, File image, Fi
     var options = new DecodeOptions ();
     options.preview_size = 256;
     options.allow_regions = false;
-    options.raw_preview_only = true;
 
     var stream = yield image.read_async ();
     var staged = yield ImageSource.from_stream (stream);
     yield stream.close_async ();
     yield view.load_source (staged, options);
     assert (view.document.preview.width <= 256);
-    assert (view.scroll_zoom_mode == ScrollZoomMode.CONTROL);
     view.accessible_description = "Selected image preview";
     var thumbnail = yield thumbnails.generate (new ImageSource (image), 128);
     assert (thumbnail.get_size () > 8);
@@ -88,7 +86,7 @@ private async void verify_files_preview_workflow (ImageView view, File image, Fi
     }
     if (raw != null) {
         yield view.load_file (raw, options);
-        assert (view.document.raw_state == RawState.RAW_PREVIEW_AVAILABLE);
+        assert (view.document.raw_state == RawState.RAW_DEVELOPED);
     }
 
     var swatch = new Bytes (new uint8[] {
@@ -122,7 +120,7 @@ int main (string[] args) {
         "<interface><object class='GtkScrolledWindow' id='layout'>" +
         "<property name='hscrollbar-policy'>never</property><property name='child'>" +
         "<object class='ImageKitView' id='preview'>" +
-        "<property name='scroll-zoom-mode'>control</property><property name='height-request'>420</property>" +
+        "<property name='height-request'>420</property>" +
         "<accessibility><property name='label'>Image preview</property></accessibility>" +
         "</object></property></object></interface>", -1);
     var view = (ImageView) builder.get_object ("preview");

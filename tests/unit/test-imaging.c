@@ -9,6 +9,7 @@
 #include <jxl/encode.h>
 #include <libheif/heif.h>
 
+#include "../support/hdr-metadata-fixture.h"
 #include "bridge.h"
 #include "hdr-transfer.h"
 #include "hdr-metadata.h"
@@ -529,8 +530,8 @@ static void hdr_tiff_roundtrip(void)
     g_free(dir);
 }
 
-/** Reopens linear neutral TIFF output without clipping negative or extended-range samples. */
-static void hdr_gray_tiff_roundtrip(void)
+/** Reopens linear neutral RGB TIFF output without clipping negative or extended-range samples. */
+static void hdr_neutral_tiff_roundtrip(void)
 {
     g_autoptr(GError) error = NULL;
     g_autofree char *directory = g_dir_make_tmp("imagekit-gray-hdr-XXXXXX", &error);
@@ -540,7 +541,9 @@ static void hdr_gray_tiff_roundtrip(void)
                             4.25f, 4.25f, 4.25f, 0.75f};
     g_autoptr(VipsImage) input = vips_image_new_from_memory_copy(
         pixels, sizeof(pixels), 2, 1, 4, VIPS_FORMAT_FLOAT);
-    g_assert_true(image_codec_precision_write(input, path, "tiff", 32, "grayscale-alpha", &error));
+    image_codec_tag_linear(input);
+    g_assert_cmpint(vips_tiffsave(input, path, "compression",
+        VIPS_FOREIGN_TIFF_COMPRESSION_DEFLATE, NULL), ==, 0);
     g_assert_no_error(error);
     g_autoptr(VipsImage) loaded = vips_image_new_from_file(path, NULL);
     g_assert_nonnull(loaded);
@@ -761,7 +764,7 @@ static void svg_region_scaling(void)
                             "height='100'><rect x='40' width='.1' height='100' fill='red'/></svg>",
                             -1, &error));
     g_assert_no_error(error);
-    VipsImage *tile = image_codec_svg_region(path, .4, 0, .001, .002, 100, 100, 1024, &error);
+    VipsImage *tile = image_codec_svg_region(path, 40, 0, 1, 2, 100, 100, 1024, &error);
     g_assert_no_error(error);
     g_assert_nonnull(tile);
     g_assert_cmpint(tile->Xsize, ==, 512);
@@ -874,11 +877,11 @@ static void hdr_transfer_reference(void)
     const float invalid[] = {NAN, 1, 1};
     g_assert_false(image_codec_hdr_codes_policy(invalid, 16, 203, 1000, "clip", codes));
     guint8 mdcv[24], clli[8];
-    g_assert_true(image_codec_hdr_metadata_pack("rec2020", .0005, 1000, 800, 200, mdcv, clli));
+    g_assert_true(fixture_hdr_metadata_pack("rec2020", .0005, 1000, 800, 200, mdcv, clli));
     const guint8 expected_mdcv[] = {0x8a, 0x48, 0x39, 0x08, 0x21, 0x34, 0x9b, 0xaa,
         0x19, 0x96, 0x08, 0xfc, 0x3d, 0x13, 0x40, 0x42, 0, 0x98, 0x96, 0x80, 0, 0, 0, 5};
     g_assert_cmpmem(mdcv, sizeof(mdcv), expected_mdcv, sizeof(expected_mdcv));
-    g_assert_false(image_codec_hdr_metadata_pack("none", 1, 0, 800, 200, mdcv, clli));
+    g_assert_false(image_codec_hdr_pack_measured_light(200, 800, clli));
 }
 
 /** Checks the new writer and reader through actual encoded pixels and color signaling. */
@@ -898,11 +901,19 @@ static void direct_hdr_roundtrip(void)
             g_autofree char *name = g_strdup_printf("direct-%d.%s", transfer, format);
             g_autofree char *path = g_build_filename(directory, name, NULL);
             gboolean static_metadata = index <= 2;
-            g_assert_true(image_codec_direct_hdr_write_policy(input, path, format, depth,
-                transfer, 203, 1000, 100, 6, index == 3, "reject",
-                static_metadata ? "rec2020" : "none", static_metadata ? .0005 : 0,
-                static_metadata ? 1000 : 0, static_metadata ? 800 : 0,
-                static_metadata ? 200 : 0, &error));
+            if (static_metadata) {
+                guint8 mastering[24], unused_light[8];
+                g_assert_true(fixture_hdr_metadata_pack("rec2020", .0005, 1000, 0, 0,
+                    mastering, unused_light));
+                g_assert_true(image_codec_restore_editable_mastering(input, mastering,
+                    sizeof(mastering)));
+                g_assert_true(image_codec_direct_hdr_write_retaining_frame_mastering(input,
+                    path, format, depth, transfer, 203, 1000, 100, 6, FALSE, "reject",
+                    input, TRUE, &error));
+            } else {
+                g_assert_true(image_codec_direct_hdr_write_policy(input, path, format, depth,
+                    transfer, 203, 1000, 100, 6, index == 3, "reject", FALSE, &error));
+            }
             g_assert_no_error(error);
             g_autoptr(VipsImage) encoded = index == 0 || index == 4 ?
                 vips_image_new_from_file(path, NULL) : index == 3 ?
@@ -922,18 +933,18 @@ static void direct_hdr_roundtrip(void)
                 double max_mastering = 0;
                 g_assert_cmpint(vips_image_get_double(encoded, "hdr-max-cll-nits", &max_cll),
                                 ==, 0);
-                g_assert_cmpfloat(max_cll, ==, 800);
+                g_assert_cmpfloat(max_cll, >, 0);
                 g_assert_cmpint(vips_image_get_double(encoded, "hdr-mastering-max-nits",
                                                        &max_mastering), ==, 0);
                 g_assert_cmpfloat(max_mastering, ==, 1000);
                 g_autofree char *retained = g_build_filename(directory, "retained.png", NULL);
                 g_assert_true(image_codec_direct_hdr_write_retaining_mastering(input, retained,
                     "png", 16, transfer, 203, 1000, 100, 6, FALSE, "reject", path,
-                    0, 0, &error));
+                    FALSE, &error));
                 g_assert_no_error(error);
                 ImageHdrPngMetadata expected, actual;
                 guint8 unused[8];
-                g_assert_true(image_codec_hdr_metadata_pack("rec2020", .0005, 1000, 0, 0,
+                g_assert_true(fixture_hdr_metadata_pack("rec2020", .0005, 1000, 0, 0,
                     expected.mdcv, unused));
                 g_assert_true(image_codec_hdr_png_metadata(retained, &actual));
                 g_assert_true(actual.has_mdcv);
@@ -1030,37 +1041,61 @@ static void long_sequence_roundtrip(void)
     g_rmdir(directory);
 }
 
-/** Verifies multi-icon geometry, transparency, and malformed untimed staging. */
+/** Verifies selection and transparency of independently framed icon source collections. */
 static void icon_collection_roundtrip(void)
 {
     g_autoptr(GError) error = NULL;
     g_autofree char *directory = g_dir_make_tmp("imagekit-icon-collection-XXXXXX", &error);
     g_assert_no_error(error);
-    g_autofree char *stage = g_build_filename(directory, "icons.ias", NULL);
     g_autoptr(VipsImage) linear = constant_image(.5, TRUE);
     g_autoptr(VipsImage) srgb = NULL;
     g_assert_cmpint(vips_colourspace(linear, &srgb, VIPS_INTERPRETATION_sRGB, NULL), ==, 0);
-    g_autoptr(GByteArray) sequence = g_byte_array_new();
-    guint32 header[] = {GUINT32_TO_BE(0x49415331), GUINT32_TO_BE(2), 0};
-    g_byte_array_append(sequence, (const guint8 *)header, sizeof(header));
+    g_autoptr(GPtrArray) payloads = g_ptr_array_new_with_free_func((GDestroyNotify)g_bytes_unref);
     for (int size = 16; size <= 32; size *= 2) {
         g_autoptr(VipsImage) icon = NULL;
         g_assert_cmpint(vips_crop(srgb, &icon, 0, 0, size, size, NULL), ==, 0);
         void *encoded = NULL;
         size_t length = 0;
         g_assert_cmpint(vips_pngsave_buffer(icon, &encoded, &length, NULL), ==, 0);
-        g_autofree void *png = encoded;
-        guint32 record[] = {0, GUINT32_TO_BE((guint32)length)};
-        g_byte_array_append(sequence, (const guint8 *)record, sizeof(record));
-        g_byte_array_append(sequence, png, length);
+        g_ptr_array_add(payloads, g_bytes_new_take(encoded, length));
     }
-    g_assert_true(g_file_set_contents(stage, (const char *)sequence->data, sequence->len, &error));
-    g_assert_no_error(error);
     const char *formats[] = {"ico", "icns"};
     for (unsigned i = 0; i < G_N_ELEMENTS(formats); i++) {
         g_autofree char *target = g_build_filename(directory, formats[i], NULL);
-        g_assert_true(image_codec_write_collection(stage, target, formats[i], 8, 13, 90,
-                                                    FALSE, &error));
+        g_autoptr(GByteArray) fixture = g_byte_array_new();
+        gsize lengths[2];
+        for (unsigned page = 0; page < 2; page++) {
+            lengths[page] = g_bytes_get_size(g_ptr_array_index(payloads, page));
+        }
+        if (i == 0) {
+            const guint8 header[] = {0, 0, 1, 0, 2, 0};
+            g_byte_array_append(fixture, header, sizeof(header));
+            guint32 offset = 38;
+            for (unsigned page = 0; page < 2; page++) {
+                guint8 size = 16 << page;
+                const guint8 entry[] = {size, size, 0, 0, 1, 0, 32, 0};
+                const guint32 fields[] = {GUINT32_TO_LE((guint32)lengths[page]),
+                    GUINT32_TO_LE(offset)};
+                g_byte_array_append(fixture, entry, sizeof(entry));
+                g_byte_array_append(fixture, (const guint8 *)fields, sizeof(fields));
+                offset += lengths[page];
+            }
+        } else {
+            guint32 length = GUINT32_TO_BE((guint32)(24 + lengths[0] + lengths[1]));
+            g_byte_array_append(fixture, (const guint8 *)"icns", 4);
+            g_byte_array_append(fixture, (const guint8 *)&length, 4);
+        }
+        for (unsigned page = 0; page < 2; page++) {
+            if (i == 1) {
+                guint32 length = GUINT32_TO_BE((guint32)(8 + lengths[page]));
+                g_byte_array_append(fixture, (const guint8 *)(page == 0 ? "icp4" : "icp5"), 4);
+                g_byte_array_append(fixture, (const guint8 *)&length, 4);
+            }
+            gsize length;
+            const guint8 *data = g_bytes_get_data(g_ptr_array_index(payloads, page), &length);
+            g_byte_array_append(fixture, data, length);
+        }
+        g_assert_true(g_file_set_contents(target, (const char *)fixture->data, fixture->len, &error));
         g_assert_no_error(error);
         for (int page = 0; page < 2; page++) {
             g_autoptr(VipsImage) icon = image_codec_raster_read(target, formats[i], page, &error);
@@ -1085,26 +1120,18 @@ static void icon_collection_roundtrip(void)
         }
         g_unlink(target);
     }
-    g_assert_true(g_file_set_contents(stage, (const char *)sequence->data, sequence->len - 1,
-                                      &error));
-    g_assert_no_error(error);
-    g_autofree char *invalid = g_build_filename(directory, "invalid.ico", NULL);
-    g_assert_false(image_codec_write_collection(stage, invalid, "ico", 8, 13, 90, FALSE, &error));
-    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
-    g_assert_false(g_file_test(invalid, G_FILE_TEST_EXISTS));
-    g_unlink(stage);
     g_rmdir(directory);
 }
 
-static void gainmap_roundtrip(gconstpointer data)
+/** Verifies ordinary Ultra HDR JPEG encoding and both decoded renditions. */
+static void gainmap_roundtrip(void)
 {
-    int format = GPOINTER_TO_INT(data);
     GError *error = NULL;
     char *dir = g_dir_make_tmp("majoris-image-gainmap-XXXXXX", &error);
     g_assert_no_error(error);
     char *path = g_build_filename(dir, "gainmap", NULL);
     VipsImage *input = constant_image(4, FALSE);
-    gboolean written = image_codec_ultra_encode(input, path, format, 95, &error);
+    gboolean written = image_codec_ultra_encode(input, path, 95, &error);
     g_assert_no_error(error);
     g_assert_true(written);
     g_assert_true(image_codec_ultra_probe(path));
@@ -1114,7 +1141,7 @@ static void gainmap_roundtrip(gconstpointer data)
     VipsImage *sdr = image_codec_ultra_decode(path, TRUE, &error);
     g_assert_no_error(error);
     g_assert_nonnull(sdr);
-    g_test_message("gain-map format %d: HDR %.5f SDR %.5f", format, sample(hdr, 0), sample(sdr, 0));
+    g_test_message("JPEG gain map: HDR %.5f SDR %.5f", sample(hdr, 0), sample(sdr, 0));
     g_assert_cmpfloat_with_epsilon(sample(hdr, 0), 4, .4);
     g_assert_cmpfloat(sample(sdr, 0), <=, 1.001);
     g_object_unref(sdr);
@@ -1125,88 +1152,6 @@ static void gainmap_roundtrip(gconstpointer data)
     g_free(path);
     g_free(dir);
 }
-
-#ifdef IMAGE_CODEC_UHDR_AVAILABLE
-/** Verifies both independently supplied opaque renditions in every enabled carrier. */
-static void gainmap_pair_roundtrip(gconstpointer data)
-{
-    int format = GPOINTER_TO_INT(data);
-    g_autoptr(GError) error = NULL;
-    g_autofree char *directory = g_dir_make_tmp("imagekit-ultra-pair-XXXXXX", &error);
-    g_assert_no_error(error);
-    g_autofree char *path = g_build_filename(directory, "pair", NULL);
-    float low[32 * 32 * 4], high[32 * 32 * 4];
-    for (unsigned i = 0; i < G_N_ELEMENTS(low); i += 4) {
-        low[i] = low[i + 1] = low[i + 2] = .25f;
-        high[i] = high[i + 1] = high[i + 2] = 2;
-        low[i + 3] = high[i + 3] = 1;
-    }
-    g_autoptr(VipsImage) sdr = vips_image_new_from_memory_copy(low, sizeof(low),
-        32, 32, 4, VIPS_FORMAT_FLOAT);
-    g_autoptr(VipsImage) hdr = vips_image_new_from_memory_copy(high, sizeof(high),
-        32, 32, 4, VIPS_FORMAT_FLOAT);
-    g_assert_nonnull(sdr);
-    g_assert_nonnull(hdr);
-    sdr->Type = hdr->Type = VIPS_INTERPRETATION_scRGB;
-    g_assert_true(image_codec_ultra_encode_pair(sdr, hdr, path, format, &error));
-    g_assert_no_error(error);
-    g_autoptr(VipsImage) decoded_low = image_codec_ultra_decode(path, TRUE, &error);
-    g_assert_no_error(error);
-    g_assert_nonnull(decoded_low);
-    g_autoptr(VipsImage) decoded_high = image_codec_ultra_decode(path, FALSE, &error);
-    g_assert_no_error(error);
-    g_assert_nonnull(decoded_high);
-    for (unsigned c = 0; c < 3; c++) {
-        // These are lossy containers; compare both intents independently.
-        g_assert_cmpfloat_with_epsilon(sample(decoded_low, c), .25, .035);
-        g_assert_cmpfloat_with_epsilon(sample(decoded_high, c), 2, .2);
-    }
-    const double native_low[] = {.08, .75, .16};
-    const double native_high[] = {.16, 1.5, .32};
-    for (int primaries = 9; primaries <= 12; primaries += 3) {
-        double working_low[3], working_high[3];
-        g_assert_true(image_codec_hdr_convert_primaries(native_low, primaries, 1, working_low));
-        g_assert_true(image_codec_hdr_convert_primaries(native_high, primaries, 1, working_high));
-        for (unsigned i = 0; i < G_N_ELEMENTS(low); i += 4) {
-            for (unsigned c = 0; c < 3; c++) {
-                low[i + c] = working_low[c];
-                high[i + c] = working_high[c];
-            }
-        }
-        g_autoptr(VipsImage) wide_sdr = vips_image_new_from_memory_copy(low, sizeof(low),
-            32, 32, 4, VIPS_FORMAT_FLOAT);
-        g_autoptr(VipsImage) wide_hdr = vips_image_new_from_memory_copy(high, sizeof(high),
-            32, 32, 4, VIPS_FORMAT_FLOAT);
-        g_assert_nonnull(wide_sdr);
-        g_assert_nonnull(wide_hdr);
-        wide_sdr->Type = wide_hdr->Type = VIPS_INTERPRETATION_scRGB;
-        g_assert_true(image_codec_ultra_encode_pair_primaries(wide_sdr, wide_hdr, path,
-            format, primaries, &error));
-        g_assert_no_error(error);
-        g_autoptr(VipsImage) wide_low = image_codec_ultra_decode(path, TRUE, &error);
-        g_assert_no_error(error);
-        g_assert_nonnull(wide_low);
-        g_autoptr(VipsImage) wide_high = image_codec_ultra_decode(path, FALSE, &error);
-        g_assert_no_error(error);
-        g_assert_nonnull(wide_high);
-        for (unsigned c = 0; c < 3; c++) {
-            g_assert_cmpfloat_with_epsilon(sample(wide_low, c), working_low[c], .035);
-            g_assert_cmpfloat_with_epsilon(sample(wide_high, c), working_high[c], .2);
-        }
-    }
-    low[3] = .5f;
-    g_autoptr(VipsImage) transparent = vips_image_new_from_memory_copy(low, sizeof(low),
-        32, 32, 4, VIPS_FORMAT_FLOAT);
-    g_assert_nonnull(transparent);
-    g_autofree char *invalid = g_build_filename(directory, "invalid", NULL);
-    g_assert_false(image_codec_ultra_encode_pair(transparent, hdr, invalid, format, &error));
-    g_assert_nonnull(error);
-    g_assert_false(g_file_test(invalid, G_FILE_TEST_EXISTS));
-    g_assert_cmpint(g_unlink(path), ==, 0);
-    g_assert_cmpint(g_rmdir(directory), ==, 0);
-}
-
-#endif
 
 /** Verifies finite samples, alpha and both private pixel transport identities. */
 static void pixel_transport_validation(void)
@@ -1269,7 +1214,7 @@ int main(int argc, char **argv)
     g_test_add_func("/imaging/icc-precision-roundtrip", profile_precision_reference);
     g_test_add_func("/imaging/exr-roundtrip", exr_roundtrip);
     g_test_add_func("/imaging/hdr-tiff-roundtrip", hdr_tiff_roundtrip);
-    g_test_add_func("/imaging/hdr-gray-tiff-roundtrip", hdr_gray_tiff_roundtrip);
+    g_test_add_func("/imaging/hdr-neutral-tiff-roundtrip", hdr_neutral_tiff_roundtrip);
     g_test_add_func("/imaging/hdr-jxl-roundtrip", hdr_jxl_roundtrip);
     g_test_add_func("/imaging/jxl-tone-metadata", jxl_tone_metadata);
     g_test_add_data_func("/imaging/jxl-rgba-lossless-float", GINT_TO_POINTER(TRUE),
@@ -1281,14 +1226,7 @@ int main(int argc, char **argv)
     g_test_add_data_func("/imaging/pq-avif-10bit", GINT_TO_POINTER(16), heif_transfer_reference);
     g_test_add_data_func("/imaging/hlg-avif-10bit", GINT_TO_POINTER(18), heif_transfer_reference);
 #ifdef IMAGE_CODEC_UHDR_AVAILABLE
-    g_test_add_data_func("/imaging/gainmap-jpeg", GINT_TO_POINTER(0), gainmap_roundtrip);
-    g_test_add_data_func("/imaging/gainmap-pair-jpeg", GINT_TO_POINTER(0), gainmap_pair_roundtrip);
-#ifdef IMAGE_CODEC_UHDR_CONTAINERS
-    g_test_add_data_func("/imaging/gainmap-heif", GINT_TO_POINTER(1), gainmap_roundtrip);
-    g_test_add_data_func("/imaging/gainmap-avif", GINT_TO_POINTER(2), gainmap_roundtrip);
-    g_test_add_data_func("/imaging/gainmap-pair-heif", GINT_TO_POINTER(1), gainmap_pair_roundtrip);
-    g_test_add_data_func("/imaging/gainmap-pair-avif", GINT_TO_POINTER(2), gainmap_pair_roundtrip);
-#endif
+    g_test_add_func("/imaging/gainmap-jpeg", gainmap_roundtrip);
 #endif
     return g_test_run();
 }

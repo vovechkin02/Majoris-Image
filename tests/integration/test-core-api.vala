@@ -130,88 +130,59 @@ private async void verify_source_replacement (DecoderRegistry registry, ImageSou
     }
 }
 
-/** Computes an independent ST 2084 reference for a quantized neutral SDR source sample. */
-private double expected_item_light (double sample_code, int depth = 10) {
-    var linear = Math.pow ((sample_code + 0.055) / 1.055, 2.4);
-    var power = Math.pow (linear * 203.0 / 10000.0, 2610.0 / 16384.0);
-    var code = Math.pow ((3424.0 / 4096.0 + 2413.0 / 128.0 * power) /
-        (1.0 + 2392.0 / 128.0 * power), 2523.0 / 32.0);
-    var maximum = (double) ((1 << depth) - 1);
-    var quantized = Math.round (code * maximum) / maximum;
-    var inverse = Math.pow (quantized, 32.0 / 2523.0);
-    return Math.ceil (10000.0 * Math.pow (double.max (0.0, inverse - 3424.0 / 4096.0) /
-        (2413.0 / 128.0 - 2392.0 / 128.0 * inverse), 16384.0 / 2610.0));
-}
-
-/** Checks a noninitial page export at source resolution and guards stale selections. */
+/** Checks original-resolution selected pages, complete collections and protected publication. */
 private async void verify_selected_page_export (DecoderRegistry registry, string directory)
     throws Error {
     var fixture = File.new_for_path (Path.build_filename (directory, "multipage.tiff"));
-    var bytes = yield fixture.load_bytes_async (null, null);
-    var source = yield ImageSource.from_bytes (bytes);
+    var source = yield ImageSource.from_bytes (yield fixture.load_bytes_async (null, null));
     var options = new DecodeOptions ();
     options.preview_size = 8;
     var first = yield registry.open (source, options);
     assert (first.page_count == 2 && !first.animated);
+    // A caller may reuse its preferences without modifying an open document.
+    options.page = 1;
+    options.preview_size = 4096;
     var selected = yield first.open_page (1);
-    assert (selected.page == 1 && selected.preview.width < selected.width);
+    assert (first.page == 0 && selected.page == 1 && selected.preview.width < selected.width);
+    assert (selected.preview.width <= 8 && selected.preview.height <= 8);
     var page_parser = new Json.Parser ();
     page_parser.load_from_data (selected.metadata.json);
-    var selected_metadata = page_parser.get_root ().get_object ().get_object_member ("page-descriptive");
-    assert (selected_metadata.get_string_member ("creator") == "Creator 2");
+    assert (page_parser.get_root ().get_object ().get_object_member ("page-descriptive")
+        .get_string_member ("creator") == "Creator 2");
     var destination = File.new_for_path (Path.build_filename (Environment.get_tmp_dir (),
         "selected-page.tiff"));
-    var settings = new ExportOptions ();
-    settings.format = "tiff";
-    settings.metadata = "remove-all";
-    var encoder = new EncoderRegistry ();
+    var settings = new ConversionOptions (ImageFormat.TIFF);
+    settings.metadata_policy = MetadataPolicy.REMOVE;
+    settings.sample_depth = SampleDepth.BIT_16;
+    var converter = new ImageConverter ();
     try {
-        yield encoder.encode_document (selected, destination, settings);
+        yield converter.convert_document (selected, destination, settings);
         var result = yield registry.open (new ImageSource (destination));
         assert (!result.animated && result.page_count == 1);
         assert (result.width == selected.width && result.height == selected.height);
         var expected = yield selected.render_region (0, 0, 1, 1, 1);
-        assert (Math.fabs (sample (result.preview, 0, 0, 0) -
-            sample (expected, 0, 0, 0)) < 0.001);
-        assert (sample (result.preview, 0, 0, 0) > 0.99);
-        yield encoder.encode_complete_document (selected, destination, settings);
-        var combined = yield registry.open (new ImageSource (destination));
-        assert (!combined.animated && combined.page_count == 2);
-        var combined_page = yield combined.open_page (1);
-        assert (combined_page.width == selected.width && combined_page.height == selected.height);
-        assert (sample (combined_page.preview, 0, 0, 0) > 0.99);
-        var catalog = new Json.Parser ();
-        catalog.load_from_data (yield encoder.installed_encoders ());
-        var capabilities = catalog.get_root ().get_object ();
-        foreach (var compression in new string[] { "packbits", "zstd" }) {
-            if (!capabilities.get_boolean_member ("tiff-" + compression)) {
+        assert (Math.fabs (sample (result.preview, 0, 0, 0) - sample (expected, 0, 0, 0)) < 0.001);
+        var outputs = yield new FormatRegistry ().installed_outputs ();
+        foreach (var output in outputs) {
+            if (output.format != ImageFormat.TIFF) {
                 continue;
             }
-            settings.compression = compression;
-            yield encoder.encode_document (selected, destination, settings);
-            var compressed_still = yield registry.open (new ImageSource (destination));
-            assert (compressed_still.page_count == 1);
-            assert (sample (compressed_still.preview, 0, 0, 0) > 0.99);
-            yield encoder.encode_multipage (first, destination, 0, 2, settings);
-            var compressed_pages = yield registry.open (new ImageSource (destination));
-            assert (compressed_pages.page_count == 2);
-            var compressed_page = yield compressed_pages.open_page (1);
-            assert (sample (compressed_page.preview, 0, 0, 0) > 0.99);
+            foreach (var method in output.supported_compression_methods (false)) {
+                settings.compression_method = method;
+                yield converter.convert_document (selected, destination, settings);
+                var still = yield registry.open (new ImageSource (destination));
+                assert (still.page_count == 1 && sample (still.preview, 0, 0, 0) > 0.99);
+                yield converter.convert_document (first, destination, settings, ConversionScope.COMPLETE);
+                var pages = yield registry.open (new ImageSource (destination));
+                assert (!pages.animated && pages.page_count == 2);
+                var page = yield pages.open_page (1);
+                assert (page.width == selected.width && page.height == selected.height);
+                assert (sample (page.preview, 0, 0, 0) > 0.99);
+            }
         }
-        foreach (var layout in new string[] { "planar", "tiled" }) {
-            settings.compression = layout;
-            yield encoder.encode_multipage (first, destination, 0, 2, settings);
-            var layout_collection = yield registry.open (new ImageSource (destination));
-            assert (layout_collection.page_count == 2);
-            var layout_page = yield layout_collection.open_page (1);
-            assert (layout_page.width == selected.width && layout_page.height == selected.height);
-            assert (sample (layout_page.preview, 0, 0, 0) > 0.99);
-        }
-        settings.compression = "deflate";
-        // The selected IFD, rather than the first page, supplies metadata.
-        settings.retain_page_metadata = true;
-        settings.metadata = "preserve";
-        yield encoder.encode_multipage (first, destination, 0, 2, settings);
+        settings.compression_method = CompressionMethod.DEFLATE;
+        settings.metadata_policy = MetadataPolicy.PRESERVE;
+        yield converter.convert_document (selected, destination, settings, ConversionScope.COMPLETE);
         var retained = yield registry.open (new ImageSource (destination));
         for (var index = 0; index < 2; index++) {
             var page = yield retained.open_page (index);
@@ -220,314 +191,100 @@ private async void verify_selected_page_export (DecoderRegistry registry, string
             assert (fields.get_string_member ("creator") == "Creator %d".printf (index + 1));
             assert (fields.get_string_member ("description") == "Description %d".printf (index + 1));
         }
-        settings.metadata = "remove-identifying";
-        yield encoder.encode_multipage (first, destination, 0, 2, settings);
+        settings.metadata_policy = MetadataPolicy.REMOVE;
+        yield converter.convert_document (first, destination, settings, ConversionScope.COMPLETE);
         var private_page = yield registry.open (new ImageSource (destination));
         page_parser.load_from_data (private_page.metadata.json);
-        assert (!page_parser.get_root ().get_object ().get_object_member ("page-descriptive")
-            .has_member ("creator"));
-        settings.metadata = "remove-all";
-        settings.retain_page_metadata = false;
-        foreach (var transfer in new string[] { "pq", "hlg" }) {
-            var hdr_pages = new ExportOptions ();
-            hdr_pages.format = "tiff";
-            hdr_pages.dynamic_range = "hdr";
-            hdr_pages.hdr_representation = transfer;
-            hdr_pages.profile = "rec2020";
-            hdr_pages.metadata = "remove-all";
-            hdr_pages.bit_depth = 16;
-            yield encoder.encode_multipage (first, destination, 0, 2, hdr_pages);
-            var hdr_collection = yield registry.open (new ImageSource (destination));
-            assert (hdr_collection.hdr && !hdr_collection.animated && hdr_collection.page_count == 2);
-            var hdr_page = yield hdr_collection.open_page (1);
-            assert (hdr_page.hdr && hdr_page.source_bit_depth == 16);
-            assert (Math.fabs (sample (hdr_page.preview, 0, 0, 0) -
-                sample (expected, 0, 0, 0)) < 0.01);
-        }
-        // A deterministic two-page fixture independently verifies measured TIFF metadata.
-        var tiff_light_source = new ImageSource (File.new_for_path (
-            Path.build_filename (directory, "hdr-light-pages.tiff")));
-        var tiff_light_document = yield registry.open (tiff_light_source);
-        var measured_tiff = File.new_for_path (Path.build_filename (directory,
-            "measured-hdr-pages.tiff"));
-        var retained_tiff = File.new_for_path (Path.build_filename (directory,
-            "retained-hdr-pages.tiff"));
-        try {
-            var tiff_light_options = new ExportOptions ();
-            tiff_light_options.format = "tiff";
-            tiff_light_options.dynamic_range = "hdr";
-            tiff_light_options.hdr_representation = "pq";
-            tiff_light_options.profile = "rec2020";
-            tiff_light_options.bit_depth = 16;
-            tiff_light_options.metadata = "remove-all";
-            tiff_light_options.compression = "tiled";
-            tiff_light_options.mastering_display = "display-p3";
-            tiff_light_options.mastering_min_nits = 0.0005;
-            tiff_light_options.mastering_max_nits = 1000;
-            tiff_light_options.max_cll_nits = -1;
-            tiff_light_options.max_fall_nits = -1;
-            yield encoder.encode_multipage (tiff_light_document, measured_tiff, 0, 2, tiff_light_options);
-            var measured_tiff_collection = yield registry.open (new ImageSource (measured_tiff));
-            assert (measured_tiff_collection.hdr && measured_tiff_collection.page_count == 2);
-            double[] neutral = { 64.0 / 255.0, 192.0 / 255.0 };
-            for (var index = 0; index < 2; index++) {
-                var item = yield measured_tiff_collection.open_page (index);
-                page_parser.load_from_data (item.metadata.json);
-                var details = page_parser.get_root ().get_object ()
-                    .get_object_member ("image-details");
-                assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
-                var expected_light = expected_item_light (neutral[index], 16);
-                assert (Math.fabs (details.get_double_member ("hdr-max-cll-nits") -
-                    expected_light) <= 1.0);
-                assert (Math.fabs (details.get_double_member ("hdr-max-fall-nits") -
-                    expected_light) <= 1.0);
-            }
-            tiff_light_options.mastering_display = "none";
-            tiff_light_options.mastering_min_nits = 0;
-            tiff_light_options.mastering_max_nits = 0;
-            tiff_light_options.max_cll_nits = 0;
-            tiff_light_options.max_fall_nits = 0;
-            tiff_light_options.retain_hdr_mastering = true;
-            yield encoder.encode_multipage (measured_tiff_collection, retained_tiff, 0, 2,
-                tiff_light_options);
-            var retained_tiff_collection = yield registry.open (new ImageSource (retained_tiff));
-            for (var index = 0; index < 2; index++) {
-                var item = yield retained_tiff_collection.open_page (index);
-                page_parser.load_from_data (item.metadata.json);
-                var details = page_parser.get_root ().get_object ()
-                    .get_object_member ("image-details");
-                assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
-                assert (!details.has_member ("hdr-max-cll-nits"));
-            }
-        } finally {
-            FileUtils.unlink (measured_tiff.get_path ());
-            FileUtils.unlink (retained_tiff.get_path ());
-        }
-        // Restore the SDR destination used by the publication/cancellation assertions below.
-        yield encoder.encode_multipage (first, destination, 0, 2, settings);
-        // Advanced collections stage each normalized texture surface once.
+        var private_fields = page_parser.get_root ().get_object ();
+        assert (!private_fields.has_member ("page-descriptive") ||
+            !private_fields.get_object_member ("page-descriptive").has_member ("creator"));
+        settings.dynamic_range = DynamicRangePolicy.HDR;
+        yield converter.convert_document (first, destination, settings, ConversionScope.COMPLETE);
+        var hdr_collection = yield registry.open (new ImageSource (destination));
+        assert (hdr_collection.hdr && !hdr_collection.animated && hdr_collection.page_count == 2);
+        var hdr_page = yield hdr_collection.open_page (1);
+        assert (hdr_page.hdr && hdr_page.source_bit_depth == 16);
+        assert (Math.fabs (sample (hdr_page.preview, 0, 0, 0) - sample (expected, 0, 0, 0)) < 0.01);
+        settings.dynamic_range = DynamicRangePolicy.SDR;
+        yield converter.convert_document (first, destination, settings, ConversionScope.COMPLETE);
+
+        var collection_source = yield registry.open (new ImageSource (File.new_for_path (
+            Path.build_filename (directory, "collection-pages.tiff"))));
+        var collection_page = yield collection_source.open_page (1);
         foreach (var format in new string[] { "dds", "ktx", "ktx2" }) {
-            foreach (var depth in new int[] { 8, 16, 32 }) {
-                var target = File.new_for_path (destination.get_path () + ".advanced-" +
-                    depth.to_string () + "." + format);
-                var texture = new ExportOptions ();
-                texture.format = format;
-                texture.metadata = "remove-all";
-                texture.dynamic_range = depth == 8 ? "sdr" : "hdr";
-                texture.hdr_representation = depth == 8 ? "legacy" : "linear";
-                texture.profile = depth == 8 ? "srgb" : "linear-srgb";
-                texture.bit_depth = depth;
-                texture.compression = depth == 8 ? "bc7-mode6" : "none";
-                texture.width = texture.height = 64;
-                texture.maintain_aspect = false;
-                texture.lossless = depth == 32;
-                try {
-                    yield encoder.encode_multipage (first, target, 0, 2, texture);
-                    var restored = yield registry.open (new ImageSource (target));
-                    assert (restored.page_count == 2 && !restored.animated);
-                    assert (restored.hdr == (depth != 8));
-                    var surface = yield restored.open_page (1);
-                    assert (surface.width == 64 && surface.height == 64);
-                    assert (surface.hdr == (depth != 8));
-                } finally {
-                    FileUtils.unlink (target.get_path ());
-                }
-            }
-            var parity = new ExportOptions ();
-            parity.format = format;
-            parity.metadata = "remove-all";
-            parity.dynamic_range = "sdr";
-            parity.profile = "srgb";
-            parity.bit_depth = 8;
-            parity.width = parity.height = 64;
-            parity.maintain_aspect = false;
-            var target = File.new_for_path (destination.get_path () + ".bc7." + format);
+            var target = File.new_for_path (destination.get_path () + "." + format);
+            var parity = ConversionOptions.for_destination (target);
+            parity.metadata_policy = MetadataPolicy.REMOVE;
+            parity.dynamic_range = DynamicRangePolicy.SDR;
+            parity.sample_depth = SampleDepth.BIT_8;
             try {
-                foreach (var selector in new string[] { "bc7-balanced", "bc7-linear" }) {
-                    parity.compression = selector;
-                    yield encoder.encode_document (selected, target, parity);
-                    var restored = yield registry.open (new ImageSource (target));
-                    assert (!restored.hdr && restored.width == 64 && restored.height == 64);
-                    assert (sample (restored.preview, 0, 0, 0) > 0.85);
-                }
-                parity.compression = format == "ktx2" ? "bc7-linear-zstd" : "bc7-linear";
-                yield encoder.encode_multipage (first, target, 0, 2, parity);
+                yield converter.convert_document (collection_page, target, parity);
                 var restored = yield registry.open (new ImageSource (target));
-                assert (!restored.hdr && restored.page_count == 2 && !restored.animated);
-                var surface = yield restored.open_page (1);
-                assert (sample (surface.preview, 0, 0, 0) > 0.85);
+                assert (!restored.hdr && restored.width == 64 && restored.height == 64);
+                assert (sample (restored.preview, 0, 0, 0) > 0.85);
+                var original = yield target.load_bytes_async (null, null);
+                try {
+                    yield converter.convert_document (collection_source, target, parity,
+                        ConversionScope.COMPLETE);
+                    assert_not_reached ();
+                } catch (ImageError.EXPORT error) {
+                    // Only selected-image texture output is supported.
+                }
+                assert ((yield target.load_bytes_async (null, null)).compare (original) == 0);
             } finally {
                 FileUtils.unlink (target.get_path ());
             }
         }
-        // Each independent collection retains selection order without becoming an animation.
-        foreach (var variant in new string[] { "dds", "dds-bc1", "dds-bc2", "dds-bc3",
-            "ktx", "ktx-bc1", "ktx-bc2", "ktx-bc3", "ktx2", "ktx2-zlib", "ktx2-zstd", "ktx2-bc1", "ktx2-bc2", "ktx2-bc3",
-            "heif", "avif", "exr" }) {
-            var compressed_ktx = variant.has_prefix ("ktx2-");
-            var compressed_dds = variant.has_prefix ("dds-bc");
-            var block_ktx = variant.has_prefix ("ktx-bc");
-            var compressed = compressed_ktx || compressed_dds || block_ktx;
-            var format = compressed_ktx ? "ktx2" : compressed_dds ? "dds" :
-                block_ktx ? "ktx" : variant;
-            var target = File.new_for_path (destination.get_path () +
-                (compressed ? "." + variant : "") + "." + format);
-            var collection_options = new ExportOptions ();
-            collection_options.format = format;
-            collection_options.metadata = "remove-all";
-            var hdr = format == "exr" || format == "avif";
-            collection_options.dynamic_range = hdr ? "hdr" : "sdr";
-            collection_options.bit_depth = format == "exr" ? 32 : format == "avif" ? 10 : 8;
-            collection_options.hdr_representation = format == "avif" ? "pq" :
-                format == "exr" ? "linear" : "legacy";
-            collection_options.profile = format == "avif" ? "rec2020" :
-                format == "exr" ? "linear-srgb" : "srgb";
-            collection_options.width = collection_options.height = 64;
-            collection_options.maintain_aspect = false;
+        foreach (var format in new string[] { "heif", "avif" }) {
+            var target = File.new_for_path (destination.get_path () + "." + format);
+            var collection_options = ConversionOptions.for_destination (target);
+            var hdr = format == "avif";
+            collection_options.dynamic_range = hdr ? DynamicRangePolicy.HDR : DynamicRangePolicy.SDR;
+            collection_options.sample_depth = hdr ? SampleDepth.BIT_10 : SampleDepth.BIT_8;
             collection_options.quality = 100;
-            if (compressed) {
-                collection_options.compression = variant.substring (format.length + 1);
-            }
-            if (format == "avif") {
-                collection_options.mastering_display = "display-p3";
-                collection_options.mastering_min_nits = 0.005;
-                collection_options.mastering_max_nits = 1000;
-                collection_options.max_cll_nits = 800;
-                collection_options.max_fall_nits = 200;
-            }
+            collection_options.metadata_policy = MetadataPolicy.PRESERVE;
+            var still_target = File.new_for_path (target.get_path () + ".png");
             try {
-                yield encoder.encode_multipage (first, target, 0, 2, collection_options);
+                yield converter.convert_document (collection_source, target, collection_options,
+                    ConversionScope.COMPLETE);
                 var collection = yield registry.open (new ImageSource (target));
-                assert (!collection.animated && collection.page_count == 2 &&
-                    collection.hdr == hdr);
-                var page = yield collection.open_page (1);
-                assert (page.width == 64 && page.height == 64 && !page.animated);
-                assert (sample (page.preview, 0, 0, 0) > 0.85);
-                assert (sample (collection.preview, 0, 0, 0) < 0.1);
-                if (format in new string[] { "heif", "avif" }) {
-                    var tagged_target = File.new_for_path (target.get_path () + ".tags." + format);
-                    var still_target = File.new_for_path (target.get_path () + ".tags.png");
-                    collection_options.metadata = "compatible";
-                    try {
-                        yield encoder.encode_multipage (first, tagged_target, 0, 2,
-                            collection_options);
-                        var tagged_collection = yield registry.open (new ImageSource (tagged_target));
-                        assert (tagged_collection.page_count == 2 && !tagged_collection.animated);
-                        for (var index = 0; index < 2; index++) {
-                            var tagged_page = yield tagged_collection.open_page (index);
-                            yield encoder.encode_document (tagged_page, still_target,
-                                ExportOptions.for_conversion ("png"));
-                            var tagged_still = yield registry.open (new ImageSource (still_target));
-                            page_parser.load_from_data (tagged_still.metadata.json);
-                            assert (page_parser.get_root ().get_object ().get_string_member (
-                                "creator") == "Creator %d".printf (index + 1));
-                            assert (tagged_still.hdr == hdr);
-                        }
-                    } finally {
-                        FileUtils.unlink (tagged_target.get_path ());
-                        FileUtils.unlink (still_target.get_path ());
-                        collection_options.metadata = "remove-all";
-                    }
-                }
-                if (format == "exr") {
-                    foreach (var item in new ImageDocument[] { collection, page }) {
-                        page_parser.load_from_data (item.metadata.json);
-                        var details = page_parser.get_root ().get_object ()
-                            .get_object_member ("image-details");
-                        assert (details.get_double_member ("hdr-exr-white-luminance-nits") == 203);
-                    }
-                }
-                if (format == "avif") {
-                    foreach (var item in new ImageDocument[] { collection, page }) {
-                        page_parser.load_from_data (item.metadata.json);
-                        var details = page_parser.get_root ().get_object ()
-                            .get_object_member ("image-details");
-                        assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
-                        assert (details.get_double_member ("hdr-max-cll-nits") == 800);
-                    }
-                    collection_options.max_cll_nits = -1;
-                    collection_options.max_fall_nits = -1;
-                    var measured_target = File.new_for_path (target.get_path () + ".measured.avif");
-                    try {
-                        // Unlike the gradient fixture, these two neutral pages have
-                        // independently known, different peak and average light levels.
-                        var light_source = new ImageSource (File.new_for_path (
-                            Path.build_filename (directory, "hdr-light-pages.tiff")));
-                        var light_document = yield registry.open (light_source);
-                        assert (light_document.page_count == 2 && !light_document.hdr);
-                        yield encoder.encode_multipage (light_document, measured_target, 0, 2,
-                            collection_options);
-                        var measured_collection = yield registry.open (
-                            new ImageSource (measured_target));
-                        var measured_page = yield measured_collection.open_page (1);
-                        double[] neutral = { 64.0 / 255.0, 192.0 / 255.0 };
-                        var index = 0;
-                        foreach (var item in new ImageDocument[] { measured_collection, measured_page }) {
-                            page_parser.load_from_data (item.metadata.json);
-                            var details = page_parser.get_root ().get_object ()
-                                .get_object_member ("image-details");
-                            assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
-                            var expected_light = expected_item_light (neutral[index++]);
-                            // Allow one nit for integer rounding and one quantization step.
-                            assert (Math.fabs (details.get_double_member ("hdr-max-cll-nits") -
-                                expected_light) <= 2.0);
-                            assert (Math.fabs (details.get_double_member ("hdr-max-fall-nits") -
-                                expected_light) <= 2.0);
-                        }
-                    } finally {
-                        FileUtils.unlink (measured_target.get_path ());
-                        collection_options.max_cll_nits = 800;
-                        collection_options.max_fall_nits = 200;
-                    }
-                    var retained_options = collection_options;
-                    retained_options.mastering_display = "none";
-                    retained_options.mastering_min_nits = 0;
-                    retained_options.mastering_max_nits = 0;
-                    retained_options.max_cll_nits = 0;
-                    retained_options.max_fall_nits = 0;
-                    retained_options.retain_hdr_mastering = true;
-                    var retained_target = File.new_for_path (target.get_path () + ".retained.avif");
-                    try {
-                        yield encoder.encode_multipage (collection, retained_target, 0, 2,
-                            retained_options);
-                        var retained_collection = yield registry.open (
-                            new ImageSource (retained_target));
-                        var retained_item = yield retained_collection.open_page (1);
-                        page_parser.load_from_data (retained_item.metadata.json);
-                        var retained_details = page_parser.get_root ().get_object ()
-                            .get_object_member ("image-details");
-                        assert (retained_details.get_double_member (
-                            "hdr-mastering-max-nits") == 1000);
-                        assert (!retained_details.has_member ("hdr-max-cll-nits"));
-                    } finally {
-                        FileUtils.unlink (retained_target.get_path ());
-                    }
+                assert (!collection.animated && collection.page_count == 2 && collection.hdr == hdr);
+                for (var index = 0; index < 2; index++) {
+                    var page = yield collection.open_page (index);
+                    assert (page.width == 64 && page.height == 64 && !page.animated);
+                    assert (index == 0 ? sample (page.preview, 0, 0, 0) < 0.1 :
+                        sample (page.preview, 0, 0, 0) > 0.85);
+                    yield converter.convert_document (page, still_target, new ConversionOptions (ImageFormat.PNG));
+                    var tagged = yield registry.open (new ImageSource (still_target));
+                    page_parser.load_from_data (tagged.metadata.json);
+                    assert (page_parser.get_root ().get_object ().get_string_member ("creator") ==
+                        "Creator %d".printf (index + 1));
+                    assert (tagged.hdr == hdr);
                 }
             } finally {
                 FileUtils.unlink (target.get_path ());
+                FileUtils.unlink (still_target.get_path ());
             }
         }
         var saved = yield destination.load_bytes_async (null, null);
         var stop = new Cancellable ();
         stop.cancel ();
         try {
-            yield encoder.encode_document (selected, destination, settings, null, stop);
+            yield converter.convert_document (selected, destination, settings, ConversionScope.SELECTED, stop);
             assert_not_reached ();
         } catch (IOError.CANCELLED error) {
             // Cancellation must not publish another output.
         }
         var info = yield source.file.query_info_async (FileAttribute.TIME_MODIFIED, 0);
         source.file.set_attribute_uint64 (FileAttribute.TIME_MODIFIED,
-            info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED) - 10,
-            FileQueryInfoFlags.NONE);
+            info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED) - 10, FileQueryInfoFlags.NONE);
         try {
-            yield encoder.encode_document (selected, destination, settings);
+            yield converter.convert_document (selected, destination, settings);
             assert_not_reached ();
         } catch (ImageError.SOURCE_CHANGED error) {
-            // A previously selected page cannot authorize reading changed source pixels.
+            // A stale selection cannot authorize reading changed source pixels.
         }
-        var unchanged = yield destination.load_bytes_async (null, null);
-        assert (saved.compare (unchanged) == 0);
+        assert (saved.compare (yield destination.load_bytes_async (null, null)) == 0);
     } finally {
         FileUtils.unlink (destination.get_path ());
     }
@@ -547,7 +304,7 @@ private async void verify_independent_page_profiles (string directory) throws Er
     options.sample_depth = SampleDepth.BIT_16;
     var converter = new ImageConverter ();
     try {
-        yield converter.convert_complete_document (document, target, options);
+        yield converter.convert_document (document, target, options, ConversionScope.COMPLETE);
         var result = yield decoder.open (new ImageSource (target));
         assert (!result.hdr && result.page_count == 2);
         string? first_digest = null;
@@ -607,11 +364,6 @@ async void verify_headless_core_api (string directory, string large_path) throws
     yield verify_failed_stream_ownership ();
     yield verify_selected_page_export (new DecoderRegistry (), directory);
     yield verify_independent_page_profiles (directory);
-    var recipe = RenderOptions.deserialize ("{\"version\":2,\"nearest-neighbour\":true}");
-    assert (recipe.nearest_neighbor);
-    var saved = recipe.serialize ();
-    assert (saved.contains ("\"nearest-neighbour\"") && !saved.contains ("\"nearest-neighbor\""));
-    assert (RenderOptions.deserialize (saved).nearest_neighbor);
     var source = new ImageSource (File.new_for_path (Path.build_filename (directory, "rgb16.png")));
     var registry = new DecoderRegistry ();
     var document = yield registry.open (source);
@@ -729,26 +481,25 @@ async void verify_headless_core_api (string directory, string large_path) throws
     var temp = DirUtils.make_tmp ("majoris-export-test-XXXXXX");
     var target = File.new_for_path (Path.build_filename (temp, "export.png"));
     try {
-        var encoder = new EncoderRegistry ();
+        var encoder = new ImageConverter ();
         var original = yield source.file.load_bytes_async (null, null);
         try {
-            yield encoder.encode (source, source.file, new ExportOptions ());
+            yield encoder.convert (source, source.file, new ConversionOptions (ImageFormat.PNG));
             assert_not_reached ();
         } catch (IOError.INVALID_ARGUMENT error) {
             assert (error.message.contains ("separate destination"));
         }
         yield verify_export_alias (encoder, source, temp);
-        var transform = new RenderOptions ();
-        transform.turns = 1;
-        yield encoder.encode (source, target, new ExportOptions (), transform);
+        var transform = new ImageCrop (document, PixelRegion (0, 0, document.width, document.height),
+            CropRotation.CLOCKWISE_90);
+        yield new ImageConverter ().convert_crop (transform, target, new ConversionOptions (ImageFormat.PNG));
         var exported = yield registry.open (new ImageSource (target));
         assert (exported.mime_type == "image/png");
         assert (exported.width == 16 && exported.height == 24 && exported.bit_depth == 16);
 
-        var tiff = new ExportOptions ();
-        tiff.format = "tiff";
-        tiff.metadata = "remove-all";
-        yield encoder.encode (source, target, tiff, transform);
+        var tiff = new ConversionOptions (ImageFormat.TIFF);
+        tiff.metadata_policy = MetadataPolicy.REMOVE;
+        yield new ImageConverter ().convert_crop (transform, target, tiff);
         var replacement = yield registry.open (new ImageSource (target));
         assert (replacement.mime_type == "image/tiff");
         assert (replacement.width == exported.width && replacement.height == exported.height);
@@ -784,7 +535,9 @@ private string install_export_test_launcher () throws Error {
         "        case \"$argument\" in \"$TMPDIR\"/majoris-image-*) job=\"$argument\";; esac\n" +
         "    done\n    " + executable + " \"$@\" || exit $?\n" +
         "    . " + render_action + "\n    exit $?\nfi\n" +
-        "if [ -f " + source + " ]; then\n" +
+        "export_job=false\nfor argument in \"$@\"; do\n" +
+        "    [ \"$argument\" = export ] && export_job=true\ndone\n" +
+        "if $export_job && [ -f " + source + " ]; then\n" +
         "    " + executable + " \"$@\" || exit $?\n" +
         "    printf x >> " + source + "\n" +
         "else\n    exec " + executable + " \"$@\"\nfi\n");
@@ -814,14 +567,15 @@ private async void verify_direct_rendering (DecoderRegistry registry, ImageSourc
     var gate = Path.build_filename (Environment.get_tmp_dir (), "render-gate");
     var original = yield fixture.file.load_bytes_async (null, null);
     var source = new ImageSource (file);
-    var transform = new RenderOptions ();
-    transform.turns = 1;
     var quoted = Shell.quote (file.get_path ());
     var count = "printf x >> " + Shell.quote (launches) + "\n";
     try {
         yield file.replace_contents_bytes_async (original, null, false, FileCreateFlags.NONE,
             null, null);
-        var pixels = yield registry.render (source, transform, 64);
+        var document = yield registry.open (source);
+        var transform = new ImageCrop (document, PixelRegion (0, 0, document.width, document.height),
+            CropRotation.CLOCKWISE_90);
+        var pixels = yield transform.render_preview (64);
         assert (pixels.width == reference.height && pixels.height == reference.width);
         assert (pixels.stride == pixels.width * 16);
         assert (pixels.bytes.get_size () == (size_t) pixels.stride * pixels.height);
@@ -845,12 +599,17 @@ private async void verify_direct_rendering (DecoderRegistry registry, ImageSourc
         foreach (var mutation in mutations) {
             yield file.replace_contents_bytes_async (original, null, false,
                 FileCreateFlags.NONE, null, null);
+            document = yield registry.open (source);
+            transform = new ImageCrop (document, PixelRegion (0, 0, document.width, document.height),
+                CropRotation.CLOCKWISE_90);
             FileUtils.set_contents (action, count + mutation + "\n");
             try {
-                yield registry.render (source, transform, 64);
+                yield transform.render_preview (64);
                 assert_not_reached ();
             } catch (ImageError.SOURCE_CHANGED error) {
-                assert (error.message == "Image source changed during rendering");
+                // Source changes invalidate an opened selection.
+            } catch (IOError.NOT_FOUND error) {
+                assert (!source.file.query_exists ());
             }
             string attempts;
             FileUtils.get_contents (launches, out attempts);
@@ -862,9 +621,12 @@ private async void verify_direct_rendering (DecoderRegistry registry, ImageSourc
 
         yield file.replace_contents_bytes_async (original, null, false, FileCreateFlags.NONE,
             null, null);
-        FileUtils.set_contents (action, count + "printf '{' > \"$job/image.json\"\n");
+        document = yield registry.open (source);
+        transform = new ImageCrop (document, PixelRegion (0, 0, document.width, document.height),
+            CropRotation.CLOCKWISE_90);
+        FileUtils.set_contents (action, count + "printf '{' > \"$job/output\"\n");
         try {
-            yield registry.render (source, transform, 64);
+            yield transform.render_preview (64);
             assert_not_reached ();
         } catch (ImageError.INVALID_RESPONSE error) {
             // A malformed manifest must retain its classification and bypass fallback.
@@ -879,7 +641,7 @@ private async void verify_direct_rendering (DecoderRegistry registry, ImageSourc
         var cancel = new Cancellable ();
         cancel.cancel ();
         try {
-            yield registry.render (source, transform, 64, null, cancel);
+            yield transform.render_preview (64, cancel);
             assert_not_reached ();
         } catch (IOError.CANCELLED error) {
             // A canceled request must not launch a worker or fall back.
@@ -898,7 +660,7 @@ private async void verify_direct_rendering (DecoderRegistry registry, ImageSourc
         uint previous_timeout = registry.timeout_seconds;
         registry.timeout_seconds = 5;
         try {
-            yield registry.render (source, transform, 64, null, cancel);
+            yield transform.render_preview (64, cancel);
             assert_not_reached ();
         } catch (IOError.CANCELLED error) {
             assert (FileUtils.test (ready, FileTest.EXISTS));
@@ -914,12 +676,12 @@ private async void verify_direct_rendering (DecoderRegistry registry, ImageSourc
 
         var corrupt = new ImageSource (fixture.file.get_parent ().get_child ("corrupt.bin"));
         try {
-            yield registry.render (corrupt, transform, 64);
+            yield registry.open (corrupt);
             assert_not_reached ();
         } catch (ImageError.UNSUPPORTED error) {
             // Keep the established corrupt-fixture classification.
         }
-        pixels = yield registry.render (source, transform, 64);
+        pixels = yield transform.render_preview (64);
         assert (pixels.width == reference.height && pixels.height == reference.width);
         assert (original.compare (yield file.load_bytes_async (null, null)) == 0);
         assert_render_cleanup ();
@@ -930,7 +692,7 @@ private async void verify_direct_rendering (DecoderRegistry registry, ImageSourc
     }
 }
 
-private async void verify_export_source_change (EncoderRegistry encoder, Bytes original,
+private async void verify_export_source_change (ImageConverter encoder, Bytes original,
                                                  File existing) throws Error {
     var temporary = Environment.get_tmp_dir ();
     var file = File.new_for_path (Path.build_filename (temporary, "mutable-export-source.png"));
@@ -944,7 +706,7 @@ private async void verify_export_source_change (EncoderRegistry encoder, Bytes o
             yield file.replace_contents_bytes_async (original, null, false, FileCreateFlags.NONE,
                 null, null);
             try {
-                yield encoder.encode (new ImageSource (file), destination, new ExportOptions ());
+                yield encoder.convert (new ImageSource (file), destination, new ConversionOptions (ImageFormat.PNG));
                 assert_not_reached ();
             } catch (IOError.BUSY error) {
                 assert (error.message == "Image source changed during export");
@@ -972,7 +734,7 @@ private async void verify_export_source_change (EncoderRegistry encoder, Bytes o
     }
 }
 
-private async void verify_export_alias (EncoderRegistry encoder, ImageSource source,
+private async void verify_export_alias (ImageConverter encoder, ImageSource source,
                                         string directory) throws Error {
     var alias_path = Path.build_filename (directory, "source-link");
     assert (FileUtils.symlink (source.file.get_path (), alias_path) == 0);
@@ -982,7 +744,7 @@ private async void verify_export_alias (EncoderRegistry encoder, ImageSource sou
     var before = yield source.file.load_bytes_async (null, null);
     try {
         try {
-            yield encoder.encode (source, alias, new ExportOptions ());
+            yield encoder.convert (source, alias, new ConversionOptions (ImageFormat.PNG));
             assert_not_reached ();
         } catch (IOError.INVALID_ARGUMENT error) {
             assert (error.message.contains ("separate destination"));
@@ -1007,14 +769,11 @@ private async void verify_jxl_export (DecoderRegistry registry, ImageSource sour
     var path = Path.build_filename (directory, "export.jxl");
     var target = File.new_for_path (path);
     try {
-        var options = new ExportOptions ();
-        options.format = "jxl";
-        options.dynamic_range = "preserve";
-        options.bit_depth = 0;
-        options.alpha_mode = "preserve";
-        options.lossless = true;
-        options.metadata = "remove-all";
-        yield new EncoderRegistry ().encode (source, target, options);
+        var options = new ConversionOptions (ImageFormat.JPEG_XL);
+        options.sample_depth = SampleDepth.BIT_32;
+        options.compression = CompressionPolicy.LOSSLESS;
+        options.metadata_policy = MetadataPolicy.REMOVE;
+        yield new ImageConverter ().convert (source, target, options);
         var decoded = yield registry.open (new ImageSource (target));
         assert (decoded.width == reference.width && decoded.height == reference.height);
         assert (decoded.has_alpha);
@@ -1045,13 +804,13 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
     var rgbe = directory.get_child ("linear.hdr");
     var pfm = directory.get_child ("linear.pfm");
     try {
-        var encoder = new EncoderRegistry ();
-        var settings = new ExportOptions ();
-        settings.dynamic_range = "sdr";
-        settings.bit_depth = 0;
-        settings.alpha_mode = "preserve";
-        settings.metadata = "remove-all";
-        yield encoder.encode (source, png, settings);
+        var encoder = new ImageConverter ();
+        var settings = new ConversionOptions (ImageFormat.PNG);
+        settings.dynamic_range = DynamicRangePolicy.SDR;
+        settings.sample_depth = SampleDepth.BIT_16;
+        settings.metadata_policy = MetadataPolicy.REMOVE;
+        settings.color_space = ConversionColorSpace.SRGB;
+        yield encoder.convert (source, png, settings);
         var decoded = yield registry.open (new ImageSource (png));
         assert (!decoded.hdr && decoded.bit_depth == 16 && decoded.has_alpha);
         for (int channel = 0; channel < 4; channel++) {
@@ -1059,17 +818,11 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
                 sample (reference, 16, 8, channel)) < 0.005);
         }
 
-        settings.dynamic_range = "preserve";
-        yield encoder.encode (source, hdr_png, settings);
+        settings.dynamic_range = DynamicRangePolicy.AUTOMATIC;
+        settings.color_space = ConversionColorSpace.SOURCE;
+        yield encoder.convert (source, hdr_png, settings);
         var direct = yield registry.open (new ImageSource (hdr_png));
         var original_hdr = yield registry.open (source);
-        assert (original_hdr.tone_mapping () == ToneMappingMode.AUTOMATIC);
-        var bright_options = new DecodeOptions ();
-        bright_options.set_tone_mapping (ToneMappingMode.BRIGHT);
-        var bright_document = yield registry.open (source, bright_options);
-        bright_options.set_tone_mapping (ToneMappingMode.AUTOMATIC);
-        assert (bright_document.tone_mapping () == ToneMappingMode.BRIGHT);
-        assert (bright_document.tone_mapping () == ToneMappingMode.BRIGHT);
         assert (direct.hdr && direct.bit_depth == 16 && direct.has_alpha);
         for (int channel = 0; channel < 4; channel++) {
             assert (Math.fabs (sample (direct.preview, 16, 8, channel) -
@@ -1079,12 +832,12 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
         foreach (var format in new string[] { "jxl", "tiff" }) {
             var target = directory.get_child ("direct." + format);
             try {
-                settings.format = format;
-                settings.hdr_representation = "pq";
-                settings.profile = "rec2020";
-                settings.bit_depth = 16;
-                settings.lossless = true;
-                yield encoder.encode (source, target, settings);
+                settings = ConversionOptions.for_destination (target);
+                settings.dynamic_range = DynamicRangePolicy.HDR;
+                settings.sample_depth = SampleDepth.BIT_16;
+                settings.metadata_policy = MetadataPolicy.REMOVE;
+                settings.compression = CompressionPolicy.LOSSLESS;
+                yield encoder.convert (source, target, settings);
                 var restored = yield registry.open (new ImageSource (target));
                 assert (restored.hdr && restored.has_alpha && restored.bit_depth == 16);
                 for (int channel = 0; channel < 4; channel++) {
@@ -1100,13 +853,10 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
             foreach (var depth in new int[] { 16, 32 }) {
                 var target = directory.get_child ("linear-texture." + format);
                 try {
-                    settings.format = format;
-                    settings.hdr_representation = "linear";
-                    settings.profile = "linear-srgb";
-                    settings.bit_depth = depth;
-                    settings.compression = "none";
-                    settings.lossless = depth == 32;
-                    yield encoder.encode (source, target, settings);
+                    settings = ConversionOptions.for_destination (target);
+                    settings.sample_depth = (SampleDepth) depth;
+                    settings.metadata_policy = MetadataPolicy.REMOVE;
+                    yield encoder.convert (source, target, settings);
                     var restored = yield registry.open (new ImageSource (target));
                     assert (restored.hdr && restored.has_alpha && restored.bit_depth == depth);
                     for (int channel = 0; channel < 4; channel++) {
@@ -1118,17 +868,15 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
                 }
             }
         }
-        // Exercise explicit linear HDR TIFF storage through the public worker API.
-        foreach (var layout in new string[] { "planar", "tiled" }) {
+        // Exercise ordinary linear HDR TIFF storage through the public worker API.
+        foreach (var layout in new string[] { "deflate", "lzw" }) {
             var target = directory.get_child (layout + ".tiff");
             try {
-                settings.format = "tiff";
-                settings.hdr_representation = "linear";
-                settings.profile = "linear-srgb";
-                settings.bit_depth = 32;
-                settings.compression = layout;
-                settings.lossless = true;
-                yield encoder.encode (source, target, settings);
+                settings = new ConversionOptions (ImageFormat.TIFF);
+                settings.sample_depth = SampleDepth.BIT_32;
+                settings.compression_method = layout == "deflate" ? CompressionMethod.DEFLATE : CompressionMethod.LZW;
+                settings.metadata_policy = MetadataPolicy.REMOVE;
+                yield encoder.convert (source, target, settings);
                 var restored = yield registry.open (new ImageSource (target));
                 assert (restored.hdr && restored.has_alpha && restored.bit_depth == 32);
                 for (int channel = 0; channel < 4; channel++) {
@@ -1139,18 +887,11 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
                 FileUtils.unlink (target.get_path ());
             }
         }
-        settings.compression = "deflate";
-        settings.format = "png";
-        settings.lossless = false;
-        settings.profile = "source";
-        settings.bit_depth = 0;
-        settings.hdr_representation = "pq";
-        settings.mastering_display = "rec2020";
-        settings.mastering_min_nits = 0.0005;
-        settings.mastering_max_nits = 1000;
-        settings.max_cll_nits = 800;
-        settings.max_fall_nits = 200;
-        yield encoder.encode (source, hdr_png, settings);
+        // Use the independently encoded PQ source employed by the installed editable test.
+        FileUtils.set_data (hdr_png.get_path (), Base64.decode (
+            "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGEAIAAAAh95TvAAAABGNJQ1AJEAABTSMj/gAAABhtRENW" +
+            "ikg5CCE0m6oZlgj8PRNAQgCYloAAAAAFmDGlxwAAAAhjTExJAHoSAAAehICsFd0tAAAAEElEQVR4" +
+            "nGNYXk4aZBiJGgB0qqDhczPRgAAAAABJRU5ErkJggg=="));
         var tagged = yield registry.open (new ImageSource (hdr_png));
         var parser = new Json.Parser ();
         parser.load_from_data (tagged.metadata.json);
@@ -1210,94 +951,45 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
         var tagged_tiff = directory.get_child ("tagged-hdr.tiff");
         var restored_png = directory.get_child ("restored-tiff-mastering.png");
         try {
-            var tiff_options = new ExportOptions ();
-            tiff_options.format = "tiff";
-            tiff_options.dynamic_range = "preserve";
-            tiff_options.hdr_representation = "pq";
-            tiff_options.profile = "rec2020";
-            tiff_options.metadata = "remove-all";
-            tiff_options.bit_depth = 16;
-            tiff_options.mastering_display = "rec2020";
-            tiff_options.mastering_min_nits = 0.0005;
-            tiff_options.mastering_max_nits = 1000;
-            tiff_options.max_cll_nits = 800;
-            tiff_options.max_fall_nits = 200;
-            tiff_options.compression = "planar";
-            yield encoder.encode (source, tagged_tiff, tiff_options);
+            var tiff_options = new ConversionOptions (ImageFormat.TIFF);
+            tiff_options.sample_depth = SampleDepth.BIT_16;
+            tiff_options.dynamic_range = DynamicRangePolicy.HDR;
+            yield encoder.convert_document (tagged, tagged_tiff, tiff_options);
             var tiff_document = yield registry.open (new ImageSource (tagged_tiff));
             assert (tiff_document.hdr && tiff_document.source_bit_depth == 16);
             parser.load_from_data (tiff_document.metadata.json);
             var tiff_details = parser.get_root ().get_object ().get_object_member ("image-details");
             assert (tiff_details.get_double_member ("hdr-mastering-max-nits") == 1000);
-            assert (tiff_details.get_double_member ("hdr-max-cll-nits") == 800);
-            assert (tiff_details.get_double_member ("hdr-max-fall-nits") == 200);
-            tiff_options.format = "png";
-            tiff_options.compression = "deflate";
-            tiff_options.mastering_display = "none";
-            tiff_options.mastering_min_nits = 0;
-            tiff_options.mastering_max_nits = 0;
-            tiff_options.max_cll_nits = 0;
-            tiff_options.max_fall_nits = 0;
-            tiff_options.retain_hdr_mastering = true;
-            yield encoder.encode (new ImageSource (tagged_tiff), restored_png, tiff_options);
+            assert (Math.fabs (tiff_details.get_double_member ("hdr-max-cll-nits") - 406) < 5);
+            yield encoder.convert_document (tiff_document, restored_png, new ConversionOptions (ImageFormat.PNG));
             var restored = yield registry.open (new ImageSource (restored_png));
             parser.load_from_data (restored.metadata.json);
-            var retained_details = parser.get_root ().get_object ()
-                .get_object_member ("image-details");
+            var retained_details = parser.get_root ().get_object ().get_object_member ("image-details");
             assert (retained_details.get_double_member ("hdr-mastering-max-nits") == 1000);
-            assert (!retained_details.has_member ("hdr-max-cll-nits"));
+            assert (retained_details.get_double_member ("hdr-max-cll-nits") > 0);
         } finally {
             FileUtils.unlink (tagged_tiff.get_path ());
             FileUtils.unlink (restored_png.get_path ());
         }
-        var measured_png = directory.get_child ("measured.png");
-        try {
-            settings.max_cll_nits = settings.max_fall_nits = -1;
-            yield encoder.encode (new ImageSource (hdr_png), measured_png, settings);
-            var measured = yield registry.open (new ImageSource (measured_png));
-            parser.load_from_data (measured.metadata.json);
-            var light = parser.get_root ().get_object ().get_object_member ("image-details");
-            assert (light.get_double_member ("hdr-max-cll-nits") > 0);
-            assert (light.get_double_member ("hdr-max-fall-nits") > 0);
-            assert (light.get_double_member ("hdr-max-fall-nits") <=
-                light.get_double_member ("hdr-max-cll-nits"));
-        } finally {
-            FileUtils.unlink (measured_png.get_path ());
-        }
-        settings.mastering_display = "none";
-        settings.mastering_min_nits = 0;
-        settings.mastering_max_nits = 0;
-        settings.max_cll_nits = 0;
-        settings.max_fall_nits = 0;
-        var retained_png = directory.get_child ("retained.png");
-        try {
-            settings.retain_hdr_mastering = true;
-            yield encoder.encode (new ImageSource (hdr_png), retained_png, settings);
-            var retained_hdr = yield registry.open (new ImageSource (retained_png));
-            parser.load_from_data (retained_hdr.metadata.json);
-            var retained_details = parser.get_root ().get_object ().get_object_member ("image-details");
-            assert (retained_details.get_double_member ("hdr-mastering-max-nits") == 1000);
-            assert (!retained_details.has_member ("hdr-max-cll-nits"));
-        } finally {
-            settings.retain_hdr_mastering = false;
-            FileUtils.unlink (retained_png.get_path ());
-        }
-        settings.hdr_representation = "legacy";
         var unchanged = yield registry.open (new ImageSource (png));
         assert (unchanged.preview.bytes.compare (decoded.preview.bytes) == 0);
 
-        settings.dynamic_range = "sdr";
-        settings.format = "jpeg";
+        settings = new ConversionOptions (ImageFormat.JPEG);
+        settings.dynamic_range = DynamicRangePolicy.SDR;
         try {
-            yield encoder.encode (source, jpeg, settings);
+            yield encoder.convert (source, jpeg, settings);
             assert_not_reached ();
         } catch (ImageError.EXPORT error) {
             assert (!jpeg.query_exists ());
         }
 
-        settings.format = "png";
-        settings.set_composite_background (0.5, 1.0, 0.0);
-        yield encoder.encode (source, opaque, settings);
+        settings = new ConversionOptions (ImageFormat.PNG);
+        settings.dynamic_range = DynamicRangePolicy.SDR;
+        settings.sample_depth = SampleDepth.BIT_16;
+        settings.alpha_policy = AlphaPolicy.COMPOSITE;
+        settings.color_space = ConversionColorSpace.SRGB;
+        settings.background = CompositeColor (0.5, 1.0, 0.0);
+        yield encoder.convert (source, opaque, settings);
         var flattened = yield registry.open (new ImageSource (opaque));
         assert (!flattened.has_alpha && !flattened.hdr);
         var background = new double[] { 0.2140411405, 1, 0 };
@@ -1307,10 +999,10 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
                 background[channel] * (1 - alpha);
             assert (Math.fabs (sample (flattened.preview, 16, 8, channel) - expected) < 0.005);
         }
-        settings.format = "exr";
-        settings.dynamic_range = "hdr";
-        settings.profile = "linear-srgb";
-        yield encoder.encode (new ImageSource (opaque), exr, settings);
+        settings = new ConversionOptions (ImageFormat.OPEN_EXR);
+        settings.sample_depth = SampleDepth.BIT_32;
+        settings.dynamic_range = DynamicRangePolicy.HDR;
+        yield encoder.convert (new ImageSource (opaque), exr, settings);
         var linear = yield registry.open (new ImageSource (exr));
         assert (linear.bit_depth == 32 && linear.hdr);
         for (int channel = 0; channel < 3; channel++) {
@@ -1322,12 +1014,11 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
         assert (white_parser.get_root ().get_object ().get_object_member ("image-details")
             .get_double_member ("hdr-exr-white-luminance-nits") == 203);
         // PFM retains signed HDR samples. RGBE rejects negatives and keeps positive HDR.
-        settings.dynamic_range = "hdr";
-        settings.alpha_mode = "discard";
+        settings = new ConversionOptions (ImageFormat.RADIANCE_HDR);
+        settings.alpha_policy = AlphaPolicy.DISCARD;
         var original = yield registry.open (source);
-        settings.format = "hdr";
         try {
-            yield encoder.encode (source, rgbe, settings);
+            yield encoder.convert (source, rgbe, settings);
             assert_not_reached ();
         } catch (ImageError.EXPORT error) {
             assert (!rgbe.query_exists ());
@@ -1341,12 +1032,13 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
             new Bytes (positive_bytes));
         foreach (var file in new File[] { rgbe, pfm }) {
             var radiance = file.equal (rgbe);
-            settings.format = radiance ? "hdr" : "pfm";
+            settings = ConversionOptions.for_destination (file);
+            settings.alpha_policy = AlphaPolicy.DISCARD;
             if (radiance) {
                 yield new ImageConverter ().convert_pixels (positive_pixels,
                     ImageDynamicRange.HDR, file, new ConversionOptions (ImageFormat.RADIANCE_HDR));
             } else {
-                yield encoder.encode (source, file, settings);
+                yield encoder.convert (source, file, settings);
             }
             var decoded_hdr = yield registry.open (new ImageSource (file));
             assert (decoded_hdr.hdr && decoded_hdr.bit_depth == 32 && !decoded_hdr.has_alpha);
@@ -1364,7 +1056,6 @@ private async void verify_export_range (DecoderRegistry registry, ImageSource so
         DirUtils.remove (directory.get_path ());
     }
 }
-
 
 private float sample (PixelBuffer pixels, int x, int y, int channel) {
     unowned uint8[] data = pixels.bytes.get_data ();

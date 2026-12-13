@@ -4,53 +4,41 @@ namespace ImageKit {
         private static void write_sequence (string source, string output, EncoderSettings settings)
                                             throws Error {
             var capability = settings.descriptor ();
-            var hdr = settings.output_hdr (false);
+            var hdr = settings.output_hdr ();
             capability.validate_animation (settings, hdr);
             capability.validate_installed (settings);
             if (!capability.uses_sequence_writer () || settings.bit_depth == 0 ||
-                settings.width != 0 || settings.height != 0 || settings.scale != 1 ||
-                settings.get_alpha_policy () != ExportAlphaMode.LEGACY) {
+                settings.get_alpha_policy () != ExportAlphaMode.PRESERVE) {
                 throw new ImageError.EXPORT ("Invalid normalized sequence settings");
             }
             var transfer = hdr && capability.is_direct_hdr (settings) ?
                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16 :
                 settings.color_profile () == EncoderColorProfile.REC2020_SDR && capability.kind != ImageFormat.TIFF ? 14 : 13;
-            if (capability.kind == ImageFormat.TIFF && (settings.has_hdr_metadata () ||
+            if (capability.kind == ImageFormat.TIFF && (settings.measure_hdr_light ||
                 settings.retain_hdr_mastering)) {
-                throw new ImageError.EXPORT ("TIFF HDR metadata must be authored in each staged page");
+                throw new ImageError.EXPORT ("TIFF HDR metadata must be generated in each staged page");
             }
             try {
-                if (capability.id == "heif" && (settings.has_hdr_metadata () ||
+                if (capability.id == "heif" && (settings.measure_hdr_light ||
                     settings.retain_hdr_mastering)) {
                     ImageNative.write_heif_sequence_hdr (source, output + ".heif", settings.bit_depth,
-                        transfer, settings.quality, settings.mastering_mode ().token (),
-                        settings.mastering_min_nits, settings.mastering_max_nits,
-                        settings.max_cll_nits, settings.max_fall_nits, settings.retain_hdr_mastering);
+                        transfer, settings.quality, settings.measure_hdr_light, settings.retain_hdr_mastering);
                     return;
                 }
                 if (capability.id == "avif" && (settings.retain_hdr_mastering ||
-                    settings.mastering_mode () != MasteringDisplay.NONE || settings.measures_hdr_light ())) {
+                    settings.measure_hdr_light)) {
                     ImageNative.write_avif_frames_hdr (source, output + ".avif", settings.bit_depth,
-                        transfer, settings.quality, settings.mastering_mode ().token (),
-                        settings.mastering_min_nits, settings.mastering_max_nits,
-                        settings.max_cll_nits, settings.max_fall_nits, settings.retain_hdr_mastering);
+                        transfer, settings.quality, settings.measure_hdr_light, settings.retain_hdr_mastering);
                     return;
                 }
                 if (settings.retain_hdr_mastering) {
                     ImageNative.write_apng_retaining_mastering (source, output + "." + capability.id,
-                        transfer, settings.compression, settings.max_cll_nits, settings.max_fall_nits);
+                        transfer, settings.compression, settings.measure_hdr_light);
                     return;
                 }
-                if (settings.has_hdr_metadata ()) {
-                    if (capability.id == "avif") {
-                        ImageNative.write_avif_hdr (source, output + ".avif", settings.bit_depth,
-                            transfer, settings.quality, settings.max_cll_nits, settings.max_fall_nits);
-                        return;
-                    }
+                if (settings.measure_hdr_light) {
                     ImageNative.write_apng_hdr (source, output + "." + capability.id,
-                        transfer, settings.compression, settings.mastering_mode ().token (),
-                        settings.mastering_min_nits, settings.mastering_max_nits,
-                        settings.max_cll_nits, settings.max_fall_nits);
+                        transfer, settings.compression, settings.measure_hdr_light);
                     return;
                 }
                 ImageNative.write_sequence_metadata (source, output + "." + capability.id,
@@ -66,57 +54,30 @@ namespace ImageKit {
         private static void write_collection (string source, string output, EncoderSettings settings)
                                                throws Error {
             var capability = settings.descriptor ();
-            var hdr = settings.output_hdr (false);
+            var hdr = settings.output_hdr ();
             capability.validate_collection (settings, hdr);
             if (!capability.uses_collection_writer () || settings.bit_depth == 0 ||
-                settings.width != 0 || settings.height != 0 || settings.scale != 1 ||
-                settings.get_alpha_policy () != ExportAlphaMode.LEGACY ||
+                settings.get_alpha_policy () != ExportAlphaMode.PRESERVE ||
                 !ImageNative.collection_available (capability.id)) {
                 throw new ImageError.EXPORT ("Invalid normalized collection settings");
             }
-            var advanced = EncoderLayouts.uses_advanced_collection (capability, settings, hdr);
-            var transfer = hdr && capability.kind != ImageFormat.OPEN_EXR && !advanced ?
+            var transfer = hdr ?
                 capability.representation (settings) == HdrRepresentation.HLG ? 18 : 16 :
                 settings.color_profile () == EncoderColorProfile.REC2020_SDR ? 14 : 13;
-            if (settings.metadata_mode () == ExportMetadataMode.COMPATIBLE) {
+            if (settings.metadata_mode () == ExportMetadataMode.PRESERVE) {
                 ImageNative.write_collection_descriptive (source, output + "." + capability.id,
-                    capability.id, settings.bit_depth, transfer, settings.quality,
-                    settings.mastering_mode ().token (), settings.mastering_min_nits,
-                    settings.mastering_max_nits, settings.max_cll_nits, settings.max_fall_nits,
+                    capability.id, settings.bit_depth, transfer, settings.quality, settings.measure_hdr_light,
                     settings.retain_hdr_mastering);
                 return;
             }
-            if (settings.has_hdr_metadata () || settings.retain_hdr_mastering) {
+            if (settings.measure_hdr_light || settings.retain_hdr_mastering) {
                 ImageNative.write_collection_hdr (source, output + "." + capability.id,
-                    capability.id, settings.bit_depth, transfer, settings.quality,
-                    settings.mastering_mode ().token (), settings.mastering_min_nits,
-                    settings.mastering_max_nits, settings.max_cll_nits, settings.max_fall_nits,
+                    capability.id, settings.bit_depth, transfer, settings.quality, settings.measure_hdr_light,
                     settings.retain_hdr_mastering);
                 return;
-            }
-            var collection_id = capability.kind == ImageFormat.KTX2 &&
-                settings.compression in new string[] { "zlib", "zstd" } ?
-                "ktx2-" + settings.compression : capability.id;
-            if ((capability.kind == ImageFormat.DDS || capability.kind == ImageFormat.KTX ||
-                capability.kind == ImageFormat.KTX2) &&
-                settings.compression in new string[] { "bc1", "bc2", "bc3", "bc4", "bc5",
-                    "bc4-snorm", "bc5-snorm" }) {
-                collection_id = capability.id + "-" + settings.compression;
-            }
-            if (EncoderLayouts.uses_icon_collection_profile (capability, settings) ||
-                EncoderLayouts.uses_basis (capability, settings) ||
-                EncoderLayouts.supercompressed_block (capability, settings) != "" ||
-                EncoderLayouts.texture_outer_compression (capability, settings) != "") {
-                collection_id = capability.id + "-" + settings.compression;
-            }
-            if (collection_id == "ktx2-none-zstd" || collection_id == "ktx2-none-zlib") {
-                collection_id = "ktx2" + EncoderLayouts.texture_outer_compression (capability, settings);
-            }
-            if (advanced) {
-                collection_id = EncoderLayouts.advanced_collection_id (capability, settings);
             }
             ImageNative.write_collection (source, output + "." + capability.id,
-                collection_id, settings.bit_depth, transfer, settings.quality, settings.lossless);
+                capability.id, settings.bit_depth, transfer, settings.quality, settings.lossless);
         }
 
         /**
@@ -124,6 +85,9 @@ namespace ImageKit {
          */
         internal void run (WorkerOperation operation, string source, string output, string request_path,
                            string edge_argument) throws Error {
+            if (operation == WorkerOperation.UNKNOWN) {
+                throw new IOError.INVALID_ARGUMENT ("Unknown worker operation");
+            }
             if (operation == WorkerOperation.CODECS) {
                 FileUtils.set_contents (output, ImageNative.codec_catalog_json ());
                 return;
@@ -135,116 +99,64 @@ namespace ImageKit {
             string json;
             FileUtils.get_contents (request_path, out json);
             var request = WorkerRequest.deserialize (json);
-            var options = request.processing_decode;
-            if ((request.version == 14 || request.version == 15) &&
-                !operation.supports_still_export ()) {
-                throw new ImageError.DECODE ("Gain-map profiles require a still export");
-            }
-            if (operation == WorkerOperation.FRAME_TIMING || operation == WorkerOperation.FRAME_TIMING_HEIF) {
-                if (request.version != 1 || edge_argument != "0" ||
-                    request.selection_mode () != ExportSelection.NONE || options.page != 0 ||
-                    request.sequence_frames != 0 || !request.transform.is_default ()) {
+            var options = request.options;
+            var input = request.input_mode ();
+            request.validate_route (operation, FileUtils.test ("/metadata-source", FileTest.IS_REGULAR));
+            if (operation == WorkerOperation.FRAME_TIMING) {
+                if (request.selection_mode () != ExportSelection.NONE || edge_argument != "0" ||
+                    options.page != 0 ||
+                    options.sequence_frames != 0 || !request.transform.is_default ()) {
                     throw new ImageError.DECODE ("Invalid frame timing request");
                 }
-                var timing = ImageNative.frame_timing (source, operation == WorkerOperation.FRAME_TIMING_HEIF);
+                var timing = ImageNative.frame_timing (source, request.heif_timing);
                 if (timing == null) {
                     throw new ImageError.UNSUPPORTED ("No container-only frame timing available");
                 }
                 FileUtils.set_contents (output, timing);
                 return;
             }
-            if (operation == WorkerOperation.EXPORT_APNG_RANGE) {
-                if (request.selection_mode () != ExportSelection.RANGE || edge_argument != "0") {
+            if (operation.is_export () && request.selection_mode () == ExportSelection.RANGE) {
+                if (edge_argument != "0") {
                     throw new ImageError.EXPORT ("Invalid APNG range operation");
                 }
                 ApngRangeWriter.write (source, output, request);
                 return;
             }
-            if (request.selection_mode () == ExportSelection.RANGE) {
-                throw new ImageError.EXPORT ("Range selection requires APNG range export");
-            }
-            var sequence_frame = operation == WorkerOperation.EXPORT_SEQUENCE_FRAME;
+            var sequence_frame = request.stage_frame;
             if (sequence_frame) {
                 var format = request.processing_options.descriptor ();
-                var collection_stage = EncoderLayouts.uses_advanced_collection (format, request.processing_options,
-                    request.processing_options.output_hdr (false)) ||
-                    EncoderLayouts.uses_icon_collection_profile (format, request.processing_options);
-                if (!(request.selection_mode () in new ExportSelection[] { ExportSelection.FRAME, ExportSelection.PAGE }) ||
-                    edge_argument != "0" || (request.processing_options.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
+                if (edge_argument != "0" || (request.processing_options.metadata_mode () != ExportMetadataMode.REMOVE_ALL &&
                         !request.processing_options.retain_page_metadata &&
                         !(request.selection_mode () == ExportSelection.PAGE && format.kind == ImageFormat.PNG &&
-                          request.processing_options.metadata_mode () == ExportMetadataMode.COMPATIBLE) &&
+                          request.processing_options.metadata_mode () == ExportMetadataMode.PRESERVE) &&
                         !(request.selection_mode () == ExportSelection.FRAME && format.kind == ImageFormat.PNG &&
                           format.preserves_sequence_hdr (request.processing_options,
-                              request.processing_options.output_hdr (false)))) ||
-                    (!collection_stage &&
-                        !(request.processing_options.format in new string[] { "png", "tiff", "exr" }))) {
+                              request.processing_options.output_hdr ()))) ||
+                    !(request.processing_options.format in new string[] { "png", "tiff" })) {
                     throw new ImageError.EXPORT ("Invalid sequence frame request");
                 }
-                operation = WorkerOperation.EXPORT;
             }
-            if (operation == WorkerOperation.EXPORT_ANIMATION) {
-                if (!(request.selection_mode () in new ExportSelection[] {
-                    ExportSelection.ANIMATION,
-                    ExportSelection.SEQUENCE,
-                    ExportSelection.COLLECTION
-                }) ||
-                    edge_argument != "0" ||
-                    options.page != 0 || request.sequence_frames != 0 ||
+            if (operation.is_export () && request.is_complete_document ()) {
+                if (edge_argument != "0" || options.page != 0 || options.sequence_frames != 0 ||
                     !request.transform.is_default ()) {
-                    throw new ImageError.EXPORT ("Invalid animation export request");
+                    throw new ImageError.EXPORT ("Invalid complete-document export request");
                 }
-                if (request.selection_mode () == ExportSelection.COLLECTION) {
-                    write_collection (source, output, request.processing_options);
-                } else if (request.selection_mode () == ExportSelection.SEQUENCE) {
-                    var settings = request.processing_options;
-                    var format = settings.descriptor ();
-                    if (format.supports_animation_metadata () && settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL) {
-                        if (FileUtils.test ("/metadata-source", FileTest.IS_REGULAR)) {
-                            write_sequence ("/metadata-source", output, settings);
-                            // Read global tags only when a source with verified global scope was bound.
-                            var metadata = FallbackMetadata.read_animation (source, output, settings.metadata_mode ());
-                            metadata.write (output + "." + format.id, settings);
-                        } else if (format.preserves_sequence_hdr (settings, settings.output_hdr (false))) {
-                            write_sequence (source, output, settings);
-                        } else {
-                            throw new ImageError.EXPORT ("Missing private animation staging stream");
-                        }
-                    } else {
-                        write_sequence (source, output, settings);
-                    }
-                } else {
-                    var settings = request.processing_options;
-                    var format = settings.descriptor ();
-                    if (format.kind == ImageFormat.WEBP && settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL) {
-                        if (!FileUtils.test ("/metadata-source", FileTest.IS_REGULAR)) {
-                            throw new ImageError.EXPORT ("Missing private animation staging stream");
-                        }
-                        AnimationWriter.write ("/metadata-source", output, settings);
-                        var metadata = FallbackMetadata.read_animation (source, output, settings.metadata_mode ());
-                        metadata.write (output + ".webp", settings, null, true);
-                    } else {
-                        AnimationWriter.write (source, output, settings);
-                    }
-                }
+                write_complete_document (source, output, request);
                 return;
             }
-            if (request.selection_mode () == ExportSelection.ANIMATION || request.selection_mode () == ExportSelection.SEQUENCE ||
-                request.selection_mode () == ExportSelection.COLLECTION ||
-                (request.selection_mode () != ExportSelection.NONE && operation != WorkerOperation.EXPORT)) {
-                throw new ImageError.EXPORT ("Image selection requires a source export");
-            }
             int edge = int.parse (edge_argument);
-            if (edge < 0 || edge > 4096) {
+            if (edge < 0 || edge > 4096 || edge.to_string () != edge_argument) {
                 throw new IOError.INVALID_ARGUMENT ("Invalid output edge");
             }
-            if (request.selection_mode () != ExportSelection.NONE &&
-                (edge != 0 || options.raw_preview_only || options.sdr_presentation)) {
+            if (operation.is_export () && edge != 0) {
+                throw new ImageError.EXPORT ("Conversion requires original pixels");
+            }
+            if (request.selection_mode () != ExportSelection.NONE && options.sdr_presentation) {
                 throw new ImageError.EXPORT ("Selected image export requires original pixels");
             }
             if (operation == WorkerOperation.IMPORT_RASTER &&
-                (edge != 0 || options.raw_preview_only || options.sdr_presentation ||
-                 request.transform.rotation () != CropRotation.NONE || request.transform.flip_x ||
+                (edge != 0 || options.sdr_presentation ||
+                 request.transform.rotation != CropRotation.NONE || request.transform.flip_x ||
                  request.transform.flip_y)) {
                 throw new IOError.INVALID_ARGUMENT ("Raster import requires exact untransformed source rows");
             }
@@ -257,7 +169,7 @@ namespace ImageKit {
                 return;
             }
             if (operation == WorkerOperation.CAPTURE_EDITABLE_METADATA) {
-                if (edge_argument != "0" || options.page != 0 || request.sequence_frames != 0 ||
+                if (edge_argument != "0" || options.page != 0 || options.sequence_frames != 0 ||
                     request.selection_mode () != ExportSelection.NONE || !request.transform.is_default ()) {
                     throw new ImageError.DECODE ("Invalid editable metadata capture request");
                 }
@@ -275,12 +187,11 @@ namespace ImageKit {
                 FileUtils.set_contents (output, MetadataReader.color_probe (source));
                 return;
             }
-            if (operation == WorkerOperation.EXPORT_EDITABLE) {
+            if (operation.is_export () && input == WorkerInput.EDITABLE_RASTER) {
                 write_editable (source, output, request, edge);
                 return;
             }
-            if (operation == WorkerOperation.EXPORT || operation == WorkerOperation.EXPORT_BUFFER ||
-                operation == WorkerOperation.EXPORT_STAGED) {
+            if (operation.is_export ()) {
                 var encoding = request.processing_options;
                 if (encoding == null) {
                     throw new ImageError.EXPORT ("Missing export options");
@@ -288,20 +199,9 @@ namespace ImageKit {
                 encoding.validate ();
                 var capability = encoding.descriptor ();
                 capability.validate_installed (encoding);
-                if (encoding.format == "exr" && encoding.compression == "source-channels") {
-                    if (operation != WorkerOperation.EXPORT || edge != 0 || !request.transform.is_default () ||
-                        request.selection_mode () == ExportSelection.FRAME || options.raw_preview_only ||
-                        options.sdr_presentation || encoding.range_mode () == ExportRangeMode.SDR) {
-                        throw new ImageError.EXPORT ("OpenEXR source-channel copy requires unchanged native input");
-                    }
-                    // Resolve only for validation: automatic depth means retain original channel types.
-                    capability.resolve (encoding, true);
-                    ImageNative.exr_copy_part (source, output + ".exr", options.page);
-                    return;
-                }
                 // Perfect JPEG transforms operate on coefficients before pixel decoding.
                 if ((encoding.retain_page_metadata || encoding.retain_hdr_mastering) &&
-                    operation != WorkerOperation.EXPORT) {
+                    input != WorkerInput.SOURCE) {
                     throw new ImageError.EXPORT ("Source metadata requires native source export");
                 }
                 if (capability.is_coefficient_export (encoding)) {
@@ -309,8 +209,7 @@ namespace ImageKit {
                         throw new ImageError.EXPORT (
                             "JPEG coefficient export cannot select a frame or additional page");
                     }
-                    if (operation == WorkerOperation.EXPORT_BUFFER ||
-                        operation == WorkerOperation.EXPORT_STAGED) {
+                    if (input != WorkerInput.SOURCE) {
                         throw new ImageError.EXPORT (
                             "JPEG coefficient export requires the original JPEG");
                     }
@@ -319,16 +218,14 @@ namespace ImageKit {
                     return;
                 }
             }
-            if (operation == WorkerOperation.EXPORT_BUFFER || operation == WorkerOperation.EXPORT_STAGED) {
-                resolve_export (request, request.hdr_hint == 1);
-                var staged = operation == WorkerOperation.EXPORT_STAGED;
+            if (operation.is_export () && input != WorkerInput.SOURCE) {
+                resolve_export (request, options.source_hdr == 1);
+                var staged = input == WorkerInput.FALLBACK_RASTER;
                 var file_backed = !staged && validate_buffer (source, request);
-                if (!staged && (edge != 0 ||
-                    request.processing_options.metadata_mode () != ExportMetadataMode.REMOVE_ALL)) {
+                if (!staged && request.processing_options.metadata_mode () != ExportMetadataMode.REMOVE_ALL) {
                     throw new ImageError.EXPORT ("Invalid canonical raster export request");
                 }
-                if (staged && (edge != 0 || options.page != 0 || request.sequence_frames != 0 ||
-                    !FileUtils.test ("/metadata-source", FileTest.IS_REGULAR))) {
+                if (staged && (options.page != 0 || options.sequence_frames != 0)) {
                     throw new ImageError.EXPORT ("Invalid staged export request");
                 }
                 var image = ImageProcessor.render_image (staged || file_backed ?
@@ -357,7 +254,7 @@ namespace ImageKit {
                     }
                     write_staged_metadata (image, output, request, metadata);
                 } else {
-                    write_export (image, output, request, request.hdr_hint == 1);
+                    write_export (image, output, request, options.source_hdr == 1);
                 }
                 return;
             }
@@ -366,15 +263,15 @@ namespace ImageKit {
             var transform = request.transform;
             bool forward_rows = (operation == WorkerOperation.DECODE || operation == WorkerOperation.TILE ||
                 operation == WorkerOperation.IMPORT_RASTER) &&
-                transform.rotation () == CropRotation.NONE && !transform.flip_y;
+                transform.rotation == CropRotation.NONE && !transform.flip_y;
             try {
-                probe = ImageInspector.inspect_and_prepare_pixels (source, request.hdr_hint,
-                    options.page, out prepared, request.sequence_frames, forward_rows);
+                probe = ImageInspector.inspect_and_prepare_pixels (source, options.source_hdr,
+                    options.page, out prepared, options.sequence_frames, forward_rows);
             } catch (Error error) {
-                throw classify_source_error (operation, error);
+                throw classify_source_error (operation, request, error);
             }
             if (operation == WorkerOperation.PROBE) {
-                MetadataReader.update_probe_metadata (source, options, request.hdr_hint, probe, prepared);
+                MetadataReader.update_probe_metadata (source, options, probe, prepared);
                 FileUtils.set_contents (output, probe.serialize ());
                 return;
             }
@@ -398,10 +295,47 @@ namespace ImageKit {
             }
         }
 
+        /** Assembles a complete document from its validated private staging stream. */
+        private void write_complete_document (string source, string output, WorkerRequest request) throws Error {
+            if (request.selection_mode () == ExportSelection.COLLECTION) {
+                write_collection (source, output, request.processing_options);
+            } else if (request.selection_mode () == ExportSelection.SEQUENCE) {
+                var settings = request.processing_options;
+                var format = settings.descriptor ();
+                if (format.supports_animation_metadata () && settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL) {
+                    if (FileUtils.test ("/metadata-source", FileTest.IS_REGULAR)) {
+                        write_sequence ("/metadata-source", output, settings);
+                        // Read global tags only when a source with verified global scope was bound.
+                        var metadata = FallbackMetadata.read_animation (source, output, settings.metadata_mode ());
+                        metadata.write (output + "." + format.id, settings);
+                    } else if (format.preserves_sequence_hdr (settings, settings.output_hdr ())) {
+                        write_sequence (source, output, settings);
+                    } else {
+                        throw new ImageError.EXPORT ("Missing private animation staging stream");
+                    }
+                } else {
+                    write_sequence (source, output, settings);
+                }
+            } else {
+                var settings = request.processing_options;
+                var format = settings.descriptor ();
+                if (format.kind == ImageFormat.WEBP && settings.metadata_mode () != ExportMetadataMode.REMOVE_ALL) {
+                    if (!FileUtils.test ("/metadata-source", FileTest.IS_REGULAR)) {
+                        throw new ImageError.EXPORT ("Missing private animation staging stream");
+                    }
+                    AnimationWriter.write ("/metadata-source", output, settings);
+                    var metadata = FallbackMetadata.read_animation (source, output, settings.metadata_mode ());
+                    metadata.write (output + ".webp", settings, null, true);
+                } else {
+                    AnimationWriter.write (source, output, settings);
+                }
+            }
+        }
+
         /** Rejects a mismatched or unavailable frame/page before starting the encoder. */
         private void validate_selection (WorkerRequest request, ImageProbe probe) throws Error {
             var frame = request.selection_mode () == ExportSelection.FRAME;
-            if (frame != probe.animated || request.processing_decode.page >= probe.pages ||
+            if (frame != probe.animated || request.options.page >= probe.pages ||
                 (probe.timed_sequence && !probe.animated)) {
                 throw new ImageError.EXPORT ("The requested image selection is unavailable");
             }
@@ -413,8 +347,8 @@ namespace ImageKit {
         }
 
         /** Marks only eligible source-stage failures, never encoder or transform failures. */
-        private Error classify_source_error (WorkerOperation operation, Error error) {
-            if (operation == WorkerOperation.EXPORT) {
+        private Error classify_source_error (WorkerOperation operation, WorkerRequest request, Error error) {
+            if (request.allows_source_fallback (operation)) {
                 if (error is ImageError.UNSUPPORTED) {
                     return new ExportSourceError.UNSUPPORTED ("%s", error.message);
                 }
@@ -454,23 +388,22 @@ namespace ImageKit {
         /** Encodes an editable raster using only its bounded, sanitized import snapshot. */
         private void write_editable (string source, string output, WorkerRequest request, int edge) throws Error {
             var settings = request.processing_options;
-            var options = request.processing_decode;
-            if (edge != 0 || options.page != 0 || request.sequence_frames != 0 ||
+            var options = request.options;
+            if (edge != 0 || options.page != 0 || options.sequence_frames != 0 ||
                 request.selection_mode () != ExportSelection.NONE || !request.transform.is_default () ||
-                !(request.hdr_hint in new int[] { 0, 1 }) ||
+                !(options.source_hdr in new int[] { 0, 1 }) ||
                 !(settings.metadata_mode () in new ExportMetadataMode[] {
-                    ExportMetadataMode.COMPATIBLE, ExportMetadataMode.REMOVE_ALL }) ||
-                settings.has_hdr_metadata () ||
+                    ExportMetadataMode.PRESERVE, ExportMetadataMode.REMOVE_ALL }) ||
+                settings.measure_hdr_light ||
                 settings.retain_hdr_mastering || settings.retain_page_metadata ||
-                settings.descriptor ().is_coefficient_export (settings) ||
-                settings.compression == "source-channels") {
+                settings.descriptor ().is_coefficient_export (settings)) {
                 throw new ImageError.EXPORT ("Invalid editable raster export policy");
             }
             bool staged = ImageNative.validate_staged_pixels (source) == 1;
             if (!staged && ImageNative.validate_canonical_pixels (source) != 1) {
                 throw new ImageError.CORRUPT ("Invalid editable raster transport");
             }
-            resolve_export (request, request.hdr_hint == 1);
+            resolve_export (request, options.source_hdr == 1);
             settings = request.processing_options;
             var image = staged ? ImageNative.read_staged_pixels (source) : ImageNative.read_pixels (source);
             string icc, mastering;
@@ -478,15 +411,15 @@ namespace ImageKit {
             var metadata = FallbackMetadata.load_editable ("/metadata-source", out icc,
                 out mastering, out light);
             if (settings.color_profile () == EncoderColorProfile.SOURCE && icc != "" &&
-                request.hdr_hint == 0 && !settings.hdr) {
+                options.source_hdr == 0 && !settings.hdr) {
                 var profile = Base64.decode (icc);
                 if (Base64.encode (profile) != icc || !ImageNative.restore_editable_icc (image, profile)) {
                     throw new ImageError.COLOR_PROFILE ("Invalid retained editable ICC profile");
                 }
             }
             var capability = settings.descriptor ();
-            var retain_hdr = request.hdr_hint == 1 && settings.hdr &&
-                settings.metadata_mode () == ExportMetadataMode.COMPATIBLE &&
+            var retain_hdr = options.source_hdr == 1 && settings.hdr &&
+                settings.metadata_mode () == ExportMetadataMode.PRESERVE &&
                 capability.is_direct_hdr (settings) && capability.kind in new ImageFormat[] {
                     ImageFormat.PNG, ImageFormat.TIFF, ImageFormat.HEIF, ImageFormat.AVIF
                 };
@@ -508,14 +441,14 @@ namespace ImageKit {
                                             bool measure_light = false) throws Error {
             var settings = request.processing_options;
             if (settings.metadata_mode () == ExportMetadataMode.REMOVE_ALL) {
-                write_export (image, output, request, request.hdr_hint == 1);
+                write_export (image, output, request, request.options.source_hdr == 1);
                 return;
             }
             var encoding = settings.snapshot ();
             encoding.set_metadata_mode (ExportMetadataMode.REMOVE_ALL);
             encoding.retain_hdr_mastering = retain_mastering;
             if (measure_light) {
-                encoding.max_cll_nits = encoding.max_fall_nits = -1;
+                encoding.measure_hdr_light = true;
             }
             request.processing_options = encoding;
             string? donor = null;
@@ -524,7 +457,7 @@ namespace ImageKit {
                     settings.format in new string[] { "png", "jxl", "heif", "avif", "uhdr" }) {
                     donor = metadata.prepare_donor (output, settings);
                 }
-                write_export (image, output, request, request.hdr_hint == 1, null, -1,
+                write_export (image, output, request, request.options.source_hdr == 1, null, -1,
                     retain_mastering ? image : null, donor);
                 metadata.write (output + "." + encoding.output_extension (), settings, donor);
             } finally {
@@ -539,7 +472,7 @@ namespace ImageKit {
         private bool validate_buffer (string source, WorkerRequest request) throws Error {
             var staged = ImageNative.validate_staged_pixels (source) == 1;
             if (request.selection_mode () != ExportSelection.NONE || request.options.page != 0 ||
-                request.sequence_frames != 0 || !(request.hdr_hint in new int[] { 0, 1 }) ||
+                request.options.sequence_frames != 0 || !(request.options.source_hdr in new int[] { 0, 1 }) ||
                 (!staged && ImageNative.validate_canonical_pixels (source) != 1)) {
                 throw new ImageError.CORRUPT ("Invalid canonical raster buffer");
             }
@@ -552,8 +485,8 @@ namespace ImageKit {
                                     throws Error {
             var image = ImageProcessor.render_image (staged ? ImageNative.read_staged_pixels (source) :
                 ImageNative.read_pixels (source), request.transform, edge);
-            if (request.processing_decode.sdr_presentation) {
-                image = ToneMapper.map (image, request.processing_decode.tone_mapping ());
+            if (request.options.sdr_presentation) {
+                image = ToneMapper.map (image);
             }
             ImageNative.write_pixels (image, output);
         }
@@ -562,7 +495,7 @@ namespace ImageKit {
         private void process_source (WorkerOperation operation, string source, string output,
                                      WorkerRequest request, int edge, ImageProbe probe,
                                      Vips.Image? prepared, bool sequence_frame) throws Error {
-            var options = request.processing_decode;
+            var options = request.options;
             bool page_color = false;
             if (operation == WorkerOperation.EXPORT) {
                 var encoding = request.processing_options;
@@ -570,48 +503,41 @@ namespace ImageKit {
                 page_color = sequence_frame && request.selection_mode () == ExportSelection.PAGE &&
                     descriptor.kind == ImageFormat.TIFF &&
                     encoding.color_profile () == EncoderColorProfile.SOURCE &&
-                    !encoding.output_hdr (probe.hdr) &&
-                    !EncoderLayouts.uses_precision_layout (descriptor, encoding);
+                    !encoding.output_hdr () &&
+                    !descriptor.uses_precision_layout (encoding);
                 resolve_export (request, probe.hdr);
             }
-            if (operation == WorkerOperation.THUMBNAIL && probe.raw) {
-                options.raw_preview_only = options.raw_preview_first;
-            }
+            var raw_preview = operation == WorkerOperation.THUMBNAIL && probe.raw;
             Vips.Image input;
             try {
-                input = prepared ?? ImageInspector.open_pixels (source, probe, options);
+                input = prepared ?? ImageInspector.open_pixels (source, probe, options.page, raw_preview);
             } catch (Error e) {
-                if (operation != WorkerOperation.THUMBNAIL || !options.raw_preview_only) {
-                    throw classify_source_error (operation, e);
+                if (!raw_preview) {
+                    throw classify_source_error (operation, request, e);
                 }
-                options.raw_preview_only = false;
-                input = ImageInspector.open_pixels (source, probe, options);
+                raw_preview = false;
+                input = ImageInspector.open_pixels (source, probe, options.page, raw_preview);
             }
             Vips.Image oriented;
             ImageProcessor.check (Vips.autorot (input, out oriented, null));
             probe.width = oriented.width ();
             probe.height = oriented.height ();
             probe.has_alpha = input.has_alpha ();
-            if (options.raw_preview_only && probe.raw) {
+            if (raw_preview) {
                 probe.depth = input.format () == 2 || input.format () == 3 ? 16 : 8;
                 probe.embedded_preview = true;
                 probe.region = false;
                 probe.loader = "LibRaw embedded preview";
             }
             if (operation == WorkerOperation.DECODE) {
-                MetadataReader.update_probe_metadata (source, options, request.hdr_hint, probe, prepared);
+                MetadataReader.update_probe_metadata (source, options, probe, prepared);
             }
             if (probe.vector && edge > 0) {
                 // Resolve the same integer source rectangle as raster export.
-                var crop = request.transform;
-                int x, y, width, height;
-                ImageProcessor.resolve_crop (crop, probe.width, probe.height,
-                    out x, out y, out width, out height);
-                input = ImageNative.svg_region (source, (double) x / probe.width,
-                    (double) y / probe.height, (double) width / probe.width,
-                    (double) height / probe.height, probe.width, probe.height, edge);
-                request.transform.crop_x = request.transform.crop_y = 0;
-                request.transform.crop_width = request.transform.crop_height = 1;
+                var region = request.transform.resolve_region (probe.width, probe.height);
+                input = ImageNative.svg_region (source, region.x, region.y, region.width,
+                    region.height, probe.width, probe.height, edge);
+                request.transform.region = null;
             }
             var image = ImageProcessor.render_image (input, request.transform, edge);
             if (operation == WorkerOperation.EXPORT) {
@@ -631,23 +557,19 @@ namespace ImageKit {
                         output + "." + capability.id, settings, probe.hdr);
                     return;
                 }
-                var descriptive = settings.metadata_mode () in new ExportMetadataMode[] {
-                    ExportMetadataMode.REMOVE_GPS,
-                    ExportMetadataMode.REMOVE_IDENTIFYING,
-                    ExportMetadataMode.COMPATIBLE
-                } && !settings.retain_page_metadata;
+                var descriptive = settings.metadata_mode () == ExportMetadataMode.PRESERVE && !settings.retain_page_metadata;
                 // Automatically retain verified mastering data on compatible direct HDR
                 // destinations. Old content-light measurements do not describe edited pixels.
-                var automatic_mastering = settings.metadata_mode () == ExportMetadataMode.COMPATIBLE && settings.hdr &&
+                var automatic_mastering = settings.metadata_mode () == ExportMetadataMode.PRESERVE && settings.hdr &&
                     probe.hdr && capability.is_direct_hdr (settings) &&
                     settings.format in new string[] { "png", "tiff", "heif", "avif" } &&
-                    settings.mastering_mode () == MasteringDisplay.NONE && !settings.retain_page_metadata &&
+                    !settings.retain_page_metadata &&
                     !settings.retain_hdr_mastering && ImageNative.has_mastering_payload (input);
                 // Old light measurements cannot describe transformed output samples.
-                var automatic_light = !sequence_frame && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE &&
+                var automatic_light = !sequence_frame && settings.metadata_mode () == ExportMetadataMode.PRESERVE &&
                     settings.hdr && probe.hdr && capability.is_direct_hdr (settings) &&
                     settings.format in new string[] { "png", "tiff", "heif", "avif" } &&
-                    settings.max_cll_nits == 0 && settings.max_fall_nits == 0 &&
+                    !settings.measure_hdr_light &&
                     !settings.retain_page_metadata &&
                     ExportEngine.has_source_light (input);
                 if (settings.retain_page_metadata || settings.retain_hdr_mastering ||
@@ -672,7 +594,7 @@ namespace ImageKit {
                     FallbackMetadata? metadata = null;
                     string? donor = null;
                     var item_stage = sequence_frame && request.selection_mode () == ExportSelection.PAGE &&
-                        settings.format == "png" && settings.metadata_mode () == ExportMetadataMode.COMPATIBLE;
+                        settings.format == "png" && settings.metadata_mode () == ExportMetadataMode.PRESERVE;
                     if (descriptive) {
                         metadata = FallbackMetadata.read_selected (source, output, probe,
                             options.page, settings.metadata_mode ());
@@ -692,7 +614,7 @@ namespace ImageKit {
                     encoding.retain_page_metadata = false;
                     encoding.retain_hdr_mastering = settings.retain_hdr_mastering || automatic_mastering;
                     if (automatic_light) {
-                        encoding.max_cll_nits = encoding.max_fall_nits = -1;
+                        encoding.measure_hdr_light = true;
                     }
                     request.processing_options = encoding;
                     try {
@@ -704,8 +626,7 @@ namespace ImageKit {
                         var target = output + "." + encoding.output_extension ();
                         if (settings.retain_page_metadata) {
                             var before = ImageNative.metadata_color_identity (target);
-                            ImageNative.transfer_tiff_metadata (source, options.page, target,
-                                settings.metadata_mode ().token ());
+                            ImageNative.transfer_tiff_metadata (source, options.page, target);
                             if (before != ImageNative.metadata_color_identity (target)) {
                                 throw new ImageError.EXPORT ("TIFF metadata changed output color or geometry");
                             }
@@ -743,7 +664,7 @@ namespace ImageKit {
                 write_thumbnail (image, output, request, probe.hdr);
             } else {
                 if (probe.hdr && options.sdr_presentation) {
-                    image = ToneMapper.map (image, options.tone_mapping ());
+                    image = ToneMapper.map (image);
                 }
                 ImageNative.write_pixels (image, output);
                 if (operation == WorkerOperation.DECODE) {
@@ -755,7 +676,7 @@ namespace ImageKit {
         /** Produces a thumbnail in the desktop cache-compatible format. */
         private void write_thumbnail (Vips.Image input, string output, WorkerRequest request,
                                       bool hdr) throws Error {
-            var image = hdr ? ToneMapper.map (input, request.processing_decode.tone_mapping ()) : input;
+            var image = hdr ? ToneMapper.map (input) : input;
             Vips.Image srgb;
             ImageProcessor.check (Vips.colorspace (image, out srgb, 22, null));
             ImageNative.tag_srgb (srgb);

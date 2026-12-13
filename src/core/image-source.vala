@@ -1,4 +1,4 @@
-[CCode (gir_namespace = "ImageKit", gir_version = "5.0")]
+[CCode (gir_namespace = "ImageKit", gir_version = "6.0")]
 namespace ImageKit {
     /** The original file or GVfs URI. The decoder receives a read-only mount. */
     public sealed class ImageSource : Object {
@@ -82,11 +82,6 @@ namespace ImageKit {
         public static async ImageSource from_bytes (Bytes bytes,
             Cancellable? cancel = null) throws Error {
             return yield from_stream (new MemoryInputStream.from_bytes (bytes), cancel);
-        }
-
-        /** Rejects files that are unsuitable for safe native decoder access. */
-        internal async void validate_regular (Cancellable stop) throws Error {
-            yield query_regular_info (FileAttribute.STANDARD_TYPE, stop);
         }
 
         /** Returns a source-identity stamp for detecting changes during operations. */

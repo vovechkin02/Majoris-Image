@@ -92,8 +92,6 @@ static void prepare_hdr(GTask *task, gpointer object, gpointer data, GCancellabl
     GBytes *input = data;
     ImagePresentationEncoding encoding = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(task),
         "imagekit-presentation-encoding"));
-    ImagePresentationTone tone = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(task),
-        "imagekit-presentation-tone"));
     gsize size = 0;
     const void *source = g_bytes_get_data(input, &size);
     if (g_task_return_error_if_cancelled(task)) {
@@ -110,7 +108,7 @@ static void prepare_hdr(GTask *task, gpointer object, gpointer data, GCancellabl
                                 "Cannot allocate HDR presentation samples");
         return;
     }
-    if (!image_presentation_convert_with_tone(source, output, size, encoding, tone,
+    if (!image_presentation_convert_rgba(source, output, size, encoding,
         conversion_canceled, stop)) {
         g_free(output);
         if (!g_task_return_error_if_cancelled(task)) {
@@ -122,24 +120,15 @@ static void prepare_hdr(GTask *task, gpointer object, gpointer data, GCancellabl
     g_task_return_pointer(task, g_bytes_new_take(output, size), (GDestroyNotify)g_bytes_unref);
 }
 
-/** Starts cancellable color conversion with the selected tone-mapping placement. */
-void image_presentation_prepare_with_tone_async(GBytes *input, int encoding, int tone,
+/** Starts cancellable color conversion using automatic tone mapping. */
+void image_presentation_prepare_async(GBytes *input, int encoding,
     GCancellable *stop, GAsyncReadyCallback callback, gpointer data)
 {
     GTask *task = g_task_new(NULL, stop, callback, data);
     g_task_set_task_data(task, g_bytes_ref(input), (GDestroyNotify)g_bytes_unref);
     g_object_set_data(G_OBJECT(task), "imagekit-presentation-encoding", GINT_TO_POINTER(encoding));
-    g_object_set_data(G_OBJECT(task), "imagekit-presentation-tone", GINT_TO_POINTER(tone));
     g_task_run_in_thread(task, prepare_hdr);
     g_object_unref(task);
-}
-
-/** Starts cancellable color conversion using automatic tone mapping. */
-void image_presentation_prepare_async(GBytes *input, int encoding, GCancellable *stop,
-    GAsyncReadyCallback callback, gpointer data)
-{
-    image_presentation_prepare_with_tone_async(input, encoding, IMAGE_TONE_AUTOMATIC,
-        stop, callback, data);
 }
 
 /** Retains the original asynchronous PQ entry point. */

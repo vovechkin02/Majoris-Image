@@ -7,6 +7,7 @@
 #include <tiffio.h>
 
 #include "tiff-compression.h"
+#include "tiff-metadata.h"
 
 /** Creates and reopens a real RGB TIFF with exact unsigned or floating-point rows. */
 static void verify_samples(const char *path, uint16_t method, unsigned depth)
@@ -53,6 +54,56 @@ static void verify_samples(const char *path, uint16_t method, unsigned depth)
     TIFFClose(file);
 }
 
+/** Writes one small TIFF page with an independent description and optional artist. */
+static void write_metadata_page(TIFF *file, const char *description, const char *artist)
+{
+    uint8_t pixel = 73;
+    assert(TIFFSetField(file, TIFFTAG_IMAGEWIDTH, 1U));
+    assert(TIFFSetField(file, TIFFTAG_IMAGELENGTH, 1U));
+    assert(TIFFSetField(file, TIFFTAG_BITSPERSAMPLE, 8));
+    assert(TIFFSetField(file, TIFFTAG_SAMPLESPERPIXEL, 1));
+    assert(TIFFSetField(file, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISBLACK));
+    assert(TIFFSetField(file, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG));
+    assert(TIFFSetField(file, TIFFTAG_ROWSPERSTRIP, 1U));
+    assert(TIFFSetField(file, TIFFTAG_IMAGEDESCRIPTION, description));
+    if (artist) {
+        assert(TIFFSetField(file, TIFFTAG_ARTIST, artist));
+    }
+    assert(TIFFWriteScanline(file, &pixel, 0, 0) == 1);
+    assert(TIFFWriteDirectory(file));
+}
+
+/** Verifies bounded selected-page metadata transfer without changing raster samples. */
+static void verify_page_metadata(const char *source)
+{
+    char target[] = "/tmp/imagekit-tiff-metadata-XXXXXX";
+    int descriptor = mkstemp(target);
+    assert(descriptor >= 0 && !close(descriptor));
+    TIFF *file = TIFFOpen(source, "w");
+    assert(file);
+    write_metadata_page(file, "First page", "First artist");
+    write_metadata_page(file, "Second page", NULL);
+    TIFFClose(file);
+    file = TIFFOpen(target, "w");
+    assert(file);
+    write_metadata_page(file, "Stale description", "Stale artist");
+    TIFFClose(file);
+    assert(!image_tiff_transfer_page_metadata(source, 100001, target));
+    assert(!image_tiff_transfer_page_metadata(source, 1, source));
+    assert(image_tiff_transfer_page_metadata(source, 1, target));
+    file = TIFFOpen(target, "r");
+    assert(file && TIFFLastDirectory(file));
+    char *description = NULL;
+    char *artist = NULL;
+    uint8_t pixel = 0;
+    assert(TIFFGetField(file, TIFFTAG_IMAGEDESCRIPTION, &description));
+    assert(!strcmp(description, "Second page"));
+    assert(!TIFFGetField(file, TIFFTAG_ARTIST, &artist));
+    assert(TIFFReadScanline(file, &pixel, 0, 0) == 1 && pixel == 73);
+    TIFFClose(file);
+    assert(!unlink(target));
+}
+
 /** Verifies compression selection, exact tags, and lossless sample round trips. */
 int main(void)
 {
@@ -80,6 +131,7 @@ int main(void)
     assert(!image_tiff_compression_from_wire(-1));
     assert(!image_tiff_compression_from_wire(2));
     assert(!image_tiff_compression_from_wire(99));
+    verify_page_metadata(path);
     assert(!unlink(path));
     return 0;
 }

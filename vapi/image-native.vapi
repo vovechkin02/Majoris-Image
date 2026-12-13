@@ -14,33 +14,16 @@ namespace ImageNative {
     public int validate_staged_pixels (string path);
     [CCode (cname = "image_codec_exr_image")]
     public Vips.Image exr_image (string path, int page) throws GLib.Error;
-    /** Copies the selected original EXR part with all channels and windows intact. */
-    [CCode (cname = "image_codec_exr_copy_part")]
-    public bool exr_copy_part (string source, string target, int page) throws GLib.Error;
     [CCode (cname = "image_codec_image_details")]
     public string image_details (Vips.Image image);
     [CCode (cname = "image_codec_svg_region")]
-    public Vips.Image svg_region (string path, double x, double y, double width, double height,
+    public Vips.Image svg_region (string path, int x, int y, int width, int height,
         int source_width, int source_height, int size) throws GLib.Error;
     /** Reads the supported embedded PNG gain-map representation. */
     [CCode (cname = "image_codec_png_gain_map_read")]
     public Vips.Image? png_gain_map_read (string path) throws GLib.Error;
-    /** Writes the requested PNG gain-map profile. */
-    [CCode (cname = "image_codec_png_gain_map_write")]
-    public bool png_gain_map_write (Vips.Image image, string path, int transfer,
-        int channels) throws GLib.Error;
-    [CCode (cname = "image_codec_jxl_gain_map_available")]
-    public bool jxl_gain_map_available ();
     [CCode (cname = "image_codec_jxl_gain_map_read")]
     public Vips.Image? jxl_gain_map_read (string path) throws GLib.Error;
-    [CCode (cname = "image_codec_jxl_gain_map_write")]
-    public bool jxl_gain_map_write (Vips.Image image, string path) throws GLib.Error;
-    [CCode (cname = "image_codec_jxl_gain_map_write_profile")]
-    public bool jxl_gain_map_write_profile (Vips.Image image, string path, bool hdr_base,
-        bool rgb_map) throws GLib.Error;
-    [CCode (cname = "image_codec_jxl_gain_map_write_hlg")]
-    public bool jxl_gain_map_write_hlg (Vips.Image image, string path, bool rgb_map)
-        throws GLib.Error;
     [CCode (cname = "image_codec_jxl_encode")]
     public bool jxl_encode (Vips.Image image, string path, int depth, int quality,
         bool lossless) throws GLib.Error;
@@ -83,26 +66,25 @@ namespace ImageNative {
     [CCode (cname = "image_codec_direct_hdr_write_policy")]
     public bool direct_hdr_write_policy (Vips.Image image, string path, string format, int depth,
         int transfer, double white_nits, double peak_nits, int quality, int compression,
-        bool lossless, string policy, string display, double mastering_min,
-        double mastering_max, int max_cll, int max_fall) throws GLib.Error;
+        bool lossless, string policy, bool measure_light) throws GLib.Error;
     /** Writes direct HDR with validated source mastering metadata. */
     [CCode (cname = "image_codec_direct_hdr_write_retaining_mastering")]
     public bool direct_hdr_write_retaining_mastering (Vips.Image image, string path,
         string format, int depth, int transfer, double white_nits, double peak_nits,
         int quality, int compression, bool lossless, string policy, string source,
-        int max_cll, int max_fall) throws GLib.Error;
+        bool measure_light) throws GLib.Error;
     /** Writes direct HDR with mastering metadata from the selected HEIF/AVIF item. */
     [CCode (cname = "image_codec_direct_hdr_write_retaining_item_mastering")]
     public bool direct_hdr_write_retaining_item_mastering (Vips.Image image, string path,
         string format, int depth, int transfer, double white_nits, double peak_nits,
         int quality, int compression, bool lossless, string policy, string source, int page,
-        int max_cll, int max_fall) throws GLib.Error;
+        bool measure_light) throws GLib.Error;
     /** Retains mastering metadata from the original native-decoded frame. */
     [CCode (cname = "image_codec_direct_hdr_write_retaining_frame_mastering")]
     public bool direct_hdr_write_retaining_frame_mastering (Vips.Image image, string path,
         string format, int depth, int transfer, double white_nits, double peak_nits,
         int quality, int compression, bool lossless, string policy, Vips.Image frame,
-        int max_cll, int max_fall) throws GLib.Error;
+        bool measure_light) throws GLib.Error;
     /** Reads a direct PQ/HLG JPEG XL still or returns null for other representations. */
     [CCode (cname = "image_codec_jxl_direct_read")]
     public Vips.Image? direct_jxl_read (string path) throws GLib.Error;
@@ -121,7 +103,7 @@ namespace ImageNative {
     [CCode (cname = "image_codec_annotate_png_hdr")]
     public bool annotate_png_hdr (Vips.Image image, string path) throws GLib.Error;
     [CCode (cname = "image_codec_ultra_encode")]
-    public bool ultra_encode (Vips.Image image, string path, int format,
+    public bool ultra_encode (Vips.Image image, string path,
         int quality) throws GLib.Error;
     [CCode (cname = "image_codec_convert_profile")]
     public Vips.Image convert_profile (Vips.Image linear, string profile,
@@ -164,10 +146,6 @@ namespace ImageNative {
     /** Reads the maximum JPEG 2000 source component precision without decoding pixels. */
     [CCode (cname = "image_jp2_sample_depth")]
     public uint jp2_sample_depth (string path);
-    /** Writes explicit SDR JPEG 2000 or SDR/linear HDR TIFF sample layouts. */
-    [CCode (cname = "image_codec_precision_write")]
-    public bool precision_write (Vips.Image image, string target, string format, int depth,
-        string layout) throws GLib.Error;
     /** Writes explicit JPEG 2000 samples using the requested quality and reversibility. */
     [CCode (cname = "image_codec_precision_write_quality")]
     public bool precision_write_quality (Vips.Image image, string target, string format,
@@ -192,13 +170,11 @@ namespace ImageNative {
     /** Writes a direct HDR collection with verified static metadata on every item. */
     [CCode (cname = "image_codec_write_collection_hdr")]
     public bool write_collection_hdr (string source, string target, string format, int depth,
-        int transfer, int quality, string display, double minimum, double maximum,
-        int cll, int fall, bool retain_mastering) throws GLib.Error;
+        int transfer, int quality, bool measure_light, bool retain_mastering) throws GLib.Error;
     /** Writes independent HEIF/AVIF descriptive tags with optional HDR metadata. */
     [CCode (cname = "image_codec_write_collection_descriptive")]
     public bool write_collection_descriptive (string source, string target, string format,
-        int depth, int transfer, int quality, string display, double minimum, double maximum,
-        int cll, int fall, bool retain_mastering) throws GLib.Error;
+        int depth, int transfer, int quality, bool measure_light, bool retain_mastering) throws GLib.Error;
     /** Inspects PNG animation controls beyond the MIME sniff prefix. */
     [CCode (cname = "image_codec_probe_apng")]
     public int probe_apng (string source, out int count, out int loops, out int transfer,
@@ -221,19 +197,19 @@ namespace ImageNative {
     public Vips.Image? read_jxl_sequence_known (string source, int page, int count, out int status);
     /** Checks the compiled gain-map encoder container capability. */
     [CCode (cname = "image_codec_gain_map_encoder_available")]
-    public bool gain_map_encoder_available (int format);
+    public bool gain_map_encoder_available ();
     [CCode (cname = "image_codec_to_linear")]
     public Vips.Image to_linear (Vips.Image image) throws GLib.Error;
     /** Uses the shared, demand-driven SDR tone-mapping pixel kernel. */
     [CCode (cname = "image_codec_tone_map")]
-    public Vips.Image tone_map (Vips.Image image, int mode) throws GLib.Error;
+    public Vips.Image tone_map (Vips.Image image) throws GLib.Error;
     /** Maps to a known destination gamut while retaining canonical working RGB. */
     [CCode (cname = "image_codec_tone_map_for_primaries")]
-    public Vips.Image tone_map_for_primaries (Vips.Image image, int mode, int primaries)
+    public Vips.Image tone_map_for_primaries (Vips.Image image, int primaries)
         throws GLib.Error;
     /** Maps in the resolved encoder ICC gamut while retaining working pixels. */
     [CCode (cname = "image_codec_tone_map_for_profile")]
-    public Vips.Image tone_map_for_profile (Vips.Image image, int mode, string profile)
+    public Vips.Image tone_map_for_profile (Vips.Image image, string profile)
         throws GLib.Error;
     [CCode (cname = "image_codec_raw_info")]
     public string raw_info (string source);
@@ -298,7 +274,7 @@ namespace ImageNative {
         [CCode (array_length_type = "size_t")] uint8[] payload);
     /** Transfers selected TIFF page-local descriptive metadata. */
     [CCode (cname = "image_codec_transfer_tiff_metadata")]
-    public bool transfer_tiff_metadata (string source, int page, string target, string policy)
+    public bool transfer_tiff_metadata (string source, int page, string target)
                                         throws GLib.Error;
     /** Preserves original PNG mastering metadata without copying stale content-light values. */
     [CCode (cname = "image_codec_retain_hdr_mastering")]
@@ -325,31 +301,25 @@ namespace ImageNative {
         int transfer, int quality, bool lossless, string compression, bool retain_metadata,
         bool automatic_hdr)
         throws GLib.Error;
-    /** Writes explicit global static metadata into the final direct HDR APNG container. */
+    /** Writes measured global content light into the final direct HDR APNG container. */
     [CCode (cname = "image_codec_write_apng_hdr")]
-    public bool write_apng_hdr (string source, string target, int transfer, string compression,
-        string display, double minimum, double maximum, int cll, int fall) throws GLib.Error;
+    public bool write_apng_hdr (string source, string target, int transfer,
+        string compression, bool measure_light) throws GLib.Error;
     /** Reports the qualified AVIF sequence content-light capability. */
     [CCode (cname = "image_codec_avif_sequence_hdr_available")]
     public bool avif_sequence_hdr_available ();
-    /** Writes explicit content-light metadata into the final AVIF animation. */
-    [CCode (cname = "image_codec_write_avif_hdr")]
-    public bool write_avif_hdr (string source, string target, int depth, int transfer,
-        int quality, int cll, int fall) throws GLib.Error;
     /** Writes independent standard AVIF sample-description HDR metadata. */
     [CCode (cname = "image_codec_write_avif_frames_hdr")]
     public bool write_avif_frames_hdr (string source, string target, int depth, int transfer,
-        int quality, string display, double minimum, double maximum, int cll, int fall,
-        bool retain_mastering) throws GLib.Error;
+        int quality, bool measure_light, bool retain_mastering) throws GLib.Error;
     /** Writes independent standard HEIF sample-description HDR metadata. */
     [CCode (cname = "image_codec_write_heif_sequence_hdr")]
     public bool write_heif_sequence_hdr (string source, string target, int depth, int transfer,
-        int quality, string display, double minimum, double maximum, int cll, int fall,
-        bool retain_mastering) throws GLib.Error;
+        int quality, bool measure_light, bool retain_mastering) throws GLib.Error;
     /** Retains common source mastering metadata across staged HDR PNG frames. */
     [CCode (cname = "image_codec_write_apng_retaining_mastering")]
     public bool write_apng_retaining_mastering (string source, string target, int transfer,
-        string compression, int cll, int fall) throws GLib.Error;
+        string compression, bool measure_light) throws GLib.Error;
     /** Returns descriptive metadata from the selected TIFF directory. */
     [CCode (cname = "image_codec_tiff_page_details")]
     public string tiff_page_details (string source, int page) throws GLib.Error;

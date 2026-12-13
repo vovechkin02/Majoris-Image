@@ -11,9 +11,6 @@ namespace ImageKit {
                 color.alpha < 0 || color.alpha > 1) {
                 return false;
             }
-            if (!format.has_alpha () && color.alpha != 1) {
-                return false;
-            }
             if (format == PixelFormat.RGBA16F) {
                 return Math.fabs (color.red) <= HALF_MAX &&
                     Math.fabs (color.green) <= HALF_MAX && Math.fabs (color.blue) <= HALF_MAX;
@@ -39,10 +36,10 @@ namespace ImageKit {
         }
 
         /** Reads integer sRGB8 channels using the precomputed canonical transfer values. */
-        internal static PixelColor read_srgb8 (uint8[] data, int offset, bool has_alpha,
+        internal static PixelColor read_srgb8 (uint8[] data, int offset,
                                                 float[] values) {
             return PixelColor (values[data[offset]], values[data[offset + 1]],
-                values[data[offset + 2]], has_alpha ? data[offset + 3] / 255.0f : 1.0f);
+                values[data[offset + 2]], data[offset + 3] / 255.0f);
         }
 
         /** Encodes and rounds an already validated linear channel to integer sRGB. */
@@ -120,18 +117,16 @@ namespace ImageKit {
         /** Reads one packed pixel as a canonical straight-alpha sample. */
         internal static PixelColor read (PixelFormat format, uint8[] data, int offset) {
             switch (format) {
-                case PixelFormat.RGB8:
                 case PixelFormat.RGBA8:
                     return PixelColor (decode_srgb (data[offset] / 255.0),
                         decode_srgb (data[offset + 1] / 255.0),
                         decode_srgb (data[offset + 2] / 255.0),
-                        format.has_alpha () ? data[offset + 3] / 255.0f : 1.0f);
-                case PixelFormat.RGB16:
+                        data[offset + 3] / 255.0f);
                 case PixelFormat.RGBA16:
                     return PixelColor (decode_srgb (read_word (data, offset) / 65535.0),
                         decode_srgb (read_word (data, offset + 2) / 65535.0),
                         decode_srgb (read_word (data, offset + 4) / 65535.0),
-                        format.has_alpha () ? read_word (data, offset + 6) / 65535.0f : 1.0f);
+                        read_word (data, offset + 6) / 65535.0f);
                 case PixelFormat.RGBA16F:
                     return PixelColor (decode_half (read_word (data, offset)),
                         decode_half (read_word (data, offset + 2)),
@@ -146,23 +141,17 @@ namespace ImageKit {
         /** Stores a validated canonical sample in the selected packed representation. */
         internal static void write (PixelFormat format, uint8[] data, int offset, PixelColor color) {
             switch (format) {
-                case PixelFormat.RGB8:
                 case PixelFormat.RGBA8:
                     data[offset] = (uint8) encode_srgb (color.red, 255);
                     data[offset + 1] = (uint8) encode_srgb (color.green, 255);
                     data[offset + 2] = (uint8) encode_srgb (color.blue, 255);
-                    if (format.has_alpha ()) {
-                        data[offset + 3] = (uint8) Math.round (color.alpha * 255.0);
-                    }
+                    data[offset + 3] = (uint8) Math.round (color.alpha * 255.0);
                     break;
-                case PixelFormat.RGB16:
                 case PixelFormat.RGBA16:
                     write_word (data, offset, encode_srgb (color.red, 65535));
                     write_word (data, offset + 2, encode_srgb (color.green, 65535));
                     write_word (data, offset + 4, encode_srgb (color.blue, 65535));
-                    if (format.has_alpha ()) {
-                        write_word (data, offset + 6, (uint16) Math.round (color.alpha * 65535.0));
-                    }
+                    write_word (data, offset + 6, (uint16) Math.round (color.alpha * 65535.0));
                     break;
                 case PixelFormat.RGBA16F:
                     write_word (data, offset, encode_half (color.red));

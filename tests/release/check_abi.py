@@ -1,4 +1,4 @@
-"""Check ABI 5 SONAMEs, dependencies and the approved symbol baseline."""
+"""Check ABI 6 SONAMEs, dependencies and the approved symbol baseline."""
 
 import argparse
 import re
@@ -8,15 +8,39 @@ from pathlib import Path
 
 GLYCIN_ONLY = {
     "image_discover_glycin_loaders",
-    "image_glycin_pixels_async",
     "image_glycin_pixels_finish",
-    "image_glycin_pixels_profile_async",
+    "image_glycin_region_pixels_async",
     "image_mime_matches",
 }
 
 
 RETIRED_PREFIXES = (
+    "image_glycin_pixels_async",
+    "image_glycin_pixels_profile_async",
+    "image_glycin_stage_crop_async",
+    "image_kit_decoder_backend_",
+    "image_kit_decoder_registry_register_backend",
+    "image_kit_decoder_registry_installed_codecs",
+    "image_kit_image_converter_convert_source",
+    "image_kit_image_converter_convert_complete_document",
+    "image_kit_image_converter_convert_mutable_region",
+    "image_kit_image_crop_export_to",
+    "image_kit_image_crop_create_recipe",
+    "image_kit_image_crop_create_geometry",
+    "image_kit_image_converter_plan",
+    "image_kit_image_converter_supported_",
+    "image_kit_image_converter_supports_quality",
+    "image_kit_conversion_options_supported_",
+    "image_kit_conversion_options_supports_",
+    "image_kit_decode_options_get_raw_preview_",
+    "image_kit_decode_options_set_raw_preview_",
     "image_kit_decode_options_get_tone_mode",
+    "image_kit_decode_options_get_tone_policy",
+    "image_kit_decode_options_set_tone_policy",
+    "image_kit_decode_options_set_tone_mapping",
+    "image_kit_decode_options_tone_mapping",
+    "image_kit_image_document_tone_mapping",
+    "image_kit_tone_mapping_mode_",
     "image_kit_decode_options_set_tone_mode",
     "image_kit_image_document_get_tone_mode",
     "image_kit_export_options_",
@@ -30,6 +54,35 @@ RETIRED_PREFIXES = (
     "image_kit_decoder_registry_render",
     "image_kit_image_document_render_edit",
     "image_kit_image_view_export_still",
+    "image_kit_image_view_export_image",
+    "image_kit_image_view_set_document",
+    "image_kit_image_view_configure_playback",
+    "image_kit_image_view_set_playback",
+    "image_kit_image_view_get_playback_",
+    "image_kit_image_view_get_scroll_zoom_mode",
+    "image_kit_image_view_set_scroll_zoom_mode",
+    "image_kit_image_view_get_minimum_zoom",
+    "image_kit_image_view_set_minimum_zoom",
+    "image_kit_image_view_get_maximum_zoom",
+    "image_kit_image_view_set_maximum_zoom",
+    "image_kit_image_view_get_decoder",
+    "image_kit_image_view_get_presentation_diagnostic",
+    "image_kit_image_view_rotate_clockwise",
+    "image_kit_image_view_rotate_counterclockwise",
+    "image_kit_crop_guide_",
+    "image_kit_scroll_zoom_mode_",
+    "image_kit_playback_loop_mode_",
+    "image_kit_image_crop_view_get_crop_guide",
+    "image_kit_image_crop_view_set_guide",
+    "image_kit_image_crop_view_get_show_guides",
+    "image_kit_image_crop_view_set_show_guides",
+    "image_kit_image_crop_view_get_crop",
+    "image_kit_image_crop_view_set_crop",
+    "image_kit_image_crop_view_get_output_size",
+    "image_kit_image_canvas_get_show_pixel_grid",
+    "image_kit_image_canvas_set_show_pixel_grid",
+    "image_kit_image_canvas_refresh",
+    "image_kit_pixel_format_has_alpha",
     "image_kit_decode_options_get_icc_",
     "image_kit_decode_options_set_icc_",
     "image_kit_motion_photo_", "image_kit_media_clip_",
@@ -44,7 +97,8 @@ RETIRED_PREFIXES = (
 # These types are implementation contracts, not part of the installed facade.
 PRIVATE_TYPES = frozenset({
     "ExportOptions", "RenderOptions", "EncoderRegistry", "EncoderSettings",
-    "EncoderFormat", "EncoderLayouts", "DecodeSettings", "WorkerRequest",
+    "EncoderFormat", "EncoderLayouts", "DecodeSettings", "WorkerRequest", "ToneMappingMode", "DecoderBackend",
+    "CropGuide", "PlaybackLoopMode", "ScrollZoomMode",
 })
 
 
@@ -54,12 +108,12 @@ def check_public_bindings(prefix: Path) -> None:
         ("majoris-image-1", "ImageKit", {"ConversionOptions", "ImageConverter", "DecodeOptions"}),
         ("majoris-image-gtk4-1", "ImageKitGtk", {"ImageView", "ImageCropView", "ImageCanvas"}),
     ):
-        gir = prefix / "share/gir-1.0" / f"{namespace}-5.0.gir"
+        gir = prefix / "share/gir-1.0" / f"{namespace}-6.0.gir"
         vapi = prefix / "share/vala/vapi" / f"{stem}.vapi"
         header = prefix / "include" / stem / f"{stem.removesuffix('-1')}.h"
         root = ET.parse(gir).getroot()
         ns = root.find("{http://www.gtk.org/introspection/core/1.0}namespace")
-        if ns is None or ns.get("name") != namespace or ns.get("version") != "5.0":
+        if ns is None or ns.get("name") != namespace or ns.get("version") != "6.0":
             raise ValueError(f"Incorrect installed GIR namespace: {gir}")
         names = {node.get("name") for node in ns}
         if not required <= names or names & PRIVATE_TYPES:
@@ -72,13 +126,18 @@ def check_public_bindings(prefix: Path) -> None:
         types = set(re.findall(r"\b(?:class|struct|interface|enum)\s+(\w+)", declarations))
         if not required <= types or types & PRIVATE_TYPES:
             raise ValueError(f"Unexpected public type inventory: {vapi}")
+        if re.search(
+            r"\b(?:convert_source|convert_complete_document|convert_mutable_region|export_to|create_geometry)\s*\(",
+            declarations,
+        ):
+            raise ValueError(f"Retired conversion method in public VAPI: {vapi}")
         identifiers = set(re.findall(r"\bimage_kit_[a-zA-Z0-9_]+\b", header.read_text()))
         if any(name.startswith(RETIRED_PREFIXES) for name in identifiers):
             raise ValueError(f"Retired public C identifier: {header}")
         header_types = set(re.findall(r"\bImageKit(?:Gtk)?([A-Z]\w*)\b", header.read_text()))
         if header_types & PRIVATE_TYPES:
             raise ValueError(f"Private type in public C header: {header}")
-    print("Installed ABI 5 GIR, VAPI and C header scope verified")
+    print("Installed ABI 6 GIR, VAPI and C header scope verified")
 
 
 def command(*args: str | Path) -> str:
@@ -107,7 +166,7 @@ def check(
         raise SystemExit(f"Empty ABI baseline: {baseline}")
     if missing := expected - actual:
         raise SystemExit(
-            f"{library}: missing ABI 5 exports: {', '.join(sorted(missing))}"
+            f"{library}: missing ABI 6 exports: {', '.join(sorted(missing))}"
         )
     if unexpected := {name for name in actual if name.startswith(RETIRED_PREFIXES)}:
         raise SystemExit(f"{library}: retired exports present: {', '.join(sorted(unexpected))}")
@@ -125,9 +184,9 @@ def main() -> int:
     parser.add_argument("--bindings-prefix", type=Path)
     args = parser.parse_args()
     tests = Path(__file__).resolve().parent
-    core_soname = "libmajoris-image.so.5"
+    core_soname = "libmajoris-image.so.6"
     optional = GLYCIN_ONLY if args.without_glycin else frozenset()
-    dependencies = check(args.core, core_soname, tests / "abi5-core.symbols", optional)
+    dependencies = check(args.core, core_soname, tests / "abi6-core.symbols", optional)
     if args.without_glycin and any(
         name.startswith("libglycin") for name in dependencies
     ):
@@ -136,10 +195,10 @@ def main() -> int:
         raise SystemExit("GTK or GDK leaked into the headless library")
     if args.gtk:
         needed = check(
-            args.gtk, "libmajoris-image-gtk4.so.5", tests / "abi5-gtk.symbols"
+            args.gtk, "libmajoris-image-gtk4.so.6", tests / "abi6-gtk.symbols"
         )
         if core_soname not in needed:
-            raise SystemExit("The GTK4 library does not link ABI 5 of the core")
+            raise SystemExit("The GTK4 library does not link ABI 6 of the core")
     if args.bindings_prefix is not None:
         check_public_bindings(args.bindings_prefix)
     return 0

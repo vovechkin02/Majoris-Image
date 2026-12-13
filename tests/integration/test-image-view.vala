@@ -16,9 +16,9 @@ private void verify_transform_notifications (ImageView view) {
     ulong zoom_handler = view.notify["zoom"].connect (() => {
         zoom_changes++;
     });
-    view.fit_mode = FitMode.WIDTH;
-    assert (transforms == 1 && observed_mode == FitMode.WIDTH);
-    assert (observed_zoom == (double) view.get_width () / view.image_width);
+    view.zoom_to (1.5);
+    assert (transforms == 1 && observed_mode == FitMode.CUSTOM);
+    assert (observed_zoom == 1.5);
     int fitted_zoom_changes = zoom_changes;
     view.zoom_to (2.5, view.get_width () / 3.0, view.get_height () / 3.0);
     assert (transforms == 2 && observed_mode == FitMode.CUSTOM && observed_zoom == 2.5);
@@ -33,7 +33,7 @@ private void verify_transform_notifications (ImageView view) {
     view.thaw_notify ();
     view.actual_size ();
     assert (transforms == 4 && zoom_changes == fitted_zoom_changes + 3);
-    view.rotate_clockwise ();
+    view.rotate (CropRotation.CLOCKWISE_90);
     view.flip_horizontal ();
     assert (transforms == 6 && zoom_changes == fitted_zoom_changes + 3);
     view.reset_view ();
@@ -108,21 +108,16 @@ private async void verify_crop_export (Gtk.Box parent, File source, File animati
         var document = view.document;
         assert (document != null && document.width == 24 && document.height == 16);
         crop.constrain_ratio (1);
-        int x, y, width, height;
-        assert (crop.get_crop (out x, out y, out width, out height));
-        assert (width == 16 && height == 16 && x == 4 && y == 0);
+        var region = crop.get_region ();
+        assert (region.width == 16 && region.height == 16 && region.x == 4 && region.y == 0);
         crop.constrain_ratio (0);
         crop.set_region (PixelRegion (3, 4, 10, 6));
-        crop.set_guide (CropGuide.CENTER);
-        assert (crop.crop_guide == CropGuide.CENTER);
-        crop.set_guide (CropGuide.QUARTERS);
-        assert (crop.crop_guide == CropGuide.QUARTERS);
         view.zoom_to (32);
         view.pan_by (32, -24);
-        view.rotate_clockwise ();
+        view.rotate (CropRotation.CLOCKWISE_90);
         view.flip_horizontal ();
-        assert (crop.get_crop (out x, out y, out width, out height));
-        assert (x == 3 && y == 4 && width == 10 && height == 6);
+        region = crop.get_region ();
+        assert (region.x == 3 && region.y == 4 && region.width == 10 && region.height == 6);
         var typed_crop = crop.capture_crop ();
         assert (typed_crop.document == document && typed_crop.width == 6 &&
             typed_crop.height == 10 && typed_crop.rotation == CropRotation.CLOCKWISE_90 &&
@@ -130,7 +125,7 @@ private async void verify_crop_export (Gtk.Box parent, File source, File animati
         var typed_pixels = yield typed_crop.render_pixels ();
         assert (typed_pixels.width == 6 && typed_pixels.height == 10);
         try {
-            crop.set_crop (23, 0, 2, 1);
+            crop.set_region (PixelRegion (23, 0, 2, 1));
             assert_not_reached ();
         } catch (IOError.INVALID_ARGUMENT error) {
             // An invalid rectangle leaves the current selection unchanged.
@@ -139,7 +134,7 @@ private async void verify_crop_export (Gtk.Box parent, File source, File animati
             "crop-export.png"));
         var typed_options = new ConversionOptions (ImageFormat.PNG);
         typed_options.metadata_policy = MetadataPolicy.REMOVE;
-        yield typed_crop.export_to (target, typed_options);
+        yield new ImageConverter ().convert_crop (typed_crop, target, typed_options);
         var exported = yield new DecoderRegistry ().open (new ImageSource (target));
         assert (exported.width == 6 && exported.height == 10);
         // CW rotation followed by display-horizontal flip transposes the selected rectangle.
@@ -153,8 +148,8 @@ private async void verify_crop_export (Gtk.Box parent, File source, File animati
             }
         }
         crop.cancel_edit ();
-        assert (crop.get_crop (out x, out y, out width, out height));
-        assert (x == 0 && y == 0 && width == 24 && height == 16);
+        region = crop.get_region ();
+        assert (region.x == 0 && region.y == 0 && region.width == 24 && region.height == 16);
         // The selected source is captured with its frame index, not the original animation.
         yield view.load_file (animation);
         yield view.seek_frame (1);
@@ -245,11 +240,12 @@ async void verify_view_lifecycle_and_navigation (ImageView view, ImageView other
     verify_transform_notifications (view);
     var window = (Gtk.Window) view.get_root ();
     int old_width = view.get_width ();
-    view.fit_mode = FitMode.WIDTH;
+    view.fit_to_view ();
     double old_zoom = view.zoom;
     window.set_default_size (800, 600);
     yield wait_for ("resized transform test viewport", () => view.get_width () > old_width);
-    assert (view.zoom > old_zoom && view.zoom == (double) view.get_width () / view.image_width);
+    assert (view.zoom > old_zoom && view.zoom == double.min ((double) view.get_width () / view.image_width,
+        (double) view.get_height () / view.image_height));
     view.fit_to_view ();
 
     var obsolete_finished = false;
@@ -306,7 +302,7 @@ async void verify_view_lifecycle_and_navigation (ImageView view, ImageView other
     } finally {
         view.disconnect (cancel_handler);
     }
-    view.rotate_clockwise ();
+    view.rotate (CropRotation.CLOCKWISE_90);
     view.flip_horizontal ();
     view.actual_size ();
     double initial = view.zoom;
@@ -352,25 +348,22 @@ async void verify_view_lifecycle_and_navigation (ImageView view, ImageView other
     view.pan_by (14, 10);
     double active_zoom = view.zoom;
     view.visible = false;
-    view.presentation_policy = PresentationPolicy.HDR_PREFERRED;
+    view.presentation_policy = PresentationPolicy.AUTOMATIC;
     view.presentation_policy = PresentationPolicy.SDR;
     view.visible = true;
     assert (view.document == active_hdr && view.zoom == active_zoom);
-    view.presentation_policy = PresentationPolicy.HDR_PREFERRED;
+    view.presentation_policy = PresentationPolicy.AUTOMATIC;
     var require_hdr_submission = Environment.get_variable ("IMAGEKIT_REQUIRE_HDR_SUBMISSION") == "1";
     yield wait_for ("HDR preference presentation", () =>
-        (!require_hdr_submission && view.presentation_status == PresentationStatus.HDR_UNAVAILABLE) ||
+        (!require_hdr_submission && view.presentation_status == PresentationStatus.SDR_TONE_MAPPED) ||
         view.presentation_status == PresentationStatus.HDR_SUBMITTED);
-    if (view.presentation_status == PresentationStatus.HDR_SUBMITTED) {
-        assert (view.presentation_diagnostic.contains ("unverified"));
-    }
     view.presentation_policy = PresentationPolicy.SDR;
     yield wait_for ("SDR restoration", () =>
         view.presentation_status == PresentationStatus.SDR_TONE_MAPPED);
     view.presentation_policy = PresentationPolicy.AUTOMATIC;
     assert (view.document == hdr);
     view.zoom_to (3);
-    view.rotate_clockwise ();
+    view.rotate (CropRotation.CLOCKWISE_90);
     view.visible = false;
     view.visible = true;
     assert (view.fit_mode == FitMode.CUSTOM && view.zoom == 3);
@@ -428,9 +421,9 @@ async void verify_view_lifecycle_and_navigation (ImageView view, ImageView other
         assert (view.selected_document != null &&
             view.selected_document.frame == view.current_frame);
         if (hdr_animation) {
-            view.presentation_policy = PresentationPolicy.HDR_PREFERRED;
+            view.presentation_policy = PresentationPolicy.AUTOMATIC;
             yield wait_for ("HDR animation preference", () =>
-                view.presentation_status == PresentationStatus.HDR_UNAVAILABLE ||
+                view.presentation_status == PresentationStatus.SDR_TONE_MAPPED ||
                 view.presentation_status == PresentationStatus.HDR_SUBMITTED);
             view.presentation_policy = PresentationPolicy.SDR;
             yield wait_for ("SDR animation restoration", () =>

@@ -37,13 +37,13 @@ benchmark(
 )
 
 decoder_test = executable(
-  'test-decoders', 'test-decoder-selection.vala', dependencies: [private_core_api, gexiv, json],
+  'test-decoders', 'test-decoder-selection.vala', dependencies: [core_api, gexiv, json],
 )
-headless = executable('test-headless', 'test-core-api.vala', dependencies: [private_core_api, json, math])
+headless = executable('test-headless', 'test-core-api.vala', dependencies: [core_api, json, math])
 encoder_catalog_test = executable(
   'test-encoder-catalog',
   'test-encoder-catalog.vala',
-  dependencies: [private_core_api, json],
+  dependencies: [core_api],
 )
 test(
   'Installed encoder catalog and option validation',
@@ -52,10 +52,8 @@ test(
   args: isolated + [
     encoder_catalog_test,
     uhdr.found() ? 'enabled' : 'disabled',
-    ultra_containers ? 'enabled' : 'disabled',
     avif_sequence.found() ? 'enabled' : 'disabled',
     heif_sequence ? 'enabled' : 'disabled',
-    jxl_gain_map ? 'enabled' : 'disabled',
   ],
   depends: [worker],
   env: worker_env,
@@ -64,7 +62,7 @@ test(
 cross_format_test = executable(
   'test-cross-format-export',
   'test-cross-format-export.vala',
-  dependencies: [private_core_api, json],
+  dependencies: [core_api, json],
 )
 test(
   'Full-resolution cross-format export',
@@ -93,7 +91,7 @@ test(
   timeout: 1200,
 )
 crop_geometry_test = executable(
-  'test-crop-geometry', 'test-crop-geometry.vala', dependencies: private_core_api,
+  'test-crop-geometry', 'test-crop-geometry.vala', dependencies: core_api,
 )
 test(
   'Original-resolution crop and geometry fidelity',
@@ -104,14 +102,14 @@ test(
   env: worker_env,
   timeout: 180,
 )
-specialist_public = executable(
-  'test-specialist-public', 'test-specialist-public.vala', dependencies: private_core_api,
+jpeg_precision_test = executable(
+  'test-jpeg-precision', 'test-jpeg-precision.vala', dependencies: core_api,
 )
 test(
-  'Specialist JPEG and Basis public round trips',
+  'High-precision JPEG public round trip',
   python,
   suite: 'integration',
-  args: isolated + [specialist_public, fixture_dir / 'named-planes.tiff'],
+  args: isolated + [jpeg_precision_test],
   depends: worker,
   env: worker_env,
   timeout: 120,
@@ -149,7 +147,7 @@ test(
   python,
   suite: 'integration',
   args: isolated + [
-    decoder_test,
+    '--decode-fault', decoder_test,
     fallback_qoi_fixture,
     partial_apng_fixture,
     get_option('glycin').enabled() ? 'enabled' : 'optional',
@@ -470,7 +468,7 @@ editable_metadata_test = executable(
 test('Editable metadata retention through public conversion', python, suite: 'integration',
   args: isolated + [editable_metadata_test], depends: worker, env: worker_env, timeout: 90)
 
-lossless_jpeg_test = executable('test-lossless-jpeg', 'test-lossless-jpeg.vala', dependencies: [private_core_api, gexiv])
+lossless_jpeg_test = executable('test-lossless-jpeg', 'test-lossless-jpeg.vala', dependencies: [core_api, gexiv])
 test('Lossless JPEG public export', python, suite: 'integration',
   args: isolated + [lossless_jpeg_test, fixture_dir], depends: worker, env: worker_env, timeout: 90)
 

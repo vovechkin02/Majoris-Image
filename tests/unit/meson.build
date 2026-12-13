@@ -1,34 +1,3 @@
-test(
-  'Final publication evidence policy',
-  python,
-  args: [meson.project_source_root() / 'tests/release/test_publication.py'],
-  suite: 'unit',
-)
-test(
-  'Actual application and physical display evidence policy',
-  python,
-  args: [meson.project_source_root() / 'tests/release/test_target_qualification.py'],
-  suite: 'unit',
-)
-test(
-  'Clean source and package qualification policy',
-  python,
-  args: [meson.project_source_root() / 'tests/release/test_source_release.py'],
-  suite: 'unit',
-)
-test(
-  'Release qualification evidence policy',
-  python,
-  args: [meson.project_source_root() / 'tests/release/test_qualification_evidence.py'],
-  suite: 'unit',
-)
-test(
-  'Real-world corpus preflight policy',
-  python,
-  args: [meson.project_source_root() / 'tests/release/test_image_corpus.py'],
-  suite: 'unit',
-)
-
 scheduler_source = configure_file(
   input: '../../src/core/execution/job-scheduler.vala',
   output: 'job-scheduler-impl.vala',
@@ -128,8 +97,7 @@ png_gain_map_test = executable(
   'test-png-gain-map.c',
   dependencies: native_fixture_api,
 )
-test('PNG ISO gain-map carrier round trips', png_gain_map_test,
-  args: custom_pair_fixtures, suite: 'unit')
+test('PNG ISO gain-map carrier decoding', png_gain_map_test, suite: 'unit')
 
 hdr_icc_mpe_test = executable(
   'test-hdr-icc-mpe',
@@ -166,6 +134,16 @@ hdr_icc_matrix_test = executable(
 )
 test('HDR ICC matrix colorants and malformed profiles', hdr_icc_matrix_test, suite: 'unit')
 
+hdr_metadata_policy_test = executable(
+  'test-hdr-metadata-policy',
+  ['test-hdr-metadata-policy.c', '../../native/hdr-metadata.c', '../../native/hdr-icc-metadata.c'],
+  include_directories: include_directories('../../native'),
+  dependencies: [math, dependency('zlib')],
+)
+test('Source-derived HDR metadata and measured light policy', hdr_metadata_policy_test,
+  args: [meson.project_source_root() / 'tests/fixtures/rec2020-pq-icc-metadata.icc'],
+  suite: 'unit')
+
 hdr_icc_metadata_test = executable(
   'test-hdr-icc-metadata',
   'test-hdr-icc-metadata.c',
@@ -184,7 +162,7 @@ hdr_icc_transform_test = executable(
 test('HDR ICC.1 colorimetric LUT contracts', hdr_icc_transform_test, args: ['icc1'], suite: 'unit')
 test('Conventional CICP primaries retain HDR ICC LUT processing', hdr_icc_transform_test,
   args: ['icc1-conventional'], suite: 'unit')
-test('Reversible ICC.1 LUT gain-map authoring', hdr_icc_transform_test,
+test('ICC.1 LUT decoding and SDR export', hdr_icc_transform_test,
   args: ['icc1-inverse'], suite: 'unit')
 test('HDR ICC.2 execution contracts', hdr_icc_transform_test, args: ['icc2'], suite: 'unit')
 test('HDR ICC.2 curve execution', hdr_icc_transform_test, args: ['icc2-curves'], suite: 'unit')
@@ -227,7 +205,7 @@ jxl_gain_map_test = executable(
   dependencies: native_fixture_api,
   c_args: native_c_args,
 )
-test('JPEG XL gain-map raster round trip', jxl_gain_map_test,
+test('JPEG XL gain-map carrier decoding', jxl_gain_map_test,
   env: ['IMAGE_TEST_FIXTURE_DIR=' + (meson.project_source_root() / 'tests/fixtures')],
   suite: 'unit')
 
@@ -259,25 +237,37 @@ final_layout_test = executable(
   'test-final-layouts.c',
   dependencies: native_api,
 )
-test('JPEG 2000 components, icon collections and HDR gray profiles', final_layout_test, suite: 'unit')
+test('JPEG 2000 components and HDR gray profiles', final_layout_test, suite: 'unit')
 
-specialist_codec_test = executable(
-  'test-specialist-codecs',
-  'test-specialist-codecs.c',
+codec_variants_test = executable(
+  'test-codec-variants',
+  'test-codec-variants.c',
   dependencies: native_api,
 )
-test('Specialist JPEG, Basis and OpenEXR layouts', specialist_codec_test, suite: 'unit')
+test('JPEG precision, Basis decoding, EXR, PFM and HDR TIFF', codec_variants_test, suite: 'unit')
+
+texture_fixtures = static_library(
+  'texture-fixtures',
+  'texture-fixtures.c',
+  'dds-fixtures.c',
+  dependencies: native_api,
+)
+texture_fixture_api = declare_dependency(
+  link_with: texture_fixtures,
+  dependencies: native_api,
+)
 
 advanced_texture_test = executable(
   'test-advanced-texture',
   'test-advanced-texture.c',
-  dependencies: native_api,
+  dependencies: texture_fixture_api,
 )
 test('Advanced float and BPTC texture profiles', advanced_texture_test, suite: 'unit')
 
 astc_hdr_texture_test = executable(
   'test-astc-hdr-texture',
   'test-astc-hdr-texture.c',
+  'astc-fixtures.cpp',
   dependencies: native_api,
 )
 test('HDR ASTC KTX2 texture profiles', astc_hdr_texture_test, suite: 'unit')
@@ -285,28 +275,28 @@ test('HDR ASTC KTX2 texture profiles', astc_hdr_texture_test, suite: 'unit')
 ktx2_block_layout_test = executable(
   'test-ktx2-block-layout',
   'test-ktx2-block-layout.c',
-  dependencies: native_api,
+  dependencies: texture_fixture_api,
 )
 test('KTX2 block format and layer boundaries', ktx2_block_layout_test, suite: 'unit')
 
 bc_data_texture_test = executable(
   'test-bc-data-textures',
   'test-bc-data-textures.c',
-  dependencies: native_api,
+  dependencies: texture_fixture_api,
 )
 test('BC4 and BC5 still and array round trips', bc_data_texture_test, suite: 'unit')
 
 texture_layout_test = executable(
   'test-texture-layouts',
   'test-texture-layouts.c',
-  dependencies: native_api,
+  dependencies: texture_fixture_api,
 )
 test('Texture mip chains, cubemaps and signed data blocks', texture_layout_test, suite: 'unit')
 
 texture_mip_decoding_test = executable(
   'test-texture-mip-decoding',
   'test-texture-mip-decoding.c',
-  dependencies: native_api,
+  dependencies: texture_fixture_api,
 )
 test('Existing texture mip chain decoding', texture_mip_decoding_test, suite: 'unit')
 
@@ -316,13 +306,6 @@ raster_sample_layout_test = executable(
   dependencies: native_api,
 )
 test('BMP and PAM sample layouts', raster_sample_layout_test, suite: 'unit')
-
-texture_collection_test = executable(
-  'test-texture-collection',
-  'test-texture-collection.c',
-  dependencies: native_api,
-)
-test('Texture layout collection assembly', texture_collection_test, suite: 'unit')
 
 icns_indexed_test = executable(
   'test-icns-indexed',
@@ -336,26 +319,19 @@ precision_layout_test = executable(
   'test-precision-layouts.c',
   dependencies: native_api,
 )
-test('JPEG 2000 precision and TIFF sample layouts', precision_layout_test, suite: 'unit')
+test('JPEG 2000 precision layouts', precision_layout_test, suite: 'unit')
 
 tiff_compression_test = executable(
   'test-tiff-compression',
   'test-tiff-compression.c',
   dependencies: native_api,
 )
-test('TIFF compression selection and lossless samples', tiff_compression_test, suite: 'unit')
-
-tiff_layout_collection_test = executable(
-  'test-tiff-layout-collection',
-  'test-tiff-layout-collection.c',
-  dependencies: native_api,
-)
-test('TIFF explicit collection layouts', tiff_layout_collection_test, suite: 'unit')
+test('TIFF compression, lossless samples and page metadata', tiff_compression_test, suite: 'unit')
 
 still_variants_test = executable(
   'test-still-variants',
   'test-still-variants.c',
-  dependencies: native_api,
+  dependencies: texture_fixture_api,
 )
 test('Still-image variant round trips and malformed framing', still_variants_test, suite: 'unit')
 
@@ -446,13 +422,18 @@ render_options_source = configure_file(
   output: 'render-options-impl.vala',
   copy: true,
 )
+pixel_region_source = configure_file(
+  input: '../../src/core/pixel-region.vala',
+  output: 'pixel-region-impl.vala',
+  copy: true,
+)
 render_options_test = executable(
   'test-render-options',
-  ['test-render-options.vala', render_options_source, render_error_source],
-  dependencies: [gio, json, math],
+  ['test-render-options.vala', render_options_source, pixel_region_source, render_error_source],
   vala_args: ['--define=RENDER_OPTIONS_TEST'],
+  dependencies: [gio, json, math],
 )
-test('Render recipe copying and compatibility', render_options_test, suite: 'unit')
+test('Exact image geometry and validation', render_options_test, suite: 'unit')
 
 sniff_stream_source = configure_file(
   input: '../../src/core/decoding/source-sniff-stream.vala',
@@ -502,13 +483,14 @@ staged_input_test = executable(
 test('Shared binary fields and IAS1 staging', staged_input_test, suite: 'unit')
 
 worker_operation_source = configure_file(
-  input: '../../src/worker/worker-operation.vala',
+  input: '../../src/core/execution/worker-operation.vala',
   output: 'worker-operation.vala',
   copy: true,
 )
 worker_operation_test = executable(
   'test-worker-operation',
   ['test-worker-operation.vala', worker_operation_source],
+  vala_args: ['--define=WORKER_OPERATION_TEST'],
   dependencies: gio,
 )
 test('Typed worker operation compatibility', worker_operation_test, suite: 'unit')

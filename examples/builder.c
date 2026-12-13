@@ -46,8 +46,7 @@ static void image_ready(GObject *object, GAsyncResult *result, gpointer data)
     }
     ImageKitImageDocument *document = image_kit_image_view_get_document(view);
     ImageKitImageMetadata *metadata = image_kit_image_document_get_metadata(document);
-    g_print("%s\n%s\n", image_kit_image_metadata_get_json(metadata),
-            image_kit_image_view_get_presentation_diagnostic(view));
+    g_print("%s\n", image_kit_image_metadata_get_json(metadata));
     if (image_kit_image_view_get_animated(view)) {
         image_kit_image_view_play(view);
         image_kit_image_view_pause(view);
@@ -83,7 +82,6 @@ int main(int argc, char **argv)
         "<interface><object class='ImageKitView' id='view'>"
         "<property name='fit-mode'>contain</property>"
         "<property name='allow-zoom'>true</property>"
-        "<property name='scroll-zoom-mode'>control</property>"
         "<property name='accessible-description'>Selected image</property>"
         "</object></interface>",
         -1);
@@ -92,9 +90,7 @@ int main(int argc, char **argv)
         return 1;
     }
     ImageKitView *image_view = IMAGE_KIT_IMAGE_VIEW(view);
-    if (image_kit_image_view_get_scroll_zoom_mode(image_view) !=
-            IMAGE_KIT_SCROLL_ZOOM_MODE_CONTROL ||
-        gtk_accessible_get_accessible_role(GTK_ACCESSIBLE(view)) != GTK_ACCESSIBLE_ROLE_IMG ||
+    if (gtk_accessible_get_accessible_role(GTK_ACCESSIBLE(view)) != GTK_ACCESSIBLE_ROLE_IMG ||
         g_strcmp0(image_kit_image_view_get_accessible_description(image_view), "Selected image") !=
             0) {
         return 1;

@@ -6,21 +6,7 @@
 #include <gio/gio.h>
 #include <glycin.h>
 
-void image_glycin_pixels_profile_async(GlyFrame *frame, int edge, double left, double top,
-                                       double region_width, double region_height, gboolean nearest,
-                                       gboolean gray_icc, gboolean linear_rgb, GCancellable *stop,
-                                       GAsyncReadyCallback callback, gpointer data);
-GBytes *image_glycin_pixels_finish(GAsyncResult *result, int *width, int *height, int *depth,
-                                   GError **error);
-
-void image_glycin_stage_async(GlyFrame *frame, GOutputStream *storage, gboolean gray_icc,
-                             gboolean linear_rgb, GCancellable *stop,
-                             GAsyncReadyCallback callback, gpointer data);
-
-void image_glycin_stage_crop_async(GlyFrame *frame, GOutputStream *storage, double left,
-                                  double top, double width, double height, gboolean gray_icc,
-                                  gboolean linear_rgb, GCancellable *stop,
-                                  GAsyncReadyCallback callback, gpointer data);
+#include "../../src/core/decoding/glycin-pixels.h"
 
 typedef struct {
     GlyMemoryFormat format;
@@ -192,9 +178,14 @@ static void wait_for_conversion(Result *result)
 static void start(GObject *frame, Result *result, int edge, gboolean crop, gboolean nearest,
                   gboolean gray, gboolean linear, GCancellable *stop)
 {
-    image_glycin_pixels_profile_async((GlyFrame *)frame, edge, crop ? .13 : 0, crop ? .07 : 0,
-                                      crop ? .71 : 1, crop ? .81 : 1, nearest, gray, linear, stop,
-                                      complete, result);
+    guint width = gly_frame_get_width((GlyFrame *)frame);
+    guint height = gly_frame_get_height((GlyFrame *)frame);
+    int x = crop ? (int)floor(width * .13 + 1e-7) : 0;
+    int y = crop ? (int)floor(height * .07 + 1e-7) : 0;
+    int crop_width = crop ? (int)floor(width * .71 + 1e-7) : (int)width;
+    int crop_height = crop ? (int)floor(height * .81 + 1e-7) : (int)height;
+    image_glycin_region_pixels_async((GlyFrame *)frame, edge, x, y, crop_width, crop_height,
+                                      nearest, gray, linear, stop, complete, result);
 }
 
 static float expected_sample(const Layout *layout, guint x, guint y, int c, gboolean gray,
@@ -537,8 +528,8 @@ static void test_full_resolution(void)
         int start_x = index == 0 ? 0 : 16384;
         int pixels = index == 0 ? 16384 : 1;
         Result part = {.loop = loop};
-        image_glycin_pixels_profile_async((GlyFrame *)frame, 0, (double)start_x / 16385,
-            0, (double)pixels / 16385, 1, TRUE, FALSE, FALSE, NULL, complete, &part);
+        image_glycin_region_pixels_async((GlyFrame *)frame, 0, start_x, 0, pixels, 1,
+                                         TRUE, FALSE, FALSE, NULL, complete, &part);
         wait_for_conversion(&part);
         g_assert_no_error(part.error);
         g_assert_cmpmem(wide_payload + 12 + (gsize)start_x * 16, (gsize)pixels * 16,
@@ -549,14 +540,14 @@ static void test_full_resolution(void)
     // A crop can fit the preview transport limit even when the full source does not.
     g_autoptr(GOutputStream) crop_output = g_memory_output_stream_new_resizable();
     Result cropped = {.loop = loop};
-    image_glycin_stage_crop_async((GlyFrame *)frame, crop_output, 0.5, 0, 0.5, 1,
+    image_glycin_stage_region_async((GlyFrame *)frame, crop_output, 8192, 0, 8192, 1,
                                   FALSE, FALSE, NULL, complete, &cropped);
     wait_for_conversion(&cropped);
     g_assert_no_error(cropped.error);
     g_assert_cmpint(cropped.width, ==, 8192);
     g_assert_cmpint(cropped.height, ==, 1);
     Result expected = {.loop = loop};
-    image_glycin_pixels_profile_async((GlyFrame *)frame, 0, 0.5, 0, 0.5, 1,
+    image_glycin_region_pixels_async((GlyFrame *)frame, 0, 8192, 0, 8192, 1,
                                       TRUE, FALSE, FALSE, NULL, complete, &expected);
     wait_for_conversion(&expected);
     g_assert_no_error(expected.error);
@@ -580,13 +571,13 @@ static void test_staged_crop(void)
     make_frame(&data, &layouts[9], 17, 13);
     g_object_set_data(frame, "frame-data", &data);
     Result direct = {.loop = loop};
-    image_glycin_pixels_profile_async((GlyFrame *)frame, 0, 0.13, 0.07, 0.71, 0.81,
+    image_glycin_region_pixels_async((GlyFrame *)frame, 0, 2, 0, 12, 10,
                                       TRUE, FALSE, FALSE, NULL, complete, &direct);
     wait_for_conversion(&direct);
     g_assert_no_error(direct.error);
     g_autoptr(GOutputStream) output = g_memory_output_stream_new_resizable();
     Result staged = {.loop = loop};
-    image_glycin_stage_crop_async((GlyFrame *)frame, output, 0.13, 0.07, 0.71, 0.81,
+    image_glycin_stage_region_async((GlyFrame *)frame, output, 2, 0, 12, 10,
                                   FALSE, FALSE, NULL, complete, &staged);
     wait_for_conversion(&staged);
     g_assert_no_error(staged.error);
@@ -600,7 +591,7 @@ static void test_staged_crop(void)
     g_bytes_unref(staged.bytes);
     g_bytes_unref(direct.bytes);
     Result rejected = {.loop = loop};
-    image_glycin_stage_crop_async((GlyFrame *)frame, output, NAN, 0, 1, 1,
+    image_glycin_stage_region_async((GlyFrame *)frame, output, 17, 0, 1, 1,
                                   FALSE, FALSE, NULL, complete, &rejected);
     wait_for_conversion(&rejected);
     g_assert_error(rejected.error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);

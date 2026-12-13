@@ -127,17 +127,17 @@ static void test_exr_region_decoding()
     g_free(dir);
 }
 
-/** Checks native channel and overscan preservation without RGBA normalization. */
-static void test_exr_source_channels()
+/** Reads the visible raster of an independent source with overscan and auxiliary channels. */
+static void test_exr_auxiliary_channels()
 {
     GError *error = nullptr;
-    g_autofree char *dir = g_dir_make_tmp("imagekit-exr-channel-copy-XXXXXX", &error);
+    g_autofree char *dir = g_dir_make_tmp("imagekit-exr-auxiliary-XXXXXX", &error);
     g_assert_no_error(error);
     g_autofree char *path = g_build_filename(dir, "source.exr", nullptr);
-    g_autofree char *target = g_build_filename(dir, "copied.exr", nullptr);
     Imf::Header header(4, 4);
     header.dataWindow() = Imath::Box2i({-1, -1}, {4, 4});
     header.setName("Source");
+    header.insert("whiteLuminance", Imf::FloatAttribute(203.0f));
     header.setType(Imf::SCANLINEIMAGE);
     for (const char *name : {"R", "G", "B"}) {
         header.channels().insert(name, Imf::Channel(Imf::FLOAT));
@@ -161,30 +161,18 @@ static void test_exr_source_channels()
         part.setFrameBuffer(frame);
         part.writePixels(6);
     }
-    g_assert_true(image_codec_exr_copy_part(path, target, 0, &error));
+    VipsImage *decoded = image_codec_exr_image(path, 0, &error);
     g_assert_no_error(error);
-    {
-        Imf::MultiPartInputFile output(target);
-        g_assert_cmpint(output.parts(), ==, 1);
-        const auto &copied = output.header(0);
-        g_assert_true(copied.dataWindow() == header.dataWindow());
-        g_assert_true(copied.displayWindow() == header.displayWindow());
-        g_assert_cmpint(copied.channels().findChannel("depth.ID")->type, ==, Imf::UINT);
-        std::vector<uint32_t> decoded(36);
-        Imf::InputPart part(output, 0);
-        Imf::FrameBuffer frame;
-        frame.insert("depth.ID", Imf::Slice::Make(Imf::UINT, decoded.data(),
-            copied.dataWindow(), sizeof(uint32_t), 6 * sizeof(uint32_t)));
-        part.setFrameBuffer(frame);
-        part.readPixels(-1, 4);
-        g_assert_true(decoded == identifiers);
-    }
-    g_assert_false(image_codec_exr_copy_part(path, path, 0, &error));
-    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_FAILED);
-    g_clear_error(&error);
-    g_assert_true(g_file_test(path, G_FILE_TEST_IS_REGULAR));
+    g_assert_nonnull(decoded);
+    g_assert_cmpint(decoded->Xsize, ==, 4);
+    g_assert_cmpint(decoded->Ysize, ==, 4);
+    VipsImage *linear = image_codec_to_linear(decoded, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(linear);
+    g_assert_cmpfloat_with_epsilon(sample_pixel_channel(linear, 2, 2, 0), 2.5, .005);
+    g_object_unref(linear);
+    g_object_unref(decoded);
     g_unlink(path);
-    g_unlink(target);
     g_rmdir(dir);
 }
 
@@ -233,14 +221,6 @@ static void test_exr_resolution_levels()
     g_assert_cmpint(g_rmdir(dir), ==, 0);
 }
 
-/** Writes a big-endian IAS1 field independent of the collection implementation. */
-static void write_field(FILE *file, uint32_t number)
-{
-    uint8_t bytes[] = {static_cast<uint8_t>(number >> 24), static_cast<uint8_t>(number >> 16),
-        static_cast<uint8_t>(number >> 8), static_cast<uint8_t>(number)};
-    g_assert_cmpuint(fwrite(bytes, 1, sizeof(bytes), file), ==, sizeof(bytes));
-}
-
 /** Checks independent source white calibration and fixed ordinary encoder white. */
 static void test_exr_reference_white()
 {
@@ -248,19 +228,12 @@ static void test_exr_reference_white()
     g_autofree char *dir = g_dir_make_tmp("imagekit-exr-white-XXXXXX", &error);
     g_assert_no_error(error);
     g_autofree char *path = g_build_filename(dir, "white.exr", nullptr);
-    g_autofree char *staging = g_build_filename(dir, "parts.ias", nullptr);
-    g_autofree char *target = g_build_filename(dir, "parts.exr", nullptr);
     float pixels[] = {2.0f, .25f, -.1f, .5f};
     VipsImage *source = vips_image_new_from_memory_copy(pixels, sizeof(pixels),
         1, 1, 4, VIPS_FORMAT_FLOAT);
     g_assert_nonnull(source);
     source->Type = VIPS_INTERPRETATION_scRGB;
     vips_image_set_int(source, "majoris-image-working-linear", 1);
-    FILE *stream = fopen(staging, "wb");
-    g_assert_nonnull(stream);
-    write_field(stream, 0x49415331);
-    write_field(stream, 2);
-    write_field(stream, 0);
     for (int i = 0; i < 2; i++) {
         double white = i ? 400 : 100;
         Imf::Header header(1, 1);
@@ -295,26 +268,9 @@ static void test_exr_reference_white()
         g_assert_cmpfloat(sample_pixel_channel(linear, 0, 0, 3), ==, pixels[3]);
         g_object_unref(linear);
         g_object_unref(decoded);
-        g_autofree gchar *data = nullptr;
-        gsize length = 0;
-        g_assert_true(g_file_get_contents(path, &data, &length, &error));
-        g_assert_no_error(error);
-        write_field(stream, 0);
-        write_field(stream, static_cast<uint32_t>(length));
-        g_assert_cmpuint(fwrite(data, 1, length, stream), ==, length);
         g_unlink(path);
     }
-    g_assert_cmpint(fclose(stream), ==, 0);
-    g_assert_true(image_collection_write(staging, target, "exr", 32, 13, 90, true));
-    {
-        Imf::MultiPartInputFile file(target);
-        g_assert_cmpint(file.parts(), ==, 2);
-        for (int i = 0; i < 2; i++) {
-            auto *attribute = file.header(i).findTypedAttribute<Imf::FloatAttribute>("whiteLuminance");
-            g_assert_nonnull(attribute);
-            g_assert_cmpfloat(attribute->value(), ==, i ? 400 : 100);
-        }
-    }
+    g_assert_false(image_collection_available("exr"));
     g_assert_true(image_codec_exr_encode_layout(source, path, 32, "scanline", &error));
     g_assert_no_error(error);
     {
@@ -325,8 +281,6 @@ static void test_exr_reference_white()
     }
     g_assert_cmpint(g_unlink(path), ==, 0);
     g_object_unref(source);
-    g_unlink(target);
-    g_unlink(staging);
     g_rmdir(dir);
 }
 
@@ -378,7 +332,7 @@ int main(int argc, char **argv)
     VIPS_INIT("majoris-image-exr-parts-tests");
     vips_cache_set_max(0);
     g_test_add_func("/exr/regions/multipart-float-color", test_exr_region_decoding);
-    g_test_add_func("/exr/export/source-channels", test_exr_source_channels);
+    g_test_add_func("/exr/decode/auxiliary-channels", test_exr_auxiliary_channels);
     g_test_add_func("/exr/decode/resolution-levels", test_exr_resolution_levels);
     g_test_add_func("/exr/decode/named-channels", test_exr_named_channels);
     g_test_add_func("/exr/export/reference-white", test_exr_reference_white);

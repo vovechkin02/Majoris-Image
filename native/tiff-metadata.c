@@ -63,13 +63,13 @@ bool image_tiff_verify_descriptive(TIFF *source, TIFF *target, bool retain)
 }
 
 /** Detects opaque metadata which cannot safely be moved between independent directories. */
-static bool has_opaque_metadata(TIFF *image, bool allow_gps_removal)
+static bool has_opaque_metadata(TIFF *image)
 {
     uint64_t offset = 0;
     uint32_t size = 0;
     void *data = NULL;
     if (TIFFGetField(image, TIFFTAG_EXIFIFD, &offset) ||
-        (!allow_gps_removal && TIFFGetField(image, TIFFTAG_GPSIFD, &offset)) ||
+        TIFFGetField(image, TIFFTAG_GPSIFD, &offset) ||
         TIFFGetField(image, TIFFTAG_XMLPACKET, &size, &data) ||
         TIFFGetField(image, TIFFTAG_RICHTIFFIPTC, &size, &data) ||
         TIFFGetField(image, TIFFTAG_PHOTOSHOP, &size, &data)) {
@@ -81,8 +81,7 @@ static bool has_opaque_metadata(TIFF *image, bool allow_gps_removal)
     }
     for (int index = 0; index < count; index++) {
         uint32_t tag = TIFFGetTagListEntry(image, index);
-        bool known = tag == TIFFTAG_ICCPROFILE ||
-            (allow_gps_removal && tag == TIFFTAG_GPSIFD);
+        bool known = tag == TIFFTAG_ICCPROFILE;
         for (unsigned i = 0; i < sizeof(descriptive_tags) / sizeof(descriptive_tags[0]); i++) {
             known = known || tag == descriptive_tags[i];
         }
@@ -94,28 +93,23 @@ static bool has_opaque_metadata(TIFF *image, bool allow_gps_removal)
 }
 
 /** Transfers the selected page's descriptive fields, preserving generated output structure. */
-bool image_tiff_transfer_page_metadata(const char *source, unsigned page, const char *target,
-                                       const char *policy)
+bool image_tiff_transfer_page_metadata(const char *source, unsigned page, const char *target)
 {
-    bool compatible = !strcmp(policy, "compatible");
-    bool retain = compatible || !strcmp(policy, "preserve") || !strcmp(policy, "remove-gps");
-    if ((!retain && strcmp(policy, "remove-identifying")) || page > 100000 ||
-        !strcmp(source, target)) {
+    if (page > 100000 || !strcmp(source, target)) {
         return false;
     }
     TIFF *input = TIFFOpen(source, "r");
     TIFF *output = TIFFOpen(target, "r+");
     bool ok = input && output && TIFFSetDirectory(input, (tdir_t)page) &&
-        TIFFLastDirectory(output) && !has_opaque_metadata(output, false) &&
-        (!retain || compatible || !has_opaque_metadata(input, !strcmp(policy, "remove-gps"))) &&
-        image_tiff_copy_descriptive(input, output, retain) && TIFFRewriteDirectory(output);
+        TIFFLastDirectory(output) && !has_opaque_metadata(output) &&
+        image_tiff_copy_descriptive(input, output, true) && TIFFRewriteDirectory(output);
     if (output) {
         TIFFClose(output);
     }
     if (ok) {
         output = TIFFOpen(target, "r");
-        ok = output && TIFFLastDirectory(output) && !has_opaque_metadata(output, false) &&
-             image_tiff_verify_descriptive(input, output, retain);
+        ok = output && TIFFLastDirectory(output) && !has_opaque_metadata(output) &&
+             image_tiff_verify_descriptive(input, output, true);
         if (output) {
             TIFFClose(output);
         }

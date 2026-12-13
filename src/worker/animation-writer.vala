@@ -16,8 +16,9 @@ namespace ImageKit {
             }
             var wide = capability.kind == ImageFormat.WEBP && settings.color_profile () == EncoderColorProfile.REC2020_SDR;
             if (settings.bit_depth != 8 || (!wide && settings.color_profile () != EncoderColorProfile.SRGB) ||
-                settings.range_mode () != ExportRangeMode.SDR || settings.width != 0 || settings.height != 0 ||
-                settings.scale != 1 || settings.get_alpha_policy () != ExportAlphaMode.LEGACY) {
+                settings.range_mode () != ExportRangeMode.SDR ||
+                settings.get_alpha_policy () !=
+                    (capability.kind == ImageFormat.GIF ? ExportAlphaMode.COMPOSITE : ExportAlphaMode.PRESERVE)) {
                 throw new ImageError.EXPORT ("Animation frames must already be normalized");
             }
             var input = new DataInputStream (File.new_for_path (source).read ());

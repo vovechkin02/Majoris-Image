@@ -59,8 +59,7 @@ namespace ImageKit {
             PresentationDecision decision, Cancellable stop) throws Error {
             var pixels = yield document.render_preview (Presentation.worker_tone_map (decision.tone_map,
                 decision.encoding), stop);
-            return yield presentation_texture_for_encoding (pixels, decision.encoding, stop,
-                document.tone_mapping ());
+            return yield presentation_texture_for_encoding (pixels, decision.encoding, stop);
         }
 
         /** Describes a safe working-space fallback if color texture preparation failed. */

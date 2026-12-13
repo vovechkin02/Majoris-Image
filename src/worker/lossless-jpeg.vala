@@ -14,12 +14,11 @@ namespace ImageKit {
                                     RenderOptions transform) throws Error {
             options.validate ();
             var normalized = transform.copy ();
-            var rotation = transform.rotation ();
-            normalized.turns = 0;
+            var rotation = transform.rotation;
+            normalized.rotation = CropRotation.NONE;
             if (!normalized.is_default () ||
-                options.scale != 1 || options.width != 0 || options.height != 0 ||
                 options.hdr || options.color_profile () != EncoderColorProfile.SOURCE ||
-                options.metadata_mode () != ExportMetadataMode.PRESERVE) {
+                options.metadata_mode () != ExportMetadataMode.NATIVE_PRESERVE) {
                 throw new ImageError.UNSUPPORTED (
                     "Lossless JPEG export only supports quarter turns with source profile " +
                     "and metadata preservation"

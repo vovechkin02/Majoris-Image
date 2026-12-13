@@ -355,7 +355,7 @@ private async void verify_tile_cache_coverage_and_cancellation (string path, str
     var wide_pixels = yield hdr.render_preview (Presentation.worker_tone_map (wide.tone_map,
         wide.encoding));
     var wide_base = yield presentation_texture_for_encoding (wide_pixels, wide.encoding,
-        new Cancellable (), hdr.tone_mapping ());
+        new Cancellable ());
     var wide_base_download = new Gdk.TextureDownloader (wide_base);
     var wide_tile_download = new Gdk.TextureDownloader (wide_tiles[0].texture);
     wide_base_download.set_format (Gdk.MemoryFormat.R32G32B32A32_FLOAT);

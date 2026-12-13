@@ -10,15 +10,14 @@ private float sample_float_channel (PixelBuffer data, int x, int channel) {
 /** Compares a selected composited frame with an exported single still image. */
 private async void verify_selected_frame_export (DecoderRegistry registry, ImageDocument frame,
                                                  string format = "png") throws Error {
-    var settings = new ExportOptions ();
-    settings.format = format;
-    settings.bit_depth = format == "webp" ? 8 : 16;
-    settings.lossless = format == "webp";
-    settings.metadata = "remove-all";
+    var settings = new ConversionOptions (format == "webp" ? ImageFormat.WEBP : ImageFormat.PNG);
+    settings.sample_depth = format == "webp" ? SampleDepth.BIT_8 : SampleDepth.BIT_16;
+    settings.compression = CompressionPolicy.LOSSLESS;
+    settings.metadata_policy = MetadataPolicy.REMOVE;
     var destination = File.new_for_path (Path.build_filename (Environment.get_tmp_dir (),
         "selected-frame." + format));
     try {
-        yield new EncoderRegistry ().encode_document (frame, destination, settings);
+        yield new ImageConverter ().convert_document (frame, destination, settings);
         var result = yield registry.open (new ImageSource (destination));
         assert (!result.animated && result.page_count == 1 && result.frame_count == 1);
         assert (result.width == frame.width && result.height == frame.height);
@@ -37,45 +36,32 @@ private async void verify_selected_frame_export (DecoderRegistry registry, Image
     }
 }
 
-/** Exercises actual composited fallback export with retained and removed source tags. */
+/** Exercises selected-frame fallback export with compatible or removed metadata. */
 private async void verify_fallback_metadata (DecoderRegistry registry, ImageDocument frame)
                                             throws Error {
-    var settings = new ExportOptions ();
-    settings.format = "png";
-    settings.profile = "srgb";
-    var encoder = new EncoderRegistry ();
+    var settings = new ConversionOptions (ImageFormat.PNG);
+    settings.color_space = ConversionColorSpace.SRGB;
+    var converter = new ImageConverter ();
     var directory = DirUtils.make_tmp ("imagekit-fallback-metadata-XXXXXX");
     var destination = File.new_for_path (Path.build_filename (directory, "frame.png"));
     var original = yield frame.source.file.load_bytes_async (null, null);
     try {
-        foreach (var policy in new string[] { "preserve", "remove-gps", "remove-identifying" }) {
-            settings.metadata = policy;
-            yield encoder.encode_document (frame, destination, settings);
+        foreach (var policy in new MetadataPolicy[] { MetadataPolicy.PRESERVE, MetadataPolicy.REMOVE }) {
+            settings.metadata_policy = policy;
+            yield converter.convert_document (frame, destination, settings);
             var metadata = new GExiv2.Metadata ();
             assert (metadata.open_path (destination.get_path ()));
             var tags = metadata.get_exif_tags ();
-            assert (("Exif.Image.Artist" in tags) == (policy != "remove-identifying"));
-            if (policy != "remove-identifying") {
+            assert (("Exif.Image.Artist" in tags) == (policy == MetadataPolicy.PRESERVE));
+            assert (("Exif.GPSInfo.GPSLatitude" in tags) == (policy == MetadataPolicy.PRESERVE));
+            if (policy == MetadataPolicy.PRESERVE) {
                 assert (metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit fixture");
             }
-            assert (("Exif.GPSInfo.GPSLatitude" in tags) == (policy == "preserve"));
             var decoded = yield registry.open (new ImageSource (destination));
-            assert (!decoded.animated && decoded.width == frame.width &&
-                decoded.height == frame.height);
+            assert (!decoded.animated && decoded.width == frame.width && decoded.height == frame.height);
             assert (Math.fabs (sample_float_channel (decoded.preview, 0, 0) -
                 sample_float_channel (frame.preview, 0, 0)) < 0.01);
         }
-        var retained = yield destination.load_bytes_async (null, null);
-        settings.metadata = "preserve";
-        settings.format = "gif";
-        settings.bit_depth = 8;
-        try {
-            yield encoder.encode_document (frame, destination, settings);
-            assert_not_reached ();
-        } catch (ImageError.EXPORT error) {
-            // Metadata-incompatible output must fail rather than publish a lossy copy.
-        }
-        assert ((yield destination.load_bytes_async (null, null)).compare (retained) == 0);
         assert ((yield frame.source.file.load_bytes_async (null, null)).compare (original) == 0);
     } finally {
         FileUtils.unlink (destination.get_path ());
@@ -83,43 +69,30 @@ private async void verify_fallback_metadata (DecoderRegistry registry, ImageDocu
     }
 }
 
-/** Checks a trimmed animation's decoded pixels, timing, and publication semantics. */
+/** Checks complete animation conversion, original timing, cancellation and selected stills. */
 private async void verify_animation_export (DecoderRegistry registry, ImageDocument document,
                                             string format, bool extract) throws Error {
-    var encoder = new EncoderRegistry ();
-    var settings = new ExportOptions ();
-    settings.format = format;
-    settings.bit_depth = 8;
-    settings.dynamic_range = "sdr";
-    settings.profile = "srgb";
-    settings.metadata = "remove-all";
-    settings.lossless = format == "webp";
+    var converter = new ImageConverter ();
+    var settings = new ConversionOptions (format == "webp" ? ImageFormat.WEBP : ImageFormat.GIF);
+    settings.sample_depth = SampleDepth.BIT_8;
+    settings.dynamic_range = DynamicRangePolicy.SDR;
+    settings.color_space = ConversionColorSpace.SRGB;
+    settings.metadata_policy = MetadataPolicy.REMOVE;
+    if (format == "webp") {
+        settings.compression = CompressionPolicy.LOSSLESS;
+    } else {
+        settings.alpha_policy = AlphaPolicy.COMPOSITE;
+    }
     var directory = DirUtils.make_tmp ("imagekit-animation-test-XXXXXX");
-    var destination = File.new_for_path (Path.build_filename (directory, "range." + format));
-    var first = File.new_for_path (Path.build_filename (directory, "first.png"));
-    var last = File.new_for_path (Path.build_filename (directory, "last.png"));
+    var destination = File.new_for_path (Path.build_filename (directory, "sequence." + format));
     try {
-        var staged_count = 0;
-        var complete = false;
-        var progress = encoder.sequence_progress.connect ((file, completed, total, phase) => {
-            assert (file.equal (destination) && total == 2);
-            if (phase == "staging") {
-                assert (completed == staged_count);
-                staged_count++;
-            } else if (phase == "complete") {
-                assert (completed == total && destination.query_exists ());
-                complete = true;
-            }
-        });
-        yield encoder.encode_animation (document, destination, 1, 2, settings);
-        encoder.disconnect (progress);
-        assert (staged_count == 3 && complete);
+        yield converter.convert_document (document, destination, settings, ConversionScope.COMPLETE);
         var result = yield registry.open (new ImageSource (destination));
-        assert (result.animated && result.frame_count == 2);
+        assert (result.animated && result.frame_count == document.frame_count);
         assert (result.width == document.width && result.height == document.height);
         assert (result.loop_count == document.loop_count);
-        for (var index = 0; index < 2; index++) {
-            var expected = yield document.open_frame (index + 1);
+        for (var index = 0; index < document.frame_count; index++) {
+            var expected = yield document.open_frame (index);
             var actual = yield result.open_frame (index);
             assert (actual.frame_duration_us == expected.frame_duration_us);
             var alpha = sample_float_channel (expected.preview, 0, 3);
@@ -130,62 +103,22 @@ private async void verify_animation_export (DecoderRegistry registry, ImageDocum
                         sample_float_channel (expected.preview, 0, channel)) < 0.025);
                 }
             }
+            if (extract) {
+                yield verify_selected_frame_export (registry, expected);
+            }
         }
         var before = yield destination.load_bytes_async (null, null);
-        try {
-            yield encoder.encode_animation (document, destination, 2, 2, settings);
-            assert_not_reached ();
-        } catch (IOError.INVALID_ARGUMENT error) {
-            // The existing destination survives an invalid range.
-        }
         var stop = new Cancellable ();
         stop.cancel ();
         try {
-            yield encoder.encode_animation (document, destination, 1, 2, settings, null, stop);
+            yield converter.convert_document (document, destination, settings, ConversionScope.COMPLETE, stop);
             assert_not_reached ();
         } catch (IOError.CANCELLED error) {
-            // Canceled animations must not publish partial output.
+            // A canceled sequence must not replace its destination.
         }
-        // Cancel after a real frame has been staged, not just before preflight.
-        stop = new Cancellable ();
-        var interrupted = encoder.sequence_progress.connect ((file, completed, total, phase) => {
-            if (phase == "staging" && completed == 1) {
-                stop.cancel ();
-            }
-            assert (phase != "complete");
-        });
-        try {
-            yield encoder.encode_animation (document, destination, 1, 2, settings, null, stop);
-            assert_not_reached ();
-        } catch (IOError.CANCELLED error) {
-            // The private staging stream is discarded, never published.
-        } finally {
-            encoder.disconnect (interrupted);
-        }
-        var after = yield destination.load_bytes_async (null, null);
-        assert (before.compare (after) == 0);
-        if (extract) {
-            settings.format = "png";
-            settings.bit_depth = 16;
-            settings.lossless = false;
-            File[] targets = { first, last };
-            yield encoder.encode_sequence (document, 1, targets, settings);
-            for (var index = 0; index < targets.length; index++) {
-                var image = yield registry.open (new ImageSource (targets[index]));
-                assert (!image.animated && image.width == document.width);
-                assert (sample_float_channel (image.preview, 0, index + 1) > 0.99f);
-            }
-            try {
-                yield encoder.encode_sequence (document, 1, new File[] { first, first }, settings);
-                assert_not_reached ();
-            } catch (IOError.INVALID_ARGUMENT error) {
-                // Duplicate destination identities are rejected before extraction.
-            }
-        }
+        assert ((yield destination.load_bytes_async (null, null)).compare (before) == 0);
     } finally {
         FileUtils.unlink (destination.get_path ());
-        FileUtils.unlink (first.get_path ());
-        FileUtils.unlink (last.get_path ());
         DirUtils.remove (directory);
     }
 }
@@ -193,160 +126,60 @@ private async void verify_animation_export (DecoderRegistry registry, ImageDocum
 /** Verifies the new APNG/AVIF timing, HDR and independent-frame round trips. */
 private async void verify_extended_animation (DecoderRegistry registry, ImageDocument document,
                                               string format, bool hdr) throws Error {
-    var encoder = new EncoderRegistry ();
-    var options = new ExportOptions ();
-    options.format = format;
-    options.metadata = "remove-all";
-    options.dynamic_range = hdr ? "hdr" : "sdr";
-    options.profile = hdr ? "rec2020" : "srgb";
-    options.bit_depth = format == "avif" || format == "heif" ? 12 : 16;
-    options.hdr_representation = hdr ? "pq" : "legacy";
-    options.lossless = format == "jxl";
-    if ((format == "png" || format == "heif") && hdr) {
-        options.mastering_display = "display-p3";
-        options.mastering_min_nits = 0.005;
-        options.mastering_max_nits = 1000;
-        options.max_cll_nits = 800;
-        options.max_fall_nits = 200;
+    var encoder = new ImageConverter ();
+    var options = new ConversionOptions (new FormatRegistry ().infer_output (File.new_for_path ("sequence." + format)));
+    options.metadata_policy = MetadataPolicy.REMOVE;
+    options.dynamic_range = hdr ? DynamicRangePolicy.HDR : DynamicRangePolicy.SDR;
+    options.color_space = hdr ? ConversionColorSpace.SOURCE : ConversionColorSpace.SRGB;
+    options.sample_depth = format == "avif" || format == "heif" ? SampleDepth.BIT_12 : SampleDepth.BIT_16;
+    if (format == "jxl") {
+        options.compression = CompressionPolicy.LOSSLESS;
     }
     if (format == "heif") {
-        // x265 has a minimum coding-block size; the input fixture is 8 x 8.
-        options.width = 64;
-        options.height = 64;
+        // The independent 64-pixel input respects the minimum coding-block size.
+
         options.quality = 100;
     }
     var directory = DirUtils.make_tmp ("imagekit-sequence-test-XXXXXX");
     var target = File.new_for_path (Path.build_filename (directory, "sequence." + format));
     try {
         stderr.printf ("Qualifying %s animation (%s, %d-bit)\n",
-            format, hdr ? "HDR" : "SDR", options.bit_depth);
-        yield encoder.encode_animation (document, target, 1, 2, options);
+            format, hdr ? "HDR" : "SDR", (int) options.sample_depth);
+        yield encoder.convert_document (document, target, options, ConversionScope.COMPLETE);
         var result = yield registry.open (new ImageSource (target));
-        assert (result.animated && result.hdr == hdr && result.frame_count == 2);
-        assert (result.loop_count == document.loop_count && result.source_bit_depth == options.bit_depth);
+        assert (result.animated && result.hdr == hdr && result.frame_count == document.frame_count);
+        assert (result.loop_count == document.loop_count && result.source_bit_depth == (int) options.sample_depth);
         var timing = yield result.read_frame_durations ();
         var original_timing = yield document.read_frame_durations ();
-        assert (timing.length == 2 && timing[0] == original_timing[1] &&
-            timing[1] == original_timing[2]);
-        for (var index = 0; index < 2; index++) {
+        assert (timing.length == original_timing.length);
+        int64 timestamp = 0;
+        for (var index = 0; index < timing.length; index++) {
+            assert (timing[index] == original_timing[index]);
             var frame = yield result.open_frame (index);
             assert (frame.frame_duration_us == timing[index]);
-            assert (frame.frame_timestamp_us == (index == 0 ? 0 : timing[0]));
-            assert (sample_float_channel (frame.preview, 0, index + 1) > 0.9f);
+            assert (frame.frame_timestamp_us == timestamp);
+            timestamp += timing[index];
+            var expected = yield document.open_frame (index);
+            for (var channel = 0; channel < 4; channel++) {
+                assert (Math.fabs (sample_float_channel (frame.preview, 0, channel) -
+                    sample_float_channel (expected.preview, 0, channel)) < 0.10);
+            }
         }
         if (format == "png") {
             assert (result.decoder == "apng-native");
-            if (hdr) {
-                var retained = File.new_for_path (Path.build_filename (directory, "retained.png"));
-                try {
-                    options.mastering_display = "none";
-                    options.mastering_min_nits = 0;
-                    options.mastering_max_nits = 0;
-                    options.max_cll_nits = 0;
-                    options.max_fall_nits = 0;
-                    options.retain_hdr_mastering = true;
-                    yield encoder.encode_animation (result, retained, 0, 2, options);
-                    var reopened = yield registry.open (new ImageSource (retained));
-                    var parser = new Json.Parser ();
-                    parser.load_from_data (reopened.metadata.json);
-                    var details = parser.get_root ().get_object ().get_object_member ("image-details");
-                    assert (reopened.animated && reopened.hdr && reopened.frame_count == 2);
-                    assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
-                    assert (!details.has_member ("hdr-max-cll-nits"));
-                    foreach (var container in new string[] { "heif", "avif" }) {
-                        var items = new ExportOptions ();
-                        items.format = container;
-                        items.metadata = "remove-all";
-                        items.dynamic_range = "hdr";
-                        items.hdr_representation = "pq";
-                        items.bit_depth = 10;
-                        items.profile = "rec2020";
-                        items.retain_hdr_mastering = true;
-                        items.width = items.height = 64;
-                        items.quality = 100;
-                        var collection_target = File.new_for_path (Path.build_filename (
-                            directory, "retained." + container));
-                        try {
-                            yield encoder.encode_multipage (result, collection_target, 0, 2,
-                                items);
-                            var collection = yield registry.open (
-                                new ImageSource (collection_target));
-                            assert (!collection.animated && collection.hdr &&
-                                collection.page_count == 2);
-                            for (var index = 0; index < 2; index++) {
-                                var item = yield collection.open_page (index);
-                                parser.load_from_data (item.metadata.json);
-                                var metadata = parser.get_root ().get_object ()
-                                    .get_object_member ("image-details");
-                                assert (metadata.get_double_member ("hdr-mastering-max-nits") == 1000);
-                                assert (!metadata.has_member ("hdr-max-cll-nits"));
-                            }
-                        } finally {
-                            FileUtils.unlink (collection_target.get_path ());
-                        }
-                    }
-                } finally {
-                    FileUtils.unlink (retained.get_path ());
-                }
-            }
-        } else if (format == "avif" && hdr) {
-            var measured_target = File.new_for_path (Path.build_filename (directory,
-                "measured.avif"));
-            try {
-                options.mastering_display = "rec2020";
-                options.mastering_min_nits = 0.005;
-                options.mastering_max_nits = 1000;
-                options.max_cll_nits = options.max_fall_nits = -1;
-                yield encoder.encode_animation (result, measured_target, 0, 2, options);
-                var measured = yield registry.open (new ImageSource (measured_target));
-                assert (measured.animated && measured.hdr && measured.frame_count == 2);
-                var parser = new Json.Parser ();
-                for (var index = 0; index < 2; index++) {
-                    var frame = yield measured.open_frame (index);
-                    parser.load_from_data (frame.metadata.json);
-                    var details = parser.get_root ().get_object ().get_object_member ("image-details");
-                    assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
-                    assert (details.get_double_member ("hdr-max-cll-nits") > 0);
-                    assert (details.get_double_member ("hdr-max-fall-nits") > 0);
-                }
-            } finally {
-                FileUtils.unlink (measured_target.get_path ());
-            }
         } else if (format == "jxl") {
             assert (result.decoder == "jxl-sequence-native");
         } else if (format == "heif") {
             assert (result.decoder == "libheif-sequence");
-            if (hdr) {
-                var parser = new Json.Parser ();
-                for (var index = 0; index < 2; index++) {
-                    var frame = yield result.open_frame (index);
-                    parser.load_from_data (frame.metadata.json);
-                    var details = parser.get_root ().get_object ().get_object_member ("image-details");
-                    assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
-                    assert (details.get_double_member ("hdr-max-cll-nits") == 800);
-                    assert (details.get_double_member ("hdr-max-fall-nits") == 200);
-                }
-                var retained = File.new_for_path (Path.build_filename (directory, "retained.heif"));
-                try {
-                    options.mastering_display = "none";
-                    options.mastering_min_nits = 0;
-                    options.mastering_max_nits = 0;
-                    options.max_cll_nits = 0;
-                    options.max_fall_nits = 0;
-                    options.retain_hdr_mastering = true;
-                    yield encoder.encode_animation (result, retained, 0, 2, options);
-                    var reopened = yield registry.open (new ImageSource (retained));
-                    for (var index = 0; index < 2; index++) {
-                        var frame = yield reopened.open_frame (index);
-                        parser.load_from_data (frame.metadata.json);
-                        var details = parser.get_root ().get_object ()
-                            .get_object_member ("image-details");
-                        assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
-                        assert (!details.has_member ("hdr-max-cll-nits"));
-                    }
-                } finally {
-                    FileUtils.unlink (retained.get_path ());
-                }
+        }
+        if (hdr) {
+            var parser = new Json.Parser ();
+            for (var index = 0; index < 2; index++) {
+                var frame = yield result.open_frame (index);
+                parser.load_from_data (frame.metadata.json);
+                var details = parser.get_root ().get_object ().get_object_member ("image-details");
+                assert (!details.has_member ("hdr-mastering-max-nits"));
+                assert (!details.has_member ("hdr-max-cll-nits"));
             }
         }
     } finally {
@@ -355,84 +188,39 @@ private async void verify_extended_animation (DecoderRegistry registry, ImageDoc
     }
 }
 
-private class MissingFixtureCodec : Object, DecoderBackend {
-    private string path;
-    private string backend_id;
-    private ImageCapabilities features;
-    public int acceptance_checks { get; private set; }
-
-    public MissingFixtureCodec (string path, string backend_id = "test-missing-fixture",
-        ImageCapabilities features = ImageCapabilities.STILL | ImageCapabilities.METADATA |
-            ImageCapabilities.COLOR_MANAGED) {
-        this.path = path;
-        this.backend_id = backend_id;
-        this.features = features;
-    }
-    public string id {
-        get {
-            return backend_id;
-        }
-    }
-    public string executable {
-        get {
-            return path;
-        }
-    }
-    public ImageCapabilities capabilities {
-        get {
-            return features;
-        }
-    }
-    public string[] mime_types {
-        owned get {
-            return { "image/qoi", "image/bmp", "image/vnd.microsoft.icon", "image/x-tga",
-                     "image/vnd-ms.dds", "image/x-portable-graymap" };
-        }
-    }
-
-    public bool accepts (string mime, Bytes signature) {
-        acceptance_checks++;
-        assert (signature.get_size () <= 65536);
-        unowned uint8[] data = signature.get_data ();
-        if (data.length < 4) {
-            return false;
-        }
-        if (data[0] == 'q' && data[1] == 'o' && data[2] == 'i' && data[3] == 'f') {
-            return true;
-        }
-        if (mime in mime_types || (data[0] == 'B' && data[1] == 'M') ||
-            (data[0] == 'D' && data[1] == 'D' && data[2] == 'S') ||
-            (data[0] == 'P' && data[1] == '5')) {
-            return true;
-        }
-        if (mime == "image/png" && data[0] == 137) {
-            return true;
-        }
-        return data[0] == 0 && data[1] == 0 && (data[2] == 1 || data[2] == 2);
-    }
-}
-
-private async void verify_custom_backend_order (string directory) throws Error {
-    var registry = new DecoderRegistry ();
-    string worker = Environment.get_variable ("MAJORIS_IMAGE_WORKER");
-    string missing = File.new_for_path (directory).get_child ("unavailable-worker").get_path ();
-    var metadata = new MissingFixtureCodec (missing, "metadata", ImageCapabilities.METADATA);
-    var still = new MissingFixtureCodec (worker, "still");
-    var later = new MissingFixtureCodec (missing, "later");
-    registry.register_backend (metadata);
-    registry.register_backend (still);
-    registry.register_backend (later);
-    var file = File.new_for_path (directory).get_child ("profiled.png");
-    var source = new ImageSource (file);
-    var result = yield registry.open (source);
-    assert (result.decoder == "pngload");
-    assert (metadata.acceptance_checks == 0 && still.acceptance_checks == 1 &&
-        later.acceptance_checks == 0);
+/** Checks ordinary HDR sequence conversion derives metadata from independent source frames. */
+private async void verify_automatic_sequence_metadata (DecoderRegistry registry, string fixture,
+                                                      bool heif, bool avif) throws Error {
+    var document = yield registry.open (new ImageSource (File.new_for_path (fixture)));
+    assert (document.hdr && document.animated && document.frame_count == 2);
+    var directory = DirUtils.make_tmp ("imagekit-automatic-sequence-XXXXXX");
     try {
-        yield registry.inspect (source);
-        assert_not_reached ();
-    } catch (ImageError.SANDBOX error) {
-        assert (metadata.acceptance_checks == 1 && still.acceptance_checks == 1);
+        foreach (var format in new ImageFormat[] { ImageFormat.PNG, ImageFormat.HEIF, ImageFormat.AVIF }) {
+            if ((format == ImageFormat.HEIF && !heif) || (format == ImageFormat.AVIF && !avif)) {
+                continue;
+            }
+            var target = File.new_for_path (Path.build_filename (directory, format == ImageFormat.PNG ? "result.png" :
+                format == ImageFormat.HEIF ? "result.heic" : "result.avif"));
+            try {
+                var options = new ConversionOptions (format);
+                yield new ImageConverter ().convert_document (document, target, options, ConversionScope.COMPLETE);
+                var result = yield registry.open (new ImageSource (target));
+                assert (result.hdr && result.animated && result.frame_count == 2);
+                for (var index = 0; index < 2; index++) {
+                    var frame = yield result.open_frame (index);
+                    var parser = new Json.Parser ();
+                    parser.load_from_data (frame.metadata.json);
+                    var details = parser.get_root ().get_object ().get_object_member ("image-details");
+                    assert (details.get_double_member ("hdr-mastering-max-nits") == 1000);
+                    assert (details.get_double_member ("hdr-max-cll-nits") > 0);
+                    assert (details.get_double_member ("hdr-max-fall-nits") > 0);
+                }
+            } finally {
+                FileUtils.unlink (target.get_path ());
+            }
+        }
+    } finally {
+        DirUtils.remove (directory);
     }
 }
 
@@ -497,7 +285,7 @@ private async void verify_unverified_color (ImageDocument document, string direc
             ConversionColorSpace.SRGB }) {
             options.color_space = space;
             try {
-                converter.plan (document, options);
+                new FormatRegistry ().plan (document, options);
                 assert_not_reached ();
             } catch (ImageError.COLOR_PROFILE error) {
                 // An explicit profile cannot verify the original decoder output.
@@ -577,49 +365,43 @@ private async void verify_overlapping_apng (ImageDocument animation,
 }
 
 /** Confirms the installed texture and extended JPEG decoder capabilities. */
-private async void verify_texture_catalog (DecoderRegistry registry) throws Error {
-    var parser = new Json.Parser ();
-    parser.load_from_data (yield registry.installed_codecs ());
-    var entries = parser.get_root ().get_array ();
+private async void verify_texture_catalog () throws Error {
+    var entries = yield new FormatRegistry ().installed_inputs ();
     foreach (var mime in new string[] { "image/vnd-ms.dds", "image/ktx", "image/ktx2",
-        "image/astc" }) {
+        "image/astc", "image/jpeg" }) {
         var found = false;
-        for (uint index = 0; index < entries.get_length (); index++) {
-            var entry = entries.get_object_element (index);
-            if (entry.get_string_member ("operation") != "raster-native") {
-                continue;
-            }
-            var types = entry.get_array_member ("mime-types");
-            for (uint item = 0; item < types.get_length (); item++) {
-                if (types.get_string_element (item) == mime) {
-                    var flags = entry.get_int_member ("capability-flags");
-                    assert ((flags & (int64) ImageCapabilities.HDR) != 0);
-                    assert ((flags & (int64) ImageCapabilities.HIGH_DEPTH) != 0);
-                    assert (((flags & (int64) ImageCapabilities.MULTI_IMAGE) != 0) ==
-                        (mime != "image/astc"));
-                    found = true;
+        foreach (var entry in entries) {
+            if (entry.mime_type == mime) {
+                assert ((entry.capabilities & ImageCapabilities.HIGH_DEPTH) != 0);
+                if (mime != "image/jpeg") {
+                    assert ((entry.capabilities & ImageCapabilities.HDR) != 0);
+                    if (mime != "image/astc") {
+                        assert ((entry.capabilities & ImageCapabilities.MULTI_IMAGE) != 0);
+                    }
                 }
+                found = true;
             }
         }
         assert (found);
     }
-    var jpeg_precision = false;
-    for (uint index = 0; index < entries.get_length (); index++) {
-        var entry = entries.get_object_element (index);
-        if (entry.get_string_member ("operation") == "jpeg-precision-native") {
-            var types = entry.get_array_member ("mime-types");
-            assert (types.get_length () == 1 && types.get_string_element (0) == "image/jpeg");
-            assert ((entry.get_int_member ("capability-flags") &
-                (int64) ImageCapabilities.HIGH_DEPTH) != 0);
-            jpeg_precision = true;
+}
+
+/** Probes the forced fallback path for an optional installed source loader. */
+private async bool supports_fallback (DecoderRegistry registry, ImageSource source) throws Error {
+    try {
+        var document = yield registry.open (source);
+        return document.decoder == "Glycin";
+    } catch (Error error) {
+        if (error is ImageError.CODEC_MISSING || error is ImageError.UNSUPPORTED) {
+            return false;
         }
+        throw error;
     }
-    assert (jpeg_precision);
 }
 
 async void verify_decoder_selection_and_frames (string[] args) throws Error {
     var registry = new DecoderRegistry ();
-    yield verify_texture_catalog (registry);
+    yield verify_texture_catalog ();
     var registration = new KeyFile ();
     registration.load_from_file (args[9], KeyFileFlags.NONE);
     var registered = registration.get_string_list ("Thumbnailer Entry", "MimeType");
@@ -639,7 +421,6 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         }
     }
     var generated_directory = Path.get_dirname (args[1]);
-    yield verify_custom_backend_order (generated_directory);
     foreach (var name in new string[] {
         "navigation.jpg", "still.webp", "jpeg2000.jp2", "animated.gif", "animated.webp"
     }) {
@@ -667,16 +448,21 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
             yield verify_animation_export (registry, decoded,
                 name.has_suffix (".webp") ? "gif" : "webp", name.has_suffix (".gif"));
             if (name.has_suffix (".gif")) {
-                yield verify_extended_animation (registry, decoded, "png", false);
-                yield verify_extended_animation (registry, decoded, "png", true);
-                yield verify_extended_animation (registry, decoded, "jxl", false);
-                yield verify_extended_animation (registry, decoded, "jxl", true);
+                var conversion_source = yield registry.open (new ImageSource (File.new_for_path (
+                    Path.build_filename (Path.get_dirname (args[5]), "sequence-conversion.gif"))));
+                yield verify_automatic_sequence_metadata (registry,
+                    Path.build_filename (Path.get_dirname (args[5]), "tagged-hdr-animation.png"),
+                    args[7] != "", args[6] == "avif");
+                yield verify_extended_animation (registry, conversion_source, "png", false);
+                yield verify_extended_animation (registry, conversion_source, "png", true);
+                yield verify_extended_animation (registry, conversion_source, "jxl", false);
+                yield verify_extended_animation (registry, conversion_source, "jxl", true);
                 if (args[7] != "") {
-                    yield verify_extended_animation (registry, decoded, "heif", false);
-                    yield verify_extended_animation (registry, decoded, "heif", true);
+                    yield verify_extended_animation (registry, conversion_source, "heif", false);
+                    yield verify_extended_animation (registry, conversion_source, "heif", true);
                 }
                 if (args[6] == "avif") {
-                    yield verify_extended_animation (registry, decoded, "avif", true);
+                    yield verify_extended_animation (registry, conversion_source, "avif", true);
                 }
             }
         }
@@ -724,11 +510,9 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         var heic = yield registry.open (new ImageSource (File.new_for_path (args[7])));
         assert (heic.decoder == "libheif-sequence" && heic.frame_count == 2 && heic.loop_count == 2);
         assert (heic.width == 64 && heic.height == 64 && heic.frame_duration_us == 70000);
-        var track_options = ExportOptions.for_conversion ("png");
-        var track_encoder = new EncoderRegistry ();
-        assert (track_encoder.plan_complete_document (heic, track_options).profile == "rec2020-sdr");
-        track_options.profile = "srgb";
-        assert (track_encoder.plan_complete_document (heic, track_options).profile == "srgb");
+        var track_options = new ConversionOptions (ImageFormat.PNG);
+        var track_plan = new FormatRegistry ().plan (heic, track_options, ConversionScope.COMPLETE);
+        assert (track_plan.image_count == heic.frame_count && track_plan.dynamic_range == ImageDynamicRange.SDR);
         var heic_timing = yield heic.read_frame_durations ();
         assert (heic_timing.length == 2 && heic_timing[0] == 70000 && heic_timing[1] == 160000);
         assert (sample_float_channel (heic.preview, 0, 0) > 0.9f);
@@ -808,23 +592,20 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         assert (cleared.frame_timestamp_us == 230000 && cleared.frame_duration_us == 200000);
         assert (sample_float_channel (cleared.preview, 0, 3) < 0.001f);
         assert (sample_float_channel (cleared.preview, 2, 3) > 0.999f);
-        // The range export visits PREVIOUS and BACKGROUND frames in one worker.
-        var settings = new ExportOptions ();
-        settings.format = "png";
-        settings.dynamic_range = "hdr";
-        settings.hdr_representation = name == "delta-pq.apng" ? "pq" : "hlg";
-        settings.bit_depth = 16;
-        settings.profile = "rec2020";
-        settings.metadata = "remove-all";
+        // Complete conversion visits PREVIOUS and BACKGROUND frames in one worker.
+        var settings = new ConversionOptions (ImageFormat.PNG);
+        settings.dynamic_range = DynamicRangePolicy.HDR;
+        settings.sample_depth = SampleDepth.BIT_16;
+        settings.metadata_policy = MetadataPolicy.REMOVE;
         var output_directory = DirUtils.make_tmp ("imagekit-apng-range-XXXXXX");
         var output = File.new_for_path (Path.build_filename (output_directory, "range.png"));
         try {
-            yield new EncoderRegistry ().encode_animation (first, output, 1, 3, settings);
+            yield new ImageConverter ().convert_document (first, output, settings, ConversionScope.COMPLETE);
             var range = yield registry.open (new ImageSource (output));
-            assert (range.frame_count == 3 && range.hdr && range.loop_count == 3);
-            assert (range.frame_duration_us == 70000);
-            var last = yield range.open_frame (2);
-            assert (last.frame_timestamp_us == 190000 && last.frame_duration_us == 200000);
+            assert (range.frame_count == 4 && range.hdr && range.loop_count == 3);
+            assert (range.frame_duration_us == 40000);
+            var last = yield range.open_frame (3);
+            assert (last.frame_timestamp_us == 230000 && last.frame_duration_us == 200000);
             assert (sample_float_channel (last.preview, 0, 3) < 0.001f);
             assert (sample_float_channel (last.preview, 2, 3) > 0.999f);
         } finally {
@@ -869,9 +650,9 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
     try {
         var converter = new ImageConverter ();
         var options = new ConversionOptions (ImageFormat.PNG);
-        var plan = converter.plan (wide, options, ConversionScope.COMPLETE);
+        var plan = new FormatRegistry ().plan (wide, options, ConversionScope.COMPLETE);
         assert (plan.image_count == wide.frame_count && plan.scope == ConversionScope.COMPLETE);
-        yield converter.convert_source (wide.source, wide_target, options, ConversionScope.COMPLETE);
+        yield converter.convert (wide.source, wide_target, options, ConversionScope.COMPLETE);
         var converted = yield registry.open (new ImageSource (wide_target));
         assert (!converted.hdr && converted.color_managed && converted.frame_count == wide.frame_count);
         assert (converted.loop_count == wide.loop_count);
@@ -890,13 +671,14 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         }
         var jxl_target = File.new_for_path (Path.build_filename (wide_directory, "wide.jxl"));
         try {
-            var jxl_options = ExportOptions.for_conversion ("jxl");
-            jxl_options.lossless = true;
-            yield new EncoderRegistry ().encode_complete_document (wide, jxl_target, jxl_options);
+            var jxl_options = new ConversionOptions (ImageFormat.JPEG_XL);
+            jxl_options.compression = CompressionPolicy.LOSSLESS;
+            yield new ImageConverter ().convert_document (wide, jxl_target, jxl_options, ConversionScope.COMPLETE);
             var jxl_document = yield registry.open (new ImageSource (jxl_target));
             assert (jxl_document.frame_count == wide.frame_count &&
                 jxl_document.loop_count == wide.loop_count);
-            yield new EncoderRegistry ().encode_complete_document (jxl_document, wide_target);
+            yield new ImageConverter ().convert_document (jxl_document, wide_target,
+                new ConversionOptions (ImageFormat.PNG), ConversionScope.COMPLETE);
             var round_trip_tags = new GExiv2.Metadata ();
             assert (round_trip_tags.open_path (wide_target.get_path ()));
             assert (round_trip_tags.try_get_tag_string ("Exif.Image.Artist") == "ImageKit fixture");
@@ -906,16 +688,17 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         }
         var webp_target = File.new_for_path (Path.build_filename (wide_directory, "wide.webp"));
         try {
-            var webp_options = ExportOptions.for_conversion ("webp");
-            webp_options.lossless = true;
-            var planned = new EncoderRegistry ().plan_complete_document (wide, webp_options);
-            assert (planned.profile == "rec2020-sdr" && planned.metadata == "compatible");
-            assert (webp_options.profile == "source");
-            yield new EncoderRegistry ().encode_complete_document (wide, webp_target, webp_options);
+            var webp_options = new ConversionOptions (ImageFormat.WEBP);
+            webp_options.compression = CompressionPolicy.LOSSLESS;
+            var planned = new FormatRegistry ().plan (wide, webp_options, ConversionScope.COMPLETE);
+            assert (planned.image_count == wide.frame_count);
+            assert (webp_options.color_space == ConversionColorSpace.SOURCE);
+            yield new ImageConverter ().convert_document (wide, webp_target, webp_options, ConversionScope.COMPLETE);
             var webp_document = yield registry.open (new ImageSource (webp_target));
             assert (webp_document.color_managed && webp_document.frame_count == wide.frame_count &&
                 webp_document.loop_count == wide.loop_count);
-            yield new EncoderRegistry ().encode_complete_document (webp_document, wide_target);
+            yield new ImageConverter ().convert_document (webp_document, wide_target,
+                new ConversionOptions (ImageFormat.PNG), ConversionScope.COMPLETE);
             var webp_tags = new GExiv2.Metadata ();
             assert (webp_tags.open_path (wide_target.get_path ()));
             assert (webp_tags.try_get_tag_string ("Exif.Image.Artist") == "ImageKit fixture");
@@ -929,19 +712,20 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
                         sample_float_channel (expected.preview, 0, channel)) < 0.035);
                 }
             }
-            webp_options.metadata = "remove-identifying";
-            yield new EncoderRegistry ().encode_complete_document (wide, webp_target, webp_options);
+            webp_options.metadata_policy = MetadataPolicy.REMOVE;
+            yield new ImageConverter ().convert_document (wide, webp_target, webp_options, ConversionScope.COMPLETE);
             var private_webp = yield registry.open (new ImageSource (webp_target));
-            yield new EncoderRegistry ().encode_complete_document (private_webp, wide_target);
+            yield new ImageConverter ().convert_document (private_webp, wide_target,
+                new ConversionOptions (ImageFormat.PNG), ConversionScope.COMPLETE);
             assert (webp_tags.open_path (wide_target.get_path ()));
             assert (!("Exif.Image.Artist" in webp_tags.get_exif_tags ()));
             assert (!("Exif.GPSInfo.GPSLatitude" in webp_tags.get_exif_tags ()));
         } finally {
             FileUtils.unlink (webp_target.get_path ());
         }
-        var private_options = ExportOptions.for_conversion ("png");
-        private_options.metadata = "remove-identifying";
-        yield new EncoderRegistry ().encode_complete_document (wide, wide_target, private_options);
+        var private_options = new ConversionOptions (ImageFormat.PNG);
+        private_options.metadata_policy = MetadataPolicy.REMOVE;
+        yield new ImageConverter ().convert_document (wide, wide_target, private_options, ConversionScope.COMPLETE);
         var private_tags = new GExiv2.Metadata ();
         assert (private_tags.open_path (wide_target.get_path ()));
         assert (!("Exif.Image.Artist" in private_tags.get_exif_tags ()));
@@ -955,11 +739,18 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
     }
 
     var qoi = new ImageSource (File.new_for_path (args[1]));
-    var catalog = yield registry.installed_codecs ();
-    if (!catalog.contains ("\"operation\":\"glycin\"")) {
-        assert (args[3] != "enabled");
+    Environment.set_variable ("IMAGEKIT_TEST_DECODE_FAULT", args[4], true);
+    try {
+        var fallback = yield registry.open (qoi);
+        assert (fallback.decoder == "Glycin");
+    } catch (Error error) {
+        if (args[3] == "enabled" || !(error is ImageError.CODEC_MISSING || error is ImageError.UNSUPPORTED)) {
+            throw error;
+        }
         stdout.printf ("Glycin loader unavailable; native APNG metadata passed\n");
         return;
+    } finally {
+        Environment.unset_variable ("IMAGEKIT_TEST_DECODE_FAULT");
     }
     var directory = Path.get_dirname (args[1]);
     var color_options = new DecodeOptions ();
@@ -975,8 +766,8 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         assert (Math.fabs (sample_float_channel (native_tiff.preview, 0,
             channel) - reference[channel]) < 0.005);
     }
-    registry.register_backend (new MissingFixtureCodec (args[4]));
-    if (catalog.contains ("image/png")) {
+    Environment.set_variable ("IMAGEKIT_TEST_DECODE_FAULT", args[4], true);
+    if (yield supports_fallback (registry, png_p3)) {
         yield verify_srgb16_fallback (registry, directory);
         var fallback_p3 = yield registry.open (png_p3);
         assert (fallback_p3.decoder == "Glycin" && fallback_p3.bit_depth == 16);
@@ -1026,17 +817,13 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
         }
     }
     string[] names = { "bmp", "ico", "tga", "dds", "pgm" };
-    string[] mimes = { "image/bmp", "image/vnd.microsoft.icon", "image/x-tga",
-                       "image/vnd-ms.dds", "image/x-portable-graymap" };
     for (int i = 0; i < names.length; i++) {
-        if (!catalog.contains (mimes[i])) {
-            continue;
-        }
         var path = Path.build_filename (Path.get_dirname (args[1]), "fallback." + names[i]);
         var fixture = new ImageSource (File.new_for_path (path));
-        var bounded = new DecodeOptions ();
-        bounded.raw_preview_only = true; // Options also used for ordinary files selected in a Files preview.
-        var legacy = yield registry.open (fixture, bounded);
+        if (!(yield supports_fallback (registry, fixture))) {
+            continue;
+        }
+        var legacy = yield registry.open (fixture);
         stdout.printf ("%s: %s %dx%d\n", names[i], legacy.decoder, legacy.width, legacy.height);
         assert (legacy.decoder == "Glycin" && legacy.width == (i == 3 ? 4 : 2));
         if (i < 4) {
@@ -1059,25 +846,17 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
     assert (Math.fabs (sample_float_channel (downscaled, 0, 1) - 255.0 / 383) < 0.002);
     var crop = yield first.render_region (1, 0, 1, 1, 4);
     assert (crop.width == 1 && sample_float_channel (crop, 0, 1) > 0.99f);
-    var recipe = new RenderOptions ();
-    recipe.nearest_neighbor = true;
-    var nearest = yield registry.render (qoi, recipe, 1);
-    assert (sample_float_channel (nearest, 0, 0) < 0.01f || sample_float_channel (nearest, 0, 1) < 0.01f);
-    recipe.turns = 1;
-    var rotated = yield registry.render (qoi, recipe, 8);
+    var region = PixelRegion (0, 0, first.width, first.height);
+    var rotated = yield new ImageCrop (first, region, CropRotation.CLOCKWISE_90).render_preview (8);
     assert (rotated.width == 1 && rotated.height == 2);
-    // The document API must use the same fallback geometry as direct registry rendering.
-    var selected_rotation = yield first.render_edit (recipe, 8);
-    assert (selected_rotation.width == 1 && selected_rotation.height == 2);
-    assert (selected_rotation.bytes.compare (rotated.bytes) == 0);
-    recipe.flip_y = true;
-    var mirrored = yield first.render_edit (recipe, 8);
+    var mirrored = yield new ImageCrop (first, region, CropRotation.CLOCKWISE_90, false, true)
+        .render_preview (8);
     assert (mirrored.width == 1 && mirrored.height == 2);
     for (var channel = 0; channel < 4; channel++) {
         assert (sample_float_channel (mirrored, 0, channel) ==
             sample_float_channel (rotated, 1, channel));
     }
-    // The registered test worker forces the native-missing path.
+    // The test launcher forces the native-missing path.
     assert ((yield registry.open (qoi)).decoder == "Glycin");
     var strict = new DecodeOptions ();
     strict.required_capabilities |= ImageCapabilities.COLOR_MANAGED;
@@ -1115,16 +894,15 @@ async void verify_decoder_selection_and_frames (string[] args) throws Error {
     }
     var thumbnail = yield new ThumbnailGenerator ().generate (qoi, 16);
     assert (thumbnail.get_size () > 45);
+    Environment.unset_variable ("IMAGEKIT_TEST_DECODE_FAULT");
 
     var second = yield animation.open_frame (1);
     assert (second.frame == 1 && second.frame_duration_ms == 170);
     assert (sample_float_channel (second.preview, 0, 0) > 0.1f &&
         sample_float_channel (second.preview, 0, 1) > 0.1f);
     assert (sample_float_channel (second.preview, 1, 0) > 0.99f);
-    var frame_recipe = new RenderOptions ();
-    frame_recipe.turns = 1;
-    frame_recipe.flip_y = true;
-    var frame_crop = yield second.render_edit (frame_recipe, 8);
+    var frame_crop = yield new ImageCrop (second, PixelRegion (0, 0, second.width, second.height),
+        CropRotation.CLOCKWISE_90, false, true).render_preview (8);
     assert (frame_crop.width == second.height && frame_crop.height == second.width);
     for (var channel = 0; channel < 4; channel++) {
         assert (Math.fabs (sample_float_channel (frame_crop, 0, channel) -

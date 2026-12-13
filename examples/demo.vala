@@ -24,7 +24,7 @@ int main (string[] args) {
         ((Gtk.Button) ui.get_object ("actual")).clicked.connect (() => view.actual_size ());
         ((Gtk.Button) ui.get_object ("in")).clicked.connect (() => view.zoom_in ());
         ((Gtk.Button) ui.get_object ("out")).clicked.connect (() => view.zoom_out ());
-        ((Gtk.Button) ui.get_object ("rotate")).clicked.connect (() => view.rotate_clockwise ());
+        ((Gtk.Button) ui.get_object ("rotate")).clicked.connect (() => view.rotate (CropRotation.CLOCKWISE_90));
         play.clicked.connect (() => {
             if (view.playing) {
                 view.pause ();
@@ -35,7 +35,7 @@ int main (string[] args) {
         prev.clicked.connect (() => change_page.begin (view, view.current_page - 1));
         next.clicked.connect (() => change_page.begin (view, view.current_page + 1));
         metadata.clicked.connect (() => show_metadata (window, view));
-        policy.model = new Gtk.StringList ({"Automatic", "SDR", "HDR preferred"});
+        policy.model = new Gtk.StringList ({"Automatic", "SDR"});
         policy.notify["selected"].connect (() => view.presentation_policy = (PresentationPolicy) policy.selected);
 
         SourceFunc refresh = () => {
@@ -51,13 +51,10 @@ int main (string[] args) {
             } else if (view.state == ViewState.EMPTY) {
                 status.label = "Open an image to get started.";
             } else {
-                status.label = "%d × %d · %s · Page %d of %d%s%s".printf (
-                    view.image_width, view.image_height, view.decoder, view.current_page + 1, view.page_count,
+                status.label = "%d × %d · Page %d of %d%s%s".printf (
+                    view.image_width, view.image_height, view.current_page + 1, view.page_count,
                     view.hdr_source ? " · HDR source" : "",
                     view.warning != "" ? " · " + view.warning : "");
-                if (view.presentation_diagnostic != "") {
-                    status.label += " · " + view.presentation_diagnostic;
-                }
             }
             return Source.REMOVE;
         };
@@ -66,7 +63,6 @@ int main (string[] args) {
         view.notify["playing"].connect (() => refresh ());
         view.notify["warning"].connect (() => refresh ());
         view.notify["presentation-status"].connect (() => refresh ());
-        view.notify["presentation-diagnostic"].connect (() => refresh ());
         refresh ();
         window.present ();
     });

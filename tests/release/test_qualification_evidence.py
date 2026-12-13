@@ -254,7 +254,7 @@ class QualificationEvidenceTests(unittest.TestCase):
             ("majoris-image-1", "ImageKit", ("ConversionOptions", "ImageConverter", "DecodeOptions")),
             ("majoris-image-gtk4-1", "ImageKitGtk", ("ImageView", "ImageCropView", "ImageCanvas")),
         ):
-            gir = prefix / "share/gir-1.0" / f"{namespace}-5.0.gir"
+            gir = prefix / "share/gir-1.0" / f"{namespace}-6.0.gir"
             vapi = prefix / "share/vala/vapi" / f"{stem}.vapi"
             header = prefix / "include" / stem / f"{stem.removesuffix('-1')}.h"
             for path in (gir, vapi, header):
@@ -262,7 +262,7 @@ class QualificationEvidenceTests(unittest.TestCase):
             types = "".join(f'<class name="{name}"/>' for name in names)
             gir.write_text(
                 '<repository xmlns="http://www.gtk.org/introspection/core/1.0">'
-                f'<namespace name="{namespace}" version="5.0">{types}</namespace></repository>'
+                f'<namespace name="{namespace}" version="6.0">{types}</namespace></repository>'
             )
             vapi.write_text("\n".join(f"public class {name} {{}}" for name in names))
             header.write_text("/* synthetic public header */\n")
@@ -273,12 +273,17 @@ class QualificationEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_public_bindings(prefix)
         vapi.write_text(original)
+        for retired in ("convert_source", "convert_complete_document", "convert_mutable_region", "export_to"):
+            vapi.write_text(original + f"\npublic void {retired} ();\n")
+            with self.subTest(retired=retired), self.assertRaises(ValueError):
+                check_public_bindings(prefix)
+        vapi.write_text(original)
         header = prefix / "include/majoris-image-gtk4-1/majoris-image-gtk4.h"
         header.write_text("void image_kit_image_view_export_still(void);\n")
         with self.assertRaises(ValueError):
             check_public_bindings(prefix)
         header.write_text("/* synthetic public header */\n")
-        gir = prefix / "share/gir-1.0/ImageKit-5.0.gir"
+        gir = prefix / "share/gir-1.0/ImageKit-6.0.gir"
         gir.write_text(gir.read_text().replace("</namespace>", '<class name="ExportOptions"/></namespace>'))
         with self.assertRaises(ValueError):
             check_public_bindings(prefix)
@@ -359,16 +364,18 @@ class QualificationEvidenceTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 verify_test_results(build, True, True, 1, parser)
 
-    def test_recent_regressions_are_mandatory(self) -> None:
-        """Prevent omission of the recent product-scope correctness regressions."""
+    def test_component_regressions_are_mandatory(self) -> None:
+        """Require the current component scope and source-policy regressions."""
         self.assertTrue({
             "HDR and wide-gamut presentation references", "Descriptive metadata carrier integrity",
             "Original-resolution crop and geometry fidelity", "Bounded APNG container timing",
             "Mutable pixel storage and snapshots",
             "Typed image conversion and thumbnail component",
             "Shared worker SDR tone mapping",
-            "Release qualification evidence policy",
-            "Actual application and physical display evidence policy",
+            "Source and release policy",
+            "JPEG 2000 precision layouts",
+            "TIFF compression, lossless samples and page metadata",
+            "Source-derived HDR metadata and measured light policy",
         } <= CORE_TESTS)
         self.assertIn("Consumer HDR crop and selected-frame export", GTK_TESTS)
         self.assertIn("GTK canvas pixel presentation and lifecycle", GTK_TESTS)

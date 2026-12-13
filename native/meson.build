@@ -197,6 +197,7 @@ if heif_sequence
       args: native_c_args + [
         '-D_POSIX_C_SOURCE=200809L',
         '-I' + meson.current_source_dir(),
+        '-I' + (meson.project_source_root() / 'tests/support'),
         meson.current_source_dir() / 'heif-sequence-writer.c',
         meson.current_source_dir() / 'heif-sequence-metadata.c',
         meson.current_source_dir() / 'heif-hdr-metadata.c',
@@ -214,9 +215,6 @@ endif
 if uhdr.found()
   native_c_args += ['-DIMAGE_CODEC_UHDR_AVAILABLE=1']
 endif
-if ultra_containers
-  native_c_args += ['-DIMAGE_CODEC_UHDR_CONTAINERS=1']
-endif
 native_sources = files(
   'advanced-texture.c',
   'apng-reader.c',
@@ -227,7 +225,6 @@ native_sources = files(
   'codec-catalog.c',
   'collection-writer.c',
   'color.c',
-  'exr-collection.cpp',
   'exr-encoder.cpp',
   'exr-source.cpp',
   'farbfeld.c',
@@ -248,7 +245,6 @@ native_sources = files(
   'heif-sequence-metadata.c',
   'icc-decode-budget.c',
   'iccmax-transform.cpp',
-  'icon-collection.c',
   'icon-container.c',
   'icon-jpeg2000.c',
   'icon-legacy.c',
@@ -279,7 +275,6 @@ native_sources = files(
   'svg.c',
   'texture-codecs.c',
   'tiff-compression.c',
-  'tiff-layout.c',
   'tiff-metadata.c',
 )
 if heif_sequence

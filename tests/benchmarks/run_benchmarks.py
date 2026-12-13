@@ -479,7 +479,9 @@ def main() -> int:
         if not real_bwrap:
             parser.error("Bubblewrap is required")
         wrapper.write_text(
-            "#!/bin/sh\nprintf 'start\\n' >> \"$IMAGEKIT_WORKER_STARTS\"\nexec "
+            "#!/bin/bash\nprintf 'start\\n' >> \"$IMAGEKIT_WORKER_STARTS\"\nsource "
+            + shlex.quote(str(Path(__file__).resolve().parents[1] / "support/decode-fault.sh"))
+            + "\nexec "
             + shlex.quote(real_bwrap)
             + ' "$@"\n'
         )

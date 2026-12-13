@@ -3,8 +3,6 @@ namespace ImageKit {
     public enum RawState {
         /** Source is not a camera RAW image. */
         NOT_RAW,
-        /** An embedded RAW preview can be displayed before full development. */
-        RAW_PREVIEW_AVAILABLE,
         /** Full RAW development is currently in progress. */
         RAW_DEVELOPING,
         /** Full-resolution RAW development completed successfully. */
@@ -112,6 +110,15 @@ namespace ImageKit {
                 }
                 return flags;
             }
+        }
+
+        /** Renames one JSON object member without changing its value or wire representation. */
+        private static void rename_json_member (Json.Object object, string from, string to) {
+            if (!object.has_member (from)) {
+                return;
+            }
+            object.set_member (to, object.get_member (from).copy ());
+            object.remove_member (from);
         }
 
 #if !CORE_WORKER_CLIENT

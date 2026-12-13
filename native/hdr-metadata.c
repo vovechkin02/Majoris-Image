@@ -1,41 +1,17 @@
 #include "binary-fields.h"
 #include "hdr-metadata.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <sys/types.h>
 #include <zlib.h>
 #include <string.h>
 
-/** Packs explicit static mastering-display and content-light metadata. */
-bool image_codec_hdr_metadata_pack(const char *display, double minimum, double maximum,
-                                    int cll, int fall, uint8_t mdcv[24], uint8_t clli[8])
+/** Packs measured content-light values in standard PNG units. */
+bool image_codec_hdr_pack_measured_light(int cll, int fall, uint8_t clli[8])
 {
-    if (!display || !mdcv || !clli || !isfinite(minimum) || !isfinite(maximum) ||
-        minimum < 0 || maximum < 0 || maximum > 10000 || cll < 0 || cll > 10000 ||
-        fall < 0 || fall > cll || ((cll == 0) != (fall == 0))) {
+    if (!clli || cll < 0 || cll > 10000 || fall < 0 || fall > cll ||
+        ((cll == 0) != (fall == 0))) {
         return false;
-    }
-    const uint16_t rec2020[] = {35400, 14600, 8500, 39850, 6550, 2300};
-    const uint16_t p3[] = {34000, 16000, 13250, 34500, 7500, 3000};
-    const uint16_t srgb[] = {32000, 16500, 15000, 30000, 7500, 3000};
-    const uint16_t *primaries = !strcmp(display, "rec2020") ? rec2020 :
-        !strcmp(display, "display-p3") ? p3 : !strcmp(display, "srgb") ? srgb : NULL;
-    if ((!primaries && (strcmp(display, "none") || minimum != 0 || maximum != 0)) ||
-        (primaries && (maximum < 1 || minimum >= maximum ||
-                       (minimum > 0 && minimum < .0001)))) {
-        return false;
-    }
-    memset(mdcv, 0, 24);
-    memset(clli, 0, 8);
-    if (primaries) {
-        for (int index = 0; index < 6; index++) {
-            image_write_be16(mdcv + 2 * index, primaries[index]);
-        }
-        image_write_be16(mdcv + 12, 15635);
-        image_write_be16(mdcv + 14, 16450);
-        image_write_be32(mdcv + 16, (uint32_t)lround(maximum * 10000));
-        image_write_be32(mdcv + 20, (uint32_t)lround(minimum * 10000));
     }
     image_write_be32(clli, (uint32_t)cll * 10000);
     image_write_be32(clli + 4, (uint32_t)fall * 10000);
@@ -253,20 +229,13 @@ bool image_codec_hdr_copy_mastering(const char *source, const char *target,
     return ok;
 }
 
-/** Rejects missing, stale, conflicting, or incorrectly signaled item metadata. */
-bool image_codec_hdr_match_item_metadata(const ImageHdrPngMetadata *actual,
-    const ImageHdrPngMetadata *expected, int transfer, bool retain_mastering)
+/** Rejects stale light metadata and missing or unexpected source mastering bytes. */
+bool image_codec_hdr_validate_staged_item(const ImageHdrPngMetadata *actual,
+    int transfer, bool retain_mastering)
 {
     const uint8_t color[] = {9, (uint8_t)transfer, 0, 1};
-    if (!actual || !expected || (transfer != 16 && transfer != 18) ||
-        !actual->has_cicp || memcmp(actual->cicp, color, sizeof(color)) ||
-        (retain_mastering && expected->has_mdcv) ||
-        actual->has_mdcv != (retain_mastering || expected->has_mdcv) ||
-        actual->has_clli != expected->has_clli) {
-        return false;
-    }
-    return (!actual->has_mdcv || (image_codec_hdr_valid_mastering(actual->mdcv) &&
-        (retain_mastering || !memcmp(actual->mdcv, expected->mdcv, sizeof(actual->mdcv))))) &&
-        (!actual->has_clli || (image_codec_hdr_valid_content_light(actual->clli) &&
-        !memcmp(actual->clli, expected->clli, sizeof(actual->clli))));
+    return actual && (transfer == 16 || transfer == 18) && actual->has_cicp &&
+        !memcmp(actual->cicp, color, sizeof(color)) && !actual->has_clli &&
+        actual->has_mdcv == retain_mastering &&
+        (!retain_mastering || image_codec_hdr_valid_mastering(actual->mdcv));
 }

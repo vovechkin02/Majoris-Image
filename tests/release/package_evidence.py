@@ -12,7 +12,7 @@ from pathlib import Path
 from source_release import source_digest
 
 PACKAGES = {
-    "libmajoris-image5", "libmajoris-image-gtk4-5", "libmajoris-image-dev",
+    "libmajoris-image6", "libmajoris-image-gtk4-6", "libmajoris-image-dev",
     "majoris-image-worker", "majoris-image-thumbnailer",
 }
 

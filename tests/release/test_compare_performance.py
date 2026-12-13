@@ -17,8 +17,8 @@ from collect_performance import (
     benchmark_harness_hash, parse_viewer_report, record_raster_workloads,
     summarize_apng, summarize_consumer,
 )
-from prepare_baseline import HARNESS_FILES
-from collect_performance import verify_build_source, verify_measurement_identity
+from collect_performance import HARNESS_FILES
+from collect_performance import verify_build_source
 from qualify import RASTER_BENCHMARKS, parse_raster_phases
 
 
@@ -41,8 +41,9 @@ def reference() -> dict:
         if name in PNG_TIMINGS:
             values[name]["encoded_bytes"] = [1000] * 7
     return {
-        "schema": 3, "status": "measured_not_compared",
-        "version": "2.0.1", "harness_sha256": "same-test-harness",
+        "schema": 4, "status": "measured_not_compared",
+        "version": "0.1.48", "harness_sha256": "b" * 64,
+        "source_sha256": "a" * 64,
         "environment": {"system": "test-linux", "machine": "amd64",
                         "cpu_model": "same-cpu", "meson": "1.0", "valac": "0.5"},
         "build_options": {"glycin": "enabled"},
@@ -85,15 +86,6 @@ class RasterMeasurementTests(unittest.TestCase):
             (info / "meson-info.json").write_text(json.dumps(configuration))
             with self.assertRaisesRegex(ValueError, "different source"):
                 verify_build_source(root, build)
-
-    def test_raw_measurement_identity(self) -> None:
-        """Missing or substituted raw source fingerprints cannot qualify a target."""
-        report = {"source_sha256": "a" * 64, "harness_sha256": "b" * 64}
-        verify_measurement_identity(report, "a" * 64, "b" * 64)
-        for invalid in ({}, dict(report, source_sha256="c" * 64),
-                        dict(report, harness_sha256="c" * 64)):
-            with self.assertRaisesRegex(ValueError, "source or harness"):
-                verify_measurement_identity(invalid, "a" * 64, "b" * 64)
 
     def test_raster_phase_order_and_peak(self) -> None:
         """Reject duplicates, malformed rows and decreasing process high water."""
@@ -348,7 +340,7 @@ class PerformanceComparisonTests(unittest.TestCase):
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_missing_report_schema_is_inconclusive(self) -> None:
-        """Reports without the v3 measurement schema cannot be compared."""
+        """Reports without the v4 measurement schema cannot be compared."""
         earlier = reference()
         current = copy.deepcopy(earlier)
         del current["schema"]
@@ -359,6 +351,13 @@ class PerformanceComparisonTests(unittest.TestCase):
         earlier = reference()
         current = copy.deepcopy(earlier)
         current["schema"] = 2
+        self.assertEqual(compare(earlier, current)["status"], "inconclusive")
+
+    def test_missing_source_fingerprint_is_inconclusive(self) -> None:
+        """A schema 4 report must identify the source that was measured."""
+        earlier = reference()
+        current = copy.deepcopy(earlier)
+        del current["source_sha256"]
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_empty_harness_fingerprint_is_inconclusive(self) -> None:
@@ -403,31 +402,31 @@ class PerformanceComparisonTests(unittest.TestCase):
         """A reproducible slowdown greater than the approved budget must fail."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        set_measurement_samples(current, "animation-apng-100", [130.0] * 7)
+        set_measurement_samples(current, "animation-apng-composite", [130.0] * 7)
         self.assertEqual(compare(earlier, current)["status"], "failed")
 
     def test_timing_summary_tampering_is_inconclusive(self) -> None:
         """An unchanged claimed median cannot conceal much slower raw samples."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        current["workloads"]["animation-apng-100"]["samples"] = [10_000.0] * 7
+        current["workloads"]["animation-apng-composite"]["samples"] = [10_000.0] * 7
         report = compare(earlier, current)
         self.assertEqual(report["status"], "inconclusive")
         self.assertIn("Inconsistent raw timing", report["workloads"]
-                      ["animation-apng-100"]["reason"])
+                      ["animation-apng-composite"]["reason"])
 
     def test_inconsistent_timing_extrema_are_inconclusive(self) -> None:
         """Tampered maximum or percentile must invalidate the timing evidence."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        current["workloads"]["scheduler-4800-drain"]["max_value"] = 0.01
+        current["workloads"]["render"]["max_value"] = 0.01
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_missing_raw_timing_samples_are_inconclusive(self) -> None:
         """A reported mean or median without observations cannot qualify."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        del current["workloads"]["scheduler-120-queue"]["samples"]
+        del current["workloads"]["open"]["samples"]
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_nonfinite_timing_samples_are_inconclusive(self) -> None:
@@ -441,21 +440,21 @@ class PerformanceComparisonTests(unittest.TestCase):
         """Zero and negative elapsed timings cannot enter acceptance statistics."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        current["workloads"]["scheduler-120-queue"]["samples"][0] = 0.0
+        current["workloads"]["open"]["samples"][0] = 0.0
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_missing_timing_mad_is_inconclusive(self) -> None:
         """An absent timing variability statistic invalidates the raw summary."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        del current["workloads"]["scheduler-120-drain"]["mad_value"]
+        del current["workloads"]["render"]["mad_value"]
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_invalid_sample_count_is_inconclusive(self) -> None:
         """A malformed sample count must not raise or inadvertently qualify."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        current["workloads"]["scheduler-120-drain"]["count"] = None
+        current["workloads"]["render"]["count"] = None
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_process_peak_growth_fails_with_stable_live_rss(self) -> None:
@@ -480,21 +479,21 @@ class PerformanceComparisonTests(unittest.TestCase):
         """Baseline and candidate must use the same number of independent runs."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        set_measurement_samples(current, "scheduler-120-queue", [100.0] * 5)
+        set_measurement_samples(current, "open", [100.0] * 5)
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_tampered_baseline_timing_is_inconclusive(self) -> None:
         """A faulty reference timing summary cannot substantiate a regression."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        earlier["workloads"]["animation-apng-10"]["p95_value"] = 0.0
+        earlier["workloads"]["animation-apng-50"]["p95_value"] = 0.0
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_missing_workload_is_inconclusive(self) -> None:
         """Missing output cannot be silently counted as a successful benchmark."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        del current["workloads"]["scheduler-4800-cancel"]
+        del current["workloads"]["open"]
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_host_mismatch_is_inconclusive(self) -> None:
@@ -508,7 +507,7 @@ class PerformanceComparisonTests(unittest.TestCase):
         """A different benchmark methodology must never compare as equivalent."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        current["harness_sha256"] = "different-test-harness"
+        current["harness_sha256"] = "c" * 64
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_host_mismatch_does_not_claim_a_regression(self) -> None:
@@ -516,7 +515,7 @@ class PerformanceComparisonTests(unittest.TestCase):
         earlier = reference()
         current = copy.deepcopy(earlier)
         current["environment"]["cpu_model"] = "another-cpu"
-        set_measurement_samples(current, "animation-apng-100", [140.0] * 7)
+        set_measurement_samples(current, "animation-apng-composite", [140.0] * 7)
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_output_change_is_inconclusive(self) -> None:
@@ -530,7 +529,7 @@ class PerformanceComparisonTests(unittest.TestCase):
         """High timing variance requires new measurements instead of a false pass."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        set_measurement_samples(current, "scheduler-120-cancel",
+        set_measurement_samples(current, "jpeg",
                                 [25.0, 25.0, 25.0, 100.0, 175.0, 175.0, 175.0])
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
@@ -573,7 +572,7 @@ class PerformanceComparisonTests(unittest.TestCase):
         """The absence of a complete animation digest must not pass validation."""
         earlier = reference()
         current = copy.deepcopy(earlier)
-        current["workloads"]["animation-apng-100"]["output_sha256"] = None
+        current["workloads"]["animation-apng-composite"]["output_sha256"] = None
         self.assertEqual(compare(earlier, current)["status"], "inconclusive")
 
     def test_excessive_absolute_live_growth_fails(self) -> None:

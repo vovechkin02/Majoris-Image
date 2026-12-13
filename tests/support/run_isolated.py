@@ -3,13 +3,14 @@
 import argparse
 import os
 import shutil
+import shlex
 import signal
 import subprocess
 import tempfile
 from pathlib import Path
 
 
-def run(arguments: list[str]) -> int:
+def run(arguments: list[str], decode_fault: bool = False) -> int:
     """Executes the requested command in an isolated child process group."""
     root = Path(tempfile.mkdtemp(prefix="imagekit-test-"))
     env = dict(os.environ, IMAGEKIT_TEST_ROOT=str(root))
@@ -33,6 +34,18 @@ def run(arguments: list[str]) -> int:
                 path = Path(os.environ.get("XDG_RUNTIME_DIR", "/run")) / path
             if path.exists():
                 env[name] = str(path.resolve())
+    if decode_fault:
+        launcher = shutil.which("bwrap")
+        if launcher is None:
+            raise RuntimeError("Bubblewrap is required for decoder fault tests")
+        wrapper = root / "bwrap"
+        fragment = Path(__file__).with_name("decode-fault.sh")
+        wrapper.write_text(
+            "#!/bin/bash\nsource " + shlex.quote(str(fragment.resolve())) + "\nexec "
+            + shlex.quote(launcher) + ' "$@"\n'
+        )
+        wrapper.chmod(0o700)
+        env["PATH"] = f"{root}:{env['PATH']}"
     command = [part.replace("@TEST_ROOT@", str(root)) for part in arguments]
     process = None
 
@@ -69,6 +82,7 @@ def main() -> int:
     """Parses isolated-runner arguments and reports child exit status."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--decode-fault", action="store_true")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not args.command:
@@ -76,7 +90,7 @@ def main() -> int:
     if args.repeat < 1:
         parser.error("--repeat must be positive")
     for _ in range(args.repeat):
-        status = run(args.command)
+        status = run(args.command, args.decode_fault)
         if status:
             return status
     return 0

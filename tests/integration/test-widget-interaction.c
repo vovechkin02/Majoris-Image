@@ -251,8 +251,6 @@ static void verify_external_texture_state_and_accessibility(void)
     g_assert_null(image_kit_image_view_get_metadata(view));
     g_assert_cmpint(image_kit_image_view_get_presentation_status(view), ==,
                     IMAGE_KIT_PRESENTATION_STATUS_EXTERNAL_UNVERIFIED);
-    g_assert_nonnull(
-        g_strstr_len(image_kit_image_view_get_presentation_diagnostic(view), -1, "PQ"));
     image_kit_image_view_set_presentation_policy(view, IMAGE_KIT_PRESENTATION_POLICY_SDR);
     g_assert_cmpint(image_kit_image_view_get_presentation_status(view), ==,
                     IMAGE_KIT_PRESENTATION_STATUS_EXTERNAL_UNVERIFIED);
@@ -285,16 +283,13 @@ static void verify_input_routing_and_zoom(Display *display)
 {
     g_autoptr(GtkBuilder) builder = gtk_builder_new_from_string(
         "<interface><object class='ImageKitView' id='files'>"
-        "<property name='scroll-zoom-mode'>control</property>"
         "<property name='accessible-description'>Landscape photograph</property>"
         "</object></interface>",
         -1);
     ImageKitView *files = IMAGE_KIT_IMAGE_VIEW(gtk_builder_get_object(builder, "files"));
     ImageKitView *photos = image_kit_image_view_new();
     ImageKitView *disabled = image_kit_image_view_new();
-    image_kit_image_view_set_scroll_zoom_mode(disabled, IMAGE_KIT_SCROLL_ZOOM_MODE_DISABLED);
-    g_assert_cmpint(image_kit_image_view_get_scroll_zoom_mode(photos), ==,
-                    IMAGE_KIT_SCROLL_ZOOM_MODE_ALWAYS);
+    image_kit_image_view_set_allow_zoom(disabled, FALSE);
 
     GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_size_request(GTK_WIDGET(files), 220, 240);
@@ -355,17 +350,17 @@ static void verify_input_routing_and_zoom(Display *display)
     g_signal_connect(parent_wheel, "scroll", G_CALLBACK(observe_propagated_scroll),
                      &propagated_scroll);
     gtk_widget_add_controller(content, parent_wheel);
-    image_kit_image_view_set_minimum_zoom(files, 2.5);
-    image_kit_image_view_zoom_to(files, 2.5, -1, -1);
+    image_kit_image_view_zoom_to(files, 0.01, -1, -1);
     scroll_wheel(&input, 5, TRUE);
-    g_assert_cmpfloat(image_kit_image_view_get_zoom(files), ==, 2.5);
+    g_assert_cmpfloat(image_kit_image_view_get_zoom(files), ==, 0.01);
     g_assert_cmpuint(propagated_scroll, ==, 1);
     scroll_wheel(&input, 7, TRUE);
-    g_assert_cmpfloat(image_kit_image_view_get_zoom(files), ==, 2.5);
+    g_assert_cmpfloat(image_kit_image_view_get_zoom(files), ==, 0.01);
     g_assert_cmpuint(propagated_scroll, ==, 2);
     gtk_adjustment_set_value(vertical, 0);
     flush_events(&input);
 
+    image_kit_image_view_zoom_to(files, 2.5, -1, -1);
     image_kit_image_view_set_allow_zoom(files, FALSE);
     scroll_wheel(&input, 5, FALSE);
     g_assert_cmpfloat(image_kit_image_view_get_zoom(files), ==, 2.5);
@@ -398,7 +393,7 @@ static void verify_input_routing_and_zoom(Display *display)
     g_assert_cmpuint(propagated, ==, 4);
 
     image_kit_image_view_set_nearest_neighbor(files, TRUE);
-    image_kit_image_view_rotate_clockwise(files);
+    image_kit_image_view_rotate(files, IMAGE_KIT_CROP_ROTATION_CLOCKWISE_90);
     image_kit_image_view_flip_horizontal(files);
     image_kit_image_view_flip_vertical(files);
     image_kit_image_view_pan_by(files, -24, 16);
@@ -415,13 +410,13 @@ static void verify_input_routing_and_zoom(Display *display)
     double photo_zoom = image_kit_image_view_get_zoom(photos);
     move_pointer(&input, GTK_WIDGET(photos));
     scroll_wheel(&input, 4, FALSE);
+    g_assert_cmpfloat(image_kit_image_view_get_zoom(photos), ==, photo_zoom);
+    scroll_wheel(&input, 4, TRUE);
     g_assert_cmpfloat(image_kit_image_view_get_zoom(photos), >, photo_zoom);
     double disabled_zoom = image_kit_image_view_get_zoom(disabled);
     move_pointer(&input, GTK_WIDGET(disabled));
     scroll_wheel(&input, 4, TRUE);
     g_assert_cmpfloat(image_kit_image_view_get_zoom(disabled), ==, disabled_zoom);
-    g_assert_cmpint(image_kit_image_view_get_scroll_zoom_mode(files), ==,
-                    IMAGE_KIT_SCROLL_ZOOM_MODE_CONTROL);
     gtk_window_destroy(window);
 }
 
@@ -471,7 +466,7 @@ static void verify_view_coordinates(ImageKitView *view)
                 image_kit_image_view_flip_vertical(view);
             }
         }
-        image_kit_image_view_rotate_clockwise(view);
+        image_kit_image_view_rotate(view, IMAGE_KIT_CROP_ROTATION_CLOCKWISE_90);
     }
     image_kit_image_view_reset_view(view);
     gdouble x;
@@ -509,7 +504,8 @@ static void verify_crop_input(Display *display)
     g_assert_cmpint(gtk_widget_get_height(GTK_WIDGET(view)), >=, 160);
     verify_view_coordinates(view);
     g_autoptr(GError) error = NULL;
-    image_kit_image_crop_view_set_crop(crop, 20, 30, 80, 60, &error);
+    ImageKitPixelRegion initial = {20, 30, 80, 60};
+    image_kit_image_crop_view_set_region(crop, &initial, &error);
     g_assert_no_error(error);
     double zoom = image_kit_image_view_get_zoom(view);
     double origin_x = (gtk_widget_get_width(GTK_WIDGET(view)) - 160 * zoom) / 2;
@@ -520,34 +516,38 @@ static void verify_crop_input(Display *display)
     move_crop_pointer(&input, widget, origin_x + 92 * zoom, origin_y + 60 * zoom);
     XTestFakeButtonEvent(display, 1, False, CurrentTime);
     flush_events(&input);
-    int x, y, width, height;
-    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
-    g_assert_cmpint(x, ==, 20);
-    g_assert_cmpint(y, ==, 30);
-    g_assert_cmpint(ABS(width - 72), <=, 1);
-    g_assert_cmpint(height, ==, 60);
-    int previous_width = width;
+    ImageKitPixelRegion region;
+    image_kit_image_crop_view_get_region(crop, &region, &error);
+    g_assert_no_error(error);
+    g_assert_cmpint(region.x, ==, 20);
+    g_assert_cmpint(region.y, ==, 30);
+    g_assert_cmpint(ABS(region.width - 72), <=, 1);
+    g_assert_cmpint(region.height, ==, 60);
+    int previous_width = region.width;
     g_assert_true(gtk_widget_grab_focus(widget));
     XSetInputFocus(display, test_xid(gtk_native_get_surface(GTK_NATIVE(window))),
                    RevertToParent, CurrentTime);
     flush_events(&input);
     press_key(&input, XK_Right, FALSE);
-    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
-    g_assert_cmpint(x, ==, 21);
-    g_assert_cmpint(width, ==, previous_width);
+    image_kit_image_crop_view_get_region(crop, &region, &error);
+    g_assert_no_error(error);
+    g_assert_cmpint(region.x, ==, 21);
+    g_assert_cmpint(region.width, ==, previous_width);
     inject_key_event(&input, XK_Shift_L, TRUE);
     press_key(&input, XK_Right, FALSE);
     inject_key_event(&input, XK_Shift_L, FALSE);
     flush_events(&input);
-    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
-    g_assert_cmpint(width, ==, previous_width + 1);
+    image_kit_image_crop_view_get_region(crop, &region, &error);
+    g_assert_no_error(error);
+    g_assert_cmpint(region.width, ==, previous_width + 1);
     // A quarter turn plus a display-horizontal flip transposes the two axes.
-    image_kit_image_view_rotate_clockwise(view);
+    image_kit_image_view_rotate(view, IMAGE_KIT_CROP_ROTATION_CLOCKWISE_90);
     image_kit_image_view_flip_horizontal(view);
     press_key(&input, XK_Right, FALSE);
-    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
-    g_assert_cmpint(x, ==, 21);
-    g_assert_cmpint(y, ==, 31);
+    image_kit_image_crop_view_get_region(crop, &region, &error);
+    g_assert_no_error(error);
+    g_assert_cmpint(region.x, ==, 21);
+    g_assert_cmpint(region.y, ==, 31);
 
     // Start a constrained new selection outside the old one, dragging backwards.
     image_kit_image_view_reset_view(view);
@@ -562,17 +562,19 @@ static void verify_crop_input(Display *display)
     move_crop_pointer(&input, widget, origin_x + 110 * zoom, origin_y + 120 * zoom);
     XTestFakeButtonEvent(display, 1, False, CurrentTime);
     flush_events(&input);
-    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
-    g_assert_cmpint(width, ==, height);
-    g_assert_cmpint(ABS(width - 20), <=, 1);
-    g_assert_cmpint(ABS(x + width - 140), <=, 1);
-    g_assert_cmpint(ABS(y + height - 140), <=, 1);
+    image_kit_image_crop_view_get_region(crop, &region, &error);
+    g_assert_no_error(error);
+    g_assert_cmpint(region.width, ==, region.height);
+    g_assert_cmpint(ABS(region.width - 20), <=, 1);
+    g_assert_cmpint(ABS(region.x + region.width - 140), <=, 1);
+    g_assert_cmpint(ABS(region.y + region.height - 140), <=, 1);
     image_kit_image_crop_view_constrain_ratio(crop, 0, &error);
     g_assert_no_error(error);
 
     image_kit_image_view_set_texture(view, texture);
-    g_assert_true(image_kit_image_crop_view_get_crop(crop, &x, &y, &width, &height));
-    g_assert_cmpint(width, ==, 160);
+    image_kit_image_crop_view_get_region(crop, &region, &error);
+    g_assert_no_error(error);
+    g_assert_cmpint(region.width, ==, 160);
     gtk_window_destroy(window);
 }
 

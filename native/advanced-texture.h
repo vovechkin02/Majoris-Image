@@ -57,11 +57,7 @@ typedef enum {
     IMAGE_TEXTURE_ASTC_LINEAR_10X10,
     IMAGE_TEXTURE_ASTC_LINEAR_12X10,
     IMAGE_TEXTURE_ASTC_LINEAR_12X12,
-    IMAGE_TEXTURE_BC6H_UFLOAT_BALANCED,
-    IMAGE_TEXTURE_BC6H_SFLOAT_BALANCED,
-    IMAGE_TEXTURE_BC7_BALANCED,
     IMAGE_TEXTURE_BC7_LINEAR,
-    IMAGE_TEXTURE_BC7_LINEAR_BALANCED,
 } ImageAdvancedTextureFormat;
 
 /** Resolves an explicit public compression/precision selector to its native representation. */
@@ -74,20 +70,12 @@ bool image_advanced_texture_is_linear_sdr(ImageAdvancedTextureFormat format);
 /** Decodes ASTC with explicit LDR sRGB (0), LDR linear (1), or HDR (2) interpretation. */
 bool image_texture_astc_decode_profile(uint32_t width, uint32_t height, unsigned block_x,
     unsigned block_y, const uint8_t *blocks, size_t size, unsigned profile, float *pixels);
-/** Encodes ASTC with explicit LDR sRGB, LDR linear, or HDR interpretation. */
-bool image_texture_astc_encode_profile(uint32_t width, uint32_t height, unsigned block_x,
-    unsigned block_y, const float *pixels, uint8_t *blocks, size_t size, unsigned profile);
 /** Reports whether a validated raw block stream includes any HDR blocks. */
 bool image_texture_astc_has_hdr(uint32_t width, uint32_t height, unsigned block_x,
     unsigned block_y, const uint8_t *blocks, size_t size, bool *hdr);
-/** Decodes explicit HDR ASTC blocks using float32 straight RGBA transport. */
-bool image_texture_astc_hdr_decode(uint32_t width, uint32_t height, unsigned block_x,
-                                   unsigned block_y, const uint8_t *blocks, size_t size,
-                                   float *pixels);
-/** Encodes bounded HDR ASTC RGBA blocks using the required library. */
-bool image_texture_astc_hdr_encode(uint32_t width, uint32_t height, unsigned block_x,
-                                   unsigned block_y, const float *pixels, uint8_t *blocks,
-                                   size_t size);
+/** Encodes raw HDR ASTC with a fixed 4-by-4 footprint. */
+bool image_texture_astc_hdr_encode(uint32_t width, uint32_t height,
+                                   const float *pixels, uint8_t *blocks, size_t size);
 /** Reads a known advanced texture format identifier without decoding its payload. */
 ImageAdvancedTextureFormat image_advanced_texture_format(const char *path, const char *family);
 /** Reads a bounded RGBA float surface in level/layer/face order; release with g_free(). */
@@ -98,11 +86,6 @@ float *image_advanced_texture_read(const char *path, const char *family, unsigne
 bool image_advanced_texture_write(const char *path, const char *family,
                                   ImageAdvancedTextureFormat format, uint32_t width,
                                   uint32_t height, unsigned bands, const float *samples);
-/** Checks whether the exact advanced texture collection selector is implemented. */
-bool image_advanced_collection_available(const char *id);
-/** Assembles bounded preencoded advanced surfaces without a second quantization pass. */
-bool image_advanced_collection_write(const char *source, const char *target, const char *id,
-                                     int depth, int transfer, bool lossless);
 /** Encodes one finite binary32 value to binary16, rejecting overflow and nonfinite values. */
 bool image_texture_float_to_half(float value, uint16_t *encoded);
 /** Expands an IEEE binary16 value to binary32. */

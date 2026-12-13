@@ -8,9 +8,6 @@ import unittest
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 # Only buffers owned by a documented external allocator may use libc release.
 EXTERNAL_RELEASES = Counter({
-    ("native/jxl-gain-map.c", "free(compressed_icc)"): 1,
-    ("native/png-gain-map.c", "free(map_bytes)"): 1,
-    ("tests/unit/test-jxl-gain-map.c", "free(alternate)"): 1,
     ("tests/unit/test-jxl-gain-map.c", "free(compressed)"): 2,
     ("tests/unit/test-png-gain-map.c", "free(map)"): 1,
     ("tests/unit/test-heif-hdr-metadata.c", "free(data)"): 1,

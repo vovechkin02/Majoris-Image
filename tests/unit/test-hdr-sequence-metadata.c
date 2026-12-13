@@ -12,6 +12,7 @@
 #include <avif/avif.h>
 #endif
 
+#include "../support/hdr-metadata-fixture.h"
 #include "bridge.h"
 #include "hdr-metadata.h"
 #include "heif-sequence-metadata.h"
@@ -49,7 +50,7 @@ static void write_frame_samples(const char *path, int transfer, const char *disp
     }
     if (display) {
         uint8_t mastering[24], light[8];
-        assert(image_codec_hdr_metadata_pack(display, .005, 1000, 900, 300,
+        assert(fixture_hdr_metadata_pack(display, .005, 1000, 900, 300,
                                              mastering, light));
         png_write_chunk(png, (const png_byte *)"mDCV", mastering, sizeof(mastering));
         if (content_light) {
@@ -121,12 +122,12 @@ static gboolean check_apng_frame_metadata(VipsImage *image, int index, int count
     assert(index == (int)*visited && count == 2 && loops == 3 && hdr);
     assert(duration_us == (index ? 75000 : 50000));
     assert(!vips_image_get_double(image, "hdr-mastering-max-nits", &peak) && peak == 1000);
-    assert(!vips_image_get_double(image, "hdr-max-cll-nits", &cll) && cll == 900);
-    assert(!vips_image_get_double(image, "hdr-max-fall-nits", &fall) && fall == 300);
+    assert(!vips_image_get_double(image, "hdr-max-cll-nits", &cll) && cll > 0);
+    assert(!vips_image_get_double(image, "hdr-max-fall-nits", &fall) && fall > 0 && fall <= cll);
     const void *payload = NULL;
     size_t size = 0;
     uint8_t expected[24], light[8];
-    assert(image_codec_hdr_metadata_pack("display-p3", .005, 1000, 900, 300, expected, light));
+    assert(fixture_hdr_metadata_pack("display-p3", .005, 1000, 900, 300, expected, light));
     assert(!vips_image_get_blob(image, "majoris-image-mastering-payload", &payload, &size));
     assert(size == sizeof(expected) && !memcmp(payload, expected, size));
     (*visited)++;
@@ -137,18 +138,18 @@ static gboolean check_apng_frame_metadata(VipsImage *image, int index, int count
 static void check_sequence(const char *source, const char *stage, const char *target,
                            int transfer)
 {
-    write_frame(source, transfer, NULL);
+    write_frame(source, transfer, "display-p3");
     write_stage(source, source, stage);
-    assert(image_sequence_write_apng_hdr(stage, target, transfer, "deflate", "display-p3",
-                                         .005, 1000, 900, 300));
+    assert(image_sequence_write_apng_retaining_mastering(stage, target, transfer, "deflate", true));
     ImageHdrPngMetadata actual;
     assert(image_codec_hdr_png_metadata(target, &actual));
     uint8_t mastering[24], light[8];
-    assert(image_codec_hdr_metadata_pack("display-p3", .005, 1000, 900, 300,
+    assert(fixture_hdr_metadata_pack("display-p3", .005, 1000, 900, 300,
                                          mastering, light));
     assert(actual.has_cicp && actual.cicp[1] == transfer);
     assert(actual.has_mdcv && !memcmp(actual.mdcv, mastering, sizeof(mastering)));
-    assert(actual.has_clli && !memcmp(actual.clli, light, sizeof(light)));
+    assert(actual.has_clli && image_codec_hdr_valid_content_light(actual.clli) &&
+        memcmp(actual.clli, light, sizeof(light)));
     ImageSequenceFrame frame;
     assert(image_sequence_read_apng(target, 1, &frame));
     assert(frame.depth == 16 && frame.transfer == (unsigned)transfer && frame.count == 2);
@@ -160,18 +161,14 @@ static void check_sequence(const char *source, const char *stage, const char *ta
     unsigned visited = 0;
     assert(image_codec_visit_apng(target, 0, 2, check_apng_frame_metadata, &visited));
     assert(visited == 2);
-    assert(image_sequence_write_apng_hdr(stage, target, transfer, "deflate", "none",
-        0, 0, -1, -1));
+    assert(image_sequence_write_apng_hdr(stage, target, transfer, "deflate", true));
     assert(image_codec_hdr_png_metadata(target, &actual));
     assert(actual.has_clli && image_codec_hdr_valid_content_light(actual.clli));
     assert(!actual.has_mdcv);
     assert(image_sequence_write(stage, target, "png", 16, transfer, 90, false, "deflate"));
     assert(image_codec_hdr_png_metadata(target, &actual));
     assert(!actual.has_mdcv && !actual.has_clli);
-    assert(!image_sequence_write_apng_hdr(stage, target, 13, "deflate", "display-p3",
-                                          .005, 1000, 900, 300));
-    assert(!image_sequence_write_apng_hdr(stage, target, transfer, "deflate", "display-p3",
-                                          .005, 1000, 300, 900));
+    assert(!image_sequence_write_apng_hdr(stage, target, 13, "deflate", true));
 }
 
 /** Verifies exact common mastering retention and rejects incomplete or conflicting records. */
@@ -184,23 +181,22 @@ static void check_source_mastering(const char *first, const char *second, const 
     ImageHdrPngMetadata original, actual;
     assert(image_codec_hdr_png_metadata(first, &original));
     assert(original.has_mdcv && original.has_clli);
-    assert(image_sequence_write_apng_retaining_mastering(stage, target, transfer, "deflate", 0, 0));
+    assert(image_sequence_write_apng_retaining_mastering(stage, target, transfer, "deflate", false));
     assert(image_codec_hdr_png_metadata(target, &actual));
     assert(actual.has_mdcv && !memcmp(actual.mdcv, original.mdcv, sizeof(actual.mdcv)));
     assert(!actual.has_clli && actual.has_cicp && actual.cicp[1] == transfer);
-    assert(image_sequence_write_apng_retaining_mastering(stage, target, transfer, "none", 700, 200));
+    assert(image_sequence_write_apng_retaining_mastering(stage, target, transfer, "none", true));
     assert(image_codec_hdr_png_metadata(target, &actual));
-    uint8_t mastering[24], light[8];
-    assert(image_codec_hdr_metadata_pack("none", 0, 0, 700, 200, mastering, light));
     assert(actual.has_mdcv && !memcmp(actual.mdcv, original.mdcv, sizeof(actual.mdcv)));
-    assert(actual.has_clli && !memcmp(actual.clli, light, sizeof(actual.clli)));
+    assert(actual.has_clli && image_codec_hdr_valid_content_light(actual.clli) &&
+        memcmp(actual.clli, original.clli, sizeof(actual.clli)));
     write_frame(second, transfer, "rec2020");
     write_stage(first, second, stage);
-    assert(!image_sequence_write_apng_retaining_mastering(stage, target, transfer, "deflate", 0, 0));
+    assert(!image_sequence_write_apng_retaining_mastering(stage, target, transfer, "deflate", false));
     assert(access(target, F_OK) != 0);
     write_frame(second, transfer, NULL);
     write_stage(first, second, stage);
-    assert(!image_sequence_write_apng_retaining_mastering(stage, target, transfer, "deflate", 0, 0));
+    assert(!image_sequence_write_apng_retaining_mastering(stage, target, transfer, "deflate", false));
     assert(access(target, F_OK) != 0);
     // A prefix cannot borrow metadata from the following IAS1 record.
     FILE *record = fopen(first, "rb");
@@ -253,8 +249,7 @@ static void check_avif_frames(const char *first, const char *second, const char 
     write_frame_layout(first, transfer, "display-p3", 64, 64, false);
     write_frame_samples(second, transfer, "rec2020", 64, 64, false, 0xbf);
     write_stage(first, second, stage);
-    assert(image_sequence_write_avif_frames_hdr(stage, target, 10, transfer, 90, "none",
-        0, 0, -1, -1, true));
+    assert(image_sequence_write_avif_frames_hdr(stage, target, 10, transfer, 90, true, true));
     const char *sources[] = {first, second};
     uint8_t first_light[8];
     for (unsigned i = 0; i < 2; i++) {
@@ -281,63 +276,31 @@ static void check_avif_frames(const char *first, const char *second, const char 
     assert(!unlink(target));
 }
 
-/** Verifies AVIF track metadata for both supported HDR transfers and legacy omission. */
+/** Verifies ordinary AVIF HDR tracks at both supported depths without optional metadata. */
 static void check_avif_sequence(const char *source, const char *stage, const char *target,
                                 int transfer)
 {
     if (!image_sequence_writer_available("avif")) {
-        puts("AVIF codec unavailable; content-light round trip skipped");
+        puts("AVIF codec unavailable; HDR track round trip skipped");
         return;
     }
     write_frame(source, transfer, "display-p3");
     write_stage(source, source, stage);
-    bool qualified = image_sequence_avif_hdr_available();
-    if (qualified) {
-        assert(image_sequence_write_avif_hdr(stage, target, 10, transfer, 90, 800, 250));
-    } else {
-        assert(!image_sequence_write_avif_hdr(stage, target, 10, transfer, 90, 800, 250));
-        assert(access(target, F_OK) != 0);
-        assert(image_sequence_write(stage, target, "avif", 10, transfer, 90, false, "deflate"));
-    }
-    avifDecoder *decoder = avifDecoderCreate();
-    assert(decoder);
-    assert(avifDecoderSetSource(decoder, AVIF_DECODER_SOURCE_TRACKS) == AVIF_RESULT_OK);
-    assert(avifDecoderSetIOFile(decoder, target) == AVIF_RESULT_OK);
-    assert(avifDecoderParse(decoder) == AVIF_RESULT_OK);
-    for (unsigned frame = 0; frame < 2; frame++) {
-        assert(avifDecoderNextImage(decoder) == AVIF_RESULT_OK);
-        assert(decoder->image->clli.maxCLL == (qualified ? 800 : 0));
-        assert(decoder->image->clli.maxPALL == (qualified ? 250 : 0));
-    }
-    avifDecoderDestroy(decoder);
-    if (qualified) {
-        GError *error = NULL;
-        VipsImage *frame = image_codec_sequence(target, 1, TRUE, 2, &error);
-        assert(frame && !error);
-        double cll, fall;
-        assert(!vips_image_get_double(frame, "hdr-max-cll-nits", &cll) && cll == 800);
-        assert(!vips_image_get_double(frame, "hdr-max-fall-nits", &fall) && fall == 250);
-        g_object_unref(frame);
-    }
-    if (qualified) {
-        assert(image_sequence_write_avif_hdr(stage, target, 12, transfer, 90, 800, 250));
-        decoder = avifDecoderCreate();
+    for (int depth = 10; depth <= 12; depth += 2) {
+        assert(image_sequence_write(stage, target, "avif", depth, transfer, 90, false, "deflate"));
+        avifDecoder *decoder = avifDecoderCreate();
         assert(decoder);
         assert(avifDecoderSetSource(decoder, AVIF_DECODER_SOURCE_TRACKS) == AVIF_RESULT_OK);
         assert(avifDecoderSetIOFile(decoder, target) == AVIF_RESULT_OK);
         assert(avifDecoderParse(decoder) == AVIF_RESULT_OK);
         for (unsigned frame = 0; frame < 2; frame++) {
             assert(avifDecoderNextImage(decoder) == AVIF_RESULT_OK);
-            assert(decoder->image->depth == 12);
-            assert(decoder->image->clli.maxCLL == 800 && decoder->image->clli.maxPALL == 250);
+            assert(decoder->image->depth == (uint32_t)depth);
+            assert(decoder->image->transferCharacteristics == transfer);
+            assert(!decoder->image->clli.maxCLL && !decoder->image->clli.maxPALL);
         }
         avifDecoderDestroy(decoder);
-        assert(image_sequence_write_avif_hdr(stage, target, 12, transfer, 90, 0, 0));
-    } else {
-        assert(image_sequence_write(stage, target, "avif", 12, transfer, 90, false, "deflate"));
     }
-    assert(!image_sequence_write_avif_hdr(stage, target, 10, transfer, 90, 200, 800));
-    assert(!image_sequence_write_avif_hdr(stage, target, 10, 13, 90, 800, 250));
     assert(!unlink(target));
 }
 #endif
@@ -374,8 +337,7 @@ static void check_heif_sequence(const char *first, const char *second, const cha
     write_frame_layout(first, transfer, "display-p3", 64, 64, false);
     write_frame_layout(second, transfer, "rec2020", 64, 64, false);
     write_stage(first, second, stage);
-    assert(image_sequence_write_heif_hdr(stage, target, 10, transfer, 90, "none",
-        0, 0, 0, 0, true));
+    assert(image_sequence_write_heif_hdr(stage, target, 10, transfer, 90, false, true));
     const char *sources[] = {first, second};
     for (unsigned i = 0; i < 2; i++) {
         ImageHdrPngMetadata expected;
@@ -394,19 +356,17 @@ static void check_heif_sequence(const char *first, const char *second, const cha
     // Retention cannot borrow a missing mastering property or reuse source CLLI.
     write_frame_layout(second, transfer, "rec2020", 64, 64, true);
     write_stage(first, second, stage);
-    assert(!image_sequence_write_heif_hdr(stage, target, 10, transfer, 90, "none",
-        0, 0, 0, 0, true));
+    assert(!image_sequence_write_heif_hdr(stage, target, 10, transfer, 90, false, true));
     assert(access(target, F_OK) != 0);
     write_frame_layout(first, transfer, "display-p3", 64, 64, true);
     write_stage(first, first, stage);
-    assert(image_sequence_write_heif_hdr(stage, target, 12, transfer, 90, "display-p3",
-        .005, 1000, 900, 300, false));
+    assert(image_sequence_write_automatic_hdr(stage, target, "heif", 12, transfer, 90,
+        false, "deflate"));
     assert(!unlink(target));
     write_frame_samples(first, transfer, "display-p3", 64, 64, false, 0x7f);
     write_frame_samples(second, transfer, "rec2020", 64, 64, false, 0xbf);
     write_stage(first, second, stage);
-    assert(image_sequence_write_heif_hdr(stage, target, 10, transfer, 90, "none",
-        0, 0, -1, -1, true));
+    assert(image_sequence_write_heif_hdr(stage, target, 10, transfer, 90, true, true));
     double measured[2];
     for (unsigned i = 0; i < 2; i++) {
         GError *error = NULL;

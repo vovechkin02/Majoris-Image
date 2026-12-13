@@ -4,23 +4,10 @@
 #include <math.h>
 #include <string.h>
 
-/** Returns the shared curve parameter without changing historical decode fallback. */
-double image_codec_tone_placement(int mode)
-{
-    switch (mode) {
-    case 1:
-        return 0.9;
-    case 2:
-        return 2.4;
-    default:
-        return 1.6;
-    }
-}
-
 /** Places HDR luminance without clipping chroma into the working RGB gamut. */
-bool image_codec_tone_map_unbounded_rgb(const double rgb[3], int mode, double output[3])
+bool image_codec_tone_map_unbounded_rgb(const double rgb[3], double output[3])
 {
-    if (!rgb || !output || mode < 0 || mode > 2 ||
+    if (!rgb || !output ||
         !isfinite(rgb[0]) || !isfinite(rgb[1]) || !isfinite(rgb[2])) {
         return false;
     }
@@ -28,7 +15,7 @@ bool image_codec_tone_map_unbounded_rgb(const double rgb[3], int mode, double ou
     if (!isfinite(luminance)) {
         return false;
     }
-    const double placement = image_codec_tone_placement(mode);
+    const double placement = IMAGE_TONE_PLACEMENT;
     const double ratio = placement / (1 + placement * fmax(0, luminance));
     for (unsigned channel = 0; channel < 3; channel++) {
         output[channel] = rgb[channel] * ratio;
@@ -40,10 +27,9 @@ bool image_codec_tone_map_unbounded_rgb(const double rgb[3], int mode, double ou
 }
 
 /** Applies the reference curve in a linear RGB space with normalized luminance weights. */
-bool image_codec_tone_map_weighted_rgb(const double rgb[3], const double weights[3],
-                                       int mode, double output[3])
+bool image_codec_tone_map_weighted_rgb(const double rgb[3], const double weights[3], double output[3])
 {
-    if (!rgb || !weights || !output || mode < 0 || mode > 2) {
+    if (!rgb || !weights || !output) {
         return false;
     }
     double luminance = weights[0] * rgb[0] + weights[1] * rgb[1] + weights[2] * rgb[2];
@@ -56,7 +42,7 @@ bool image_codec_tone_map_weighted_rgb(const double rgb[3], const double weights
         }
     }
     luminance = fmax(0, luminance);
-    const double placement = image_codec_tone_placement(mode);
+    const double placement = IMAGE_TONE_PLACEMENT;
     const double ratio = placement / (1 + placement * luminance);
     const double mapped = luminance * ratio;
     double chroma[3];
@@ -76,34 +62,34 @@ bool image_codec_tone_map_weighted_rgb(const double rgb[3], const double weights
 }
 
 /** Selects the established CICP luminance weights without changing preview behavior. */
-bool image_codec_tone_map_rgb(const double rgb[3], int primaries, int mode, double output[3])
+bool image_codec_tone_map_rgb(const double rgb[3], int primaries, double output[3])
 {
     static const double srgb[] = {.2126, .7152, .0722};
     static const double rec2020[] = {.26270021, .67799807, .05930172};
     static const double p3[] = {.22897456, .69173852, .07928691};
     switch (primaries) {
     case 1:
-        return image_codec_tone_map_weighted_rgb(rgb, srgb, mode, output);
+        return image_codec_tone_map_weighted_rgb(rgb, srgb, output);
     case 9:
-        return image_codec_tone_map_weighted_rgb(rgb, rec2020, mode, output);
+        return image_codec_tone_map_weighted_rgb(rgb, rec2020, output);
     case 12:
-        return image_codec_tone_map_weighted_rgb(rgb, p3, mode, output);
+        return image_codec_tone_map_weighted_rgb(rgb, p3, output);
     default:
         return false;
     }
 }
 
 /** Maps canonical linear sRGB in the destination gamut and returns working RGB. */
-bool image_codec_tone_map_working_rgb(const double rgb[3], int primaries, int mode,
+bool image_codec_tone_map_working_rgb(const double rgb[3], int primaries,
                                      double output[3])
 {
     if (primaries == 1) {
-        return image_codec_tone_map_rgb(rgb, primaries, mode, output);
+        return image_codec_tone_map_rgb(rgb, primaries, output);
     }
     double target[3];
     double mapped[3];
     return image_codec_hdr_convert_primaries(rgb, 1, primaries, target) &&
-        image_codec_tone_map_rgb(target, primaries, mode, mapped) &&
+        image_codec_tone_map_rgb(target, primaries, mapped) &&
         image_codec_hdr_convert_primaries(mapped, primaries, 1, output);
 }
 

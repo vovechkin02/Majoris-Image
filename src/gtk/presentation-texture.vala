@@ -10,9 +10,9 @@ namespace ImageKit {
         size_t stride, int encoding);
 
     /** Converts immutable working samples to the selected encoding on a background thread. */
-    [CCode (cname = "image_presentation_prepare_with_tone_async", finish_name = "image_presentation_prepare_finish",
+    [CCode (cname = "image_presentation_prepare_async", finish_name = "image_presentation_prepare_finish",
         cheader_filename = "image-texture.h")]
-    private extern static async Bytes prepare_presentation (Bytes bytes, int encoding, int tone,
+    private extern static async Bytes prepare_presentation (Bytes bytes, int encoding,
         Cancellable stop) throws Error;
 
     /** Wraps an ImageKit pixel buffer for working-space previews. */
@@ -22,12 +22,12 @@ namespace ImageKit {
 
     /** Builds the selected color texture without relabeling unconverted samples. */
     internal static async Gdk.Texture presentation_texture_for_encoding (PixelBuffer buffer,
-        PresentationEncoding encoding, Cancellable stop, ToneMappingMode tone = ToneMappingMode.AUTOMATIC) throws Error {
+        PresentationEncoding encoding, Cancellable stop) throws Error {
         stop.set_error_if_cancelled ();
         if (encoding == PresentationEncoding.WORKING) {
             return texture_for_pixels (buffer);
         }
-        var bytes = yield prepare_presentation (buffer.bytes, (int) encoding, (int) tone, stop);
+        var bytes = yield prepare_presentation (buffer.bytes, (int) encoding, stop);
         stop.set_error_if_cancelled ();
         var texture = create_presentation_texture (bytes, buffer.width, buffer.height, buffer.stride,
             (int) encoding);

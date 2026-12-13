@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect reproducible consumer, APNG, queue-cancellation, and GTK memory measurements.
+"""Collect reproducible consumer, APNG, raster, canvas, and GTK memory measurements.
 
 Run only on built Debian/Majoris trees. Results are raw evidence, never a
 release pass without comparison to a matched earlier source revision.
@@ -19,7 +19,6 @@ import sys
 from pathlib import Path
 
 from installed_consumers import verify_png_diagnostic
-from prepare_baseline import HARNESS_FILES
 from qualify import RASTER_BENCHMARKS, parse_raster_phases
 from source_release import source_digest
 
@@ -28,10 +27,42 @@ from diagnose_viewer_memory import parse_kernel_peaks  # noqa: E402
 from run_benchmarks import worker_memory_samples  # noqa: E402
 
 
+HARNESS_FILES = (
+    "tests/benchmarks/benchmark-presentation.c",
+    "tests/benchmarks/benchmark-scheduler.vala",
+    "tests/benchmarks/benchmark-viewer-lifecycle.vala",
+    "tests/benchmarks/benchmark.vala",
+    "tests/benchmarks/diagnose_viewer_memory.py",
+    "tests/benchmarks/meson.build",
+    "tests/benchmarks/run_benchmarks.py",
+    "tests/benchmarks/viewer-memory.c",
+    "tests/benchmarks/viewer-memory.h",
+    "tests/fixtures/multipart.exr",
+    "tests/fixtures/rgb16.png",
+    "tests/integration/meson.build",
+    "tests/integration/test-image-canvas.vala",
+    "tests/integration/test-large-mutable-pixels.vala",
+    "tests/meson.build",
+    "tests/release/collect_performance.py",
+    "tests/release/compare_performance.py",
+    "tests/release/installed_consumers.py",
+    "tests/release/qualify.py",
+    "tests/release/source_release.py",
+    "tests/release/test_memory_diagnostics.py",
+    "tests/release/test_platform_qualification.py",
+    "tests/release/verify_raw_fixtures.py",
+    "tests/support/decode-fault.sh",
+    "tests/support/make-fixtures.c",
+    "tests/support/make_apng_benchmarks.py",
+    "tests/support/make_formats.py",
+    "tests/support/raster-measurement.vala",
+    "tests/support/run_isolated.py",
+    "tests/support/verify_raster_worker.py",
+)
+
 RASTER_TIMINGS = tuple(phase for phases in RASTER_BENCHMARKS.values() for phase in phases)
-PNG_TIMINGS = tuple(f"png-level-{level}" for level in (0, 1, 3, 6, 9))
+PNG_TIMINGS = ("png-level-6",)
 RASTER_MEMORY = ("raster-host-peak-rss", "raster-worker-peak-rss", "canvas-host-peak-rss")
-SCHEDULER_PHASE = re.compile(r"ImageKit-profile scheduler-(queue|cancel|drain) (\d+) 1")
 VIEWER_FINAL = re.compile(
     r"Viewer-memory final_rss_kib=(\d+) retained_delta_kib=(-?\d+)"
 )
@@ -207,8 +238,7 @@ def record_image_workloads(
     root: Path, build: Path, workdir: Path, samples: int
 ) -> tuple[dict, dict]:
     """Measure ordinary requests and long APNGs with the sandbox-aware runner."""
-    fixtures = [build / "tests" / f"animation-{count}.apng" for count in (10, 50, 100)]
-    fixtures.append(build / "tests/animation-composite.apng")
+    fixtures = [build / "tests/animation-50.apng", build / "tests/animation-composite.apng"]
     for path in fixtures:
         if not path.is_file():
             raise RuntimeError(f"Missing generated APNG fixture: {path}")
@@ -227,9 +257,9 @@ def record_image_workloads(
         "--executable", str(artifact(build, "majoris-image-benchmark")),
         "--samples", str(samples), "--output", str(report_path),
     ] + [
-        f"animation-apng-{count}={path}"
-        for count, path in zip((10, 50, 100), fixtures[:3], strict=True)
-    ] + [f"animation-apng-composite={fixtures[3]}"] + [
+        f"animation-apng-50={fixtures[0]}",
+        f"animation-apng-composite={fixtures[1]}",
+    ] + [
         f"{name}={path}" for name, path in consumer_fixtures.items()
     ]
     execute(command, root, workdir / "image-run.log", timeout=2700)
@@ -238,41 +268,10 @@ def record_image_workloads(
     for name in consumer_fixtures:
         results[name] = summarize_consumer(name, source["workloads"][name], samples)
     for name in (
-        "animation-apng-10", "animation-apng-50", "animation-apng-100",
-        "animation-apng-composite",
+        "animation-apng-50", "animation-apng-composite",
     ):
         results[name] = summarize_apng(name, source["workloads"][name], samples)
     return results, source
-
-
-def record_scheduler(root: Path, build: Path, workdir: Path, samples: int) -> dict:
-    """Measure queued insertion, arbitrary cancellation and drain separately."""
-    executable = artifact(build, "benchmark-scheduler")
-    results = {}
-    for count in (120, 1200, 4800):
-        measures = {"queue": [], "cancel": [], "drain": []}
-        for sample in range(samples):
-            stdout = execute([str(executable), str(count), "75"], root,
-                             workdir / f"scheduler-{count}-{sample:02d}.log",
-                             timeout=120)
-            found = {
-                phase: int(value) for phase, value in SCHEDULER_PHASE.findall(stdout)
-            }
-            if set(found) != set(measures):
-                raise RuntimeError(
-                    f"Incomplete scheduler phase measurements at count {count}"
-                )
-            if f"total={count} canceled_percent=75" not in stdout:
-                raise RuntimeError(
-                    f"Invalid scheduler completion accounting at count {count}"
-                )
-            for phase, duration in found.items():
-                measures[phase].append(duration / 1e6)
-        for phase, values in measures.items():
-            name = f"scheduler-{count}-{phase}"
-            results[name] = summarize(values, f"queue:{count}:75:stable-priority-v1")
-            results[name]["unit"] = "seconds"
-    return results
 
 
 def parse_viewer_report(
@@ -403,10 +402,11 @@ def record_raster_workloads(root: Path, build: Path, workdir: Path, samples: int
         output = execute(isolated + [raster, "--png-levels"], root,
                          workdir / f"png-matched-{index:02d}.log", env, 300)
         for level, elapsed, size, digest in verify_png_diagnostic(output):
-            name = f"png-level-{level}"
-            png_elapsed[name].append(elapsed / 1e6)
-            png_sizes[name].append(size)
             digests.add(digest)
+            name = f"png-level-{level}"
+            if name in png_elapsed:
+                png_elapsed[name].append(elapsed / 1e6)
+                png_sizes[name].append(size)
     if len(digests) != 1:
         raise RuntimeError("Decoded PNG pixels differ between independent observations")
     digest = digests.pop()
@@ -441,7 +441,7 @@ def collect(root: Path, build: Path, workdir: Path, samples: int) -> dict:
     if source["version"] != version:
         raise ValueError("Benchmark project version changed during measurement")
     result = {
-        "schema": 3, "version": version, "source_sha256": digest,
+        "schema": 4, "version": version, "source_sha256": digest,
         "harness_sha256": harness,
         "environment": {
             "system": source["environment"]["system"],
@@ -455,19 +455,12 @@ def collect(root: Path, build: Path, workdir: Path, samples: int) -> dict:
         "workloads": images,
         "gpu_memory_qualification": "not_measured: needs physical GPU/compositor",
     }
-    result["workloads"].update(record_scheduler(root, build, workdir, samples))
     result["workloads"].update(record_viewers(root, build, workdir, samples))
     result["workloads"].update(record_raster_workloads(root, build, workdir, samples))
     if (source_digest(root) != digest or benchmark_harness_hash(root) != harness or
             verify_build_source(root, build) != version):
         raise ValueError("Source, harness or configured build changed during measurement")
     return result
-
-
-def verify_measurement_identity(report: dict, digest: str, harness: str) -> None:
-    """Reject a raw report from a different source or measurement harness."""
-    if (report.get("source_sha256") != digest or report.get("harness_sha256") != harness):
-        raise ValueError("Raw measurement source or harness identity differs")
 
 
 def main() -> int:

@@ -1,9 +1,10 @@
 using ImageKit;
 
+/** Verifies coefficient transforms, metadata normalization and ordinary HDR conversion. */
 async void check (File fixtures) throws Error {
     var directory = File.new_for_path (DirUtils.make_tmp ("imagekit-jpeg-XXXXXX"));
     var registry = new DecoderRegistry ();
-    var encoder = new EncoderRegistry ();
+    var encoder = new ImageConverter ();
     var source = directory.get_child ("source.jpg");
     var seed = directory.get_child ("asymmetric.svg");
     FileUtils.set_contents (
@@ -15,24 +16,36 @@ async void check (File fixtures) throws Error {
         "<rect y='8' width='16' height='8' fill='blue'/>" +
         "</svg>"
     );
-    var options = new ExportOptions ();
-    options.format = "jpeg";
-    options.bit_depth = 8;
+    var options = new ConversionOptions (ImageFormat.JPEG);
+    options.sample_depth = SampleDepth.BIT_8;
     options.quality = 95;
-    yield encoder.encode (new ImageSource (seed), source, options);
+    options.alpha_policy = AlphaPolicy.DISCARD;
+    yield encoder.convert (new ImageSource (seed), source, options);
     var original = yield source.load_bytes_async (null, null);
     var before = yield registry.open (new ImageSource (source));
 
-    options.lossless = true;
-    var transform = new RenderOptions ();
-    transform.turns = 1;
+    options.quality = -1;
+    options.compression = CompressionPolicy.LOSSLESS;
+    options.alpha_policy = AlphaPolicy.PRESERVE;
+    var jpeg_plan = new FormatRegistry ().plan (before, options);
+    assert (jpeg_plan.format == ImageFormat.JPEG && jpeg_plan.sample_depth == SampleDepth.BIT_8);
+    try {
+        var non_jpeg = yield registry.open (new ImageSource (seed));
+        new FormatRegistry ().plan (non_jpeg, options);
+        assert_not_reached ();
+    } catch (ImageError.EXPORT error) {
+        // Lossless JPEG is a source-dependent transform, never a raster encoding.
+    }
+    var transform = CropRotation.CLOCKWISE_90;
     var first = directory.get_child ("clockwise.jpg");
-    yield encoder.encode (new ImageSource (source), first, options, transform);
+    yield new ImageConverter ().convert_crop (new ImageCrop (before, PixelRegion (0, 0, before.width, before.height),
+        transform), first, options);
     var rotated = yield registry.open (new ImageSource (first));
     assert (rotated.width == before.height && rotated.height == before.width);
-    transform.turns = 3;
+    transform = CropRotation.CLOCKWISE_270;
     var restored = directory.get_child ("restored.jpg");
-    yield encoder.encode (new ImageSource (first), restored, options, transform);
+    yield new ImageConverter ().convert_crop (new ImageCrop (rotated, PixelRegion (0, 0, rotated.width, rotated.height),
+        transform), restored, options);
     var after = yield registry.open (new ImageSource (restored));
     assert (after.preview.bytes.compare (before.preview.bytes) == 0);
     assert ((yield source.load_bytes_async (null, null)).compare (original) == 0);
@@ -46,11 +59,13 @@ async void check (File fixtures) throws Error {
         metadata.save_file (input.get_path ());
         var oriented = yield registry.open (new ImageSource (input));
         var output = directory.get_child ("normalized-%d.jpg".printf (orientation));
-        transform.turns = 1;
-        yield encoder.encode (new ImageSource (input), output, options, transform);
+        transform = CropRotation.CLOCKWISE_90;
+        var selection = new ImageCrop (oriented, PixelRegion (0, 0, oriented.width, oriented.height),
+            transform);
+        yield new ImageConverter ().convert_crop (selection, output, options);
         var result = yield registry.open (new ImageSource (output));
         assert (result.width == oriented.height && result.height == oriented.width);
-        var expected = yield registry.render (new ImageSource (input), transform, 512);
+        var expected = yield selection.render_preview (512);
         assert (expected.width == result.preview.width && expected.height == result.preview.height);
         float* reference = (float*) expected.bytes.get_data ();
         float* actual = (float*) result.preview.bytes.get_data ();
@@ -71,18 +86,18 @@ async void check (File fixtures) throws Error {
     assert (tagged_metadata.try_set_tag_string ("Exif.Photo.DateTimeOriginal", "2026:01:01 12:00:00"));
     assert (tagged_metadata.save_file (tagged.get_path ()));
     var converted_file = directory.get_child ("fidelity-tagged.png");
-    var crop = new RenderOptions ();
-    crop.crop_width = 0.5;
-    yield encoder.encode (new ImageSource (tagged), converted_file,
-        ExportOptions.for_conversion ("png"), crop);
+    var source_document = yield registry.open (new ImageSource (tagged));
+    var region = PixelRegion (0, 0, 16, 16);
+    yield encoder.convert_crop (new ImageCrop (source_document, region), converted_file,
+        new ConversionOptions (ImageFormat.PNG));
     var converted = yield registry.open (new ImageSource (converted_file));
     assert (!converted.hdr && converted.width == 16 && converted.height == 16 &&
         converted.bit_depth == 8);
-    var source_document = yield registry.open (new ImageSource (tagged));
-    var precision = ExportOptions.for_conversion ("png");
-    assert (encoder.plan_conversion (source_document, precision).bit_depth == 8);
-    precision.bit_depth = 16;
-    assert (encoder.plan_conversion (source_document, precision).bit_depth == 16);
+    var precision = new ConversionOptions (ImageFormat.PNG);
+    var formats = new FormatRegistry ();
+    assert (formats.plan (source_document, precision).sample_depth == SampleDepth.BIT_8);
+    precision.sample_depth = SampleDepth.BIT_16;
+    assert (formats.plan (source_document, precision).sample_depth == SampleDepth.BIT_16);
     tagged_metadata.open_path (converted_file.get_path ());
     assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
     assert (tagged_metadata.try_get_tag_string ("Exif.Photo.DateTimeOriginal") ==
@@ -93,17 +108,14 @@ async void check (File fixtures) throws Error {
     var hdr_jxl = directory.get_child ("fidelity-tagged-hdr.jxl");
     var hdr_roundtrip = directory.get_child ("fidelity-tagged-hdr-roundtrip.png");
     var private_file = directory.get_child ("fidelity-private.png");
-    var hdr_settings = new ExportOptions ();
-    hdr_settings.format = "png";
-    hdr_settings.dynamic_range = "hdr";
-    hdr_settings.hdr_representation = "pq";
-    hdr_settings.profile = "rec2020";
-    hdr_settings.bit_depth = 16;
-    hdr_settings.metadata = "compatible";
-    yield encoder.encode (new ImageSource (tagged), hdr_file, hdr_settings);
+    var hdr_settings = new ConversionOptions (ImageFormat.PNG);
+    hdr_settings.dynamic_range = DynamicRangePolicy.HDR;
+    hdr_settings.sample_depth = SampleDepth.BIT_16;
+    yield encoder.convert (new ImageSource (tagged), hdr_file, hdr_settings);
     var hdr_document = yield registry.open (new ImageSource (hdr_file));
     assert (hdr_document.hdr && hdr_document.width == 32 && hdr_document.height == 16);
-    yield encoder.encode_document (hdr_document, hdr_crop, ExportOptions.for_conversion ("png"), crop);
+    yield encoder.convert_crop (new ImageCrop (hdr_document, region), hdr_crop,
+        new ConversionOptions (ImageFormat.PNG));
     var hdr_cropped = yield registry.open (new ImageSource (hdr_crop));
     assert (hdr_cropped.hdr && hdr_cropped.width == 16 && hdr_cropped.height == 16);
     var editable_hdr = yield MutablePixelBuffer.from_document (hdr_cropped, PixelFormat.RGBA32F);
@@ -122,10 +134,10 @@ async void check (File fixtures) throws Error {
     assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
     assert (tagged_metadata.try_get_tag_string ("Exif.Photo.DateTimeOriginal") ==
         "2026:01:01 12:00:00");
-    var jxl_options = ExportOptions.for_conversion ("jxl");
-    var jxl_plan = encoder.plan_conversion (hdr_cropped, jxl_options);
-    assert (jxl_plan.hdr_representation == "pq" && jxl_plan.bit_depth == 16);
-    yield encoder.encode_document (hdr_cropped, hdr_jxl, jxl_options);
+    var jxl_options = new ConversionOptions (ImageFormat.JPEG_XL);
+    var jxl_plan = formats.plan (hdr_cropped, jxl_options);
+    assert (jxl_plan.dynamic_range == ImageDynamicRange.HDR && jxl_plan.sample_depth == SampleDepth.BIT_16);
+    yield encoder.convert_document (hdr_cropped, hdr_jxl, jxl_options);
     var jxl_document = yield registry.open (new ImageSource (hdr_jxl));
     assert (jxl_document.hdr && jxl_document.width == hdr_cropped.width &&
         jxl_document.height == hdr_cropped.height);
@@ -134,12 +146,12 @@ async void check (File fixtures) throws Error {
     for (var sample = 0; sample < hdr_cropped.width * hdr_cropped.height * 4; sample++) {
         assert (Math.fabs (hdr_reference[sample] - jxl_pixels[sample]) < 0.025);
     }
-    yield encoder.encode_document (jxl_document, hdr_roundtrip, ExportOptions.for_conversion ("png"));
+    yield encoder.convert_document (jxl_document, hdr_roundtrip, new ConversionOptions (ImageFormat.PNG));
     tagged_metadata.open_path (hdr_roundtrip.get_path ());
     assert (tagged_metadata.try_get_tag_string ("Exif.Image.Artist") == "ImageKit regression");
-    var privacy = ExportOptions.for_conversion ("png");
-    privacy.metadata = "remove-identifying";
-    yield encoder.encode_document (hdr_document, private_file, privacy, crop);
+    var privacy = new ConversionOptions (ImageFormat.PNG);
+    privacy.metadata_policy = MetadataPolicy.REMOVE;
+    yield encoder.convert_crop (new ImageCrop (hdr_document, region), private_file, privacy);
     var private_document = yield registry.open (new ImageSource (private_file));
     assert (private_document.hdr && private_document.width == 16);
     tagged_metadata.open_path (private_file.get_path ());
@@ -149,16 +161,26 @@ async void check (File fixtures) throws Error {
         FileUtils.unlink (file.get_path ());
     }
 
-    options.lossless = false;
-    options.width = 239;
-    options.height = 159;
+    options.compression = CompressionPolicy.LOSSY;
+    options.quality = 95;
+    options.alpha_policy = AlphaPolicy.DISCARD;
+    var odd_source = directory.get_child ("odd.svg");
+    FileUtils.set_contents (odd_source.get_path (),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"239\" height=\"159\"><rect width=\"239\" height=\"159\" fill=\"red\"/></svg>");
     var odd = directory.get_child ("odd.jpg");
-    yield encoder.encode (new ImageSource (fixtures.get_child ("vector.svg")), odd, options);
-    options.width = options.height = 0;
-    options.lossless = true;
+    yield encoder.convert (new ImageSource (odd_source), odd, options);
+    FileUtils.unlink (odd_source.get_path ());
+    options.quality = -1;
+    options.compression = CompressionPolicy.LOSSLESS;
+    options.alpha_policy = AlphaPolicy.PRESERVE;
+    var odd_document = yield registry.open (new ImageSource (odd));
+    var odd_selection = new ImageCrop (odd_document, PixelRegion (0, 0, odd_document.width,
+        odd_document.height), transform);
+    var source_selection = new ImageCrop (before, PixelRegion (0, 0, before.width, before.height),
+        transform);
     try {
-        yield encoder.encode (new ImageSource (odd), directory.get_child ("must-not-exist.jpg"),
-                              options, transform);
+        yield new ImageConverter ().convert_crop (odd_selection, directory.get_child ("must-not-exist.jpg"),
+            options);
         assert_not_reached ();
     } catch (ImageError.UNSUPPORTED error) {
         // An imperfect coefficient transform must be rejected.
@@ -167,15 +189,15 @@ async void check (File fixtures) throws Error {
     var cancel = new Cancellable ();
     cancel.cancel ();
     try {
-        yield encoder.encode (new ImageSource (source), directory.get_child ("cancelled.jpg"),
-                              options, transform, cancel);
+        yield new ImageConverter ().convert_crop (source_selection, directory.get_child ("cancelled.jpg"),
+            options, cancel);
         assert_not_reached ();
     } catch (IOError.CANCELLED error) {
         // The canceled export must not publish an output.
     }
     assert (!directory.get_child ("cancelled.jpg").query_exists ());
     try {
-        yield encoder.encode (new ImageSource (source), source, options, transform);
+        yield new ImageConverter ().convert_crop (source_selection, source, options);
         assert_not_reached ();
     } catch (IOError.INVALID_ARGUMENT error) {
         // Source/destination aliasing must be rejected.

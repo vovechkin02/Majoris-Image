@@ -153,10 +153,9 @@ static bool measure_item(const CollectionRaster *raster, int depth, int transfer
     ImageHdrPngMetadata *metadata)
 {
     int cll, fall;
-    uint8_t unused[24];
     if (raster->depth != 16 || !image_hdr_light_measure_rgba16(raster->pixels,
         (size_t)raster->width * raster->height, depth, transfer, &cll, &fall) ||
-        !image_codec_hdr_metadata_pack("none", 0, 0, cll, fall, unused, metadata->clli)) {
+        !image_codec_hdr_pack_measured_light(cll, fall, metadata->clli)) {
         return false;
     }
     metadata->has_clli = cll != 0;
@@ -166,21 +165,20 @@ static bool measure_item(const CollectionRaster *raster, int depth, int transfer
 /** Encodes untimed HEIF/AVIF items with a shared output profile and independent dimensions. */
 bool image_heif_collection_write(CollectionInput *input, const char *target, bool avif,
                         int depth, int transfer, int quality,
-                        const ImageHdrPngMetadata *expected, bool retain_mastering,
-                        bool measure_light)
+                        bool retain_mastering, bool measure_light)
 {
     return image_heif_collection_write_descriptive(input, target, avif, depth, transfer,
-        quality, expected, retain_mastering, measure_light, false);
+        quality, retain_mastering, measure_light, false);
 }
 
 /** Encodes and verifies independent items with optional descriptive payload retention. */
 bool image_heif_collection_write_descriptive(CollectionInput *input, const char *target, bool avif,
-    int depth, int transfer, int quality, const ImageHdrPngMetadata *expected,
-    bool retain_mastering, bool measure_light, bool retain_descriptive)
+    int depth, int transfer, int quality, bool retain_mastering, bool measure_light,
+    bool retain_descriptive)
 {
+    bool static_metadata = retain_mastering || measure_light;
     if (!input || !target || input->count < 2 || input->count > MAX_COLLECTION_IMAGES ||
-        (measure_light && (!expected || expected->has_clli ||
-            (transfer != 16 && transfer != 18)))) {
+        (static_metadata && (transfer != 16 && transfer != 18))) {
         return false;
     }
     struct heif_context *context = heif_context_alloc();
@@ -213,11 +211,11 @@ bool image_heif_collection_write_descriptive(CollectionInput *input, const char 
             descriptive_bytes += items[i].descriptive.exif_size + items[i].descriptive.xmp_size;
             ok = ok && descriptive_bytes <= 16u * 1024u * 1024u;
         }
-        if (ok && data && expected) {
+        if (ok && data && static_metadata) {
             FILE *record = fmemopen(data, length, "rb");
             ok = record && image_codec_hdr_png_metadata_record(record, length,
-                &items[i].metadata) && image_codec_hdr_match_item_metadata(
-                &items[i].metadata, expected, transfer, retain_mastering);
+                &items[i].metadata) && image_codec_hdr_validate_staged_item(
+                &items[i].metadata, transfer, retain_mastering);
             if (record) {
                 fclose(record);
             }
@@ -247,7 +245,7 @@ bool image_heif_collection_write_descriptive(CollectionInput *input, const char 
     struct stat status;
     ok = ok && !stat(target, &status) && status.st_size > 0 &&
         status.st_size <= 268435456 && verify_items(target, input->count, items, depth, transfer,
-            expected != NULL, retain_descriptive);
+            static_metadata, retain_descriptive);
     for (uint32_t i = 0; i < input->count; i++) {
         image_metadata_payload_clear(&items[i].descriptive);
     }

@@ -10,14 +10,37 @@
 #define MAX_DICTIONARY_RECORDS 256u
 #define MAX_NUMBER_TEXT 96u
 
+/** Reconstructs registered D65 source mastering chromaticities and luminance. */
+static bool reconstruct_mastering(unsigned code, double minimum, double maximum,
+    uint8_t mdcv[24])
+{
+    const uint16_t rec2020[] = {35400, 14600, 8500, 39850, 6550, 2300};
+    const uint16_t p3[] = {34000, 16000, 13250, 34500, 7500, 3000};
+    const uint16_t srgb[] = {32000, 16500, 15000, 30000, 7500, 3000};
+    const uint16_t *primaries = code == 9 ? rec2020 : code == 12 ? p3 :
+        code == 1 ? srgb : NULL;
+    if (!primaries || !isfinite(minimum) || !isfinite(maximum) || minimum < 0 ||
+        maximum < 1 || maximum > 10000 || minimum >= maximum ||
+        (minimum > 0 && minimum < .0001)) {
+        return false;
+    }
+    for (unsigned index = 0; index < 6; index++) {
+        image_write_be16(mdcv + 2 * index, primaries[index]);
+    }
+    image_write_be16(mdcv + 12, 15635);
+    image_write_be16(mdcv + 14, 16450);
+    image_write_be32(mdcv + 16, (uint32_t)lround(maximum * 10000));
+    image_write_be32(mdcv + 20, (uint32_t)lround(minimum * 10000));
+    return image_codec_hdr_valid_mastering(mdcv);
+}
+
 /** Identifies an exactly representable D65 mastering display without approximation. */
 static unsigned mastering_primaries(const uint8_t data[24])
 {
-    const char *names[] = {"srgb", "rec2020", "display-p3"};
     const unsigned codes[] = {1, 9, 12};
     for (unsigned i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
-        uint8_t reference[24], ignored[8];
-        if (image_codec_hdr_metadata_pack(names[i], 0, 1000, 0, 0, reference, ignored) &&
+        uint8_t reference[24];
+        if (reconstruct_mastering(codes[i], 0, 1000, reference) &&
             !memcmp(reference, data, 16)) {
             return codes[i];
         }
@@ -225,13 +248,11 @@ static bool read_dictionary(const uint8_t *tag, size_t size, ImageHdrPngMetadata
         }
         if (mastering) {
             seen_mastering = true;
-            const char *display = values[2] == 1 ? "srgb" : values[2] == 9 ? "rec2020" :
-                values[2] == 12 ? "display-p3" : NULL;
+            bool registered = values[2] == 1 || values[2] == 9 || values[2] == 12;
             // Unrepresentable or unknown primaries are not guessed from the image ICC.
-            if (display && values[0] > 0) {
-                uint8_t unused[8];
-                if (!image_codec_hdr_metadata_pack(display, values[1], values[0], 0, 0,
-                    metadata->mdcv, unused) || !image_codec_hdr_valid_mastering(metadata->mdcv)) {
+            if (registered && values[0] > 0) {
+                if (!reconstruct_mastering((unsigned)values[2], values[1], values[0],
+                    metadata->mdcv)) {
                     return false;
                 }
                 metadata->has_mdcv = true;

@@ -1,4 +1,4 @@
-[CCode (gir_namespace = "ImageKitGtk", gir_version = "5.0")]
+[CCode (gir_namespace = "ImageKitGtk", gir_version = "6.0")]
 namespace ImageKit {
     /** Reusable GTK4 image widget for loading, presentation, navigation and gestures. */
     [CCode (cname = "ImageKitView")]
@@ -17,7 +17,7 @@ namespace ImageKit {
          */
         public ImageDocument? selected_document {
             get {
-                if (disposed || (state != ViewState.READY && state != ViewState.PREVIEW_READY)) {
+                if (disposed || state != ViewState.READY) {
                     return null;
                 }
                 return frame_source != null ? frame_source : current_document;
@@ -36,8 +36,6 @@ namespace ImageKit {
         public int current_page { get; private set; }
         /** Parsed metadata for the displayed document, or null before a document is ready. */
         public ImageMetadata? metadata { get; private set; }
-        /** Human-readable name of the decoder that opened the image. */
-        public string decoder { get; private set; default = ""; }
         /** Nonfatal decoder or presentation diagnostic shown to the caller. */
         public string warning { get; private set; default = ""; }
         /** Most recent fatal loading or presentation error shown by the widget. */
@@ -48,29 +46,10 @@ namespace ImageKit {
         public PresentationPolicy presentation_policy { get; set; default = PresentationPolicy.AUTOMATIC; }
         /** Current presentation mode selected for the output. */
         public PresentationStatus presentation_status { get; private set; }
-        /** Description of presentation capability or a fallback decision. */
-        public string presentation_diagnostic {
-            get {
-                if (presentation_pending && presented.encoding != PresentationEncoding.WORKING) {
-                    return "Updating output presentation.";
-                }
-                return texture != null ? presented.diagnostic : "";
-            }
-        }
         /** Whether the image contains animation frames. */
         public bool animated { get; private set; }
         /** Whether frame playback is currently active. */
         public bool playing { get; private set; }
-        /** Preview playback rate multiplier; source frame timing is unchanged. */
-        public double playback_rate { get; private set; default = 1; }
-        /** Preview repeat policy: source, once, or repeat. */
-        public string playback_loop { get; private set; default = "source"; }
-        /** Typed playback repeat policy; the legacy string property remains ABI compatible. */
-        public PlaybackLoopMode playback_loop_mode {
-            get {
-                return loop_mode;
-            }
-        }
         /** Number of native animation frames, or zero when no animation is available. */
         public int frame_count {
             get {
@@ -83,8 +62,6 @@ namespace ImageKit {
         public int frame_duration_ms { get; private set; }
         /** Rule used to fit image dimensions into the allocated viewport. */
         public FitMode fit_mode { get; set; default = FitMode.CONTAIN; }
-        /** Policy controlling how scrolling changes the zoom level. */
-        public ScrollZoomMode scroll_zoom_mode { get; set; default = ScrollZoomMode.ALWAYS; }
         /** Per-image description. Host-provided GTK accessible labels are independent. */
         public string accessible_description { get; set; default = ""; }
         /** Whether user interaction is permitted to change the zoom level. */
@@ -93,10 +70,6 @@ namespace ImageKit {
         public bool allow_pan { get; set; default = true; }
         /** Whether pixel sampling avoids interpolation in rendering or display. */
         public bool nearest_neighbor { get; set; }
-        /** Lower zoom multiplier accepted for interactive scaling; default 0.01. */
-        public double minimum_zoom { get; set; default = 0.01; }
-        /** Upper zoom multiplier accepted for interactive scaling; default 64. */
-        public double maximum_zoom { get; set; default = 64; }
         /** Effective image scale multiplier after fit mode and output scaling. */
         public double zoom {
             get {
@@ -122,7 +95,6 @@ namespace ImageKit {
         [CCode (cname = "image_output_feedback_refresh", cheader_filename = "output-feedback.h")]
         private extern static void refresh_output_feedback (Gtk.Widget widget);
 
-        private PlaybackLoopMode loop_mode = PlaybackLoopMode.SOURCE;
         private AnimationController animation;
         private Gdk.Texture? texture;
         private Gdk.Texture? sdr_fallback;
@@ -225,11 +197,10 @@ namespace ImageKit {
             scroll.propagation_phase = Gtk.PropagationPhase.BUBBLE;
             scroll.scroll.connect ((dx, dy) => {
                 var modifiers = scroll_controller.get_current_event_state ();
-                if (scroll_zoom_mode == ScrollZoomMode.DISABLED || dy == 0 ||
+                if (dy == 0 ||
                     Math.fabs (dx) >= Math.fabs (dy) ||
                     (modifiers & (Gdk.ModifierType.SHIFT_MASK | shortcut_modifiers ())) != 0 ||
-                    (scroll_zoom_mode == ScrollZoomMode.CONTROL &&
-                     (modifiers & Gdk.ModifierType.CONTROL_MASK) == 0)) {
+                    (modifiers & Gdk.ModifierType.CONTROL_MASK) == 0) {
                     return false;
                 }
                 return interactive_zoom (zoom * Math.pow (1.15, -dy), pointer_x, pointer_y);
@@ -374,9 +345,8 @@ namespace ImageKit {
             texture = null;
             image_width = image_height = current_page = page_count = 0;
             metadata = null;
-            decoder = warning = error_message = "";
+            warning = error_message = "";
             hdr_source = false;
-            notify_property ("presentation-diagnostic");
             presented = {};
             presentation_status = PresentationStatus.NONE;
             update_accessible_description ();
@@ -418,19 +388,6 @@ namespace ImageKit {
             thaw_notify ();
             if (is_current (request)) {
                 update_transform ();
-            }
-        }
-
-        /** Displays an opened document using the legacy fire-and-forget entry point. */
-        public void set_document (ImageDocument value) {
-            if (!disposed) {
-                load_document.begin (value, null, (object, result) => {
-                    try {
-                        load_document.end (result);
-                    } catch (Error error) {
-                        // load_document has already published the current request's error state.
-                    }
-                });
             }
         }
 
@@ -585,7 +542,6 @@ namespace ImageKit {
             tiles.reset_encoding (get_mapped () && !animated && texture != null ? document : null,
                 decision.tone_map, decision.encoding);
             presentation_status = decision.status;
-            notify_property ("presentation-diagnostic");
             queue_draw ();
             crop_pixels_changed ();
         }
@@ -628,7 +584,6 @@ namespace ImageKit {
             pending_decision = decision;
             if (presented.encoding != PresentationEncoding.WORKING) {
                 presentation_status = PresentationStatus.NONE;
-                notify_property ("presentation-diagnostic");
             }
             queue_draw ();
             crop_pixels_changed ();
@@ -672,7 +627,6 @@ namespace ImageKit {
                         texture = null;
                         presented = {};
                         presentation_status = PresentationStatus.NONE;
-                        notify_property ("presentation-diagnostic");
                         queue_draw ();
                         crop_pixels_changed ();
                     } else {
@@ -682,7 +636,6 @@ namespace ImageKit {
             } finally {
                 if (!disposed && request == presentation_generation) {
                     presentation_pending = false;
-                    notify_property ("presentation-diagnostic");
                     queue_draw ();
                     crop_pixels_changed ();
                     animation.resume_after_presentation ();
@@ -713,7 +666,6 @@ namespace ImageKit {
             image_height = value.height;
             page_count = value.page_count;
             current_page = value.page;
-            decoder = value.decoder;
             warning = animation_error != "" ? animation_error : value.warning;
             metadata = value.metadata;
             hdr_source = value.hdr;
@@ -722,8 +674,7 @@ namespace ImageKit {
             frame_duration_ms = value.frame_duration_ms;
             animation.set_initial_frame (value);
             publish_presentation (decision);
-            state = value.raw_state == RawState.RAW_PREVIEW_AVAILABLE ? ViewState.PREVIEW_READY
-                : ViewState.READY;
+            state = ViewState.READY;
             thaw_notify ();
             if (is_current (request)) {
                 update_transform ();
@@ -751,18 +702,15 @@ namespace ImageKit {
             yield load_stream (new MemoryInputStream.from_bytes (bytes), options, cancel);
         }
 
-        /** Exports the selected original image using only ordinary typed conversion options. */
-        public async void export_image (File destination, ConversionOptions? options = null,
-                                        Cancellable? cancel = null) throws Error {
+        /** Captures the selected original raster and view orientation for ordinary conversion. */
+        public ImageCrop capture_image () throws Error {
             var selection = require_export_selection ();
             int rotation;
             bool flip_x, flip_y;
             crop_orientation (out rotation, out flip_x, out flip_y);
-            var crop = new ImageCrop (selection,
+            return new ImageCrop (selection,
                 PixelRegion (0, 0, selection.width, selection.height),
                 (CropRotation) rotation, flip_x, flip_y);
-            var settings = options ?? ConversionOptions.for_destination (destination);
-            yield crop.export_to (destination, settings, cancel);
         }
 
         /** Rejects stale selections and presentation-only textures before saving. */
@@ -809,35 +757,10 @@ namespace ImageKit {
                 if (!is_current (request)) {
                     throw new IOError.CANCELLED ("Image request was replaced");
                 }
-                ImageDocument? preview = null;
-                var header = yield registry.inspect (source, stop);
-                if (header.raw && decode.raw_preview_first && !decode.raw_preview_only) {
-                    var fast = decode.copy ();
-                    fast.raw_preview_only = true;
-                    try {
-                        var candidate = yield registry.open (source, fast, stop);
-                        stop.set_error_if_cancelled ();
-                        if (is_current (request)) {
-                            yield present_document (candidate, request, stop);
-                            preview = candidate;
-                        }
-                    } catch (Error e) {
-                        stop.set_error_if_cancelled ();
-                    }
-                }
-                try {
-                    var result = yield registry.open (source, decode, stop);
-                    stop.set_error_if_cancelled ();
-                    if (is_current (request)) {
-                        yield present_document (result, request, stop);
-                    }
-                } catch (Error e) {
-                    if (preview == null || stop.is_cancelled ()) {
-                        throw e;
-                    }
-                    if (is_current (request)) {
-                        warning = "Full RAW development failed: " + e.message;
-                    }
+                var result = yield registry.open (source, decode, stop);
+                stop.set_error_if_cancelled ();
+                if (is_current (request)) {
+                    yield present_document (result, request, stop);
                 }
                 stop.set_error_if_cancelled ();
                 if (!is_current (request)) {
@@ -914,8 +837,7 @@ namespace ImageKit {
             } catch (Error e) {
                 if (is_current (request) && state == ViewState.LOADING) {
                     freeze_notify ();
-                    state = source.raw_state == RawState.RAW_PREVIEW_AVAILABLE ?
-                        ViewState.PREVIEW_READY : ViewState.READY;
+                    state = ViewState.READY;
                     if (!(e is IOError.CANCELLED)) {
                         warning = e.message;
                     }
@@ -929,57 +851,6 @@ namespace ImageKit {
                     cancel.disconnect (handler);
                 }
             }
-        }
-
-        /** Accepts the legacy wire tokens and delegates to the typed playback policy. */
-        public void configure_playback (double rate, string loop_mode) throws Error {
-            switch (loop_mode) {
-                case "source":
-                    set_playback (rate, PlaybackLoopMode.SOURCE);
-                    break;
-                case "once":
-                    set_playback (rate, PlaybackLoopMode.ONCE);
-                    break;
-                case "repeat":
-                    set_playback (rate, PlaybackLoopMode.REPEAT);
-                    break;
-                default:
-                    throw new IOError.INVALID_ARGUMENT ("Invalid playback preferences");
-            }
-        }
-
-        /** Configures native image animation without requiring string-based loop settings. */
-        public void set_playback (double rate, PlaybackLoopMode mode) throws Error {
-            if (!rate.is_finite () || rate < 0.25 || rate > 4) {
-                throw new IOError.INVALID_ARGUMENT ("Invalid playback rate");
-            }
-            string token;
-            switch (mode) {
-                case PlaybackLoopMode.SOURCE:
-                    token = "source";
-                    break;
-                case PlaybackLoopMode.ONCE:
-                    token = "once";
-                    break;
-                case PlaybackLoopMode.REPEAT:
-                    token = "repeat";
-                    break;
-                default:
-                    throw new IOError.INVALID_ARGUMENT ("Unknown playback loop mode");
-            }
-            if (playback_rate == rate && loop_mode == mode) {
-                return;
-            }
-            var repeat_changed = loop_mode != mode;
-            freeze_notify ();
-            playback_rate = rate;
-            loop_mode = mode;
-            playback_loop = token;
-            if (repeat_changed) {
-                notify_property ("playback-loop-mode");
-            }
-            animation.refresh_timing (repeat_changed);
-            thaw_notify ();
         }
 
         /** Begins timed frame advancement when the image can play. */
@@ -1163,14 +1034,8 @@ namespace ImageKit {
             double width = (double) get_width () / rotated_width;
             double height = (double) get_height () / rotated_height;
             switch (fit_mode) {
-                case FitMode.WIDTH:
-                    return width;
-                case FitMode.HEIGHT:
-                    return height;
                 case FitMode.ACTUAL:
                     return 1.0 / device_scale ();
-                case FitMode.COVER:
-                    return double.max (width, height);
                 default:
                     return double.min (width, height);
             }
@@ -1227,11 +1092,9 @@ namespace ImageKit {
             }
         }
 
-        /** Clamps an interactive scale to the configured zoom limits. */
+        /** Clamps an interactive scale to the fixed zoom limits. */
         private double bounded_zoom (double value) {
-            double low = minimum_zoom.is_finite () ? minimum_zoom.clamp (0.001, 64) : 0.01;
-            double high = maximum_zoom.is_finite () ? maximum_zoom.clamp (low, 64) : 64;
-            return value.clamp (low, high);
+            return value.clamp (0.01, 64);
         }
 
         /** Applies a zoom gesture about its focal point while preserving pan context. */
@@ -1300,15 +1163,12 @@ namespace ImageKit {
             update_transform ();
         }
 
-        /** Rotates the displayed image 90 degrees clockwise without editing the source. */
-        public void rotate_clockwise () {
-            turns = (turns + 1) % 4;
-            update_transform ();
-        }
-
-        /** Rotates the displayed image 90 degrees counterclockwise without editing the source. */
-        public void rotate_counterclockwise () {
-            turns = (turns + 3) % 4;
+        /** Applies an orthogonal rotation relative to the current presentation. */
+        public void rotate (CropRotation rotation) {
+            if ((int) rotation <= 0 || (int) rotation > 3) {
+                return;
+            }
+            turns = (turns + (int) rotation) % 4;
             update_transform ();
         }
 

@@ -8,28 +8,28 @@ private float sample (PixelBuffer pixels, int x, int y, int channel) {
     return value;
 }
 
-/** Exercises all six storage layouts, sRGB transfer, precision and snapshot independence. */
+/** Exercises all four storage layouts, sRGB transfer, precision and snapshot independence. */
 private void verify_formats () throws Error {
-    foreach (var format in new PixelFormat[] { PixelFormat.RGB8, PixelFormat.RGBA8,
-        PixelFormat.RGB16, PixelFormat.RGBA16, PixelFormat.RGBA16F, PixelFormat.RGBA32F }) {
+    foreach (var format in new PixelFormat[] { PixelFormat.RGBA8,
+        PixelFormat.RGBA16, PixelFormat.RGBA16F, PixelFormat.RGBA32F }) {
         var range = format.is_floating_point () ? ImageDynamicRange.HDR : ImageDynamicRange.SDR;
         var buffer = new MutablePixelBuffer (5, 3, format, range);
         var initial = buffer.get_pixel (0, 0);
-        assert (initial.alpha == (format.has_alpha () ? 0 : 1));
+        assert (initial.alpha == 0);
         assert (buffer.stride == 5 * format.bytes_per_pixel ());
-        float alpha = format.has_alpha () ? 0.5f : 1.0f;
+        float alpha = 0.5f;
         float red = format.is_floating_point () ? 2.0f : 0.2158605f;
         var color = PixelColor (red, 0.125f, 0.0f, alpha);
         buffer.fill_region (PixelRegion (1, 1, 3, 2), color);
         var pixel = buffer.get_pixel (2, 2);
-        double tolerance = format == PixelFormat.RGB8 || format == PixelFormat.RGBA8 ?
+        double tolerance = format == PixelFormat.RGBA8 ?
             0.004 : 0.0005;
         assert (Math.fabs (pixel.red - color.red) < tolerance);
         assert (Math.fabs (pixel.green - color.green) < tolerance);
         assert (Math.fabs (pixel.alpha - alpha) < tolerance);
         var bytes = buffer.read_region (PixelRegion (1, 1, 3, 2));
         assert (bytes.get_size () == (size_t) (6 * format.bytes_per_pixel ()));
-        if (format == PixelFormat.RGBA8 || format == PixelFormat.RGB8) {
+        if (format == PixelFormat.RGBA8) {
             unowned uint8[] packed = bytes.get_data ();
             assert (packed[0] == 128);
         }
@@ -131,13 +131,6 @@ private void verify_precision () throws Error {
     } catch (ImageError.MEMORY error) {
         // Reject beyond the packed storage budget before allocating.
     }
-    var opaque = new MutablePixelBuffer (1, 1, PixelFormat.RGB8);
-    try {
-        opaque.set_pixel (0, 0, PixelColor (0, 0, 0, 0));
-        assert_not_reached ();
-    } catch (IOError.INVALID_ARGUMENT error) {
-        assert (opaque.revision == 0);
-    }
     var cancel = new Cancellable ();
     cancel.cancel ();
     try {
@@ -154,7 +147,7 @@ private void verify_storage_limits () throws Error {
     assert (MutablePixelBuffer.supports_storage (7680, 4320, PixelFormat.RGBA16F));
     assert (!MutablePixelBuffer.supports_storage (6000, 4000, PixelFormat.RGBA32F));
     assert (!MutablePixelBuffer.supports_storage (8192, 8192, PixelFormat.RGBA8));
-    assert (!MutablePixelBuffer.supports_storage (16385, 1, PixelFormat.RGB8));
+    assert (!MutablePixelBuffer.supports_storage (16385, 1, PixelFormat.RGBA8));
     assert (!MutablePixelBuffer.supports_storage (int.MAX, int.MAX, PixelFormat.RGBA8));
     assert (!MutablePixelBuffer.supports_storage (1, 1, (PixelFormat) 99));
     var buffer = new MutablePixelBuffer (4097, 4096, PixelFormat.RGBA8);
@@ -210,29 +203,28 @@ private void verify_sampling () throws Error {
 
 /** Checks large lookup-based snapshots and nearest sampling against direct packed reads. */
 private void verify_integer_snapshots () throws Error {
-    foreach (var format in new PixelFormat[] { PixelFormat.RGB8, PixelFormat.RGBA8 }) {
-        var buffer = new MutablePixelBuffer (67, 35, format);
-        int pixel_bytes = format.bytes_per_pixel ();
-        var data = new uint8[buffer.width * buffer.height * pixel_bytes];
-        for (var index = 0; index < data.length; index++) {
-            data[index] = (uint8) (index % 256);
-        }
-        buffer.write_region (PixelRegion (0, 0, buffer.width, buffer.height),
-            new Bytes (data), buffer.stride);
-        var region = PixelRegion (1, 2, 65, 33);
-        foreach (var step in new int[] { 1, 2, 8 }) {
-            var snapshot = buffer.sample_region (region, step, true);
-            for (var y = 0; y < snapshot.height; y++) {
-                for (var x = 0; x < snapshot.width; x++) {
-                    int left = x * step;
-                    int top = y * step;
-                    int source_x = region.x + left + int.min (step, region.width - left) / 2;
-                    int source_y = region.y + top + int.min (step, region.height - top) / 2;
-                    var expected = buffer.get_pixel (source_x, source_y);
-                    var actual = snapshot.get_pixel (x, y);
-                    assert (actual.red == expected.red && actual.green == expected.green &&
-                        actual.blue == expected.blue && actual.alpha == expected.alpha);
-                }
+    var format = PixelFormat.RGBA8;
+    var buffer = new MutablePixelBuffer (67, 35, format);
+    int pixel_bytes = format.bytes_per_pixel ();
+    var data = new uint8[buffer.width * buffer.height * pixel_bytes];
+    for (var index = 0; index < data.length; index++) {
+        data[index] = (uint8) (index % 256);
+    }
+    buffer.write_region (PixelRegion (0, 0, buffer.width, buffer.height),
+        new Bytes (data), buffer.stride);
+    var region = PixelRegion (1, 2, 65, 33);
+    foreach (var step in new int[] { 1, 2, 8 }) {
+        var snapshot = buffer.sample_region (region, step, true);
+        for (var y = 0; y < snapshot.height; y++) {
+            for (var x = 0; x < snapshot.width; x++) {
+                int left = x * step;
+                int top = y * step;
+                int source_x = region.x + left + int.min (step, region.width - left) / 2;
+                int source_y = region.y + top + int.min (step, region.height - top) / 2;
+                var expected = buffer.get_pixel (source_x, source_y);
+                var actual = snapshot.get_pixel (x, y);
+                assert (actual.red == expected.red && actual.green == expected.green &&
+                    actual.blue == expected.blue && actual.alpha == expected.alpha);
             }
         }
     }
@@ -240,22 +232,21 @@ private void verify_integer_snapshots () throws Error {
 
 /** Compares the packed sRGB8 filter with its original canonical float32 reference. */
 private void verify_integer_sampling () throws Error {
-    foreach (var format in new PixelFormat[] { PixelFormat.RGB8, PixelFormat.RGBA8 }) {
-        var buffer = new MutablePixelBuffer (19, 17, format);
-        int bytes_per_pixel = format.bytes_per_pixel ();
-        var data = new uint8[19 * 17 * bytes_per_pixel];
-        for (var i = 0; i < data.length; i++) {
-            data[i] = (uint8) (i % 256);
-        }
-        var region = PixelRegion (0, 0, 19, 17);
-        buffer.write_region (region, new Bytes (data), 19 * bytes_per_pixel);
-        var reference = MutablePixelBuffer.from_pixels (buffer.snapshot (), PixelFormat.RGBA32F,
-            ImageDynamicRange.SDR);
-        foreach (var step in new int[] { 2, 3, 8, 32 }) {
-            var actual = buffer.sample_region (region, step, false);
-            var expected = reference.sample_region (region, step, false);
-            assert (actual.bytes.compare (expected.bytes) == 0);
-        }
+    var format = PixelFormat.RGBA8;
+    var buffer = new MutablePixelBuffer (19, 17, format);
+    int bytes_per_pixel = format.bytes_per_pixel ();
+    var data = new uint8[19 * 17 * bytes_per_pixel];
+    for (var i = 0; i < data.length; i++) {
+        data[i] = (uint8) (i % 256);
+    }
+    var region = PixelRegion (0, 0, 19, 17);
+    buffer.write_region (region, new Bytes (data), 19 * bytes_per_pixel);
+    var reference = MutablePixelBuffer.from_pixels (buffer.snapshot (), PixelFormat.RGBA32F,
+        ImageDynamicRange.SDR);
+    foreach (var step in new int[] { 2, 3, 8, 32 }) {
+        var actual = buffer.sample_region (region, step, false);
+        var expected = reference.sample_region (region, step, false);
+        assert (actual.bytes.compare (expected.bytes) == 0);
     }
 }
 

@@ -23,12 +23,12 @@ private void verify_loader_routing () {
 
 /** Restricts timing and early-stop hints to known native decoder contracts. */
 private void verify_timing_routing () {
-    assert (DecoderTiming.frame_timing_operation ("apng-native", "image/apng") == "frame-timing");
-    assert (DecoderTiming.frame_timing_operation ("libheif-sequence", "image/heif") == "frame-timing-heif");
-    assert (DecoderTiming.frame_timing_operation ("jxl-sequence-native", "image/jxl") == "frame-timing");
-    assert (DecoderTiming.frame_timing_operation ("libavif-sequence", "image/avif") == "frame-timing");
-    assert (DecoderTiming.frame_timing_operation ("Glycin", "image/apng") == null);
-    assert (DecoderTiming.frame_timing_operation ("custom-worker", "image/jxl") == null);
+    assert (DecoderTiming.frame_timing_route ("apng-native", "image/apng") == FrameTimingRoute.GENERIC);
+    assert (DecoderTiming.frame_timing_route ("libheif-sequence", "image/heif") == FrameTimingRoute.HEIF);
+    assert (DecoderTiming.frame_timing_route ("jxl-sequence-native", "image/jxl") == FrameTimingRoute.GENERIC);
+    assert (DecoderTiming.frame_timing_route ("libavif-sequence", "image/avif") == FrameTimingRoute.GENERIC);
+    assert (DecoderTiming.frame_timing_route ("Glycin", "image/apng") == FrameTimingRoute.UNSUPPORTED);
+    assert (DecoderTiming.frame_timing_route ("custom-worker", "image/jxl") == FrameTimingRoute.UNSUPPORTED);
     assert (DecoderTiming.uses_known_frame_count ("jxl-sequence-native"));
     assert (DecoderTiming.uses_known_frame_count ("libheif-sequence"));
     assert (!DecoderTiming.uses_known_frame_count ("Glycin"));

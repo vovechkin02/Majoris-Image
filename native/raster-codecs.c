@@ -25,7 +25,7 @@
 /** Identifies an explicitly selected exact palette depth. */
 static unsigned indexed_depth(const char *format)
 {
-    if (strncmp(format, "bmp-indexed", 11) && strncmp(format, "ico-indexed", 11)) {
+    if (strncmp(format, "bmp-indexed", 11)) {
         return 0;
     }
     const char *suffix = format + 11;
@@ -50,8 +50,7 @@ static const char *raster_coder(const char *format)
         (indexed_depth(format) && !strncmp(format, "bmp", 3))) {
         return "BMP";
     }
-    if (!strcmp(format, "ico") || !strcmp(format, "ico-dib") ||
-        (indexed_depth(format) && !strncmp(format, "ico", 3))) {
+    if (!strcmp(format, "ico")) {
         return "ICO";
     }
     if (!strcmp(format, "qoi")) {
@@ -60,10 +59,7 @@ static const char *raster_coder(const char *format)
     if (!strcmp(format, "tga") || !strcmp(format, "tga-none") || !strcmp(format, "tga-rle")) {
         return "TGA";
     }
-    if (!strcmp(format, "dds") || !strcmp(format, "dds-bc1") ||
-        !strcmp(format, "dds-bc2") || !strcmp(format, "dds-bc3") ||
-        !strcmp(format, "ktx-bc1") || !strcmp(format, "ktx-bc2") || !strcmp(format, "ktx-bc3") ||
-        !strcmp(format, "ktx2-bc1") || !strcmp(format, "ktx2-bc2") || !strcmp(format, "ktx2-bc3")) {
+    if (!strcmp(format, "dds")) {
         return "DDS";
     }
     static const struct {
@@ -74,8 +70,7 @@ static const char *raster_coder(const char *format)
         {"wbmp", "WBMP"}, {"psd", "PSD"}, {"psb", "PSB"},
         {"psd-none", "PSD"}, {"psd-rle", "PSD"}, {"psd-zip", "PSD"},
         {"psb-none", "PSB"}, {"psb-rle", "PSB"}, {"psb-zip", "PSB"},
-        {"icns", "PNG"}, {"icns-mono", "PNG"}, {"icns-jp2", "PNG"},
-        {"icns-indexed4", "PNG"}, {"icns-indexed8", "PNG"},
+        {"icns", "PNG"},
     };
     for (unsigned index = 0; index < G_N_ELEMENTS(extensions); index++) {
         if (!strcmp(format, extensions[index].format)) {
@@ -85,29 +80,11 @@ static const char *raster_coder(const char *format)
     return NULL;
 }
 
-/** Identifies unsigned single- and dual-channel texture selectors. */
-static gboolean is_data_texture(const char *format)
-{
-    return !strcmp(format, "dds-bc4") || !strcmp(format, "dds-bc5") ||
-        !strcmp(format, "ktx-bc4") || !strcmp(format, "ktx-bc5") ||
-        !strcmp(format, "ktx2-bc4") || !strcmp(format, "ktx2-bc5") ||
-        !strcmp(format, "dds-bc4-snorm") || !strcmp(format, "dds-bc5-snorm") ||
-        !strcmp(format, "ktx-bc4-snorm") || !strcmp(format, "ktx-bc5-snorm") ||
-        !strcmp(format, "ktx2-bc4-snorm") || !strcmp(format, "ktx2-bc5-snorm");
-}
-
-/** Identifies formats handled by the bounded native texture container adapter. */
+/** Identifies ordinary native texture container encodings. */
 static gboolean is_texture(const char *format)
 {
-    char payload[24];
-    bool zstd;
-    return image_basis_available(format) || image_texture_supercompressed_bc(format, payload, &zstd) ||
-        is_data_texture(format) || !strcmp(format, "ktx") ||
-        !strcmp(format, "ktx2") ||
-        !strcmp(format, "ktx-bc1") || !strcmp(format, "ktx-bc2") || !strcmp(format, "ktx-bc3") ||
-        !strcmp(format, "ktx2-bc1") || !strcmp(format, "ktx2-bc2") || !strcmp(format, "ktx2-bc3") ||
-        !strcmp(format, "ktx2-zlib") || !strcmp(format, "ktx2-zstd") ||
-        !strcmp(format, "astc");
+    return !strcmp(format, "ktx") || !strcmp(format, "ktx2") ||
+        !strcmp(format, "ktx2-zlib") || !strcmp(format, "ktx2-zstd") || !strcmp(format, "astc");
 }
 
 /** Identifies bitmap formats whose file samples are intrinsically monochrome. */
@@ -194,14 +171,7 @@ static void initialize_magick(void)
 /** Checks the exact coder's read and write entry points rather than file suffixes. */
 gboolean image_codec_raster_available(const char *format)
 {
-    char payload[24];
-    bool zstd;
-    if (image_texture_supercompressed_bc(format, payload, &zstd)) {
-        return image_codec_raster_available(payload);
-    }
-    if (is_data_texture(format) || (is_texture(format) && strncmp(format, "ktx-bc", 6) &&
-         strncmp(format, "ktx2-bc", 7)) ||
-        !strcmp(format, "farbfeld")) {
+    if (is_texture(format) || !strcmp(format, "farbfeld")) {
         return TRUE; // Native Farbfeld/KTX and the required linked ASTC library.
     }
     const char *coder = raster_coder(format);
@@ -357,7 +327,7 @@ static VipsImage *read_advanced_texture(const char *path, const char *format, in
     return NULL;
 }
 
-/** Writes explicit floating-point or BPTC samples from the worker's normalized image. */
+/** Writes ordinary floating-point or fixed-footprint HDR ASTC samples from the worker's normalized image. */
 gboolean image_codec_advanced_texture_write(VipsImage *image, const char *path,
     const char *format, int depth, const char *compression, GError **error)
 {
@@ -709,6 +679,12 @@ done:
 gboolean image_codec_raster_write(VipsImage *image, const char *path, const char *format,
                                    GError **error)
 {
+    // Existing block-compressed textures are readable, not conversion destinations.
+    if (strstr(format, "-bc") || strstr(format, "-basis")) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+            "Specialist texture encoding was retired");
+        return FALSE;
+    }
     if (!image_codec_raster_available(format)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
                             "Required raster codec is unavailable");
@@ -723,8 +699,7 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
     if (!valid_geometry(image->Xsize, image->Ysize) ||
         (image->BandFmt != VIPS_FORMAT_UCHAR && !(wide && allows_wide)) ||
         (image->Bands != 3 && image->Bands != 4) ||
-        ((!strcmp(format, "ico") || !strcmp(format, "ico-dib") ||
-          (indexed_depth(format) && !strncmp(format, "ico", 3))) &&
+        (!strcmp(format, "ico") &&
          (image->Xsize > 256 || image->Ysize > 256)) ||
         (!strcmp(format, "icns") && (image->Xsize != image->Ysize ||
          image->Xsize < 16 || image->Xsize > 1024 ||
@@ -756,16 +731,6 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
             }
         }
     }
-    if (!strcmp(format, "dds-bc1") && image->Bands == 4) {
-        const uint8_t *samples = pixels;
-        for (size_t index = 3; index < length; index += 4) {
-            if (samples[index] != UINT8_MAX) {
-                g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                                    "BC1 DDS requires an opaque composite");
-                return FALSE;
-            }
-        }
-    }
     if (is_texture(format)) {
         g_autofree uint8_t *rgba = NULL;
         const uint8_t *samples = pixels;
@@ -782,8 +747,7 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
             }
             samples = rgba;
         }
-        if (image_basis_available(format) ? image_basis_write(path, format, image->Xsize,
-                image->Ysize, samples) : image_texture_write(path, format, image->Xsize,
+        if (image_texture_write(path, format, image->Xsize,
                 image->Ysize, samples)) {
             return TRUE;
         }
@@ -803,10 +767,7 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
         MagickStripImage(wand) == MagickFalse) {
         goto done;
     }
-    const char *dds_compression = !strcmp(format, "dds") ? "none" :
-        !strcmp(format, "dds-bc1") ? "dxt1" : !strcmp(format, "dds-bc2") ? "dxt3" :
-        !strcmp(format, "dds-bc3") ? "dxt5" : NULL;
-    if (dds_compression && !image_raster_configure_dds(wand, dds_compression)) {
+    if (!strcmp(format, "dds") && !image_raster_configure_dds(wand, "none")) {
         goto done;
     }
     if (is_bitmap(format) &&
@@ -846,11 +807,8 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
             goto done;
         }
     }
-    if (!strcmp(format, "dds-bc2")) {
-        success = image_raster_write_dds_bc2(wand, path);
-    } else if (indexed_depth(format)) {
-        success = image_raster_write_indexed(wand, path, indexed_depth(format),
-                                             !strncmp(format, "ico", 3));
+    if (indexed_depth(format)) {
+        success = image_raster_write_indexed(wand, path, indexed_depth(format));
     } else if (!strcmp(format, "bmp-rle4") || !strcmp(format, "bmp-rle8")) {
         success = image_raster_write_bmp_rle(wand, path, format[7] == '4' ? 4 : 8);
     } else if (!strcmp(format, "bmp-rgb565")) {
@@ -862,25 +820,12 @@ gboolean image_codec_raster_write(VipsImage *image, const char *path, const char
     } else if (!strcmp(format, "pam-grayscale") || !strcmp(format, "pam-grayscale-alpha")) {
         success = image_raster_write_pam_gray(wand, path, wide ? 16 : 8,
                                                !strcmp(format, "pam-grayscale-alpha"));
-    } else if (!strcmp(format, "ico-dib")) {
-        success = image_raster_write_ico_dib(wand, path);
-    } else if (!strcmp(format, "icns-jp2")) {
-        success = image_icon_write_jp2(wand, path);
-    } else if (!strcmp(format, "icns-indexed4") || !strcmp(format, "icns-indexed8")) {
-        success = image_icon_write_indexed(wand, path, format[12] == '4' ? 4 : 8);
-    } else if (!strcmp(format, "icns-mono")) {
-        success = image_icon_write_monochrome(wand, path);
     } else if (!strcmp(format, "icns")) {
         success = image_icon_write(wand, path);
     } else {
         success = MagickWriteImage(wand, target) != MagickFalse;
     }
     if (success && !verify_raster_compression(path, format)) {
-        g_unlink(path);
-        success = FALSE;
-    }
-    if (success && dds_compression && strcmp(dds_compression, "none") &&
-        !image_raster_verify_dds(path, image->Xsize, image->Ysize, dds_compression)) {
         g_unlink(path);
         success = FALSE;
     }

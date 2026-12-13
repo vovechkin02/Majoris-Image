@@ -92,8 +92,7 @@ namespace ImageKit {
                 }
             } else {
                 result.tone_map = true;
-                result.status = policy == PresentationPolicy.HDR_PREFERRED ?
-                    PresentationStatus.HDR_UNAVAILABLE : PresentationStatus.SDR_TONE_MAPPED;
+                result.status = PresentationStatus.SDR_TONE_MAPPED;
                 // Map original HDR pixels directly into the negotiated SDR gamut.
                 switch (output) {
                     case DisplayCapability.PREFERRED_P3:

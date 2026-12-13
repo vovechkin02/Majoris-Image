@@ -8,8 +8,31 @@ private float sample (PixelBuffer pixels, int x, int y, int channel) {
     return value;
 }
 
+/** Checks integer edge transforms independently of decoding and GTK allocation. */
+private void verify_region_transforms () {
+    var original = PixelRegion (2, 3, 5, 7);
+    foreach (var rotation in new CropRotation[] { CropRotation.NONE, CropRotation.CLOCKWISE_90,
+        CropRotation.CLOCKWISE_180, CropRotation.CLOCKWISE_270 }) {
+        foreach (var flip_x in new bool[] { false, true }) {
+            foreach (var flip_y in new bool[] { false, true }) {
+                var oriented = original.orient (17, 13, rotation, flip_x, flip_y);
+                var width = (int) rotation % 2 == 0 ? 17 : 13;
+                var height = (int) rotation % 2 == 0 ? 13 : 17;
+                assert (oriented.is_within (width, height));
+                var restored = oriented.unorient (17, 13, rotation, flip_x, flip_y);
+                assert (restored.x == original.x && restored.y == original.y &&
+                    restored.width == original.width && restored.height == original.height);
+            }
+        }
+    }
+    var clockwise = original.orient (17, 13, CropRotation.CLOCKWISE_90);
+    assert (clockwise.x == 3 && clockwise.y == 2 && clockwise.width == 7 && clockwise.height == 5);
+    var invalid = PixelRegion (int.MAX, 0, 2, 2).orient (17, 13, CropRotation.NONE);
+    assert (invalid.width == 0 && invalid.height == 0);
+}
+
 /** Verifies all EXIF orientations with independently known colors and a transformed crop. */
-private async void verify_orientation (DecoderRegistry decoder, EncoderRegistry encoder,
+private async void verify_orientation (DecoderRegistry decoder,
     string fixture_directory, File destination) throws Error {
     int[,] expected = {
         { 4, 2, 1, 6, 3, 5 }, { 1, 2, 4, 5, 3, 6 },
@@ -33,7 +56,7 @@ private async void verify_orientation (DecoderRegistry decoder, EncoderRegistry 
         assert (pixels.width == 1 && pixels.height == 2);
         var settings = new ConversionOptions (ImageFormat.PNG);
         settings.metadata_policy = MetadataPolicy.REMOVE;
-        yield crop.export_to (destination, settings);
+        yield new ImageConverter ().convert_crop (crop, destination, settings);
         var restored = yield decoder.open (new ImageSource (destination));
         assert (restored.width == 1 && restored.height == 2);
         for (var row = 0; row < 2; row++) {
@@ -120,7 +143,7 @@ private async void verify_precision (DecoderRegistry decoder,
     var preview = yield crop.render_preview (3);
     assert (preview.width == 3 && preview.height <= 3);
     var settings = new ConversionOptions (ImageFormat.TIFF);
-    yield crop.export_to (output, settings);
+    yield new ImageConverter ().convert_crop (crop, output, settings);
     var restored = yield decoder.open (new ImageSource (output));
     assert (restored.width == 6 && restored.height == 5 && restored.hdr == hdr);
     assert (restored.has_alpha && restored.bit_depth == (hdr ? 32 : 16));
@@ -166,7 +189,7 @@ private async void verify_exact_crop (DecoderRegistry decoder, File input, File 
     var exact = yield crop.render_pixels ();
     assert (exact.width == 5000 && exact.height == 32);
     assert (sample (exact, 0, 0, 0) > 0.99 && sample (exact, 4999, 0, 0) < 0.01);
-    yield crop.export_to (output, new ConversionOptions (ImageFormat.TIFF));
+    yield new ImageConverter ().convert_crop (crop, output, new ConversionOptions (ImageFormat.TIFF));
     var restored = yield decoder.open (new ImageSource (output), request);
     assert (restored.width == 5000 && restored.height == 32);
     try {
@@ -191,7 +214,7 @@ private async void verify_exact_crop (DecoderRegistry decoder, File input, File 
     }
     var before = yield output.load_bytes_async (null, null);
     try {
-        yield crop.export_to (output, new ConversionOptions (ImageFormat.TIFF), stop);
+        yield new ImageConverter ().convert_crop (crop, output, new ConversionOptions (ImageFormat.TIFF), stop);
         assert_not_reached ();
     } catch (IOError.CANCELLED error) {
         assert (error.message.length > 0);
@@ -243,7 +266,7 @@ private async void verify_rotation (DecoderRegistry decoder,
             }
         }
     }
-    yield crop.export_to (output, options);
+    yield new ImageConverter ().convert_crop (crop, output, options);
     var restored = yield decoder.open (new ImageSource (output));
     assert (restored.hdr && restored.has_alpha && restored.width == result.width &&
         restored.height == result.height);
@@ -259,7 +282,7 @@ private async void verify_rotation (DecoderRegistry decoder,
 
 /** Compares native multi-strip imports against exact native crops across raster codecs. */
 private async void verify_import_codecs (DecoderRegistry decoder, File directory) throws Error {
-    var source = new MutablePixelBuffer (2048, 1025, PixelFormat.RGB8);
+    var source = new MutablePixelBuffer (2048, 1025, PixelFormat.RGBA8);
     source.fill_region (PixelRegion (0, 0, 2048, 1025), PixelColor (0.25f, 0.5f, 0.75f));
     source.fill_region (PixelRegion (0, 512, 2048, 513), PixelColor (0.75f, 0.25f, 0.5f));
     var converter = new ImageConverter ();
@@ -298,14 +321,14 @@ private async void verify_import_codecs (DecoderRegistry decoder, File directory
 
 /** Runs the focused crop regressions with independent temporary outputs. */
 private async void verify (string fixture) throws Error {
+    verify_region_transforms ();
     var decoder = new DecoderRegistry ();
-    var encoder = new EncoderRegistry ();
     var directory = File.new_for_path (Environment.get_tmp_dir ());
     var input = directory.get_child ("geometry-source.png");
     var output = directory.get_child ("geometry-output.tiff");
     var oriented = directory.get_child ("geometry-oriented.png");
     try {
-        yield verify_orientation (decoder, encoder, Path.get_dirname (fixture), oriented);
+        yield verify_orientation (decoder, Path.get_dirname (fixture), oriented);
         yield verify_precision (decoder, input, output, false);
         yield verify_precision (decoder, input, output, true);
         yield verify_exact_crop (decoder, input, output);

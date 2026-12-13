@@ -10,304 +10,211 @@
 
 #ifdef IMAGE_CODEC_JXL_GAIN_MAP
 #include <jxl/compressed_icc.h>
-#include <jxl/decode.h>
+#include <jxl/encode.h>
 #include <jxl/gain_map.h>
 #include <lcms2.h>
 
 #include "gain-map.h"
+#include "binary-fields.h"
 #include "hdr-icc-matrix.h"
 #include "hdr-transfer.h"
 #include "jxl-gain-box.h"
 #endif
 
-/** Verifies source detection, HDR and straight alpha reconstruction through both codecs. */
-static void check_gain_map_round_trip(void)
+#ifdef IMAGE_CODEC_JXL_GAIN_MAP
+/** Encodes two fixed fixture pixels with libjxl, independently of the component. */
+static GByteArray *encode_fixture(const uint16_t *samples, unsigned channels,
+                                  JxlTransferFunction transfer, const uint8_t *bundle,
+                                  size_t bundle_size)
 {
-    if (!image_codec_jxl_gain_map_available()) {
-        g_test_skip("Linked JPEG XL lacks the gain-map bundle API");
-        return;
+    JxlEncoder *encoder = JxlEncoderCreate(NULL);
+    g_assert_nonnull(encoder);
+    JxlBasicInfo info;
+    JxlEncoderInitBasicInfo(&info);
+    info.xsize = 2;
+    info.ysize = 1;
+    info.bits_per_sample = 16;
+    info.num_color_channels = channels == 1 ? 1 : 3;
+    info.num_extra_channels = channels == 4 ? 1 : 0;
+    info.alpha_bits = channels == 4 ? 16 : 0;
+    info.uses_original_profile = JXL_TRUE;
+    JxlColorEncoding color;
+    JxlColorEncodingSetToSRGB(&color, channels == 1);
+    color.transfer_function = transfer;
+    if (transfer == JXL_TRANSFER_FUNCTION_HLG) {
+        color.primaries = JXL_PRIMARIES_2100;
+        info.intensity_target = 1000;
+    } else if (transfer == JXL_TRANSFER_FUNCTION_PQ) {
+        info.intensity_target = 10000;
     }
-    const float samples[] = {
-        .1f, .2f, .3f, 0, 1, 2, 4, .5f,
-        8, 3, .5f, 1, 0, 0, 0, 1,
-    };
-    g_autoptr(VipsImage) source = vips_image_new_from_memory_copy(samples, sizeof(samples),
-        2, 2, 4, VIPS_FORMAT_FLOAT);
-    g_assert_nonnull(source);
-    source->Type = VIPS_INTERPRETATION_scRGB;
-    vips_image_set_int(source, "majoris-image-working-linear", 1);
+    g_assert_cmpint(JxlEncoderSetBasicInfo(encoder, &info), ==, JXL_ENC_SUCCESS);
+    g_assert_cmpint(JxlEncoderSetColorEncoding(encoder, &color), ==, JXL_ENC_SUCCESS);
+    if (bundle) {
+        g_assert_cmpint(JxlEncoderUseBoxes(encoder), ==, JXL_ENC_SUCCESS);
+    }
+    JxlEncoderFrameSettings *settings = JxlEncoderFrameSettingsCreate(encoder, NULL);
+    g_assert_nonnull(settings);
+    g_assert_cmpint(JxlEncoderSetFrameLossless(settings, JXL_TRUE), ==, JXL_ENC_SUCCESS);
+    JxlPixelFormat format = {channels, JXL_TYPE_UINT16, JXL_NATIVE_ENDIAN, 0};
+    g_assert_cmpint(JxlEncoderAddImageFrame(settings, &format, samples,
+        2 * channels * sizeof(uint16_t)), ==, JXL_ENC_SUCCESS);
+    if (bundle) {
+        g_assert_cmpint(JxlEncoderAddBox(encoder, "jhgm", bundle, bundle_size,
+            JXL_FALSE), ==, JXL_ENC_SUCCESS);
+    }
+    JxlEncoderCloseInput(encoder);
+    GByteArray *bytes = g_byte_array_new();
+    JxlEncoderStatus status;
+    do {
+        uint8_t buffer[4096];
+        uint8_t *next = buffer;
+        size_t remaining = sizeof(buffer);
+        status = JxlEncoderProcessOutput(encoder, &next, &remaining);
+        g_assert_true(status == JXL_ENC_SUCCESS || status == JXL_ENC_NEED_MORE_OUTPUT);
+        g_byte_array_append(bytes, buffer, sizeof(buffer) - remaining);
+    } while (status == JXL_ENC_NEED_MORE_OUTPUT);
+    JxlEncoderDestroy(encoder);
+    return bytes;
+}
+
+/** Extracts the complete codestream when libjxl wraps the fixture in a container. */
+static GByteArray *fixture_codestream(const GByteArray *encoded)
+{
+    GByteArray *stream = g_byte_array_new();
+    if (encoded->len >= 2 && encoded->data[0] == 0xff && encoded->data[1] == 0x0a) {
+        g_byte_array_append(stream, encoded->data, encoded->len);
+        return stream;
+    }
+    unsigned part = 0;
+    gboolean complete = FALSE;
+    for (size_t offset = 0; encoded->len - offset >= 8;) {
+        const uint8_t *box = encoded->data + offset;
+        size_t size = image_read_be32(box);
+        g_assert_cmpuint(size, >=, 8);
+        g_assert_cmpuint(size, <=, encoded->len - offset);
+        if (!memcmp(box + 4, "jxlc", 4)) {
+            g_assert_cmpuint(stream->len, ==, 0);
+            g_byte_array_append(stream, box + 8, size - 8);
+            complete = TRUE;
+        } else if (!memcmp(box + 4, "jxlp", 4)) {
+            g_assert_false(complete);
+            g_assert_cmpuint(size, >=, 12);
+            uint32_t index = image_read_be32(box + 8);
+            g_assert_cmpuint(index & 0x7fffffff, ==, part++);
+            g_byte_array_append(stream, box + 12, size - 12);
+            complete = (index >> 31) != 0;
+        }
+        offset += size;
+    }
+    g_assert_true(complete);
+    return stream;
+}
+
+/** Builds a fixed two-pixel carrier from explicit ISO fractions and known samples. */
+static void write_fixture(const char *path, JxlTransferFunction transfer, unsigned channels)
+{
+    const uint16_t base[] = {32768, 32768, 32768, 32768, 49151, 49151, 49151, 65535};
+    const uint16_t map[] = {0, 0, 0, 65535, 65535, 65535};
+    const uint16_t scalar[] = {0, 65535};
+    g_autoptr(GByteArray) encoded = encode_fixture(channels == 1 ? scalar : map,
+        channels, JXL_TRANSFER_FUNCTION_LINEAR, NULL, 0);
+    g_autoptr(GByteArray) stream = fixture_codestream(encoded);
+    g_assert_cmpuint(stream->len, >, 2);
+    g_assert_cmpuint(stream->data[0], ==, 0xff);
+    g_assert_cmpuint(stream->data[1], ==, 0x0a);
+    // Denominator 1, base/alternate headrooms 0 and 2, min/max gain 0 and 2,
+    // gamma 1 and zero offsets. Backward fixtures swap the two headrooms.
+    uint8_t metadata[77] = {0, 0, 0, 0, 0x48, 0, 0, 0, 1,
+        0, 0, 0, 0, 0, 0, 0, 2};
+    if (transfer != JXL_TRANSFER_FUNCTION_SRGB) {
+        metadata[12] = 2;
+        metadata[16] = 0;
+    }
+    if (channels == 3) {
+        metadata[4] |= 0x80;
+    }
+    for (unsigned c = 0; c < channels; c++) {
+        metadata[17 + 20 * c + 7] = 2;
+        metadata[17 + 20 * c + 11] = 1;
+    }
+    JxlGainMapBundle bundle = {0};
+    bundle.gain_map_metadata = metadata;
+    bundle.gain_map_metadata_size = 17 + 20 * channels;
+    bundle.gain_map = stream->data;
+    bundle.gain_map_size = stream->len;
+    bundle.has_color_encoding = JXL_TRUE;
+    JxlColorEncodingSetToSRGB(&bundle.color_encoding, JXL_FALSE);
+    if (transfer == JXL_TRANSFER_FUNCTION_SRGB) {
+        bundle.color_encoding.transfer_function = JXL_TRANSFER_FUNCTION_PQ;
+    } else if (transfer == JXL_TRANSFER_FUNCTION_HLG) {
+        bundle.color_encoding.primaries = JXL_PRIMARIES_2100;
+    }
+    size_t length = 0, written = 0;
+    g_assert_true(JxlGainMapGetBundleSize(&bundle, &length));
+    g_autofree uint8_t *bytes = g_malloc(length);
+    g_assert_true(JxlGainMapWriteBundle(&bundle, bytes, length, &written));
+    g_assert_cmpuint(written, ==, length);
+    g_autoptr(GByteArray) container = encode_fixture(base, 4, transfer, bytes, length);
+    g_autoptr(GError) error = NULL;
+    g_assert_true(g_file_set_contents(path, (const char *)container->data, container->len,
+        &error));
+    g_assert_no_error(error);
+}
+
+/** Computes the expected neutral sample values without calling the gain-map decoder. */
+static void expected_fixture(JxlTransferFunction transfer, float samples[8])
+{
+    const uint16_t codes[] = {32768, 49151};
+    for (unsigned i = 0; i < 2; i++) {
+        double code = codes[i] / 65535.0;
+        double value;
+        if (transfer == JXL_TRANSFER_FUNCTION_SRGB) {
+            value = pow((code + .055) / 1.055, 2.4) * (i ? 4 : 1);
+        } else if (transfer == JXL_TRANSFER_FUNCTION_PQ) {
+            value = image_codec_pq_to_linear(code) / 203.0;
+        } else {
+            double scene = code <= .5 ? code * code / 3 :
+                (exp((code - .55991073) / .17883277) + .28466892) / 12;
+            value = pow(scene, 1.2) * 1000 / 203;
+        }
+        for (unsigned c = 0; c < 3; c++) {
+            samples[i * 4 + c] = (float)value;
+        }
+        samples[i * 4 + 3] = i ? 1 : 32768 / 65535.0f;
+    }
+}
+
+/** Checks existing SDR/PQ/HLG base carriers and scalar/RGB gain decoding. */
+static void check_gain_map_fixtures(void)
+{
     g_autoptr(GError) error = NULL;
     g_autofree char *path = NULL;
     int descriptor = g_file_open_tmp("imagekit-jxl-gain-XXXXXX", &path, &error);
     g_assert_no_error(error);
     g_assert_cmpint(descriptor, >=, 0);
     close(descriptor);
-    g_assert_true(image_codec_jxl_gain_map_write(source, path, &error));
-    g_assert_no_error(error);
-    g_autoptr(VipsImage) decoded = image_codec_jxl_gain_map_read(path, &error);
-    g_assert_no_error(error);
-    g_assert_nonnull(decoded);
-    g_assert_cmpint(decoded->Bands, ==, 4);
-    size_t length = 0;
-    g_autofree float *actual = vips_image_write_to_memory(decoded, &length);
-    g_assert_nonnull(actual);
-    g_assert_cmpuint(length, ==, sizeof(samples));
-    for (unsigned index = 0; index < G_N_ELEMENTS(samples); index++) {
-        g_assert_cmpfloat(fabs(actual[index] - samples[index]), <, .005);
-    }
-    g_assert_cmpint(g_unlink(path), ==, 0);
-}
-
-#ifdef IMAGE_CODEC_JXL_GAIN_MAP
-/** Verifies the original color profile rather than relying on reconstructed pixel tags. */
-static void check_base_transfer(const uint8_t *data, size_t size, JxlTransferFunction transfer)
-{
-    JxlDecoder *decoder = JxlDecoderCreate(NULL);
-    g_assert_nonnull(decoder);
-    g_assert_cmpint(JxlDecoderSubscribeEvents(decoder, JXL_DEC_COLOR_ENCODING), ==,
-                    JXL_DEC_SUCCESS);
-    g_assert_cmpint(JxlDecoderSetInput(decoder, data, size), ==, JXL_DEC_SUCCESS);
-    JxlDecoderCloseInput(decoder);
-    g_assert_cmpint(JxlDecoderProcessInput(decoder), ==, JXL_DEC_COLOR_ENCODING);
-    JxlColorEncoding color;
-    g_assert_cmpint(JxlDecoderGetColorAsEncodedProfile(decoder, JXL_COLOR_PROFILE_TARGET_DATA,
-                                                      &color), ==, JXL_DEC_SUCCESS);
-    g_assert_cmpint(color.primaries, ==, transfer == JXL_TRANSFER_FUNCTION_HLG ?
-                    JXL_PRIMARIES_2100 : JXL_PRIMARIES_SRGB);
-    g_assert_cmpint(color.transfer_function, ==, transfer);
-    if (transfer == JXL_TRANSFER_FUNCTION_HLG) {
-        JxlBasicInfo info;
-        g_assert_cmpint(JxlDecoderGetBasicInfo(decoder, &info), ==, JXL_DEC_SUCCESS);
-        g_assert_cmpfloat(info.intensity_target, ==, 1000);
-    }
-    JxlDecoderDestroy(decoder);
-}
-
-/** Verifies independent rendition authoring through the actual JPEG XL container. */
-static void check_independent_renditions(void)
-{
-    const float low_samples[] = {.1f, .4f, .9f, .5f, 0, .7f, .4f, 1};
-    const float high_samples[] = {1.5f, .2f, .5f, .5f, 2, .1f, 0, 1};
-    g_autoptr(VipsImage) low = vips_image_new_from_memory_copy(low_samples,
-        sizeof(low_samples), 2, 1, 4, VIPS_FORMAT_FLOAT);
-    g_autoptr(VipsImage) high = vips_image_new_from_memory_copy(high_samples,
-        sizeof(high_samples), 2, 1, 4, VIPS_FORMAT_FLOAT);
-    g_assert_nonnull(low);
-    g_assert_nonnull(high);
-    low->Type = high->Type = VIPS_INTERPRETATION_scRGB;
-    vips_image_set_int(low, "majoris-image-working-linear", 1);
-    vips_image_set_int(high, "majoris-image-working-linear", 1);
-    g_autoptr(GError) error = NULL;
-    g_autofree char *path = NULL;
-    int descriptor = g_file_open_tmp("imagekit-jxl-pair-XXXXXX", &path, &error);
-    g_assert_no_error(error);
-    g_assert_cmpint(descriptor, >=, 0);
-    close(descriptor);
-    const int transfers[] = {13, 16, 18};
-    const JxlTransferFunction base_profiles[] = {JXL_TRANSFER_FUNCTION_SRGB,
-        JXL_TRANSFER_FUNCTION_PQ, JXL_TRANSFER_FUNCTION_HLG};
-    for (unsigned index = 0; index < G_N_ELEMENTS(transfers); index++) {
-        g_assert_true(image_codec_jxl_gain_map_write_pair(low, high, path, transfers[index],
-            &error));
-        g_assert_no_error(error);
-        g_autofree char *encoded = NULL;
-        size_t encoded_size = 0;
-        g_assert_true(g_file_get_contents(path, &encoded, &encoded_size, &error));
-        g_assert_no_error(error);
-        check_base_transfer((const uint8_t *)encoded, encoded_size, base_profiles[index]);
-        g_autoptr(VipsImage) decoded = image_codec_jxl_gain_map_read(path, &error);
-        g_assert_no_error(error);
-        g_assert_nonnull(decoded);
-        size_t length = 0;
-        g_autofree float *actual = vips_image_write_to_memory(decoded, &length);
-        g_assert_nonnull(actual);
-        g_assert_cmpuint(length, ==, sizeof(high_samples));
-        for (unsigned sample = 0; sample < G_N_ELEMENTS(high_samples); sample++) {
-            g_assert_cmpfloat(fabs(actual[sample] - high_samples[sample]), <, .01);
-        }
-    }
-    g_assert_false(image_codec_jxl_gain_map_write_pair(high, low, path, 13, &error));
-    g_assert_nonnull(error);
-    g_clear_error(&error);
-    g_assert_cmpint(g_unlink(path), ==, 0);
-}
-
-/** Checks every additional native authoring profile, including the actual bundle fields. */
-static void check_extended_profiles(void)
-{
-    const float pq_samples[] = {.1f, .2f, .3f, 0, 8, 3, .5f, .5f, 0, 0, 0, 1};
-    const float hlg_samples[] = {.1f, .2f, .3f, 0, 2, 1, .5f, .5f, 0, 0, 0, 1};
-    g_autoptr(GError) error = NULL;
-    g_autofree char *path = NULL;
-    int descriptor = g_file_open_tmp("imagekit-jxl-profiles-XXXXXX", &path, &error);
-    g_assert_no_error(error);
-    g_assert_cmpint(descriptor, >=, 0);
-    close(descriptor);
     const JxlTransferFunction transfers[] = {JXL_TRANSFER_FUNCTION_SRGB,
         JXL_TRANSFER_FUNCTION_PQ, JXL_TRANSFER_FUNCTION_HLG};
-    for (unsigned direction = 0; direction < G_N_ELEMENTS(transfers); direction++) {
-        JxlTransferFunction transfer = transfers[direction];
-        gboolean hdr_base = transfer != JXL_TRANSFER_FUNCTION_SRGB;
-        gboolean hlg = transfer == JXL_TRANSFER_FUNCTION_HLG;
-        const float *samples = hlg ? hlg_samples : pq_samples;
-        g_autoptr(VipsImage) source = vips_image_new_from_memory_copy(samples,
-            sizeof(pq_samples), 3, 1, 4, VIPS_FORMAT_FLOAT);
-        g_assert_nonnull(source);
-        source->Type = VIPS_INTERPRETATION_scRGB;
-        vips_image_set_int(source, "majoris-image-working-linear", 1);
-        for (unsigned profile = 0; profile < 2; profile++) {
-            gboolean rgb = profile != 0;
-            if (hlg) {
-                g_assert_true(image_codec_jxl_gain_map_write_hlg(source, path, rgb, &error));
-            } else {
-                g_assert_true(image_codec_jxl_gain_map_write_profile(source, path, hdr_base, rgb,
-                                                                    &error));
-            }
-            g_assert_no_error(error);
-            g_autofree char *data = NULL;
-            size_t size = 0;
-            g_assert_true(g_file_get_contents(path, &data, &size, &error));
-            g_assert_no_error(error);
-            check_base_transfer((const uint8_t *)data, size, transfer);
-            const uint8_t *payload = NULL;
-            size_t payload_size = 0;
-            uint8_t *owned = NULL;
-            g_assert_cmpint(image_codec_jxl_gain_box((const uint8_t *)data, size, &payload,
-                                                    &payload_size, &owned), ==, 1);
-            JxlGainMapBundle bundle = {0};
-            size_t consumed = 0;
-            g_assert_true(JxlGainMapReadBundle(&bundle, payload, payload_size, &consumed));
-            g_assert_cmpuint(consumed, ==, payload_size);
-            ImageGainMapMetadata metadata;
-            g_assert_true(image_codec_gain_map_parse(bundle.gain_map_metadata,
-                bundle.gain_map_metadata_size, &metadata));
-            g_assert_cmpuint(metadata.channels, ==, rgb ? 3 : 1);
-            double peak = 8;
-            if (hlg) {
-                const double working[] = {2, 1, .5};
-                double rec2020[3];
-                g_assert_true(image_codec_hdr_convert_primaries(working, 1, 9, rec2020));
-                peak = fmax(rec2020[0], fmax(rec2020[1], rec2020[2]));
-            }
-            double headroom = ceil(log2(peak) * 65536) / 65536;
-            g_assert_cmpfloat(metadata.base_headroom, ==, hdr_base ? headroom : 0);
-            g_assert_cmpfloat(metadata.alternate_headroom, ==, hdr_base ? 0 : headroom);
-            g_assert_true(bundle.has_color_encoding);
-            g_assert_cmpint(bundle.color_encoding.primaries, ==, hlg ? JXL_PRIMARIES_2100 :
-                            JXL_PRIMARIES_SRGB);
-            g_assert_cmpint(bundle.color_encoding.transfer_function, ==,
-                            hdr_base ? JXL_TRANSFER_FUNCTION_SRGB : JXL_TRANSFER_FUNCTION_PQ);
-            g_free(owned);
+    for (unsigned i = 0; i < G_N_ELEMENTS(transfers); i++) {
+        for (unsigned channels = 1; channels <= 3; channels += 2) {
+            write_fixture(path, transfers[i], channels);
+            float expected[8];
+            expected_fixture(transfers[i], expected);
             g_autoptr(VipsImage) decoded = image_codec_jxl_gain_map_read(path, &error);
             g_assert_no_error(error);
             g_assert_nonnull(decoded);
-            size_t actual_size = 0;
-            g_autofree float *actual = vips_image_write_to_memory(decoded, &actual_size);
-            g_assert_nonnull(actual);
-            g_assert_cmpuint(actual_size, ==, sizeof(pq_samples));
-            for (unsigned index = 0; index < G_N_ELEMENTS(pq_samples); index++) {
-                g_assert_cmpfloat(fabs(actual[index] - samples[index]), <, .005);
+            g_assert_cmpint(decoded->Xsize, ==, 2);
+            g_assert_cmpint(decoded->Ysize, ==, 1);
+            g_assert_cmpint(decoded->Bands, ==, 4);
+            size_t length = 0;
+            g_autofree float *actual = vips_image_write_to_memory(decoded, &length);
+            g_assert_cmpuint(length, ==, sizeof(expected));
+            for (unsigned c = 0; c < G_N_ELEMENTS(expected); c++) {
+                g_assert_cmpfloat(fabs(actual[c] - expected[c]), <, .01);
             }
         }
     }
     g_assert_cmpint(g_unlink(path), ==, 0);
-}
-
-/** Checks actual custom ICC carrier encoding, retained base profile and HDR reconstruction. */
-static void check_custom_renditions(void)
-{
-    const char *directory = g_getenv("IMAGE_TEST_FIXTURE_DIR");
-    g_assert_nonnull(directory);
-    const char *names[] = {"custom-rgb-gamma.icc", "custom-rgb-pq.icc", "custom-rgb-hlg.icc"};
-    const int transfers[] = {13, 16, 18};
-    for (unsigned mode = 0; mode < G_N_ELEMENTS(transfers); mode++) {
-        g_autofree char *profile_path = g_build_filename(directory, names[mode], NULL);
-        g_autofree char *profile = NULL;
-        gsize profile_size = 0;
-        g_autoptr(GError) error = NULL;
-        g_assert_true(g_file_get_contents(profile_path, &profile, &profile_size, &error));
-        g_assert_no_error(error);
-        ImageHdrIccMatrix matrix;
-        g_assert_true(image_codec_icc_linear_matrix((const uint8_t *)profile, profile_size,
-            transfers[mode] == 18, &matrix));
-        const double low[] = {.65, .03, .02}, high[] = {2.6, .12, .08};
-        double work_low[3], work_high[3];
-        g_assert_true(image_codec_hdr_apply_matrix(matrix.rgb, low, work_low));
-        g_assert_true(image_codec_hdr_apply_matrix(matrix.rgb, high, work_high));
-        float sdr[] = {work_low[0], work_low[1], work_low[2], .5f};
-        float hdr[] = {work_high[0], work_high[1], work_high[2], .5f};
-        g_autoptr(VipsImage) low_image = vips_image_new_from_memory_copy(sdr, sizeof(sdr),
-            1, 1, 4, VIPS_FORMAT_FLOAT);
-        g_autoptr(VipsImage) high_image = vips_image_new_from_memory_copy(hdr, sizeof(hdr),
-            1, 1, 4, VIPS_FORMAT_FLOAT);
-        g_assert_nonnull(low_image);
-        g_assert_nonnull(high_image);
-        low_image->Type = high_image->Type = VIPS_INTERPRETATION_scRGB;
-        vips_image_set_int(low_image, "majoris-image-working-linear", 1);
-        vips_image_set_int(high_image, "majoris-image-working-linear", 1);
-        g_autofree char *path = NULL;
-        int descriptor = g_file_open_tmp("imagekit-jxl-custom-XXXXXX", &path, &error);
-        g_assert_no_error(error);
-        g_assert_cmpint(descriptor, >=, 0);
-        close(descriptor);
-        g_assert_true(image_codec_jxl_gain_map_write_pair_icc(low_image, high_image, path,
-            transfers[mode], (const uint8_t *)profile, profile_size, &error));
-        g_assert_no_error(error);
-        g_autoptr(VipsImage) decoded = image_codec_jxl_gain_map_read(path, &error);
-        g_assert_no_error(error);
-        g_assert_nonnull(decoded);
-        size_t size;
-        g_autofree float *actual = vips_image_write_to_memory(decoded, &size);
-        g_assert_cmpuint(size, ==, sizeof(hdr));
-        for (unsigned c = 0; c < 4; c++) {
-            g_assert_cmpfloat(fabs(actual[c] - hdr[c]), <, .01);
-        }
-        g_autofree char *data = NULL;
-        gsize data_size = 0;
-        g_assert_true(g_file_get_contents(path, &data, &data_size, &error));
-        g_assert_no_error(error);
-        const uint8_t *payload = NULL;
-        size_t payload_size = 0, consumed = 0;
-        uint8_t *owned = NULL;
-        g_assert_cmpint(image_codec_jxl_gain_box((const uint8_t *)data, data_size, &payload,
-            &payload_size, &owned), ==, 1);
-        JxlGainMapBundle bundle = {0};
-        g_assert_true(JxlGainMapReadBundle(&bundle, payload, payload_size, &consumed));
-        g_assert_cmpuint(consumed, ==, payload_size);
-        g_assert_false(bundle.has_color_encoding);
-        g_assert_cmpuint(bundle.alt_icc_size, >, 0);
-        uint8_t *alternate = NULL;
-        size_t alternate_size = 0;
-        g_assert_true(JxlICCProfileDecode(NULL, bundle.alt_icc, bundle.alt_icc_size,
-            &alternate, &alternate_size));
-        ImageHdrIccMatrix other;
-        g_assert_true(image_codec_icc_linear_matrix(alternate, alternate_size, false, &other));
-        for (unsigned row = 0; row < 3; row++) {
-            for (unsigned c = 0; c < 3; c++) {
-                g_assert_cmpfloat(fabs(other.rgb[row][c] - matrix.rgb[row][c]), <, .0001);
-            }
-        }
-        free(alternate); /* libjxl default memory manager. */
-        g_free(owned);
-        JxlDecoder *decoder = JxlDecoderCreate(NULL);
-        g_assert_nonnull(decoder);
-        g_assert_cmpint(JxlDecoderSubscribeEvents(decoder, JXL_DEC_COLOR_ENCODING), ==,
-            JXL_DEC_SUCCESS);
-        g_assert_cmpint(JxlDecoderSetInput(decoder, (const uint8_t *)data, data_size), ==,
-            JXL_DEC_SUCCESS);
-        JxlDecoderCloseInput(decoder);
-        g_assert_cmpint(JxlDecoderProcessInput(decoder), ==, JXL_DEC_COLOR_ENCODING);
-        size_t retained_size;
-        g_assert_cmpint(JxlDecoderGetICCProfileSize(decoder, JXL_COLOR_PROFILE_TARGET_ORIGINAL,
-            &retained_size), ==, JXL_DEC_SUCCESS);
-        g_assert_cmpuint(retained_size, ==, profile_size);
-        g_autofree uint8_t *retained = g_malloc(retained_size);
-        g_assert_cmpint(JxlDecoderGetColorAsICCProfile(decoder, JXL_COLOR_PROFILE_TARGET_ORIGINAL,
-            retained, retained_size), ==, JXL_DEC_SUCCESS);
-        g_assert_true(!memcmp(retained, profile, retained_size));
-        JxlDecoderDestroy(decoder);
-        g_assert_cmpint(g_unlink(path), ==, 0);
-    }
 }
 
 /** Builds a custom RGB matrix profile, optionally with explicit PQ CICP. */
@@ -395,20 +302,15 @@ static void rewrite_gain_map(const char *path, const uint8_t *original, size_t l
 /** Checks the compressed custom ICC path and explicit rejection of corrupt profiles. */
 static void check_alternate_icc(void)
 {
-    const float samples[] = {.2f, .2f, .2f, .5f, 4, 4, 4, 1};
-    g_autoptr(VipsImage) source = vips_image_new_from_memory_copy(samples, sizeof(samples),
-        2, 1, 4, VIPS_FORMAT_FLOAT);
-    g_assert_nonnull(source);
-    source->Type = VIPS_INTERPRETATION_scRGB;
-    vips_image_set_int(source, "majoris-image-working-linear", 1);
+    float samples[8];
+    expected_fixture(JXL_TRANSFER_FUNCTION_SRGB, samples);
     g_autoptr(GError) error = NULL;
     g_autofree char *path = NULL;
     int descriptor = g_file_open_tmp("imagekit-jxl-icc-XXXXXX", &path, &error);
     g_assert_no_error(error);
     g_assert_cmpint(descriptor, >=, 0);
     close(descriptor);
-    g_assert_true(image_codec_jxl_gain_map_write(source, path, &error));
-    g_assert_no_error(error);
+    write_fixture(path, JXL_TRANSFER_FUNCTION_SRGB, 1);
     g_autofree char *original = NULL;
     size_t length = 0;
     g_assert_true(g_file_get_contents(path, &original, &length, &error));
@@ -477,13 +379,10 @@ int main(int argc, char **argv)
         return 1;
     }
     g_test_init(&argc, &argv, NULL);
-    g_test_add_func("/jxl-gain-map/round-trip", check_gain_map_round_trip);
     g_test_add_func("/jxl-gain-map/invalid-box", check_invalid_box);
 #ifdef IMAGE_CODEC_JXL_GAIN_MAP
     g_test_add_func("/jxl-gain-map/alternate-icc", check_alternate_icc);
-    g_test_add_func("/jxl-gain-map/extended-profiles", check_extended_profiles);
-    g_test_add_func("/jxl-gain-map/independent-renditions", check_independent_renditions);
-    g_test_add_func("/jxl-gain-map/custom-renditions", check_custom_renditions);
+    g_test_add_func("/jxl-gain-map/fixtures", check_gain_map_fixtures);
 #endif
     int status = g_test_run();
     vips_shutdown();

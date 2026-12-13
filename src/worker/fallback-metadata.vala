@@ -1,5 +1,5 @@
 namespace ImageKit {
-    /** Transfers bounded descriptive metadata for native privacy and fallback exports. */
+    /** Transfers bounded, verified descriptive metadata. */
     internal sealed class FallbackMetadata : Object {
         private const int MAX_TAGS = 1024;
         private const int MAX_BYTES = 1048576;
@@ -23,24 +23,21 @@ namespace ImageKit {
             } catch (Error error) {
                 // Some supported raster sources have no GExiv2 reader. The compatible
                 // policy permits omission of unreadable descriptive metadata, not color.
-                if (policy == ExportMetadataMode.COMPATIBLE) {
-                    return result;
-                }
-                throw new ImageError.EXPORT ("Fallback metadata: %s", error.message);
+                return result;
             }
             try {
                 var exif = source.get_exif_tags ();
-                if (policy == ExportMetadataMode.COMPATIBLE && exif.length > MAX_TAGS) {
+                if (exif.length > MAX_TAGS) {
                     // Some RAW MakerNotes expand into thousands of vendor fields.
                     // Read only supported EXIF keys directly within the same budget.
-                    result.collect_known_exif (source, TECHNICAL_TAGS, policy);
-                    result.collect_known_exif (source, DESCRIPTIVE_TAGS, policy);
-                    result.collect_known_exif (source, GPS_EXIF_TAGS, policy);
+                    result.collect_known_exif (source, TECHNICAL_TAGS);
+                    result.collect_known_exif (source, DESCRIPTIVE_TAGS);
+                    result.collect_known_exif (source, GPS_EXIF_TAGS);
                 } else {
-                    result.collect (source, exif, policy);
+                    result.collect (source, exif);
                 }
-                result.collect (source, source.get_xmp_tags (), policy);
-                result.collect (source, source.get_iptc_tags (), policy);
+                result.collect (source, source.get_xmp_tags ());
+                result.collect (source, source.get_iptc_tags ());
                 return result;
             } catch (Error error) {
                 throw new ImageError.EXPORT ("Fallback metadata: %s", error.message);
@@ -51,7 +48,7 @@ namespace ImageKit {
         internal static FallbackMetadata read_tiff_page (string path, int page,
                                                          ExportMetadataMode policy) throws Error {
             var result = new FallbackMetadata ();
-            if (policy in new ExportMetadataMode[] { ExportMetadataMode.REMOVE_ALL, ExportMetadataMode.REMOVE_IDENTIFYING }) {
+            if (policy == ExportMetadataMode.REMOVE_ALL) {
                 return result;
             }
             var parser = new Json.Parser ();
@@ -87,10 +84,7 @@ namespace ImageKit {
                 ImageNative.heif_metadata_surrogate (source, page, path);
                 return read (path, policy);
             } catch (Error error) {
-                if (policy == ExportMetadataMode.COMPATIBLE) {
-                    return new FallbackMetadata ();
-                }
-                throw error;
+                return new FallbackMetadata ();
             } finally {
                 FileUtils.unlink (path);
             }
@@ -119,10 +113,7 @@ namespace ImageKit {
             unowned uint8[] bytes = prefix.get_data ();
             if (bytes.length == 12 && bytes[4] == 'f' && bytes[5] == 't' &&
                 bytes[6] == 'y' && bytes[7] == 'p') {
-                if (policy == ExportMetadataMode.COMPATIBLE) {
-                    return new FallbackMetadata ();
-                }
-                throw new ImageError.EXPORT ("Timed item metadata association is not verified");
+                return new FallbackMetadata ();
             }
             if (bytes.length != 12 || bytes[0] != 'R' || bytes[1] != 'I' ||
                 bytes[2] != 'F' || bytes[3] != 'F' || bytes[8] != 'W' ||
@@ -134,10 +125,7 @@ namespace ImageKit {
                 ImageNative.webp_animation_metadata_surrogate (source, path);
                 return read (path, policy);
             } catch (Error error) {
-                if (policy == ExportMetadataMode.COMPATIBLE) {
-                    return new FallbackMetadata ();
-                }
-                throw error;
+                return new FallbackMetadata ();
             } finally {
                 FileUtils.unlink (path);
             }
@@ -152,7 +140,7 @@ namespace ImageKit {
             bool uncertain;
             var mime = ContentType.get_mime_type (ContentType.guess (null, prefix.get_data (),
                 out uncertain));
-            var policy = ExportMetadataMode.COMPATIBLE;
+            var policy = ExportMetadataMode.PRESERVE;
             if (!uncertain && mime in new string[] { "image/heif", "image/heic", "image/avif" }) {
                 return read_heif_item (source, 0, output, policy);
             }
@@ -165,15 +153,12 @@ namespace ImageKit {
         /** Captures only tags associated with the selected original still or page. */
         internal static FallbackMetadata read_selected (string source, string output,
                                                          ImageProbe probe, int page,
-                                                         ExportMetadataMode policy = ExportMetadataMode.COMPATIBLE) throws Error {
+                                                         ExportMetadataMode policy = ExportMetadataMode.PRESERVE) throws Error {
             if (policy == ExportMetadataMode.REMOVE_ALL) {
                 return new FallbackMetadata ();
             }
             if ((probe.timed_sequence || probe.animated) &&
                 probe.mime in new string[] { "image/heif", "image/heic", "image/avif" }) {
-                if (policy != ExportMetadataMode.COMPATIBLE) {
-                    throw new ImageError.EXPORT ("Timed item metadata is not independently attested");
-                }
                 return new FallbackMetadata ();
             }
             if (!probe.animated && !probe.timed_sequence &&
@@ -181,11 +166,8 @@ namespace ImageKit {
                 return read_heif_item (source, page, output, policy);
             }
             if (!probe.animated && probe.pages > 1) {
-                if (probe.mime == "image/tiff" && policy == ExportMetadataMode.COMPATIBLE) {
+                if (probe.mime == "image/tiff") {
                     return read_tiff_page (source, page, policy);
-                }
-                if (policy != ExportMetadataMode.COMPATIBLE) {
-                    throw new ImageError.EXPORT ("Select page-local TIFF metadata explicitly");
                 }
                 return new FallbackMetadata ();
             }
@@ -390,17 +372,16 @@ namespace ImageKit {
         };
 
         /** Reads present EXIF allowlist entries without traversing vendor tags. */
-        private void collect_known_exif (GExiv2.Metadata source, string[] names,
-                                         ExportMetadataMode policy) throws Error {
+        private void collect_known_exif (GExiv2.Metadata source, string[] names) throws Error {
             foreach (var tag in names) {
                 if (tag.has_prefix ("Exif.") && source.try_has_tag (tag)) {
-                    collect (source, { tag }, policy);
+                    collect (source, { tag });
                 }
             }
         }
 
-        /** Rejects unknown retention requests instead of silently discarding metadata. */
-        private void collect (GExiv2.Metadata source, string[] names, ExportMetadataMode policy) throws Error {
+        /** Collects only supported descriptive and technical metadata within the budget. */
+        private void collect (GExiv2.Metadata source, string[] names) throws Error {
             foreach (var tag in names) {
                 if (++tag_count > MAX_TAGS) {
                     throw new ImageError.EXPORT ("Original metadata has too many tags");
@@ -409,17 +390,8 @@ namespace ImageKit {
                     continue;
                 }
                 var gps = tag.has_prefix ("Exif.GPSInfo.") || tag.has_prefix ("Xmp.exif.GPS");
-                if (policy == ExportMetadataMode.REMOVE_IDENTIFYING && !technical (tag)) {
-                    continue;
-                }
-                if (gps && policy == ExportMetadataMode.REMOVE_GPS) {
-                    continue;
-                }
                 if (!technical (tag) && !descriptive (tag) && !gps) {
-                    if (policy == ExportMetadataMode.COMPATIBLE) {
-                        continue;
-                    }
-                    throw new ImageError.EXPORT ("Cannot safely retain metadata tag %s", tag);
+                    continue;
                 }
                 // EXIF strings preserve rational and ASCII fields as represented by Exiv2;
                 // IPTC/XMP may contain multiple values and must not be flattened.
@@ -430,20 +402,14 @@ namespace ImageKit {
                     // prefix. The diagnostic is not a transferable comment.
                     if (value == null || (tag == "Exif.Photo.UserComment" &&
                         value.has_prefix ("charset=InvalidCharsetId"))) {
-                        if (policy == ExportMetadataMode.COMPATIBLE) {
-                            continue;
-                        }
-                        throw new ImageError.EXPORT ("Cannot read metadata tag %s", tag);
+                        continue;
                     }
                     values = { value };
                 } else {
                     values = source.try_get_tag_multiple (tag);
                 }
                 if (values == null || values.length == 0) {
-                    if (policy == ExportMetadataMode.COMPATIBLE) {
-                        continue;
-                    }
-                    throw new ImageError.EXPORT ("Cannot read metadata tag %s", tag);
+                    continue;
                 }
                 var array = new Json.Array ();
                 foreach (var value in values) {
@@ -458,7 +424,7 @@ namespace ImageKit {
         }
 
         /** Limits the donor to metadata families actually supported by the destination. */
-        private void filter_carrier (string format, ExportMetadataMode policy) throws Error {
+        private void filter_carrier (string format) {
             if (!(format in new string[] { "jxl", "heif", "avif", "uhdr", "webp-animation" })) {
                 return;
             }
@@ -466,9 +432,6 @@ namespace ImageKit {
             var omitted = new GLib.List<string> ();
             foreach (var tag in tags.get_members ()) {
                 if (tag.has_prefix ("Iptc.") || (format == "uhdr" && !tag.has_prefix ("Exif."))) {
-                    if (policy != ExportMetadataMode.COMPATIBLE) {
-                        throw new ImageError.EXPORT ("Destination cannot retain metadata tag %s", tag);
-                    }
                     omitted.append (tag);
                 }
             }
@@ -478,7 +441,7 @@ namespace ImageKit {
         }
 
         /** Serializes and verifies only the selected tags on a freshly encoded file. */
-        private void write_tags (string path, ExportMetadataMode policy) throws Error {
+        private void write_tags (string path) throws Error {
             var target = new GExiv2.Metadata ();
             if (!target.open_path (path)) {
                 throw new ImageError.EXPORT ("Cannot open output metadata");
@@ -502,12 +465,12 @@ namespace ImageKit {
             if (!target.save_file (path)) {
                 throw new ImageError.EXPORT ("Cannot write retained metadata");
             }
-            verify (path, policy);
+            verify (path);
         }
 
         /** Creates a verified metadata-only donor for a native container writer. */
         internal string? prepare_donor (string output, EncoderSettings settings) throws Error {
-            filter_carrier (settings.format, settings.metadata_mode ());
+            filter_carrier (settings.format);
             if (empty ()) {
                 return null;
             }
@@ -515,7 +478,7 @@ namespace ImageKit {
             Vips.Image blank;
             ImageProcessor.check (Vips.black (out blank, 1, 1, null));
             ImageProcessor.check (blank.write_to_file (path, null));
-            write_tags (path, settings.metadata_mode ());
+            write_tags (path);
             var metadata = new GExiv2.Metadata ();
             if (!metadata.open_path (path)) {
                 throw new ImageError.EXPORT ("Cannot verify metadata donor geometry");
@@ -541,17 +504,14 @@ namespace ImageKit {
         internal void write (string path, EncoderSettings settings, string? donor = null,
                              bool animation = false) throws Error {
             if (animation && settings.format == "webp") {
-                filter_carrier ("webp-animation", settings.metadata_mode ());
+                filter_carrier ("webp-animation");
             }
             if (settings.metadata_mode () == ExportMetadataMode.REMOVE_ALL) {
                 return;
             }
             if (empty ()) {
                 if (animation && settings.format == "webp") {
-                    verify_webp_animation (path, settings.metadata_mode ());
-                } else if (settings.metadata_mode () != ExportMetadataMode.COMPATIBLE && settings.format in new string[] {
-                    "jpeg", "tiff", "webp", "png" }) {
-                    verify (path, settings.metadata_mode ());
+                    verify_webp_animation (path);
                 }
                 return;
             }
@@ -566,7 +526,7 @@ namespace ImageKit {
                         var surrogate = path + ".verified-tags.png";
                         try {
                             ImageNative.heif_metadata_surrogate (path, 0, surrogate);
-                            verify (surrogate, settings.metadata_mode ());
+                            verify (surrogate);
                         } finally {
                             FileUtils.unlink (surrogate);
                         }
@@ -582,15 +542,15 @@ namespace ImageKit {
                         // PNG readers expose the same tag families as the donor. JPEG XL
                         // framing preserves exact donor bytes even without an Exiv2 reader.
                         if (animation && settings.format == "webp") {
-                            verify_webp_animation (path, settings.metadata_mode ());
+                            verify_webp_animation (path);
                         } else if (settings.format == "png") {
-                            verify (path, settings.metadata_mode ());
+                            verify (path);
                         }
                     }
                     return;
                 }
                 var before = ImageNative.metadata_color_identity (path);
-                write_tags (path, settings.metadata_mode ());
+                write_tags (path);
                 if (before != ImageNative.metadata_color_identity (path)) {
                     throw new ImageError.EXPORT ("Metadata edit changed output color or geometry");
                 }
@@ -600,21 +560,18 @@ namespace ImageKit {
         }
 
         /** Verifies the actual WebP container's global tags through a private PNG surrogate. */
-        private void verify_webp_animation (string path, ExportMetadataMode policy) throws Error {
+        private void verify_webp_animation (string path) throws Error {
             var surrogate = path + ".verified-tags.png";
             try {
                 ImageNative.webp_animation_metadata_surrogate (path, surrogate);
-                verify (surrogate, policy);
+                verify (surrogate);
             } finally {
                 FileUtils.unlink (surrogate);
             }
         }
 
-        /** Rejects unexpected nonstructural tags after a privacy-filtered metadata write. */
-        private void verify_privacy (string[] names, ExportMetadataMode policy) throws Error {
-            if (!(policy in new ExportMetadataMode[] { ExportMetadataMode.REMOVE_GPS, ExportMetadataMode.REMOVE_IDENTIFYING, ExportMetadataMode.COMPATIBLE })) {
-                return;
-            }
+        /** Rejects unexpected nonstructural tags after a bounded metadata write. */
+        private void verify_selected_tags (string[] names) throws Error {
             foreach (var tag in names) {
                 if (!structural (tag) && !tags.has_member (tag)) {
                     throw new ImageError.EXPORT ("Output retained unexpected metadata %s", tag);
@@ -623,14 +580,14 @@ namespace ImageKit {
         }
 
         /** Checks every retained tag against the reopened output, including multi-valued tags. */
-        private void verify (string path, ExportMetadataMode policy) throws Error {
+        private void verify (string path) throws Error {
             var result = new GExiv2.Metadata ();
             if (!result.open_path (path)) {
                 throw new ImageError.EXPORT ("Cannot reopen output metadata");
             }
-            verify_privacy (result.get_exif_tags (), policy);
-            verify_privacy (result.get_xmp_tags (), policy);
-            verify_privacy (result.get_iptc_tags (), policy);
+            verify_selected_tags (result.get_exif_tags ());
+            verify_selected_tags (result.get_xmp_tags ());
+            verify_selected_tags (result.get_iptc_tags ());
             foreach (var tag in tags.get_members ()) {
                 var expected = tags.get_array_member (tag);
                 string[] actual;

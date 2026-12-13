@@ -3,63 +3,10 @@ namespace ImageKit {
     public sealed class DecoderRegistry : Object {
         /** Maximum worker execution duration in seconds. */
         public uint timeout_seconds { get; set; default = 120; }
-        private Gee.ArrayList<DecoderBackend> custom_workers = new Gee.ArrayList<DecoderBackend> ();
-
-        /** Register a trusted executable. Its parsers still run inside Bubblewrap. */
-        public void register_backend (DecoderBackend backend) throws IOError {
-            if (!Path.is_absolute (backend.executable) || backend.id == "") {
-                throw new IOError.INVALID_ARGUMENT ("Decoder workers require an ID and an absolute executable path");
-            }
-            var duplicate = false;
-            lock (custom_workers) {
-                foreach (var existing in custom_workers) {
-                    if (existing.id == backend.id) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (!duplicate) {
-                    custom_workers.add (backend);
-                }
-            }
-            if (duplicate) {
-                throw new IOError.EXISTS ("Decoder ID already registered");
-            }
-        }
-
-        /** Selects and configures the worker backend matching source signature and capabilities. */
-        private async WorkerClient select (ImageSource source, ImageCapabilities required,
-            Cancellable stop) throws Error {
-            int64 started = OperationProfile.begin ();
-            DecoderBackend[] snapshot;
-            lock (custom_workers) {
-                snapshot = custom_workers.to_array ();
-            }
-            if (snapshot.length > 0) {
-                yield source.validate_regular (stop);
-                int priority = Priority.DEFAULT;
-                var stream = yield source.file.read_async (priority, stop);
-                int64 header_read = OperationProfile.begin ();
-                var bytes = yield read_sniff_stream (stream, 65536, priority, stop);
-                OperationProfile.record ("source-header-read", header_read, bytes.get_size ());
-                bool uncertain;
-                var content_type = ContentType.guess (null, bytes.get_data (), out uncertain);
-                string mime = ContentType.get_mime_type (content_type);
-                foreach (var backend in snapshot) {
-                    if ((backend.capabilities & required) == required && backend.accepts (mime, bytes)) {
-                        OperationProfile.record ("backend-selection", started);
-                        return new WorkerClient (backend.executable, timeout_seconds);
-                    }
-                }
-            }
-            OperationProfile.record ("backend-selection", started);
-            return new WorkerClient (null, timeout_seconds);
-        }
-
         /** Runtime catalog produced using the same codec stack as decoding. */
-        public async string installed_codecs (Cancellable? cancel = null) throws Error {
+        internal async string installed_codecs (Cancellable? cancel = null) throws Error {
             var stop = cancel ?? new Cancellable ();
-            var output = yield new WorkerClient ().run (null, "codecs", null, stop);
+            var output = yield new WorkerClient ().run (null, WorkerOperation.CODECS, null, stop);
             try {
                 var catalog = yield WorkerClient.read_text (output, stop);
                 var parser = new Json.Parser ();
@@ -134,9 +81,9 @@ namespace ImageKit {
 
         /** Runs the selected native inspection operation with fallback policy. */
         private async ImageProbe inspect_internal (ImageSource source, Cancellable stop) throws Error {
-            var worker = yield select (source, ImageCapabilities.METADATA, stop);
+            var worker = new WorkerClient (timeout_seconds);
             try {
-                var output = yield worker.run (source.file, "probe", null, stop);
+                var output = yield worker.run (source.file, WorkerOperation.PROBE, null, stop);
                 try {
                     return ImageProbe.deserialize (yield WorkerClient.read_text (output, stop));
                 } finally {
@@ -173,7 +120,7 @@ namespace ImageKit {
             if (request.preview_size < 1 || request.preview_size > 4096) {
                 throw new IOError.INVALID_ARGUMENT ("Preview edge must be between 1 and 4096");
             }
-            var worker = yield select (source, request.required_capabilities, stop);
+            var worker = new WorkerClient (timeout_seconds);
             try {
                 return yield open_with (worker, source, request, stop);
             } catch (Error error) {
@@ -209,7 +156,7 @@ namespace ImageKit {
                 throw new IOError.INVALID_ARGUMENT ("Preview edge must be between 1 and 4096");
             }
             var identity = verified_identity ?? (yield source.stamp (stop));
-            var output = yield worker.run (source.file, "decode", null, stop,
+            var output = yield worker.run (source.file, WorkerOperation.DECODE, null, stop,
                 request.preview_size, request);
             try {
                 var manifest = Path.build_filename (Path.get_dirname (output), "image.json");
@@ -233,52 +180,5 @@ namespace ImageKit {
 
 
         /** Render a transformed source without modifying it. */
-#if PRIVATE_CODEC_TESTS
-        /** Private geometry operation used by the component and codec regression tests. */
-        public async PixelBuffer render (ImageSource source, RenderOptions transform, int edge,
-                                         DecodeOptions? options = null,
-                                             Cancellable? cancel = null) throws Error {
-            if (edge < 1 || edge > 4096) {
-                throw new IOError.INVALID_ARGUMENT ("Invalid output edge");
-            }
-            var request = (options ?? new DecodeOptions ()).copy ();
-            var stop = cancel ?? new Cancellable ();
-            var worker = yield select (source, request.required_capabilities, stop);
-            transform.validate ();
-            request.preview_size = edge;
-            var identity = yield source.stamp (stop);
-            try {
-                var output = yield worker.run (source.file, "decode", transform, stop, edge, request);
-                try {
-                    var path = Path.build_filename (Path.get_dirname (output), "image.json");
-                    var probe = ImageProbe.deserialize (yield WorkerClient.read_text (path, stop));
-                    if ((probe.capabilities & request.required_capabilities) != request.required_capabilities) {
-                        throw new ImageError.UNSUPPORTED ("Image does not meet the requested render capabilities");
-                    }
-                    var pixels = yield WorkerClient.read_pixels (output, stop);
-                    string current;
-                    try {
-                        current = yield source.stamp (stop);
-                    } catch (IOError.NOT_FOUND error) {
-                        // A source deleted after decoding is also a detectable change.
-                        OperationProfile.event ("source-validation-failure");
-                        throw new ImageError.SOURCE_CHANGED ("Image source changed during rendering");
-                    }
-                    if (identity != "" && identity != current) {
-                        OperationProfile.event ("source-validation-failure");
-                        throw new ImageError.SOURCE_CHANGED ("Image source changed during rendering");
-                    }
-                    return pixels;
-                } finally {
-                    WorkerClient.cleanup (output);
-                }
-            } catch (Error error) {
-                if (!GlycinFallback.eligible (error)) {
-                    throw error;
-                }
-                return yield GlycinFallback.render (source, request, transform, stop, error, timeout_seconds);
-            }
-        }
-#endif
     }
 }

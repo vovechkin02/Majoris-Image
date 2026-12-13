@@ -19,10 +19,7 @@ CONSUMER_WORKLOADS = ("open", "jpeg", "render", "thumbnail", "animation")
 
 REQUIRED_WORKLOADS = (
     *CONSUMER_WORKLOADS,
-    "animation-apng-10", "animation-apng-50", "animation-apng-100",
-    "animation-apng-composite",
-    *(f"scheduler-{count}-{stage}" for count in (120, 1200, 4800)
-      for stage in ("queue", "cancel", "drain")),
+    "animation-apng-50", "animation-apng-composite",
     "viewer-retained-rss", "viewer-live-rss", "viewer-peak-rss",
     "viewer-large-retained-rss", "viewer-large-live-rss", "viewer-large-peak-rss",
     *RASTER_TIMINGS, *PNG_TIMINGS, *RASTER_MEMORY,
@@ -46,18 +43,19 @@ def validate_report_evidence(report: dict, label: str) -> list[str]:
     reasons = []
     if not isinstance(report, dict):
         return [f"{label}: performance evidence is not an object"]
-    if type(report.get("schema")) is not int or report["schema"] != 3:
+    if type(report.get("schema")) is not int or report["schema"] != 4:
         reasons.append(
-            f"{label}: unsupported or missing measurement schema (expected 3)"
+            f"{label}: unsupported or missing measurement schema (expected 4)"
         )
     if report.get("status") != "measured_not_compared":
         reasons.append(f"{label}: collection status must be measured_not_compared")
     if (not isinstance(report.get("version"), str) or
             not report["version"].strip()):
         reasons.append(f"{label}: missing source version")
-    if (not isinstance(report.get("harness_sha256"), str) or
-            not report["harness_sha256"].strip()):
-        reasons.append(f"{label}: missing benchmark harness fingerprint")
+    for field in ("harness_sha256", "source_sha256"):
+        value = report.get(field)
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+            reasons.append(f"{label}: missing or invalid {field} fingerprint")
     environment = report.get("environment")
     if not isinstance(environment, dict):
         reasons.append(f"{label}: missing benchmark environment")

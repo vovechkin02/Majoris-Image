@@ -24,32 +24,25 @@ bool image_sequence_write_metadata(const char *source, const char *target, const
 
 /** Assembles direct HDR APNG with verified global static metadata. */
 bool image_sequence_write_apng_hdr(const char *source, const char *target, int transfer,
-                                   const char *compression, const char *display,
-                                   double minimum, double maximum, int cll, int fall);
+                                   const char *compression, bool measure_light);
 
-/** Checks whether AVIF sequence content-light authoring was explicitly enabled. */
+/** Checks whether AVIF sequence static metadata is qualified. */
 bool image_sequence_avif_hdr_available(void);
-
-/** Assembles HDR AVIF with explicit sequence-wide content-light information. */
-bool image_sequence_write_avif_hdr(const char *source, const char *target, int depth,
-                                   int transfer, int quality, int cll, int fall);
 
 /** Writes independently retained or measured AVIF visual sample metadata. */
 bool image_sequence_write_avif_frames_hdr(const char *source, const char *target, int depth,
-    int transfer, int quality, const char *display, double minimum, double maximum,
-    int cll, int fall, bool retain_mastering);
+    int transfer, int quality, bool measure_light, bool retain_mastering);
 
 /** Writes standard per-sample HEIF HDR mastering and content-light properties. */
 bool image_sequence_write_heif_hdr(const char *source, const char *target, int depth,
-    int transfer, int quality, const char *display, double minimum, double maximum,
-    int cll, int fall, bool retain_mastering);
+    int transfer, int quality, bool measure_light, bool retain_mastering);
 
 /** Assembles HDR APNG from records sharing the same verified mastering-display payload.
- * Content-light values are explicit output values; staged source values are not copied.
+ * Content-light values are measured from output samples; staged source values are not copied.
  */
 bool image_sequence_write_apng_retaining_mastering(const char *source, const char *target,
                                                     int transfer, const char *compression,
-                                                    int cll, int fall);
+                                                    bool measure_light);
 
 /** Holds a decoded full-canvas sequence frame; release owned pixels and ICC with g_free(). Visitor frames are borrowed. */
 typedef struct {

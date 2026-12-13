@@ -22,7 +22,7 @@ private async void verify_editable_metadata (File tagged, File directory) throws
         assert (FileUtils.unlink (source.get_path ()) == 0);
         var options = new ConversionOptions (ImageFormat.PNG);
         options.sample_depth = SampleDepth.BIT_16;
-        yield converter.convert_mutable_region (buffer, PixelRegion (0, 0, 5, 3), output, options);
+        yield converter.convert_mutable (buffer, output, options, PixelRegion (0, 0, 5, 3));
         var reopened = yield decoder.open (new ImageSource (output));
         assert (reopened.width == 5 && reopened.height == 3);
         assert (Math.fabs (reopened.preview.get_pixel (0, 0).red - 0.25f) < 0.002);

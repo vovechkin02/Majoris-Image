@@ -15,7 +15,7 @@ namespace ImageKit {
             var identity = source.identity (info);
             Bytes? png = null;
             try {
-                var output = yield worker.run (source.file, "thumbnail", null, stop, edge);
+                var output = yield worker.run (source.file, WorkerOperation.THUMBNAIL, null, stop, edge);
                 try {
                     png = yield WorkerClient.read_output (output + ".png", MAX_PNG, stop);
                 } finally {

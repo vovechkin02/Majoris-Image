@@ -1,4 +1,4 @@
-[CCode (gir_namespace = "ImageKitGtk", gir_version = "5.0")]
+[CCode (gir_namespace = "ImageKitGtk", gir_version = "6.0")]
 namespace ImageKit {
     /** Contact and hover phases delivered in original raster coordinates. */
     public enum CanvasPointerPhase {
@@ -50,8 +50,6 @@ namespace ImageKit {
         private const double MIN_ZOOM = 0.001;
         /** Largest allowed explicit zoom in logical units per pixel. */
         private const double MAX_ZOOM = 64;
-        /** Physical-pixel magnification at which the optional grid appears. */
-        private const double GRID_THRESHOLD = 8;
 
         /** Source raster, shared with the consumer on the GTK owning context. */
         public MutablePixelBuffer? buffer {
@@ -91,8 +89,6 @@ namespace ImageKit {
         public double zoom { get; private set; default = 1; }
         /** Draws an alpha checkerboard behind the raster, not into its pixels. */
         public bool show_transparency { get; set; default = true; }
-        /** Draws pixel boundaries at high magnification. */
-        public bool show_pixel_grid { get; set; default = false; }
         /** Enables nearest-neighbor scaling for pixel-accurate magnification. */
         public bool nearest_neighbor { get; set; default = true; }
         /** Enables control-wheel magnification and keyboard navigation. */
@@ -212,7 +208,6 @@ namespace ImageKit {
             overflow = Gtk.Overflow.HIDDEN;
             update_property (Gtk.AccessibleProperty.LABEL, _("Image canvas"), -1);
             notify["show-transparency"].connect (() => queue_draw ());
-            notify["show-pixel-grid"].connect (() => queue_draw ());
             notify["nearest-neighbor"].connect (update_viewport);
             notify["presentation-policy"].connect (output_changed);
             notify["scale-factor"].connect (output_changed);
@@ -295,13 +290,6 @@ namespace ImageKit {
             transform.to_widget (image_x, image_y, out x, out y);
             return image_x >= 0 && image_y >= 0 &&
                 image_x < raster.width && image_y < raster.height;
-        }
-
-        /** Retries a failed presentation without changing the raster or its revision. */
-        public void refresh () {
-            reset_tiles ();
-            fallback = false;
-            update_presentation ();
         }
 
         /** Updates fit and pan bounds when GTK assigns a new allocation. */
@@ -571,14 +559,8 @@ namespace ImageKit {
                 !source.format.is_floating_point ()) {
                 Gdk.MemoryFormat format;
                 switch (source.format) {
-                    case PixelFormat.RGB8:
-                        format = Gdk.MemoryFormat.R8G8B8;
-                        break;
                     case PixelFormat.RGBA8:
                         format = Gdk.MemoryFormat.R8G8B8A8;
-                        break;
-                    case PixelFormat.RGB16:
-                        format = Gdk.MemoryFormat.R16G16B16;
                         break;
                     default:
                         format = Gdk.MemoryFormat.R16G16B16A16;
@@ -693,24 +675,7 @@ namespace ImageKit {
             snapshot.pop ();
         }
 
-        /** Draws only visible original-pixel boundaries at useful magnification. */
-        private void draw_grid (Gtk.Snapshot snapshot, PixelRegion visible) {
-            Gdk.RGBA line = {0.35f, 0.35f, 0.35f, 0.65f};
-            double thickness = 1.0 / display_scale ();
-            double left, top, right, bottom;
-            var transform = viewport ();
-            transform.to_widget (visible.x, visible.y, out left, out top);
-            transform.to_widget (visible.x + visible.width, visible.y + visible.height,
-                out right, out bottom);
-            for (var x = 0; x <= visible.width; x++) {
-                snapshot.append_color (line, bounds (left + x * zoom, top, thickness, bottom - top));
-            }
-            for (var y = 0; y <= visible.height; y++) {
-                snapshot.append_color (line, bounds (left, top + y * zoom, right - left, thickness));
-            }
-        }
-
-        /** Paints the visible raster, alpha background and optional pixel grid. */
+        /** Paints the visible raster and alpha background. */
         protected override void snapshot (Gtk.Snapshot snapshot) {
             if (raster == null || disposed || get_width () <= 0 || get_height () <= 0) {
                 return;
@@ -728,7 +693,7 @@ namespace ImageKit {
             var transform = viewport ();
             transform.to_widget (0, 0, out left, out top);
             transform.to_widget (raster.width, raster.height, out right, out bottom);
-            if (show_transparency && raster.format.has_alpha ()) {
+            if (show_transparency) {
                 draw_checkerboard (snapshot, double.max (0, left), double.max (0, top),
                     double.min (get_width (), right), double.min (get_height (), bottom));
             }
@@ -744,11 +709,6 @@ namespace ImageKit {
                             (double) tile.texture.get_height () * presentation_sample_step * zoom));
                     snapshot.pop ();
                 }
-            }
-            if (show_pixel_grid && presentation_sample_step == 1 && zoom * display_scale () >= GRID_THRESHOLD) {
-                snapshot.push_clip (bounds (left, top, right - left, bottom - top));
-                draw_grid (snapshot, visible);
-                snapshot.pop ();
             }
             schedule_tile ();
         }

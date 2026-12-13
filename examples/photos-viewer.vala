@@ -15,7 +15,7 @@ private async void verify_photos_export_workflow (ImageView view, File large, Fi
     foreach (var path in extra) {
         if (path.has_suffix (".jpg") || path.has_suffix (".qoi")) {
             var image = yield registry.open (new ImageSource (File.new_for_path (path)), options);
-            view.set_document (image);
+            yield view.load_document (image);
         }
     }
     var document = yield registry.open (source, options);
@@ -23,13 +23,12 @@ private async void verify_photos_export_workflow (ImageView view, File large, Fi
     small.preview_size = 128;
     assert ((yield registry.open (source, small)).preview.width <= 128);
     assert (document.supports_regions && document.width > 10000 && document.bit_depth >= 16);
-    assert (view.scroll_zoom_mode == ScrollZoomMode.ALWAYS);
-    view.set_document (document);
+    yield view.load_document (document);
     view.accessible_description = "High-resolution image";
     view.zoom_to (1.0);
     view.pan_by (-512, -128);
-    view.rotate_clockwise ();
-    view.rotate_counterclockwise ();
+    view.rotate (CropRotation.CLOCKWISE_90);
+    view.rotate (CropRotation.CLOCKWISE_270);
     var region = yield document.render_region (10000, 5000, 128, 128, 128);
     assert (region.width == 128 && region.height == 128);
     view.fit_to_view ();

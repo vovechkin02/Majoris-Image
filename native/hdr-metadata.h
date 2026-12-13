@@ -5,22 +5,8 @@
 #include <stdint.h>
 #include <stdio.h>
 
-/**
- * image_codec_hdr_metadata_pack:
- * @display: none, rec2020, display-p3, or srgb mastering primaries (D65).
- * @minimum: Mastering black luminance in nits.
- * @maximum: Mastering peak luminance in nits.
- * @cll: Maximum content light level in nits, or zero when absent.
- * @fall: Maximum frame-average light level in nits, or zero when absent.
- * @mdcv: Receives the 24-byte PNG mastering-display payload.
- * @clli: Receives the 8-byte PNG content-light payload.
- *
- * Validates and packs static metadata in PNG 3 big-endian units. An absent
- * mastering display or content-light pair produces an all-zero payload.
- * Returns: whether the requested metadata is representable.
- */
-bool image_codec_hdr_metadata_pack(const char *display, double minimum, double maximum,
-                                    int cll, int fall, uint8_t mdcv[24], uint8_t clli[8]);
+/** Packs measured content-light values in standard PNG units. */
+bool image_codec_hdr_pack_measured_light(int cll, int fall, uint8_t clli[8]);
 
 /** Validated pre-IDAT color and static HDR chunks, with raw standard payloads. */
 typedef struct {
@@ -56,8 +42,8 @@ bool image_codec_hdr_png_metadata_record(FILE *file, size_t size,
                                          ImageHdrPngMetadata *metadata);
 
 /** Validates a normalized HDR PNG record against the requested item metadata policy. */
-bool image_codec_hdr_match_item_metadata(const ImageHdrPngMetadata *actual,
-    const ImageHdrPngMetadata *expected, int transfer, bool retain_mastering);
+bool image_codec_hdr_validate_staged_item(const ImageHdrPngMetadata *actual,
+    int transfer, bool retain_mastering);
 
 /** Validates complete RGB mastering chromaticities and luminance. */
 bool image_codec_hdr_valid_mastering(const uint8_t data[24]);

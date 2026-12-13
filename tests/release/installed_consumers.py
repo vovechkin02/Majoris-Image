@@ -94,7 +94,7 @@ def verify_png_diagnostic(output: str) -> list[tuple[int, int, int, str]]:
 def check_headless(env: dict[str, str]) -> None:
     """Builds and exercises a Core-only consumer without pulling in GTK dependencies."""
     for package in (CORE_PACKAGE, GTK_PACKAGE):
-        run(env, "pkg-config", "--atleast-version=4.2.0", package)
+        run(env, "pkg-config", "--atleast-version=6.0.0", package)
     versions = {run(env, "pkg-config", "--modversion", package, capture=True).strip()
                 for package in (CORE_PACKAGE, GTK_PACKAGE)}
     if len(versions) != 1:
@@ -112,8 +112,8 @@ def check_headless(env: dict[str, str]) -> None:
         env,
         sys.executable,
         RELEASE / "check_abi.py",
-        core_libdir / "libmajoris-image.so.5",
-        gtk_libdir / "libmajoris-image-gtk4.so.5",
+        core_libdir / "libmajoris-image.so.6",
+        gtk_libdir / "libmajoris-image-gtk4.so.6",
         "--bindings-prefix", prefix,
     )
     run(

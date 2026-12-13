@@ -7,7 +7,7 @@
 
 #include <glib.h>
 
-#include "texture-codecs.h"
+#include "texture-fixtures.h"
 
 /** Appends independently defined constant-color BC blocks, including partial edge blocks. */
 static void append_layer(FILE *file, unsigned mode, bool blue)

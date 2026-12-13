@@ -187,26 +187,6 @@ void image_icc_pair_clear(ImageIccPairProfile *profile)
     }
 }
 
-#ifdef IMAGE_CODEC_TEST_FIXTURES
-/** Finds the closest encoded value on a validated monotonic 16-bit curve. */
-static uint16_t nearest_code(const double *table, double value)
-{
-    unsigned low = 0, high = UINT16_MAX;
-    while (low < high) {
-        unsigned middle = low + (high - low) / 2;
-        if (table[middle] < value) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    if (low && fabs(table[low - 1] - value) < fabs(table[low] - value)) {
-        low--;
-    }
-    return (uint16_t)low;
-}
-#endif
-
 /** Uses the same working-luminance OOTF as the custom PNG ICC reader. */
 static bool hlg_scale(const ImageIccPairProfile *profile, const double native[3],
     double *scale)
@@ -250,91 +230,4 @@ bool image_icc_pair_decode(const ImageIccPairProfile *profile, const uint16_t co
     }
     return true;
 }
-
-#ifdef IMAGE_CODEC_TEST_FIXTURES
-/** Inverts custom colorants, encodes the base and computes signed endpoint ratios. */
-bool image_icc_pair_author(const ImageIccPairProfile *profile, const double sdr[3],
-    const double hdr[3], uint16_t codes[3], uint16_t gain[3], double *peak)
-{
-    double low[3], high[3], decoded[3];
-    if (!profile || (!profile->tables && !profile->encode) || !sdr || !hdr || !codes || !gain || !peak ||
-        !image_codec_hdr_apply_matrix(profile->inverse, sdr, low) ||
-        !image_codec_hdr_apply_matrix(profile->inverse, hdr, high)) {
-        return false;
-    }
-    double limit = (profile->transfer == 18 ? 1000 : 10000) / IMAGE_WORKING_WHITE_NITS;
-    for (unsigned c = 0; c < 3; c++) {
-        if (low[c] < -1e-6 || low[c] > 1.000001 || high[c] < -1e-6 || high[c] > limit + 1e-6) {
-            return false;
-        }
-        low[c] = fmin(1, fmax(0, low[c]));
-        high[c] = fmin(limit, fmax(0, high[c]));
-    }
-    if (profile->encode) {
-        const double *target = profile->transfer == 13 ? low : high;
-        double encoded[3];
-        if (!profile->encode(profile->context, target, encoded)) {
-            return false;
-        }
-        for (unsigned c = 0; c < 3; c++) {
-            if (!isfinite(encoded[c]) || encoded[c] < 0 || encoded[c] > 1) {
-                return false;
-            }
-            codes[c] = (uint16_t)lround(encoded[c] * UINT16_MAX);
-        }
-        if (!image_icc_pair_decode(profile, codes, decoded)) {
-            return false;
-        }
-        // A reverse LUT may clip or map out-of-gamut samples. Do not publish a
-        // different base rendition merely because the CMM returned finite codes.
-        double base_limit = profile->transfer == 13 ? 1 : limit;
-        for (unsigned c = 0; c < 3; c++) {
-            // Include two 16-bit XYZ PCS code steps for the classic LUT's
-            // PCS quantization, scaled to the declared reference light.
-            double scale = profile->transfer == 13 ? 1 : limit;
-            double tolerance = fmax(.0002 + .001 * fmax(1, target[c]),
-                2 * scale / 32768);
-            if (!isfinite(decoded[c]) || fabs(decoded[c] - target[c]) > tolerance ||
-                decoded[c] < -.0001 || decoded[c] > base_limit + .0001) {
-                return false;
-            }
-            decoded[c] = fmax(0, fmin(base_limit, decoded[c]));
-        }
-        return image_codec_gain_map_author_quantized_pair(low, high, decoded,
-            profile->transfer != 13, gain, peak);
-    }
-    double factor = 0;
-    if (profile->transfer == 18) {
-        double working[3];
-        if (!image_codec_hdr_apply_matrix(profile->matrix.rgb, high, working)) {
-            return false;
-        }
-        double y = (.2126 * working[0] + .7152 * working[1] + .0722 * working[2]) / limit;
-        if (!isfinite(y) || y < 0) {
-            return false;
-        }
-        factor = y > 0 ? pow(y, 1 / 1.2 - 1) / limit : 0;
-    }
-    for (unsigned c = 0; c < 3; c++) {
-        if (profile->transfer == 13) {
-            codes[c] = nearest_code(profile->tables + c * CURVE_ENTRIES, low[c]);
-        } else if (profile->transfer == 16) {
-            codes[c] = (uint16_t)lround(image_codec_hdr_pq_encode(high[c] *
-                IMAGE_WORKING_WHITE_NITS) * UINT16_MAX);
-        } else {
-            double scene = high[c] * factor;
-            if (!isfinite(scene) || scene > 1.000001) {
-                return false;
-            }
-            scene = fmin(1, scene);
-            double code = scene <= 1.0 / 12 ? sqrt(3 * scene) :
-                .17883277 * log(12 * scene - .28466892) + .55991073;
-            codes[c] = (uint16_t)lround(fmin(1, fmax(0, code)) * UINT16_MAX);
-        }
-    }
-    return image_icc_pair_decode(profile, codes, decoded) &&
-        image_codec_gain_map_author_quantized_pair(low, high, decoded,
-            profile->transfer != 13, gain, peak);
-}
-#endif
 

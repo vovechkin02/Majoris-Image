@@ -88,18 +88,16 @@ VipsImage *image_codec_to_linear(VipsImage *image, GError **error);
 /**
  * image_codec_tone_map:
  * @image: (transfer none): Original image, interpreted as working linear RGB(A).
- * @mode: Validated legacy luminance-placement mode, 0 through 2.
  * @error: Receives setup errors; lazy evaluation failures are libvips errors.
  *
  * Uses the shared SDR kernel for bounded, demand-driven pixel conversion.
  * Returns: (transfer full) (nullable): SDR linear RGB(A), or NULL on setup failure.
  */
-VipsImage *image_codec_tone_map(VipsImage *image, int mode, GError **error);
+VipsImage *image_codec_tone_map(VipsImage *image, GError **error);
 
 /**
  * image_codec_tone_map_for_primaries:
  * @image: (transfer none): Canonical linear sRGB source.
- * @mode: Validated luminance-placement policy.
  * @primaries: Destination CICP primaries (1, 9 or 12).
  * @error: Receives setup errors; lazy evaluation failures are libvips errors.
  *
@@ -107,18 +105,18 @@ VipsImage *image_codec_tone_map(VipsImage *image, int mode, GError **error);
  * the existing ICC export transform. Extended working samples are not clipped.
  * Returns: (transfer full) (nullable): SDR working RGB(A), or NULL on error.
  */
-VipsImage *image_codec_tone_map_for_primaries(VipsImage *image, int mode, int primaries,
+VipsImage *image_codec_tone_map_for_primaries(VipsImage *image, int primaries,
                                              GError **error);
 
 /** Maps in a validated destination matrix-shaper gamut, returning working RGB(A). */
-VipsImage *image_codec_tone_map_for_matrix(VipsImage *image, int mode,
+VipsImage *image_codec_tone_map_for_matrix(VipsImage *image,
                                           const ImageHdrIccMatrix *matrix, GError **error);
 
 /** Places luminance without clipping working chroma before a destination ICC LUT. */
-VipsImage *image_codec_tone_map_for_lut(VipsImage *image, int mode, GError **error);
+VipsImage *image_codec_tone_map_for_lut(VipsImage *image, GError **error);
 
 /** Maps using the actual encoder ICC profile, deferring non-matrix gamut conversion to its LUT. */
-VipsImage *image_codec_tone_map_for_profile(VipsImage *image, int mode,
+VipsImage *image_codec_tone_map_for_profile(VipsImage *image,
                                            const char *profile_name, GError **error);
 
 /**
@@ -239,9 +237,6 @@ gboolean image_codec_j2k_write(VipsImage *image, const char *target, int quality
                                gboolean lossless, GError **error);
 /** Reports maximum source component precision from a JPEG 2000 header. */
 unsigned image_jp2_sample_depth(const char *path);
-/** Writes an explicit SDR JPEG 2000 or SDR/linear HDR TIFF sample layout. */
-gboolean image_codec_precision_write(VipsImage *image, const char *target, const char *format,
-                                     int depth, const char *layout, GError **error);
 /** Writes explicit layouts with an optional irreversible JPEG 2000 quality target. */
 gboolean image_codec_precision_write_quality(VipsImage *image, const char *target,
                                              const char *format, int depth, const char *layout,
@@ -291,14 +286,12 @@ gboolean image_codec_write_collection(const char *source, const char *target, co
                                       GError **error);
 /** Writes a direct HDR HEIF/AVIF collection with per-item metadata verification. */
 gboolean image_codec_write_collection_hdr(const char *source, const char *target,
-    const char *format, int depth, int transfer, int quality, const char *display,
-    double minimum, double maximum, int cll, int fall, gboolean retain_mastering,
-    GError **error);
+    const char *format, int depth, int transfer, int quality, gboolean measure_light,
+    gboolean retain_mastering, GError **error);
 /** Writes independent HEIF/AVIF descriptive tags with optional HDR metadata. */
 gboolean image_codec_write_collection_descriptive(const char *source, const char *target,
-    const char *format, int depth, int transfer, int quality, const char *display,
-    double minimum, double maximum, int cll, int fall, gboolean retain_mastering,
-    GError **error);
+    const char *format, int depth, int transfer, int quality, gboolean measure_light,
+    gboolean retain_mastering, GError **error);
 /**
  * image_codec_probe_apng:
  * @source: PNG filename.
@@ -354,13 +347,12 @@ VipsImage *image_codec_read_jxl_sequence(const char *source, int page, int *stat
 VipsImage *image_codec_read_jxl_sequence_known(const char *source, int page, int count, int *status);
 /**
  * image_codec_gain_map_encoder_available:
- * @format: Native gain-map container identifier (0 JPEG, 1 HEIF, 2 AVIF).
  *
- * Reports whether the compiled optional encoder exposes the requested container.
+ * Reports whether the compiled optional encoder supports JPEG gain maps.
  *
  * Returns: TRUE if the container is compiled in; individual images may still fail.
  */
-gboolean image_codec_gain_map_encoder_available(int format);
+gboolean image_codec_gain_map_encoder_available(void);
 /**
  * image_codec_ultra_probe:
  * @path: Filesystem path to the source, temporary output or target resource.
@@ -421,11 +413,7 @@ gboolean image_codec_direct_hdr_write(VipsImage *image, const char *path, const 
  * @compression: Compression selector.
  * @lossless: Lossless coding of quantized samples.
  * @policy: Gamut mapping policy.
- * @display: Mastering primaries preset or none.
- * @mastering_min: Mastering black luminance.
- * @mastering_max: Mastering peak luminance.
- * @max_cll: Maximum content light level.
- * @max_fall: Maximum frame-average light level.
+ * @measure_light: Measure content light from encoded samples.
  * @error: Return location for failure.
  *
  * Encodes transfer-coded HDR with explicit mapping and supported metadata.
@@ -433,23 +421,22 @@ gboolean image_codec_direct_hdr_write(VipsImage *image, const char *path, const 
  */
 gboolean image_codec_direct_hdr_write_policy(VipsImage *image, const char *path, const char *format,
     int depth, int transfer, double white_nits, double peak_nits, int quality, int compression,
-    gboolean lossless, const char *policy, const char *display, double mastering_min,
-    double mastering_max, int max_cll, int max_fall, GError **error);
+    gboolean lossless, const char *policy, gboolean measure_light, GError **error);
 /** Writes direct HDR retaining exact source mastering data, not source content-light values. */
 gboolean image_codec_direct_hdr_write_retaining_mastering(VipsImage *image, const char *path,
     const char *format, int depth, int transfer, double white_nits, double peak_nits, int quality,
     int compression, gboolean lossless, const char *policy, const char *source,
-    int max_cll, int max_fall, GError **error);
+    gboolean measure_light, GError **error);
 /** Writes direct HDR retaining exact selected HEIF/AVIF item mastering data. */
 gboolean image_codec_direct_hdr_write_retaining_item_mastering(VipsImage *image, const char *path,
     const char *format, int depth, int transfer, double white_nits, double peak_nits, int quality,
     int compression, gboolean lossless, const char *policy, const char *source, int page,
-    int max_cll, int max_fall, GError **error);
+    gboolean measure_light, GError **error);
 /** Retains validated mastering metadata from the original decoded frame. */
 gboolean image_codec_direct_hdr_write_retaining_frame_mastering(VipsImage *image,
     const char *path, const char *format, int depth, int transfer, double white_nits,
     double peak_nits, int quality, int compression, gboolean lossless, const char *policy,
-    VipsImage *frame, int max_cll, int max_fall, GError **error);
+    VipsImage *frame, gboolean measure_light, GError **error);
 /**
  * image_codec_jxl_direct_encode:
  * @image: Working-linear image.
@@ -470,7 +457,6 @@ gboolean image_codec_jxl_direct_encode(VipsImage *image, const char *path, int t
     GError **error);
 /** Attaches native JPEG XL luminance metadata without changing decoded color or pixels. */
 gboolean image_codec_annotate_jxl_tone(VipsImage *image, const char *path);
-
 
 /**
  * image_codec_jxl_direct_read:
@@ -517,24 +503,16 @@ gboolean image_codec_annotate_png_hdr(VipsImage *image, const char *path, GError
  * image_codec_ultra_encode:
  * @image: Image whose pixel data or metadata is inspected or transformed.
  * @path: Filesystem path to the source, temporary output or target resource.
- * @format: Target codec or output image format.
- * @quality: Encoder or RAW-development quality setting, interpreted by the codec.
+ * @quality: Encoder quality.
  * @error: Receives failure details when the operation cannot complete.
  *
- * Encodes an image into the requested Ultra HDR output representation.
+ * Encodes an ordinary Ultra HDR JPEG image.
  *
  * Returns: TRUE if the requested operation succeeds; FALSE if it fails or is unsupported.
  */
-gboolean image_codec_ultra_encode(VipsImage *image, const char *path, int format, int quality,
+gboolean image_codec_ultra_encode(VipsImage *image, const char *path, int quality,
                                   GError **error);
 
-/** Encodes opaque Ultra HDR renditions in a selected supported gamut. */
-gboolean image_codec_ultra_encode_pair_primaries(VipsImage *sdr, VipsImage *hdr,
-    const char *path, int format, int primaries, GError **error);
-
-/** Encodes independently supplied opaque SDR and HDR renditions in an Ultra HDR carrier. */
-gboolean image_codec_ultra_encode_pair(VipsImage *sdr, VipsImage *hdr, const char *path,
-    int format, GError **error);
 /**
  * image_codec_desktop_baseline:
  *
@@ -593,7 +571,7 @@ VipsImage *image_codec_jpeg_precision_read(const char *path, GError **error);
 /** Writes explicit high-precision or predictive lossless JPEG. */
 gboolean image_codec_jpeg_precision_write(VipsImage *image, const char *path, int depth,
                                             int quality, gboolean lossless, GError **error);
-/** Writes explicit tiled or grayscale OpenEXR layouts from normalized pixels. */
+/** Writes ordinary OpenEXR scanlines with the selected compression. */
 gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int depth,
                                         const char *layout, GError **error);
 /**
@@ -607,8 +585,6 @@ gboolean image_codec_exr_encode_layout(VipsImage *image, const char *path, int d
  * Returns: A newly referenced VipsImage or NULL on error; the caller unrefs it.
  */
 VipsImage *image_codec_exr_image(const char *path, int page, GError **error);
-/** Preserves every original channel, window and resolution level of a selected EXR part. */
-gboolean image_codec_exr_copy_part(const char *source, const char *target, int page, GError **error);
 /**
  * image_codec_hdr_icc_signaling:
  * @data: Original ICC profile bytes.
@@ -624,21 +600,6 @@ int image_codec_hdr_icc_signaling(const void *data, size_t size, int *primaries,
 /** Reads a supported PNG gain map, returning null for an ordinary PNG. */
 VipsImage *image_codec_png_gain_map_read(const char *path, GError **error);
 
-
-
-
-
-/** Writes a bounded PNG gain map using the selected base transfer and map channels. */
-gboolean image_codec_png_gain_map_write(VipsImage *image, const char *path, int transfer,
-    int channels, GError **error);
-
-/**
- * image_codec_jxl_gain_map_available:
- *
- * Returns: whether the linked codec provides the gain-map bundle API.
- */
-gboolean image_codec_jxl_gain_map_available(void);
-
 /**
  * image_codec_jxl_gain_map_read:
  * @path: Pinned JPEG XL source.
@@ -648,61 +609,6 @@ gboolean image_codec_jxl_gain_map_available(void);
  * ordinary still. Unsupported or malformed gain maps produce an error.
  */
 VipsImage *image_codec_jxl_gain_map_read(const char *path, GError **error);
-
-/**
- * image_codec_jxl_gain_map_write:
- * @image: Working-light image.
- * @path: Private staged destination.
- * @error: Return location for an error.
- *
- * Returns: whether the bounded gain-map output was written and reopened.
- */
-gboolean image_codec_jxl_gain_map_write(VipsImage *image, const char *path, GError **error);
-
-/**
- * image_codec_jxl_gain_map_write_profile:
- * @image: Borrowed working-light image with straight alpha, if present.
- * @path: Private staged destination.
- * @hdr_base: Write a PQ HDR base instead of an SDR base.
- * @rgb_map: Write three independent gain components instead of one.
- * @error: Return location for an error.
- *
- * Writes and reopens the selected fixed ISO 21496-1 authoring profile.
- * Unsupported samples or resource limits fail without changing the published destination.
- * Returns: whether the staged output passed native reopen validation.
- */
-gboolean image_codec_jxl_gain_map_write_profile(VipsImage *image, const char *path,
-                                               gboolean hdr_base, gboolean rgb_map,
-                                               GError **error);
-
-/**
- * image_codec_jxl_gain_map_write_hlg:
- * @image: Borrowed working-light image with optional straight alpha.
- * @path: Private staged destination.
- * @rgb_map: Whether to write three independent gain components.
- * @error: Return location for an error.
- *
- * Authors a Rec.2020 HLG base and SDR backward gain map for a 1000-nit
- * reference display. Rejects samples that cannot be represented.
- * Returns: whether staged encoding and native reopen succeeded.
- */
-gboolean image_codec_jxl_gain_map_write_hlg(VipsImage *image, const char *path,
-                                           gboolean rgb_map, GError **error);
-
-/** Encodes matching SDR/HDR working-light images with a signed RGB gain map.
- * Transfer is the base's CICP 13, 16 or 18. Both images remain borrowed.
- * The path must be private staging storage. Returns success after native reopen.
- */
-gboolean image_codec_jxl_gain_map_write_pair(VipsImage *sdr, VipsImage *hdr, const char *path,
-                                            int transfer, GError **error);
-
-/** Writes custom JPEG XL ICC pairs with an explicit base transfer. */
-gboolean image_codec_jxl_gain_map_write_pair_icc(VipsImage *sdr, VipsImage *hdr,
-    const char *path, int transfer, const uint8_t *profile, size_t profile_size, GError **error);
-
-/** Writes independent JXL renditions with explicitly selected D65 RGB primaries. */
-gboolean image_codec_jxl_gain_map_write_pair_primaries(VipsImage *sdr, VipsImage *hdr,
-    const char *path, int transfer, int primaries, GError **error);
 
 /**
  * image_codec_jxl_encode:
@@ -722,10 +628,10 @@ gboolean image_codec_jxl_encode(VipsImage *image, const char *path, int depth, i
 /**
  * image_codec_svg_region:
  * @path: Filesystem path to the source, temporary output or target resource.
- * @x: Horizontal position in source-relative coordinates.
- * @y: Vertical position in source-relative coordinates.
- * @width: Width in pixels, a normalized region width, or an output width as declared.
- * @height: Height in pixels, a normalized region height, or an output height as declared.
+ * @x: Left pixel edge in the source.
+ * @y: Top pixel edge in the source.
+ * @width: Selected width in source pixels.
+ * @height: Selected height in source pixels.
  * @source_width: Source image width in pixels.
  * @source_height: Source image height in pixels.
  * @size: Requested output edge or buffer size according to the operation.
@@ -735,7 +641,7 @@ gboolean image_codec_jxl_encode(VipsImage *image, const char *path, int depth, i
  *
  * Returns: A newly referenced VipsImage or NULL on error; the caller unrefs it.
  */
-VipsImage *image_codec_svg_region(const char *path, double x, double y, double width, double height,
+VipsImage *image_codec_svg_region(const char *path, int x, int y, int width, int height,
                                   int source_width, int source_height, int size, GError **error);
 
 /**
@@ -852,7 +758,7 @@ char *image_codec_capture_editable_mastering(VipsImage *image);
 gboolean image_codec_restore_editable_mastering(VipsImage *image, const guint8 *bytes, size_t size);
 /** Transfers the selected TIFF page's allowlisted descriptive tags. */
 gboolean image_codec_transfer_tiff_metadata(const char *source, int page, const char *target,
-                                             const char *policy, GError **error);
+                                             GError **error);
 /** Retains source PNG mastering-display metadata without changing the generated pixel stream. */
 gboolean image_codec_retain_hdr_mastering(const char *source, const char *target, GError **error);
 /** Verifies the encoded output retained the requested exact RGB ICC bytes. */
@@ -868,31 +774,26 @@ gboolean image_codec_write_sequence_metadata(const char *source, const char *tar
     const char *format, int depth, int transfer, int quality, gboolean lossless,
     const char *compression, gboolean retain_metadata, gboolean automatic_hdr, GError **error);
 
-/** Writes caller-supplied sequence-wide HDR APNG metadata. */
+/** Measures sequence-wide HDR APNG content light. */
 gboolean image_codec_write_apng_hdr(const char *source, const char *target, int transfer,
-    const char *compression, const char *display, double minimum, double maximum,
-    int cll, int fall, GError **error);
+    const char *compression, gboolean measure_light, GError **error);
 
 /** Reports availability of explicitly enabled AVIF sequence content-light metadata. */
 gboolean image_codec_avif_sequence_hdr_available(void);
 
-/** Writes verified AVIF sequence-wide content-light values. */
-gboolean image_codec_write_avif_hdr(const char *source, const char *target, int depth,
-    int transfer, int quality, int cll, int fall, GError **error);
-
 /** Writes validated per-sample AVIF mastering and content-light metadata. */
 gboolean image_codec_write_avif_frames_hdr(const char *source, const char *target, int depth,
-    int transfer, int quality, const char *display, double minimum, double maximum,
-    int cll, int fall, gboolean retain_mastering, GError **error);
+    int transfer, int quality, gboolean measure_light,
+    gboolean retain_mastering, GError **error);
 
 /** Writes validated per-sample HEIF mastering and content-light metadata. */
 gboolean image_codec_write_heif_sequence_hdr(const char *source, const char *target, int depth,
-    int transfer, int quality, const char *display, double minimum, double maximum,
-    int cll, int fall, gboolean retain_mastering, GError **error);
+    int transfer, int quality, gboolean measure_light,
+    gboolean retain_mastering, GError **error);
 
 /** Retains a common validated mastering payload in the assembled direct HDR APNG. */
 gboolean image_codec_write_apng_retaining_mastering(const char *source, const char *target,
-    int transfer, const char *compression, int cll, int fall, GError **error);
+    int transfer, const char *compression, gboolean measure_light, GError **error);
 
 /** Reads the selected TIFF directory metadata as an allocated JSON string. */
 char *image_codec_tiff_page_details(const char *source, int page, GError **error);

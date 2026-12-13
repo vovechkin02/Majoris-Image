@@ -11,7 +11,6 @@ private void activate_canvas (Gtk.Application app) {
         buffer.fill_region (PixelRegion (32, 32, 128, 96), PixelColor (0.1f, 0.3f, 0.8f, 1));
         var canvas = new ImageCanvas ();
         canvas.buffer = buffer;
-        canvas.show_pixel_grid = true;
         // This example host chooses one pixel replacement on contact. The component
         // itself never changes pixels in response to input.
         canvas.pointer_input.connect ((phase, x, y, inside, pressure, modifiers, tool) => {

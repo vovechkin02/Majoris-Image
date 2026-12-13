@@ -10,7 +10,6 @@
 #include "material-tiff.h"
 #include "metadata-heif.h"
 #include "tiff-compression.h"
-#include "tiff-layout.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -268,7 +267,7 @@ done:
 }
 
 /** Creates an ICC v4 RGB profile with authoritative full-range CICP signaling. */
-static cmsHPROFILE make_hdr_profile(int transfer, gboolean gray)
+static cmsHPROFILE make_hdr_profile(int transfer)
 {
     cmsCIExyY white = {.3127, .3290, 1};
     cmsCIExyYTRIPLE primaries = {{.708, .292, 1}, {.170, .797, 1}, {.131, .046, 1}};
@@ -279,22 +278,20 @@ static cmsHPROFILE make_hdr_profile(int transfer, gboolean gray)
         double code = i / 4095.0;
         double linear = transfer == 16 ? image_codec_pq_to_linear(code) / 10000 :
             image_codec_hlg_to_linear(code);
-        samples[i] = gray ? image_codec_hdr_gray_curve_sample(transfer, i) :
-            (cmsUInt16Number)lround(CLAMP(linear, 0, 1) * 65535);
+        samples[i] = (cmsUInt16Number)lround(CLAMP(linear, 0, 1) * 65535);
     }
     cmsToneCurve *curve = cmsBuildTabulatedToneCurve16(NULL, 4096, samples);
     if (!curve) {
         return NULL;
     }
     cmsToneCurve *curves[] = {curve, curve, curve};
-    cmsHPROFILE profile = gray ? cmsCreateGrayProfile(cmsD50_xyY(), curve) :
-        cmsCreateRGBProfile(&white, &primaries, curves);
+    cmsHPROFILE profile = cmsCreateRGBProfile(&white, &primaries, curves);
     cmsFreeToneCurve(curve);
     if (profile) {
         cmsSetProfileVersion(profile, 4.4);
         const guint8 cicp[] = {'c','i','c','p',0,0,0,0,9,(guint8)transfer,0,1};
         cmsCIEXYZ luminance = {0, transfer == 16 ? 10000 : 1000, 0};
-        if ((!gray && !cmsWriteRawTag(profile, (cmsTagSignature)0x63696370, cicp, sizeof(cicp))) ||
+        if (!cmsWriteRawTag(profile, (cmsTagSignature)0x63696370, cicp, sizeof(cicp)) ||
             !cmsWriteTag(profile, cmsSigLuminanceTag, &luminance)) {
             cmsCloseProfile(profile);
             return NULL;
@@ -455,21 +452,12 @@ VipsImage *image_codec_material_tiff_read(const char *path, int page, GError **e
     return linear;
 }
 
-/** Maps additive direct HDR TIFF layout selectors to the existing lossless layout writer. */
-static const char *hdr_tiff_layout(int compression)
-{
-    return compression == 8 ? "planar" : compression == 9 ? "tiled" :
-        compression == 10 ? "grayscale" : compression == 11 ? "grayscale-alpha" : NULL;
-}
-
 /** Writes a single 16-bit TIFF with an embedded HDR ICC profile and straight alpha. */
 static gboolean write_tiff(VipsImage *image, const char *path, int transfer, double white_nits,
                            double peak_nits, int compression, const char *policy,
                            const uint8_t *mdcv, const uint8_t *clli, GError **error)
 {
-    const char *layout = hdr_tiff_layout(compression);
-    gboolean gray = layout && !strncmp(layout, "grayscale", 9);
-    cmsHPROFILE profile = make_hdr_profile(transfer, gray);
+    cmsHPROFILE profile = make_hdr_profile(transfer);
     cmsUInt32Number size = 0;
     g_autofree void *icc = NULL;
     g_autofree guint8 *row = g_try_malloc_n(image->Xsize, image->Bands * 2);
@@ -495,38 +483,6 @@ static gboolean write_tiff(VipsImage *image, const char *path, int transfer, dou
     }
     icc = g_try_malloc(size);
     if (!icc || !cmsSaveProfileToMem(profile, icc, &size)) {
-        goto done;
-    }
-    if (layout) {
-        size_t row_size = (size_t)image->Xsize * image->Bands * 2;
-        if ((uint64_t)image->Xsize * image->Ysize > 16ULL * 1024 * 1024) {
-            goto done;
-        }
-        g_autofree uint16_t *samples = g_try_malloc_n(image->Ysize, row_size);
-        if (!samples) {
-            goto done;
-        }
-        for (int y = 0; y < image->Ysize; y++) {
-            if (!encode_row(region, y, row, 16, transfer, white_nits, peak_nits, policy, error)) {
-                goto done;
-            }
-            uint16_t *destination = samples + (size_t)y * image->Xsize * image->Bands;
-            for (size_t i = 0; i < row_size / 2; i++) {
-                destination[i] = ((uint16_t)row[2 * i] << 8) | row[2 * i + 1];
-            }
-            if (gray) {
-                const float *linear = (const float *)VIPS_REGION_ADDR(region, 0, y);
-                for (int x = 0; x < image->Xsize; x++) {
-                    size_t index = (size_t)x * image->Bands;
-                    if (linear[index] != linear[index + 1] || linear[index] != linear[index + 2]) {
-                        goto done;
-                    }
-                    destination[index + 1] = destination[index + 2] = destination[index];
-                }
-            }
-        }
-        ok = image_tiff_write_layout(path, image->Xsize, image->Ysize, image->Bands, 16,
-            samples, layout, icc, size);
         goto done;
     }
     file = TIFFOpen(path, "w");
@@ -578,7 +534,7 @@ done:
         void *encoded_profile = NULL;
         ImageHdrPngMetadata metadata;
         ok = encoded && TIFFGetFieldDefaulted(encoded, TIFFTAG_COMPRESSION, &method) &&
-            method == image_tiff_compression_from_wire(layout ? 6 : compression) &&
+            method == image_tiff_compression_from_wire(compression) &&
             TIFFGetField(encoded, TIFFTAG_ICCPROFILE, &encoded_size, &encoded_profile) &&
             encoded_profile && encoded_size == size && !memcmp(encoded_profile, icc, size) &&
             image_hdr_icc_metadata_read(encoded_profile, encoded_size, &metadata) &&
@@ -589,7 +545,7 @@ done:
             TIFFClose(encoded);
         }
         ok = ok && actual && actual->Xsize == image->Xsize && actual->Ysize == image->Ysize &&
-            actual->Bands == (gray ? (compression == 11 ? 2 : 1) : image->Bands) &&
+            actual->Bands == image->Bands &&
             image_codec_annotate_tiff_hdr(actual, error) &&
             !vips_image_get_int(actual, "majoris-image-transfer", &actual_transfer) &&
             actual_transfer == transfer;
@@ -602,7 +558,7 @@ done:
 
 /** Measures edited export-ready samples using the same quantization as the writer. */
 static gboolean measure_content_light(VipsImage *image, int depth, int transfer,
-    double white_nits, double peak_nits, const char *policy, gboolean gray,
+    double white_nits, double peak_nits, const char *policy,
     int *cll, int *fall, GError **error)
 {
     VipsRegion *region = vips_region_new(image);
@@ -620,9 +576,6 @@ static gboolean measure_content_light(VipsImage *image, int depth, int transfer,
                 codes[c] = ((unsigned)pixel[c * 2] << 8 | pixel[c * 2 + 1]) /
                     (double)maximum;
             }
-            if (gray) {
-                codes[1] = codes[2] = codes[0];
-            }
             ok = image_hdr_light_add(&measurement, codes, transfer);
         }
     }
@@ -636,15 +589,15 @@ static gboolean measure_content_light(VipsImage *image, int depth, int transfer,
     return ok;
 }
 
-/** Encodes direct HDR with explicit, measured, or source mastering metadata. */
+/** Encodes direct HDR with measured light and source mastering metadata. */
 static gboolean write_hdr_policy(VipsImage *image, const char *path, const char *format,
     int depth, int transfer, double white_nits, double peak_nits, int quality, int compression,
-    gboolean lossless, const char *policy, const char *display, double mastering_min,
-    double mastering_max, int max_cll, int max_fall, const char *mastering_source, int mastering_page,
+    gboolean lossless, const char *policy, gboolean measure_light,
+    const char *mastering_source, int mastering_page,
     VipsImage *mastering_frame,
     GError **error)
 {
-    if (!image || !path || !format || !display || !policy) {
+    if (!image || !path || !format || !policy) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                             "Missing direct HDR encoder argument");
         return FALSE;
@@ -653,9 +606,9 @@ static gboolean write_hdr_policy(VipsImage *image, const char *path, const char 
     gboolean jxl = !strcmp(format, "jxl");
     gboolean tiff = !strcmp(format, "tiff");
     gboolean static_metadata = !jxl;
-    gboolean has_mastering = strcmp(display, "none") != 0 || mastering_source != NULL || mastering_frame != NULL;
-    gboolean measure_light = max_cll == -1 && max_fall == -1;
-    guint8 mdcv[24], clli[8];
+    gboolean has_mastering = mastering_source != NULL || mastering_frame != NULL;
+    int max_cll = 0, max_fall = 0;
+    guint8 mdcv[24] = {0}, clli[8] = {0};
     double test_codes[3];
     const float black[3] = {0, 0, 0};
     if (!image_codec_direct_hdr_available(format) || image->BandFmt != VIPS_FORMAT_FLOAT ||
@@ -665,11 +618,8 @@ static gboolean write_hdr_policy(VipsImage *image, const char *path, const char 
         ((png || jxl || tiff) ? depth != 16 : (depth != 10 && depth != 12)) ||
         (lossless && !(png || jxl || tiff)) || quality < 1 || quality > 100 ||
         (png && (compression < 0 || compression > 9)) ||
-        (tiff && !image_tiff_compression_from_wire(hdr_tiff_layout(compression) ? 6 : compression)) ||
-        !image_codec_hdr_metadata_pack(display, mastering_min, mastering_max,
-            measure_light ? 0 : max_cll, measure_light ? 0 : max_fall, mdcv, clli) ||
-        (!static_metadata && (has_mastering || max_cll)) ||
-        ((mastering_source || mastering_frame) && strcmp(display, "none")) ||
+        (tiff && !image_tiff_compression_from_wire(compression)) ||
+        (!static_metadata && (has_mastering || measure_light)) ||
         (mastering_source && mastering_frame) ||
         !image_codec_hdr_codes_policy(black, transfer, white_nits, peak_nits, policy, test_codes)) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
@@ -677,10 +627,9 @@ static gboolean write_hdr_policy(VipsImage *image, const char *path, const char 
         return FALSE;
     }
     if (measure_light && (!measure_content_light(image, depth, transfer, white_nits,
-            peak_nits, policy, tiff && (compression == 10 || compression == 11),
+            peak_nits, policy,
             &max_cll, &max_fall, error) ||
-            !image_codec_hdr_metadata_pack(display, mastering_min, mastering_max,
-                max_cll, max_fall, mdcv, clli))) {
+            !image_codec_hdr_pack_measured_light(max_cll, max_fall, clli))) {
         return FALSE;
     }
     if (mastering_frame) {
@@ -761,11 +710,10 @@ static gboolean write_hdr_policy(VipsImage *image, const char *path, const char 
 /** Encodes direct HDR with explicit gamut and optional static metadata policies. */
 gboolean image_codec_direct_hdr_write_policy(VipsImage *image, const char *path, const char *format,
     int depth, int transfer, double white_nits, double peak_nits, int quality, int compression,
-    gboolean lossless, const char *policy, const char *display, double mastering_min,
-    double mastering_max, int max_cll, int max_fall, GError **error)
+    gboolean lossless, const char *policy, gboolean measure_light, GError **error)
 {
     return write_hdr_policy(image, path, format, depth, transfer, white_nits, peak_nits, quality,
-        compression, lossless, policy, display, mastering_min, mastering_max, max_cll, max_fall,
+        compression, lossless, policy, measure_light,
         NULL, -1, NULL, error);
 }
 
@@ -773,7 +721,7 @@ gboolean image_codec_direct_hdr_write_policy(VipsImage *image, const char *path,
 gboolean image_codec_direct_hdr_write_retaining_mastering(VipsImage *image, const char *path,
     const char *format, int depth, int transfer, double white_nits, double peak_nits, int quality,
     int compression, gboolean lossless, const char *policy, const char *source,
-    int max_cll, int max_fall, GError **error)
+    gboolean measure_light, GError **error)
 {
     if (!source) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
@@ -781,14 +729,14 @@ gboolean image_codec_direct_hdr_write_retaining_mastering(VipsImage *image, cons
         return FALSE;
     }
     return write_hdr_policy(image, path, format, depth, transfer, white_nits, peak_nits, quality,
-        compression, lossless, policy, "none", 0, 0, max_cll, max_fall, source, -1, NULL, error);
+        compression, lossless, policy, measure_light, source, -1, NULL, error);
 }
 
 /** Retains mastering metadata from exactly the selected HEIF/AVIF item. */
 gboolean image_codec_direct_hdr_write_retaining_item_mastering(VipsImage *image, const char *path,
     const char *format, int depth, int transfer, double white_nits, double peak_nits, int quality,
     int compression, gboolean lossless, const char *policy, const char *source, int page,
-    int max_cll, int max_fall, GError **error)
+    gboolean measure_light, GError **error)
 {
     if (!source || page < 0) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
@@ -796,14 +744,14 @@ gboolean image_codec_direct_hdr_write_retaining_item_mastering(VipsImage *image,
         return FALSE;
     }
     return write_hdr_policy(image, path, format, depth, transfer, white_nits, peak_nits, quality,
-        compression, lossless, policy, "none", 0, 0, max_cll, max_fall, source, page, NULL, error);
+        compression, lossless, policy, measure_light, source, page, NULL, error);
 }
 
 /** Encodes with mastering bytes attached by the selected native frame decoder. */
 gboolean image_codec_direct_hdr_write_retaining_frame_mastering(VipsImage *image,
     const char *path, const char *format, int depth, int transfer, double white_nits,
     double peak_nits, int quality, int compression, gboolean lossless, const char *policy,
-    VipsImage *frame, int max_cll, int max_fall, GError **error)
+    VipsImage *frame, gboolean measure_light, GError **error)
 {
     if (!frame) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
@@ -811,7 +759,7 @@ gboolean image_codec_direct_hdr_write_retaining_frame_mastering(VipsImage *image
         return FALSE;
     }
     return write_hdr_policy(image, path, format, depth, transfer, white_nits, peak_nits, quality,
-        compression, lossless, policy, "none", 0, 0, max_cll, max_fall, NULL, -1, frame, error);
+        compression, lossless, policy, measure_light, NULL, -1, frame, error);
 }
 
 /** Preserves the original direct HDR writer entry point and strict policy. */
@@ -825,7 +773,7 @@ gboolean image_codec_direct_hdr_write(VipsImage *image, const char *path, const 
         return FALSE;
     }
     return image_codec_direct_hdr_write_policy(image, path, format, depth, transfer,
-        white_nits, peak_nits, quality, compression, FALSE, "reject", "none", 0, 0, 0, 0, error);
+        white_nits, peak_nits, quality, compression, FALSE, "reject", FALSE, error);
 }
 
 /** Reads an unsigned big-endian HDR metadata field. */

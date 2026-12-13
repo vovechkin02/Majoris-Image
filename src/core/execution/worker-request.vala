@@ -65,46 +65,129 @@ namespace ImageKit {
 #endif
     }
 
+    /** Input transport for conversion; non-export operations use the source default. */
+    internal enum WorkerInput {
+        /** Invalid transport token. */
+        INVALID,
+        /** Original image or private complete-document stream. */
+        SOURCE,
+        /** Canonical raster without retained descriptive metadata. */
+        RASTER,
+        /** Canonical raster with a sanitized editable metadata snapshot. */
+        EDITABLE_RASTER,
+        /** Fallback raster with the original source bound for metadata validation. */
+        FALLBACK_RASTER;
+
+        /** Parses the closed input transport token. */
+        internal static WorkerInput from_token (string token) {
+            switch (token) {
+                case "source":
+                    return SOURCE;
+                case "raster":
+                    return RASTER;
+                case "editable-raster":
+                    return EDITABLE_RASTER;
+                case "fallback-raster":
+                    return FALLBACK_RASTER;
+                default:
+                    return INVALID;
+            }
+        }
+
+#if !WORKER_PROCESS
+        /** Encodes the input transport for the request envelope. */
+        internal string token () {
+            switch (this) {
+                case SOURCE:
+                    return "source";
+                case RASTER:
+                    return "raster";
+                case EDITABLE_RASTER:
+                    return "editable-raster";
+                case FALLBACK_RASTER:
+                    return "fallback-raster";
+                default:
+                    return "";
+            }
+        }
+#endif
+    }
+
     /** Versioned request sent to the isolated image worker. */
     internal sealed class WorkerRequest : Object {
-        /** Wire versions: legacy 1, policies 2, selection 3, animation 4,
-         * HDR 5, retired geometry 6, extended sequence 7, extended HDR 8, collections 9,
-         * APNG range 10, source metadata 11, retired HLG source display 12,
-         * extended HEIF/AVIF collections 13, gain-map profiles 14,
-         * HLG-base gain maps 15, explicit ICC.2 environments 16,
-         * explicit ICC.2 visualization 18, retired authoring versions 17/19/20/21,
-         * and retired JPEG XL tone authoring 22. */
-        public int version { get; set; default = 1; }
-        /** Serialized rendering recipe applied by the worker. */
-        public RenderOptions transform { get; set; default = new RenderOptions (); }
-        /** Decoder options embedded in the worker request. */
-        public DecodeOptions options { get; set; default = new DecodeOptions (); }
-#if !CORE_WORKER_CLIENT && !WORKER_PROCESS
-        /** Private regression adapter used by protocol tests, never by production targets. */
-        internal ExportOptions export_options = new ExportOptions ();
-#endif
+        /** One current request schema shared by the exact-version Core and worker. */
+        internal const int CURRENT_VERSION = 32;
+        /** Current wire version; older and future envelopes are rejected. */
+        public int version { get; set; default = CURRENT_VERSION; }
+        /** Exact source geometry encoded explicitly in the worker request. */
+        internal RenderOptions transform = new RenderOptions ();
+        /** Owned decoder snapshot, shared by serialization and execution. */
+        internal DecodeOptions options = new DecodeOptions ();
         /** Typed processing request populated by the client or the wire decoder. */
         internal EncoderSettings processing_options = new EncoderSettings ();
-#if !CORE_WORKER_CLIENT
-        /** Independent typed decoder settings captured after wire validation. */
-        internal DecodeSettings processing_decode = new DecodeSettings ();
-#endif
         /** Explicit export selection: none, frame, page, animation, sequence, collection, or range. */
         public string export_selection { get; set; default = "none"; }
+        /** Conversion input transport, independent of the worker operation. */
+        public string input_kind { get; set; default = "source"; }
+        /** Requests the private selected-image manifest used by sequence staging. */
+        public bool stage_frame { get; set; default = false; }
+        /** Selects the HEIF container timing adapter rather than the generic adapter. */
+        public bool heif_timing { get; set; default = false; }
+
         /** Source URI used for thumbnail cache metadata. */
         public string thumbnail_uri { get; set; default = ""; }
         /** Source modification time recorded in thumbnail metadata. */
         public string thumbnail_mtime { get; set; default = ""; }
-        // Request-only hint, to skip scanning a floating-point file on each tile.
-        /** Internal worker hint indicating how HDR content should be interpreted. */
-        public int hdr_hint { get; set; default = -1; }
-
-        /** Requested frame count for sequence decoding; internal worker hint. */
-        public int sequence_frames { get; set; }
 
         /** Returns the typed selection represented by the existing wire property. */
         internal ExportSelection selection_mode () {
             return ExportSelection.from_token (export_selection);
+        }
+
+        /** Returns the validated conversion input transport. */
+        internal WorkerInput input_mode () {
+            return WorkerInput.from_token (input_kind);
+        }
+
+        /** Identifies complete staged documents that require assembly rather than decoding. */
+        internal bool is_complete_document () {
+            var selection = selection_mode ();
+            return selection == ExportSelection.ANIMATION || selection == ExportSelection.SEQUENCE ||
+                selection == ExportSelection.COLLECTION;
+        }
+
+        /** Identifies original-source conversions eligible for the decoder fallback path. */
+        internal bool allows_source_fallback (WorkerOperation operation) {
+            return operation.is_export () && input_mode () == WorkerInput.SOURCE &&
+                !is_complete_document () && selection_mode () != ExportSelection.RANGE && !stage_frame;
+        }
+
+        /** Checks operation, selection, transport and attachment compatibility before dispatch. */
+        internal void validate_route (WorkerOperation operation, bool metadata_bound) throws Error {
+            var input = input_mode ();
+            var selection = selection_mode ();
+            if (input == WorkerInput.INVALID || selection == ExportSelection.INVALID ||
+                operation == WorkerOperation.UNKNOWN) {
+                throw new IOError.INVALID_ARGUMENT ("Invalid worker route");
+            }
+            if (!operation.is_export ()) {
+                if (input != WorkerInput.SOURCE || selection != ExportSelection.NONE ||
+                    stage_frame || metadata_bound || (heif_timing && operation != WorkerOperation.FRAME_TIMING)) {
+                    throw new IOError.INVALID_ARGUMENT ("Conversion fields require an export operation");
+                }
+                return;
+            }
+            if (heif_timing || (input != WorkerInput.SOURCE && selection != ExportSelection.NONE) ||
+                (stage_frame && (input != WorkerInput.SOURCE ||
+                    (selection != ExportSelection.FRAME && selection != ExportSelection.PAGE)))) {
+                throw new ImageError.EXPORT ("Invalid conversion route");
+            }
+            var requires_metadata = input == WorkerInput.EDITABLE_RASTER || input == WorkerInput.FALLBACK_RASTER;
+            var accepts_staging = selection == ExportSelection.ANIMATION || selection == ExportSelection.SEQUENCE;
+            if ((requires_metadata && !metadata_bound) ||
+                (metadata_bound && !requires_metadata && !accepts_staging)) {
+                throw new ImageError.EXPORT ("Invalid conversion metadata attachment");
+            }
         }
 
 #if !WORKER_PROCESS
@@ -114,61 +197,27 @@ namespace ImageKit {
         }
 #endif
 
-        /** Identifies collections whose HDR policies cannot be ignored by older workers. */
+#if !CORE_WORKER_CLIENT
+        /** Identifies collections that carry independent static HDR metadata. */
         private bool uses_extended_collection (EncoderSettings encoding) {
             return selection_mode () == ExportSelection.COLLECTION &&
-                (encoding.requires_extended_hdr_protocol () ||
-                 encoding.retain_hdr_mastering);
+                (encoding.requires_extended_hdr_protocol () || encoding.retain_hdr_mastering);
         }
+#endif
 
 #if !WORKER_PROCESS
-        /** Encodes the current request, probe or recipe using its versioned JSON schema. */
+        /** Encodes the current request using its versioned JSON schema. */
         public string serialize () {
-#if CORE_WORKER_CLIENT
-            var encoding = processing_options;
-#else
-            var encoding = EncoderSettings.from_legacy (export_options);
-#endif
             var node = Json.gobject_serialize (this);
             var object = node.get_object ();
-            object.set_object_member ("export-options", encoding.serialize_fields ());
-            if (selection_mode () != ExportSelection.NONE) {
-                object.set_int_member ("version", selection_mode () == ExportSelection.ANIMATION ? 4 : 3);
-                object.set_string_member ("export-selection", export_selection);
-                object.get_object_member ("options").set_int_member ("page", options.page);
-            } else if (encoding.requires_policy_protocol ()) {
-                // Old workers reject version 2 instead of silently ignoring a new policy.
-                object.set_int_member ("version", 2);
-            }
-            if (encoding.requires_hdr_protocol ()) {
-                object.set_int_member ("version", 5);
-            }
-            if (selection_mode () == ExportSelection.SEQUENCE) {
-                object.set_int_member ("version", 7);
-            }
-            if (encoding.requires_extended_hdr_protocol ()) {
-                object.set_int_member ("version", 8);
-            }
-            if (selection_mode () == ExportSelection.COLLECTION) {
-                object.set_int_member ("version", 9);
-            }
-            if (selection_mode () == ExportSelection.RANGE) {
-                object.set_int_member ("version", 10);
-                object.set_int_member ("sequence-frames", sequence_frames);
-            }
-            if (encoding.retain_page_metadata || encoding.retain_hdr_mastering ||
-                uses_extended_collection (encoding)) {
-                object.set_int_member ("version", 11);
-            }
-            if (uses_extended_collection (encoding)) {
-                object.set_int_member ("version", 13);
-            }
-            if (encoding.uses_hlg_gain_map_profile ()) {
-                object.set_int_member ("version", 15);
-            } else if (encoding.uses_extended_gain_map_profile ()) {
-                object.set_int_member ("version", 14);
-            }
-            RenderOptions.translate_recipe (object.get_member ("transform"), true);
+            object.set_object_member ("export-options", processing_options.serialize_fields ());
+            object.set_int_member ("version", CURRENT_VERSION);
+            object.set_string_member ("export-selection", export_selection);
+            object.set_string_member ("input-kind", input_kind);
+            object.set_boolean_member ("stage-frame", stage_frame);
+            object.set_boolean_member ("heif-timing", heif_timing);
+            object.set_object_member ("options", options.serialize_fields ());
+            object.set_object_member ("transform", transform.serialize_fields ());
             return Json.to_string (node, false);
         }
 #endif
@@ -189,19 +238,25 @@ namespace ImageKit {
             // Validate retired extensions and the versioned envelope.
             var envelope = node.get_object ();
             var wire_version = envelope.has_member ("version") ? envelope.get_member ("version") : null;
-            var custom_wire = wire_version != null && wire_version.get_value_type () == typeof (int64) ?
-                wire_version.get_int () : 0;
-            var base_version = envelope.has_member ("base-version") ?
-                envelope.get_member ("base-version") : null;
+            if (wire_version == null || wire_version.get_value_type () != typeof (int64) ||
+                wire_version.get_int () != CURRENT_VERSION || envelope.has_member ("base-version")) {
+                throw new ImageError.DECODE ("Unsupported or retired worker request version");
+            }
+            var input_field = envelope.has_member ("input-kind") ? envelope.get_member ("input-kind") : null;
+            if (input_field == null || input_field.get_value_type () != typeof (string) ||
+                WorkerInput.from_token (input_field.get_string ()) == WorkerInput.INVALID) {
+                throw new ImageError.DECODE ("Invalid worker input transport");
+            }
+            foreach (var key in new string[] { "stage-frame", "heif-timing" }) {
+                var field = envelope.has_member (key) ? envelope.get_member (key) : null;
+                if (field == null || field.get_value_type () != typeof (bool)) {
+                    throw new ImageError.DECODE ("Invalid worker route flag: %s", key);
+                }
+            }
             var decoder_node = envelope.has_member ("options") ? envelope.get_member ("options") : null;
             var decoder_fields = decoder_node != null && decoder_node.get_node_type () ==
                 Json.NodeType.OBJECT ? decoder_node.get_object () : null;
-            var environment = decoder_fields != null && decoder_fields.has_member ("icc-environment") ?
-                decoder_fields.get_member ("icc-environment") : null;
-            var visualization = decoder_fields != null && decoder_fields.has_member ("icc-visualization-profile") ?
-                decoder_fields.get_member ("icc-visualization-profile") : null;
-            if (custom_wire == 17 || custom_wire == 19 || custom_wire == 20 ||
-                custom_wire == 21 || envelope.has_member ("pair-primaries") ||
+            if (envelope.has_member ("pair-primaries") ||
                 envelope.has_member ("pair-icc")) {
                 throw new ImageError.DECODE ("Independent HDR rendition authoring was retired");
             }
@@ -209,30 +264,27 @@ namespace ImageKit {
                 envelope.get_member ("export-options") : null;
             var encoder_fields = encoder_node != null && encoder_node.get_node_type () == Json.NodeType.OBJECT ?
                 encoder_node.get_object () : null;
-            if (custom_wire == 16 || custom_wire == 18 || environment != null || visualization != null ||
-                (decoder_fields != null && decoder_fields.has_member ("tone-mode"))) {
-                throw new ImageError.DECODE ("Legacy decode authoring fields were retired");
+            if (envelope.has_member ("hdr-hint") || envelope.has_member ("sequence-frames") ||
+                (encoder_fields != null && encoder_fields.has_member ("tone-mode"))) {
+                throw new ImageError.DECODE ("Retired worker request fields");
             }
-            if (custom_wire == 22 || base_version != null) {
-                throw new ImageError.DECODE ("JPEG XL tone authoring was retired");
+            var geometry = RenderOptions.deserialize_fields (envelope.has_member ("transform") ?
+                envelope.get_member ("transform") : null);
+            var selection_field = envelope.has_member ("export-selection") ?
+                envelope.get_member ("export-selection") : null;
+            if (encoder_fields == null || decoder_fields == null ||
+                selection_field == null || selection_field.get_value_type () != typeof (string)) {
+                throw new ImageError.DECODE ("Incomplete worker request envelope");
             }
-            if (envelope.has_member ("transform")) {
-                var recipe = envelope.get_member ("transform");
-                RenderOptions.reject_retired_adjustments (recipe);
-                RenderOptions.translate_recipe (recipe, false);
+            var decoding = DecodeOptions.deserialize_fields (decoder_fields);
+            var encoding = EncoderSettings.deserialize_fields (encoder_fields);
+            if (encoding.uses_conversion_policy () || encoding.range_mode () == ExportRangeMode.INVALID) {
+                throw new ImageError.DECODE ("Unresolved Core conversion policy");
             }
-            if (encoder_node != null && encoder_fields == null) {
-                throw new ImageError.DECODE ("Invalid encoder request object");
-            }
-            var encoding = new EncoderSettings ();
-            if (encoder_fields != null) {
-                encoding = EncoderSettings.deserialize_fields (encoder_fields);
-            }
-            // The outer GObject owns only the request envelope, not the typed encoder fields.
-            // Preserve the original JSON for the version-specific presence checks below.
+            // The outer GObject owns the envelope; decoder, encoder and geometry are typed separately.
             var outer = new Json.Object ();
             foreach (var key in envelope.get_members ()) {
-                if (key != "export-options") {
+                if (key != "export-options" && key != "transform" && key != "options") {
                     outer.set_member (key, envelope.get_member (key).copy ());
                 }
             }
@@ -243,108 +295,35 @@ namespace ImageKit {
                 throw new ImageError.DECODE ("Invalid decoder request");
             }
             request.processing_options = encoding;
-#if !WORKER_PROCESS
-            request.export_options = encoding.to_legacy ();
-#endif
-            if (request.selection_mode () == ExportSelection.INVALID ||
-                request.transform == null ||
-                request.version != (encoding.uses_hlg_gain_map_profile () ? 15 :
-                    encoding.uses_extended_gain_map_profile () ? 14 :
-                    request.uses_extended_collection (encoding) ? 13 :
-                    encoding.retain_page_metadata ||
-                    encoding.retain_hdr_mastering ? 11 :
-                    request.selection_mode () == ExportSelection.RANGE ? 10 :
-                    request.selection_mode () == ExportSelection.COLLECTION ? 9 :
-                    encoding.requires_extended_hdr_protocol () ? 8 :
-                    request.selection_mode () == ExportSelection.SEQUENCE ? 7 :
-                    encoding.requires_hdr_protocol () ? 5 :
-                    request.selection_mode () == ExportSelection.ANIMATION ? 4 :
-                    request.selection_mode () != ExportSelection.NONE ? 3 :
-                    encoding.requires_policy_protocol () ? 2 : 1) ||
-                request.options == null ||
-                request.options.page < 0 || request.options.page > 100000 ||
-                request.sequence_frames < 0 || request.sequence_frames > 10000 ||
-                request.hdr_hint < -1 || request.hdr_hint > 1) {
+            request.transform = geometry;
+            request.options = decoding;
+            if (request.selection_mode () == ExportSelection.INVALID) {
                 throw new ImageError.DECODE ("Invalid decoder request");
-            }
-            if (request.selection_mode () != ExportSelection.NONE) {
-                var root = node.get_object ();
-                var selection = root.has_member ("export-selection")
-                    ? root.get_member ("export-selection") : null;
-                var options_node = root.has_member ("options") ? root.get_member ("options") : null;
-                if (selection == null || selection.get_value_type () != typeof (string) ||
-                    options_node == null || options_node.get_node_type () != Json.NodeType.OBJECT) {
-                    throw new ImageError.DECODE ("Missing selected image request fields");
-                }
-                var fields = options_node.get_object ();
-                var index = fields.has_member ("page") ? fields.get_member ("page") : null;
-                if (index == null || index.get_value_type () != typeof (int64) ||
-                    index.get_int () != request.options.page) {
-                    throw new ImageError.DECODE ("Missing or invalid selected image index");
-                }
             }
             if ((request.selection_mode () == ExportSelection.ANIMATION ||
                 request.selection_mode () == ExportSelection.SEQUENCE ||
                 request.selection_mode () == ExportSelection.COLLECTION) &&
-                (request.options.page != 0 || request.sequence_frames != 0)) {
+                (request.options.page != 0 || request.options.sequence_frames != 0)) {
                 throw new ImageError.DECODE ("Invalid staged animation selection");
             }
-            if (request.version == 10) {
-                var root = node.get_object ();
-                var count = root.has_member ("sequence-frames") ?
-                    root.get_member ("sequence-frames") : null;
-                if (count == null || count.get_value_type () != typeof (int64) ||
-                    count.get_int () != request.sequence_frames || request.sequence_frames < 2 ||
-                    request.sequence_frames > EncoderFormat.MAX_INCREMENTAL_IMAGES ||
+            if (request.selection_mode () == ExportSelection.RANGE) {
+                if (request.options.sequence_frames < 2 ||
+                    request.options.sequence_frames > EncoderFormat.MAX_INCREMENTAL_IMAGES ||
                     request.options.page >= EncoderFormat.MAX_INCREMENTAL_IMAGES ||
-                    request.sequence_frames > EncoderFormat.MAX_INCREMENTAL_IMAGES -
+                    request.options.sequence_frames > EncoderFormat.MAX_INCREMENTAL_IMAGES -
                         request.options.page || encoding.requires_extended_hdr_protocol ()) {
                     throw new ImageError.DECODE ("Invalid APNG range request");
                 }
             }
-            if (request.version == 13 && (!(encoding.format in
+            if (request.uses_extended_collection (encoding) && (!(encoding.format in
                 new string[] { "heif", "avif" }) || encoding.retain_page_metadata)) {
                 throw new ImageError.DECODE ("Invalid extended HDR collection settings");
             }
-            if (encoding.requires_hdr_protocol ()) {
-                // JSON-GLib may default a missing property; require the complete HDR contract.
-                var root = node.get_object ();
-                var hdr_node = root.has_member ("export-options")
-                    ? root.get_member ("export-options") : null;
-                if (hdr_node == null || hdr_node.get_node_type () != Json.NodeType.OBJECT) {
-                    throw new ImageError.DECODE ("Missing HDR export options");
-                }
-                var fields = hdr_node.get_object ();
-                var value = fields.get_member ("hdr-representation");
-                if (value == null || value.get_node_type () != Json.NodeType.VALUE ||
-                    value.get_value_type () != typeof (string)) {
-                    throw new ImageError.DECODE ("Incomplete or invalid HDR export policy");
-                }
-            }
-            if (request.version == 14 || request.version == 15) {
-                if (!(request.selection_mode () in new ExportSelection[] {
-                    ExportSelection.NONE,
-                    ExportSelection.FRAME,
-                    ExportSelection.PAGE
-                }) ||
-                    request.sequence_frames != 0) {
-                    throw new ImageError.DECODE ("Invalid gain-map profile selection");
-                }
-                encoding.validate ();
-            }
-            if (request.version == 11 || request.version == 13 ||
-                encoding.retain_page_metadata ||
+            if (request.uses_extended_collection (encoding) || encoding.retain_page_metadata ||
                 encoding.retain_hdr_mastering) {
-                var fields = node.get_object ().get_object_member ("export-options");
-                foreach (var key in new string[] { "retain-page-metadata", "retain-hdr-mastering" }) {
-                    var value = fields.has_member (key) ? fields.get_member (key) : null;
-                    if (value == null || value.get_value_type () != typeof (bool)) {
-                        throw new ImageError.DECODE ("Missing source metadata retention policy");
-                    }
-                }
                 encoding.validate ();
                 if (request.selection_mode () == ExportSelection.RANGE || request.selection_mode () == ExportSelection.ANIMATION ||
-                    (request.selection_mode () == ExportSelection.COLLECTION && request.version != 13) ||
+                    (request.selection_mode () == ExportSelection.COLLECTION && !request.uses_extended_collection (encoding)) ||
                     (request.selection_mode () == ExportSelection.SEQUENCE &&
                         !encoding.retain_page_metadata &&
                         !(encoding.retain_hdr_mastering &&
@@ -354,23 +333,9 @@ namespace ImageKit {
                     throw new ImageError.DECODE ("Invalid source metadata selection");
                 }
             }
-            if (request.version == 8 || encoding.requires_extended_hdr_protocol ()) {
-                var fields = node.get_object ().get_object_member ("export-options");
-                foreach (var key in new string[] { "mastering-display",
-                    "mastering-min-nits", "mastering-max-nits", "max-cll-nits", "max-fall-nits" }) {
-                    var value = fields.has_member (key) ? fields.get_member (key) : null;
-                    var valid = value != null && (key == "mastering-display" ? value.get_value_type () == typeof (string) :
-                        value.get_value_type () == typeof (int64) ||
-                        (key.has_prefix ("mastering-") &&
-                         value.get_value_type () == typeof (double)));
-                    if (!valid) {
-                        throw new ImageError.DECODE ("Incomplete extended HDR export policy");
-                    }
-                }
+            if (encoding.requires_extended_hdr_protocol ()) {
                 encoding.validate ();
             }
-            request.transform.validate ();
-            request.processing_decode = DecodeSettings.from_legacy (request.options);
             return request;
         }
 #endif

@@ -8,6 +8,7 @@
 #include <png.h>
 #include <string.h>
 
+#include "../support/hdr-metadata-fixture.h"
 #include "collection-writer.h"
 #include "hdr-metadata.h"
 #include "heif-hdr-metadata.h"
@@ -17,7 +18,7 @@ static void test_mastering_conversion(void)
 {
     uint8_t mdcv[24], clli[8], actual[24];
     struct heif_mastering_display_colour_volume volume;
-    assert(image_codec_hdr_metadata_pack("display-p3", .0005, 1000, 800, 200,
+    assert(fixture_hdr_metadata_pack("display-p3", .0005, 1000, 800, 200,
                                          mdcv, clli));
     assert(image_codec_heif_pack_mastering(mdcv, &volume));
     assert(volume.display_primaries_x[0] == 13250);
@@ -41,7 +42,7 @@ static void test_metadata_attachment(void)
     uint8_t mdcv[24], clli[8], actual[24];
     assert(heif_image_create(2, 2, heif_colorspace_RGB,
                              heif_chroma_interleaved_RGB, &image).code == heif_error_Ok);
-    assert(image_codec_hdr_metadata_pack("rec2020", .0005, 1000, 800, 200, mdcv, clli));
+    assert(fixture_hdr_metadata_pack("rec2020", .0005, 1000, 800, 200, mdcv, clli));
     assert(image_codec_heif_set_hdr_metadata(image, mdcv, clli));
     assert(heif_image_has_content_light_level(image));
     heif_image_get_content_light_level(image, &light);
@@ -59,40 +60,29 @@ static void test_metadata_attachment(void)
 /** Verifies per-item mastering and content-light policy matching without encoder plugins. */
 static void test_item_policy(void)
 {
-    ImageHdrPngMetadata expected = {.has_mdcv = true, .has_clli = true};
-    assert(image_codec_hdr_metadata_pack("display-p3", .005, 1000, 800, 200,
-                                         expected.mdcv, expected.clli));
     for (int transfer = 16; transfer <= 18; transfer += 2) {
-        ImageHdrPngMetadata actual = expected;
-        actual.has_cicp = true;
+        ImageHdrPngMetadata actual = {.has_cicp = true, .has_mdcv = true};
         actual.cicp[0] = 9;
         actual.cicp[1] = transfer;
         actual.cicp[3] = 1;
-        assert(image_codec_hdr_match_item_metadata(&actual, &expected, transfer, false));
+        assert(fixture_hdr_metadata_pack("display-p3", .005, 1000, 0, 0,
+            actual.mdcv, actual.clli));
+        assert(image_codec_hdr_validate_staged_item(&actual, transfer, true));
+        assert(!image_codec_hdr_validate_staged_item(&actual, transfer, false));
         actual.cicp[2] = 1;
-        assert(!image_codec_hdr_match_item_metadata(&actual, &expected, transfer, false));
+        assert(!image_codec_hdr_validate_staged_item(&actual, transfer, true));
         actual.cicp[2] = 0;
-        actual.has_mdcv = false;
-        assert(!image_codec_hdr_match_item_metadata(&actual, &expected, transfer, false));
-        actual.has_mdcv = true;
-        actual.clli[3]++;
-        assert(!image_codec_hdr_match_item_metadata(&actual, &expected, transfer, false));
-        actual = expected;
-        actual.has_cicp = true;
-        actual.cicp[0] = 9;
-        actual.cicp[1] = transfer;
-        actual.cicp[3] = 1;
-        ImageHdrPngMetadata retained = {0};
-        assert(!image_codec_hdr_match_item_metadata(&actual, &retained, transfer, true));
+        actual.has_clli = true;
+        assert(!image_codec_hdr_validate_staged_item(&actual, transfer, true));
         actual.has_clli = false;
-        assert(image_codec_hdr_match_item_metadata(&actual, &retained, transfer, true));
         actual.has_mdcv = false;
-        assert(!image_codec_hdr_match_item_metadata(&actual, &retained, transfer, true));
+        assert(!image_codec_hdr_validate_staged_item(&actual, transfer, true));
+        assert(image_codec_hdr_validate_staged_item(&actual, transfer, false));
         actual.has_mdcv = true;
         memset(actual.mdcv, 0, sizeof(actual.mdcv));
-        assert(!image_codec_hdr_match_item_metadata(&actual, &retained, transfer, true));
-        assert(!image_codec_hdr_match_item_metadata(&actual, &retained, 13, true));
-        assert(!image_codec_hdr_match_item_metadata(NULL, &retained, transfer, true));
+        assert(!image_codec_hdr_validate_staged_item(&actual, transfer, true));
+        assert(!image_codec_hdr_validate_staged_item(&actual, 13, true));
+        assert(!image_codec_hdr_validate_staged_item(NULL, transfer, true));
     }
 }
 
@@ -138,7 +128,7 @@ static void stage_item(FILE *file, int transfer, bool bright, const uint8_t mast
     png_write_chunk(png, (const png_byte *)"mDCV", mastering, 24);
     if (stale_light) {
         uint8_t ignored[24], light[8];
-        assert(image_codec_hdr_metadata_pack("none", 0, 0, 800, 200, ignored, light));
+        assert(fixture_hdr_metadata_pack("none", 0, 0, 800, 200, ignored, light));
         png_write_chunk(png, (const png_byte *)"cLLI", light, 8);
     }
     uint8_t row[64 * 8];
@@ -167,9 +157,9 @@ static void test_measured_items(bool avif, int transfer)
     int fd = mkstemp(stage), output = mkstemp(target);
     assert(fd >= 0 && output >= 0 && !close(output));
     uint8_t mastering[2][24], ignored[8];
-    assert(image_codec_hdr_metadata_pack("display-p3", .005, 1000, 0, 0,
+    assert(fixture_hdr_metadata_pack("display-p3", .005, 1000, 0, 0,
         mastering[0], ignored));
-    assert(image_codec_hdr_metadata_pack("rec2020", .005, 4000, 0, 0,
+    assert(fixture_hdr_metadata_pack("rec2020", .005, 4000, 0, 0,
         mastering[1], ignored));
     FILE *file = fdopen(fd, "wb");
     assert(file);
@@ -179,11 +169,10 @@ static void test_measured_items(bool avif, int transfer)
     stage_item(file, transfer, false, mastering[0], false);
     stage_item(file, transfer, true, mastering[1], false);
     assert(!fclose(file));
-    ImageHdrPngMetadata policy = {0};
     CollectionInput input;
     assert(image_collection_open(&input, stage));
     assert(image_heif_collection_write(&input, target, avif, 10, transfer, 90,
-        &policy, true, true));
+        true, true));
     image_collection_close(&input);
     struct heif_context *context = heif_context_alloc();
     assert(context && heif_context_read_from_file(context, target, NULL).code == heif_error_Ok);
@@ -192,8 +181,8 @@ static void test_measured_items(bool avif, int transfer)
         uint8_t light[8];
         int peak = transfer == 16 ? 10000 : 1000;
         uint8_t expected[24];
-        assert(image_codec_hdr_metadata_pack("none", 0, 0, peak, peak, expected, light));
-        assert(image_codec_hdr_metadata_pack(index ? "rec2020" : "display-p3", .005,
+        assert(fixture_hdr_metadata_pack("none", 0, 0, peak, peak, expected, light));
+        assert(fixture_hdr_metadata_pack(index ? "rec2020" : "display-p3", .005,
             index ? 4000 : 1000, 0, 0, expected, ignored));
         assert(handle && image_codec_heif_verify_hdr_metadata(handle, expected,
             index ? light : NULL));
@@ -210,7 +199,7 @@ static void test_measured_items(bool avif, int transfer)
     assert(!fclose(file));
     assert(image_collection_open(&input, stage));
     assert(!image_heif_collection_write(&input, target, avif, 10, transfer, 90,
-        &policy, true, true));
+        true, true));
     image_collection_close(&input);
     assert(!unlink(stage) && !unlink(target));
 }

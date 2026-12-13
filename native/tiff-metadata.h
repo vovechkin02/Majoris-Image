@@ -10,8 +10,7 @@ bool image_tiff_copy_descriptive(TIFF *source, TIFF *target, bool retain);
 /** Verifies exact descriptive fields on two selected TIFF directories. */
 bool image_tiff_verify_descriptive(TIFF *source, TIFF *target, bool retain);
 /** Transfers only supported page-local descriptive metadata to a private single-page TIFF. */
-bool image_tiff_transfer_page_metadata(const char *source, unsigned page, const char *target,
-                                       const char *policy);
+bool image_tiff_transfer_page_metadata(const char *source, unsigned page, const char *target);
 /** Computes a bounded fingerprint of approved tags and the generated ICC profile. */
 bool image_tiff_metadata_crc(TIFF *image, uint32_t *result);
 /** Visits one bounded descriptive value with its stable TIFF tag number. */

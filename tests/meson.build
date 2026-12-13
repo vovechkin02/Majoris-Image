@@ -2,10 +2,11 @@ if get_option('tests')
   python = find_program('python3')
 
   test(
-    'Native allocator ownership policy',
+    'Source and release policy',
     python,
-    args: [meson.current_source_dir() / 'release/test_native_ownership.py'],
+    args: ['-m', 'unittest', 'discover', '-s', meson.current_source_dir() / 'release', '-p', 'test_*.py'],
     suite: 'unit',
+    timeout: 60,
   )
   # Enforce the repository's declaration-documentation contract in all test builds.
   test(
@@ -18,30 +19,6 @@ if get_option('tests')
     ],
     suite: 'unit',
   )
-  test(
-    'Performance baseline acceptance policy',
-    python,
-    args: [meson.current_source_dir() / 'release/test_compare_performance.py'],
-    suite: 'unit',
-  )
-  test(
-    'Extended viewer-memory diagnostic policy',
-    python,
-    args: [meson.current_source_dir() / 'release/test_memory_diagnostics.py'],
-    suite: 'unit',
-  )
-  test(
-    'GPU profiling subprocess safety policy',
-    python,
-    args: [meson.current_source_dir() / 'release/test_gpu_profiler.py'],
-    suite: 'unit',
-  )
-  test(
-    'RAW fixture and physical GPU preflight policy',
-    python,
-    args: [meson.current_source_dir() / 'release/test_platform_qualification.py'],
-    suite: 'unit',
-  )
   fs = import('fs')
   isolated = files('support/run_isolated.py')
   fixture_dir = meson.current_source_dir() / 'fixtures'
@@ -49,9 +26,6 @@ if get_option('tests')
   installed_viewer_source = files('release/test-installed-viewer.vala')
   installed_gainmap_source = files('release/test-installed-gainmap.vala')
   test_zlib = dependency('zlib')
-
-  # Deep codec regressions exercise implementation requests without installing that API.
-  subdir('private-core')
 
   # Packaging and installed consumers use the generated large.tiff in this directory.
   fixture_maker = executable('make-fixtures', 'support/make-fixtures.c', dependencies: native_api)

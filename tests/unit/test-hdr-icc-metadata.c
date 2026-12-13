@@ -10,9 +10,9 @@
 
 #include <tiffio.h>
 
+#include "../support/hdr-metadata-fixture.h"
 #include "hdr-icc-metadata.h"
 #include "sequence-writer.h"
-#include "tiff-layout.h"
 
 /** Reads one bounded network-order fixture field. */
 static uint32_t read32(const uint8_t *data)
@@ -82,7 +82,7 @@ static uint8_t *authored_profile(const uint8_t *source, size_t source_size,
 static void check_dictionary(const uint8_t *source, size_t size)
 {
     uint8_t mdcv[24], clli[8];
-    assert(image_codec_hdr_metadata_pack("display-p3", .0005, 1000, 800, 200, mdcv, clli));
+    assert(fixture_hdr_metadata_pack("display-p3", .0005, 1000, 800, 200, mdcv, clli));
     ImageHdrPngMetadata parsed;
     assert(image_hdr_icc_metadata_read(source, size, &parsed));
     assert(parsed.has_mdcv && parsed.has_clli && !memcmp(parsed.mdcv, mdcv, 24) &&
@@ -137,7 +137,7 @@ static void stage_page(FILE *file, const char *path)
 }
 
 /** Exercises actual TIFF layouts and assembly with distinct page-local ICC metadata. */
-static void check_collection(const uint8_t *source, size_t size, const char *layout)
+static void check_collection(const uint8_t *source, size_t size)
 {
     char first[] = "/tmp/image-tiff-hdr-first-XXXXXX";
     char second[] = "/tmp/image-tiff-hdr-second-XXXXXX";
@@ -160,7 +160,7 @@ static void check_collection(const uint8_t *source, size_t size, const char *lay
     const char *paths[] = {first, second};
     uint8_t expected_mdcv[2][24], expected_clli[2][8];
     for (unsigned page = 0; page < 2; page++) {
-        assert(image_codec_hdr_metadata_pack(page ? "rec2020" : "display-p3", .0005,
+        assert(fixture_hdr_metadata_pack(page ? "rec2020" : "display-p3", .0005,
             page ? 4000 : 1000, page ? 1200 : 800, page ? 400 : 200,
             expected_mdcv[page], expected_clli[page]));
         size_t profile_size;
@@ -170,13 +170,25 @@ static void check_collection(const uint8_t *source, size_t size, const char *lay
         for (unsigned i = 0; i < sizeof(pixels) / sizeof(pixels[0]); i++) {
             pixels[i] = (uint16_t)(16000 + page * 16000);
         }
-        assert(image_tiff_write_layout(paths[page], 4, 4, 3, 16, pixels, layout,
-            profile, (uint32_t)profile_size));
+        TIFF *fixture = TIFFOpen(paths[page], "w");
+        assert(fixture && TIFFSetField(fixture, TIFFTAG_IMAGEWIDTH, 4) &&
+            TIFFSetField(fixture, TIFFTAG_IMAGELENGTH, 4) &&
+            TIFFSetField(fixture, TIFFTAG_SAMPLESPERPIXEL, 3) &&
+            TIFFSetField(fixture, TIFFTAG_BITSPERSAMPLE, 16) &&
+            TIFFSetField(fixture, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_RGB) &&
+            TIFFSetField(fixture, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG) &&
+            TIFFSetField(fixture, TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT) &&
+            TIFFSetField(fixture, TIFFTAG_ROWSPERSTRIP, 4) &&
+            TIFFSetField(fixture, TIFFTAG_ICCPROFILE, (uint32_t)profile_size, profile));
+        for (unsigned row = 0; row < 4; row++) {
+            assert(TIFFWriteScanline(fixture, pixels + row * 12, row, 0) == 1);
+        }
+        TIFFClose(fixture);
         g_free(profile);
         stage_page(stream, paths[page]);
     }
     assert(!fclose(stream));
-    assert(image_sequence_write(stage, output, "tiff", 16, 16, 90, true, layout));
+    assert(image_sequence_write(stage, output, "tiff", 16, 16, 90, true, "deflate"));
     TIFF *file = TIFFOpen(output, "r");
     assert(file);
     for (unsigned page = 0; page < 2; page++) {
@@ -201,8 +213,7 @@ int main(int argc, char **argv)
     size_t size;
     uint8_t *source = read_file(argv[1], &size);
     check_dictionary(source, size);
-    check_collection(source, size, "planar");
-    check_collection(source, size, "tiled");
+    check_collection(source, size);
     g_free(source);
     puts("Registered ICC HDR dictionary and independent TIFF pages: passed");
     return 0;

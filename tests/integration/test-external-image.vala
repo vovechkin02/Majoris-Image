@@ -14,7 +14,6 @@ private async void verify (string[] args) throws Error {
     var source = new ImageSource (File.new_for_path (args[1]));
     var options = new DecodeOptions ();
     options.preview_size = 128;
-    options.raw_preview_first = false;
     var document = yield decoder.open (source, options);
     assert (document.mime_type == args[2]);
     assert (document.width == int.parse (args[3]) && document.height == int.parse (args[4]));
@@ -39,7 +38,7 @@ private async void verify (string[] args) throws Error {
     var destination = File.new_for_path (Path.build_filename (Environment.get_tmp_dir (),
         "external-crop." + format));
     try {
-        yield crop.export_to (destination, settings);
+        yield new ImageConverter ().convert_crop (crop, destination, settings);
         var result = yield decoder.open (new ImageSource (destination));
         assert (result.width == width && result.height == height && result.hdr == document.hdr);
         assert (!document.has_alpha || result.has_alpha);

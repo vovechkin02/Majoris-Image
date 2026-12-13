@@ -51,18 +51,6 @@ typedef enum {
 bool image_presentation_convert_rgba(const void *input, void *output, size_t size,
     ImagePresentationEncoding encoding, ImageHdrCanceled canceled, void *data);
 
-/** Tone-mapping modes matching the worker's documented luminance curve. */
-typedef enum {
-    IMAGE_TONE_AUTOMATIC = 0,
-    IMAGE_TONE_HIGHLIGHTS = 1,
-    IMAGE_TONE_BRIGHT = 2
-} ImagePresentationTone;
-
-/** Converts original HDR samples using the selected luminance placement for SDR targets. */
-bool image_presentation_convert_with_tone(const void *input, void *output, size_t size,
-    ImagePresentationEncoding encoding, ImagePresentationTone tone,
-    ImageHdrCanceled canceled, void *data);
-
 /** Recognizes D65 Display P3 encoding chromaticities. */
 bool image_hdr_matches_p3(const int32_t coordinates[8]);
 

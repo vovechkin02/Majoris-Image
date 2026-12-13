@@ -51,13 +51,13 @@ static uint64_t fingerprint(const void *pixels, size_t size)
 
 /** Times the complete conversion and rejects changes between repeated output samples. */
 static bool measure(const float *input, float *output, size_t size,
-    ImagePresentationEncoding encoding, ImagePresentationTone tone)
+    ImagePresentationEncoding encoding)
 {
     uint64_t expected = 0;
     for (unsigned sample = 0; sample < SAMPLES; sample++) {
         double began = seconds();
-        if (began < 0 || !image_presentation_convert_with_tone(input, output, size,
-            encoding, tone, NULL, NULL)) {
+        if (began < 0 || !image_presentation_convert_rgba(input, output, size,
+            encoding, NULL, NULL)) {
             return false;
         }
         double ended = seconds();
@@ -70,13 +70,13 @@ static bool measure(const float *input, float *output, size_t size,
         } else if (hash != expected) {
             return false;
         }
-        printf("%d %d %u %.9f %016" PRIx64 "\n", encoding, tone, sample,
+        printf("%d %d %u %.9f %016" PRIx64 "\n", encoding, 0, sample,
             ended - began, hash);
     }
     return true;
 }
 
-/** Exercises every color encoding and every target-gamut tone-mapping mode. */
+/** Exercises every ordinary color encoding. */
 static bool run_benchmarks(void)
 {
     const size_t count = (size_t)WIDTH * HEIGHT;
@@ -88,11 +88,7 @@ static bool run_benchmarks(void)
         fill_samples(input, count);
         for (int encoding = IMAGE_PRESENTATION_PQ;
             success && encoding <= IMAGE_PRESENTATION_HLG_TONE_MAPPED; encoding++) {
-            int last_tone = encoding >= IMAGE_PRESENTATION_P3_TONE_MAPPED ?
-                IMAGE_TONE_BRIGHT : IMAGE_TONE_AUTOMATIC;
-            for (int tone = IMAGE_TONE_AUTOMATIC; success && tone <= last_tone; tone++) {
-                success = measure(input, output, size, encoding, tone);
-            }
+            success = measure(input, output, size, encoding);
         }
     }
     g_free(input);

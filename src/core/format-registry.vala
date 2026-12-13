@@ -31,168 +31,236 @@ namespace ImageKit {
         /** Installed output modes, never inferred from reader capabilities. */
         public OutputCapability capabilities { get; construct; }
 
-        /** Whether ordinary HDR conversion is installed, not merely a specialist representation. */
-        private bool ordinary_hdr;
-        /** Installed ordinary still precisions for SDR. */
-        private SampleDepth[] sdr_depths = {};
-        /** Installed ordinary still precisions across automatic HDR representations. */
-        private SampleDepth[] hdr_depths = {};
-        /** Installed ordinary SDR compression methods. */
-        private CompressionMethod[] sdr_methods = {};
-        /** Installed ordinary HDR compression methods. */
-        private CompressionMethod[] hdr_methods = {};
-        /** Installed direct HDR animation support. */
-        private bool hdr_animation;
-        /** Installed SDR collection support. */
-        private bool sdr_pages;
-        /** Installed HDR collection support. */
-        private bool hdr_pages;
+        /** Installed facts shared by all mode and parameter queries. */
+        private EncoderAvailability? installed;
 
         /** Whether the ordinary still conversion path is installed for the given output range. */
         public bool supports_still (bool hdr) {
-            return hdr ? ordinary_hdr : (capabilities & OutputCapability.SDR) != 0;
+            if (installed == null) {
+                return false;
+            }
+            return hdr ? installed.hdr || installed.direct_hdr : installed.sdr;
         }
 
         /** Returns installed ordinary still sample depths, including automatic negotiation. */
         public SampleDepth[] supported_sample_depths (bool hdr) {
+            if (installed == null || !supports_still (hdr)) {
+                return {};
+            }
+            var descriptor = installed.format;
             SampleDepth[] result = {};
-            unowned SampleDepth[] depths = hdr ? hdr_depths : sdr_depths;
-            foreach (var depth in depths) {
-                result += depth;
+            foreach (var depth in descriptor.supported_sample_depths (hdr)) {
+                if (depth == SampleDepth.AUTOMATIC || !hdr ||
+                    (installed.hdr && (int) depth in descriptor.hdr_depths) ||
+                    (installed.direct_hdr && (int) depth in descriptor.direct_depths ())) {
+                    result += depth;
+                }
             }
             return result;
         }
 
         /** Returns installed ordinary still compression policies for the selected range. */
         public CompressionPolicy[] supported_compression_policies (bool hdr) {
-            return supports_still (hdr) ? new ConversionOptions (format).supported_compression_policies (hdr) :
-                new CompressionPolicy[] {};
+            if (installed == null || !supports_still (hdr)) {
+                return {};
+            }
+            return installed.format.supported_compression_policies (hdr);
         }
 
         /** Whether ordinary lossy quality is applicable to an installed still output. */
         public bool supports_quality (bool hdr) {
-            return supports_still (hdr) && new ConversionOptions (format).supports_quality ();
+            return installed != null && supports_still (hdr) && installed.format.supports_quality ();
         }
 
         /** Whether an installed still encoder exposes an explicit ordinary compression level. */
         public bool supports_compression_level (bool hdr) {
-            return supports_still (hdr) && new ConversionOptions (format).supports_compression_level ();
+            return installed != null && supports_still (hdr) && installed.format.supports_compression_level ();
         }
 
         /** Lists installed ordinary compression methods; source-dependent constraints still apply. */
         public CompressionMethod[] supported_compression_methods (bool hdr) {
+            if (installed == null || !supports_still (hdr)) {
+                return {};
+            }
+            var descriptor = installed.format;
             CompressionMethod[] result = {};
-            unowned CompressionMethod[] methods = hdr ? hdr_methods : sdr_methods;
-            foreach (var method in methods) {
-                result += method;
+            foreach (var method in descriptor.supported_compression_methods (hdr)) {
+                var token = descriptor.compression_token (method);
+                if (token == null || installed.supports_compression (token)) {
+                    result += method;
+                }
             }
             return result;
         }
 
         /** Whether complete animation conversion is installed for the selected range. */
         public bool supports_animation (bool hdr) {
-            return hdr ? hdr_animation : (capabilities & OutputCapability.ANIMATION) != 0;
+            return installed != null && installed.supports_container (false, hdr);
         }
 
         /** Whether complete independent-page conversion is installed for the selected range. */
         public bool supports_multipage (bool hdr) {
-            return hdr ? hdr_pages : sdr_pages;
+            return installed != null && installed.supports_container (true, hdr);
         }
 
-        /** Creates a read-only output snapshot from validated encoder facts. */
-        internal OutputFormatInfo (EncoderFormat descriptor, OutputCapability capabilities,
-                                   Json.Object entry) {
-            Object (format: descriptor.kind, extension: descriptor.extension,
-                mime_type: descriptor.mime, capabilities: capabilities);
-            ordinary_hdr = (capabilities & OutputCapability.HDR) != 0;
-            if (format in new ImageFormat[] { ImageFormat.PNG, ImageFormat.HEIF, ImageFormat.AVIF }) {
-                ordinary_hdr = (capabilities & OutputCapability.DIRECT_HDR) != 0;
-            }
-            var options = new ConversionOptions (format);
-            if (supports_still (false)) {
-                sdr_depths = read_depths (options.supported_sample_depths (false), entry.get_object_member ("sdr"));
-            }
-            if (supports_still (true)) {
-                var representations = entry.get_object_member ("hdr-representations");
-                var requested = options.supported_sample_depths (true);
-                if (format == ImageFormat.PNG || format == ImageFormat.HEIF || format == ImageFormat.AVIF) {
-                    hdr_depths = read_depths (requested, representations.get_object_member ("pq"));
-                } else {
-                    hdr_depths = read_depths (requested, entry.get_object_member ("hdr"));
-                    if ((capabilities & OutputCapability.DIRECT_HDR) != 0) {
-                        foreach (var depth in read_depths (requested, representations.get_object_member ("pq"))) {
-                            if (!(depth in hdr_depths)) {
-                                hdr_depths += depth;
-                            }
-                        }
-                    }
-                }
-            }
-            if (supports_still (false)) {
-                sdr_methods = read_methods (options, entry.get_object_member ("sdr"));
-            }
-            if (supports_still (true)) {
-                hdr_methods = read_methods (options, entry.get_object_member ("hdr"));
-            }
-            var animation = entry.get_object_member ("animation");
-            var pages = entry.get_object_member ("multipage");
-            hdr_animation = animation.get_boolean_member_with_default ("direct-hdr-available", false);
-            sdr_pages = pages.get_boolean_member_with_default ("sdr-available", false);
-            hdr_pages = pages.get_boolean_member_with_default ("hdr-available", false);
+        /** Creates a read-only output snapshot directly from validated encoder facts. */
+        internal OutputFormatInfo (EncoderAvailability facts) {
+            Object (format: facts.format.kind, extension: facts.format.extension,
+                mime_type: facts.format.mime, capabilities: describe_capabilities (facts));
+            installed = facts;
         }
 
-        /** Maps ordinary method choices to the existing validated catalog tokens. */
-        private static CompressionMethod[] read_methods (ConversionOptions options, Json.Object mode) {
-            CompressionMethod[] result = { CompressionMethod.AUTOMATIC };
-            var tokens = mode.get_array_member ("compression-options");
-            var candidate = options.snapshot ();
-            foreach (var method in options.supported_compression_methods ()) {
-                if (method == CompressionMethod.AUTOMATIC) {
-                    continue;
-                }
-                candidate.compression_method = method;
-                try {
-                    var token = candidate.to_encoder_options ().compression;
-                    for (uint index = 0; index < tokens.get_length (); index++) {
-                        if (tokens.get_string_element (index) == token) {
-                            result += method;
-                            break;
-                        }
-                    }
-                } catch (ImageError.EXPORT error) {
-                    // This ordinary method has no usable private encoding selector.
-                } catch (Error error) {
-                    // The catalog contains only registered descriptors; fail closed.
+        /** Projects installed modes without serializing descriptor policy into another catalog. */
+        private static OutputCapability describe_capabilities (EncoderAvailability facts) {
+            var capabilities = OutputCapability.NONE;
+            if (facts.sdr) {
+                capabilities |= OutputCapability.SDR;
+                if (facts.format.supports_alpha (false)) {
+                    capabilities |= OutputCapability.SDR_ALPHA;
                 }
             }
-            return result;
-        }
-
-        /** Intersects ordinary precisions with validated installed mode facts. */
-        private static SampleDepth[] read_depths (SampleDepth[] ordinary, Json.Object mode) {
-            SampleDepth[] result = {};
-            if (!mode.get_boolean_member_with_default ("available", false)) {
-                return result;
-            }
-            var depths = mode.get_array_member ("bit-depths");
-            foreach (var depth in ordinary) {
-                if (depth == SampleDepth.AUTOMATIC) {
-                    result += depth;
-                    continue;
-                }
-                for (uint index = 0; index < depths.get_length (); index++) {
-                    if (depths.get_int_element (index) == (int) depth) {
-                        result += depth;
-                        break;
-                    }
+            if (facts.hdr) {
+                capabilities |= OutputCapability.HDR;
+                if (facts.format.uses_gain_map ()) {
+                    capabilities |= OutputCapability.GAIN_MAP;
                 }
             }
-            return result;
+            if (facts.direct_hdr) {
+                capabilities |= OutputCapability.HDR | OutputCapability.DIRECT_HDR;
+            }
+            if (facts.animation) {
+                capabilities |= OutputCapability.ANIMATION;
+            }
+            if (facts.multipage) {
+                capabilities |= OutputCapability.MULTIPAGE;
+            }
+            return capabilities;
         }
     }
 
     /** Typed format discovery using the shared encoder policy and installed sandboxed codecs. */
     public sealed class FormatRegistry : Object {
+        /** Plans the same policy used by export without accessing a destination or publishing data. */
+        public ConversionPlan plan (ImageDocument document, ConversionOptions options,
+                                    ConversionScope scope = ConversionScope.SELECTED) throws Error {
+            return plan_settings (document, options.to_encoder_options (), scope);
+        }
+
+        /** Returns precisions accepted by the actual source-dependent conversion planner. */
+        public SampleDepth[] supported_sample_depths (ImageDocument document, ConversionOptions options,
+                                                      ConversionScope scope = ConversionScope.SELECTED)
+                                                      throws Error {
+            var candidate = options.snapshot ();
+            SampleDepth[] result = {};
+            foreach (var depth in new SampleDepth[] { SampleDepth.AUTOMATIC, SampleDepth.BIT_1,
+                SampleDepth.BIT_8, SampleDepth.BIT_10, SampleDepth.BIT_12, SampleDepth.BIT_16,
+                SampleDepth.BIT_32 }) {
+                candidate.sample_depth = depth;
+                try {
+                    var planned = plan (document, candidate, scope);
+                    if (depth == SampleDepth.AUTOMATIC || planned.sample_depth == depth) {
+                        result += depth;
+                    }
+                } catch (ImageError.EXPORT error) {
+                    // This precision is incompatible with the selected source and options.
+                }
+            }
+            return result;
+        }
+
+        /** Lists compression methods accepted by the actual source and selection policy. */
+        public CompressionMethod[] supported_compression_methods (ImageDocument document,
+            ConversionOptions options, ConversionScope scope = ConversionScope.SELECTED) throws Error {
+            var candidate = options.snapshot ();
+            CompressionMethod[] result = {};
+            foreach (var method in EncoderFormat.lookup_format (options.format).supported_compression_methods ()) {
+                candidate.compression_method = method;
+                if (accepts_plan (document, candidate, scope)) {
+                    result += method;
+                }
+            }
+            return result;
+        }
+
+        /** Lists ordinary compression policies accepted by the source and selection policy. */
+        public CompressionPolicy[] supported_compression_policies (ImageDocument document,
+            ConversionOptions options, ConversionScope scope = ConversionScope.SELECTED) throws Error {
+            var candidate = options.snapshot ();
+            CompressionPolicy[] result = {};
+            foreach (var policy in new CompressionPolicy[] { CompressionPolicy.AUTOMATIC,
+                CompressionPolicy.LOSSLESS, CompressionPolicy.LOSSY }) {
+                candidate.compression = policy;
+                if (accepts_plan (document, candidate, scope)) {
+                    result += policy;
+                }
+            }
+            return result;
+        }
+
+        /** Reports whether explicit lossy quality applies to the selected conversion policy. */
+        public bool supports_quality (ImageDocument document, ConversionOptions options,
+                                      ConversionScope scope = ConversionScope.SELECTED) throws Error {
+            if (!EncoderFormat.lookup_format (options.format).supports_quality ()) {
+                return false;
+            }
+            var candidate = options.snapshot ();
+            candidate.quality = 75;
+            return accepts_plan (document, candidate, scope);
+        }
+
+        /** Lists standard color spaces accepted by the source and selection policy. */
+        public ConversionColorSpace[] supported_color_spaces (ImageDocument document,
+            ConversionOptions options, ConversionScope scope = ConversionScope.SELECTED) throws Error {
+            var candidate = options.snapshot ();
+            ConversionColorSpace[] result = {};
+            foreach (var space in new ConversionColorSpace[] { ConversionColorSpace.SOURCE,
+                ConversionColorSpace.SRGB }) {
+                candidate.color_space = space;
+                if (accepts_plan (document, candidate, scope)) {
+                    result += space;
+                }
+            }
+            return result;
+        }
+
+        /** Tests one policy without hiding source corruption, unsupported decoding, or argument errors. */
+        private bool accepts_plan (ImageDocument document, ConversionOptions options,
+                                   ConversionScope scope) throws Error {
+            try {
+                plan (document, options, scope);
+                return true;
+            } catch (ImageError.EXPORT error) {
+                return false;
+            }
+        }
+
+        /** Shares the source-dependent policy between planning and precision discovery. */
+        private ConversionPlan plan_settings (ImageDocument document, EncoderSettings settings,
+                                              ConversionScope scope) throws Error {
+            var encoder = new EncoderRegistry ();
+            if (document.timed_sequence && !document.animated) {
+                throw new ImageError.UNSUPPORTED ("The decoder exposes only a sequence preview");
+            }
+            EncoderSettings planned;
+            switch (scope) {
+                case ConversionScope.SELECTED:
+                    planned = encoder.plan_conversion_typed (document, settings);
+                    break;
+                case ConversionScope.COMPLETE:
+                    planned = encoder.plan_complete_document_typed (document, settings);
+                    break;
+                default:
+                    throw new IOError.INVALID_ARGUMENT ("Invalid conversion scope");
+            }
+            var descriptor = planned.descriptor ();
+            var range = planned.output_hdr () ? ImageDynamicRange.HDR :
+                ImageDynamicRange.SDR;
+            var count = scope == ConversionScope.COMPLETE ?
+                (document.animated ? document.frame_count : document.page_count) : 1;
+            return new ConversionPlan (descriptor.kind, range, (SampleDepth) planned.bit_depth,
+                scope, count);
+        }
+
         /** Returns every defined output format in stable catalog order, without worker access. */
         public ImageFormat[] output_formats () {
             var descriptors = EncoderFormat.all ();
@@ -217,54 +285,14 @@ namespace ImageKit {
         /** Queries every output format, including unavailable modes, using validated worker facts. */
         public async OutputFormatInfo[] installed_outputs (Cancellable? cancel = null) throws Error {
             var stop = cancel ?? new Cancellable ();
-            var response = yield new EncoderRegistry ().installed_encoders (stop);
+            var catalog = yield new EncoderRegistry ().installed_encoders (stop);
             stop.set_error_if_cancelled ();
-            return read_outputs (response);
-        }
-
-        /** Projects the validated, locally generated ABI 5 catalog into ordinary typed modes. */
-        private static OutputFormatInfo[] read_outputs (string response) throws Error {
-            var parser = new Json.Parser ();
-            parser.load_from_data (response);
-            var catalog = parser.get_root ().get_object ();
-            var entries = catalog.get_array_member ("encoders");
-            var descriptors = EncoderFormat.all ();
-            var result = new OutputFormatInfo[descriptors.length];
-            for (var index = 0; index < descriptors.length; index++) {
-                var entry = entries.get_object_element (index);
-                var capabilities = OutputCapability.NONE;
-                var sdr = entry.get_object_member ("sdr");
-                if (sdr.get_boolean_member ("available")) {
-                    capabilities |= OutputCapability.SDR;
-                    if (sdr.get_boolean_member ("continuous-alpha")) {
-                        capabilities |= OutputCapability.SDR_ALPHA;
-                    }
-                }
-                if (entry.get_object_member ("hdr").get_boolean_member ("available")) {
-                    capabilities |= OutputCapability.HDR;
-                }
-                var representations = entry.get_object_member ("hdr-representations");
-                if (available (representations, "pq") || available (representations, "hlg")) {
-                    capabilities |= OutputCapability.HDR | OutputCapability.DIRECT_HDR;
-                }
-                if (available (representations, "gain-map")) {
-                    capabilities |= OutputCapability.HDR | OutputCapability.GAIN_MAP;
-                }
-                if (available (entry, "animation")) {
-                    capabilities |= OutputCapability.ANIMATION;
-                }
-                if (available (entry, "multipage")) {
-                    capabilities |= OutputCapability.MULTIPAGE;
-                }
-                result[index] = new OutputFormatInfo (descriptors[index], capabilities, entry);
+            var entries = catalog.entries ();
+            var result = new OutputFormatInfo[entries.length];
+            for (var index = 0; index < entries.length; index++) {
+                result[index] = new OutputFormatInfo (entries[index]);
             }
             return result;
-        }
-
-        /** Reads optional representation objects from the locally generated encoder catalog. */
-        private static bool available (Json.Object object, string key) {
-            return object.has_member (key) &&
-                object.get_object_member (key).get_boolean_member ("available");
         }
     }
 }

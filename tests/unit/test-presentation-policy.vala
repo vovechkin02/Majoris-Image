@@ -2,7 +2,7 @@ using ImageKit;
 
 int main () {
     PresentationPolicy[] policies = {
-        PresentationPolicy.AUTOMATIC, PresentationPolicy.SDR, PresentationPolicy.HDR_PREFERRED
+        PresentationPolicy.AUTOMATIC, PresentationPolicy.SDR
     };
     DisplayCapability[] outputs = { DisplayCapability.UNREALIZED, DisplayCapability.SDR,
         DisplayCapability.VERIFIED_HDR, DisplayCapability.UNKNOWN, DisplayCapability.PREFERRED_PQ,
@@ -27,8 +27,7 @@ int main () {
                 continue;
             }
             assert (hdr.tone_map && !hdr.hdr_texture);
-            assert (hdr.status == (policy == PresentationPolicy.HDR_PREFERRED ?
-                PresentationStatus.HDR_UNAVAILABLE : PresentationStatus.SDR_TONE_MAPPED));
+            assert (hdr.status == PresentationStatus.SDR_TONE_MAPPED);
         }
     }
     var pq = Presentation.choose (PresentationPolicy.AUTOMATIC, true,

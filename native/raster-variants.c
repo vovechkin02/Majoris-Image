@@ -76,244 +76,12 @@ bool image_raster_configure_dds(MagickWand *wand, const char *compression)
         MagickSetOption(wand, "dds:mipmaps", "0") != MagickFalse;
 }
 
-/** Returns the legacy FourCC for one supported BC format. */
-static const char *dds_fourcc(const char *compression)
-{
-    if (!strcmp(compression, "dxt1")) {
-        return "DXT1";
-    }
-    if (!strcmp(compression, "dxt3")) {
-        return "DXT3";
-    }
-    if (!strcmp(compression, "dxt5")) {
-        return "DXT5";
-    }
-    return NULL;
-}
-
-/** Validates the exact legacy header and the single-level block payload size. */
-static bool verify_dds(const uint8_t *header, size_t length, uint32_t width, uint32_t height,
-                       const char *compression)
-{
-    const char *fourcc = dds_fourcc(compression);
-    if (!fourcc || length < 128 || !width || !height ||
-        (uint64_t)width * height > 32ULL * 1024 * 1024) {
-        return false;
-    }
-    uint64_t payload = ((uint64_t)width + 3) / 4 * (((uint64_t)height + 3) / 4) *
-        (!strcmp(compression, "dxt1") ? 8 : 16);
-    return length == 128 + payload && !memcmp(header, "DDS ", 4) &&
-        image_read_le32(header + 4) == 124 && image_read_le32(header + 12) == height &&
-        image_read_le32(header + 16) == width && image_read_le32(header + 28) <= 1 &&
-        image_read_le32(header + 76) == 32 && (image_read_le32(header + 80) & 4) &&
-        !memcmp(header + 84, fourcc, 4) && !image_read_le32(header + 112);
-}
-
-/** Verifies compressed output before it can be published by the host. */
-bool image_raster_verify_dds(const char *path, uint32_t width, uint32_t height,
-                             const char *compression)
-{
-    FILE *file = fopen(path, "rb");
-    if (!file) {
-        return false;
-    }
-    uint8_t header[128];
-    bool valid = fread(header, 1, sizeof(header), file) == sizeof(header) &&
-        !fseek(file, 0, SEEK_END);
-    long length = valid ? ftell(file) : -1;
-    fclose(file);
-    return length >= 128 && verify_dds(header, (size_t)length, width, height, compression);
-}
-
-/** Substitutes exact four-bit explicit alpha while retaining compatible BC3 color blocks. */
-static bool convert_bc2_alpha(MagickWand *wand, uint8_t *blob, size_t width, size_t height)
-{
-    uint8_t *rows = g_try_malloc(width * 4);
-    if (!rows) {
-        return false;
-    }
-    bool valid = true;
-    size_t blocks_wide = (width + 3) / 4;
-    for (size_t y = 0; valid && y < height; y += 4) {
-        size_t row_count = height - y < 4 ? height - y : 4;
-        valid = MagickExportImagePixels(wand, 0, (ssize_t)y, width, row_count,
-                                        "A", CharPixel, rows) != MagickFalse;
-        for (size_t block = 0; valid && block < blocks_wide; block++) {
-            uint8_t *alpha = blob + 128 + ((y / 4) * blocks_wide + block) * 16;
-            memset(alpha, 0, 8);
-            for (size_t row = 0; row < 4; row++) {
-                size_t source_row = row < row_count ? row : row_count - 1;
-                for (size_t column = 0; column < 4; column++) {
-                    size_t x = block * 4 + column;
-                    size_t source_x = x < width ? x : width - 1;
-                    unsigned value = (rows[source_row * width + source_x] * 15U + 127) / 255;
-                    size_t sample = row * 4 + column;
-                    alpha[sample / 2] |= (uint8_t)(value << (4 * (sample % 2)));
-                }
-            }
-        }
-    }
-    g_free(rows);
-    if (valid) {
-        memcpy(blob + 84, "DXT3", 4);
-    }
-    return valid;
-}
-
-/** Encodes one bounded legacy DDS blob, owned by Magick's allocation API. */
-static uint8_t *encode_dds_blob(MagickWand *wand, const char *compression, size_t *length)
-{
-    size_t width = MagickGetImageWidth(wand);
-    size_t height = MagickGetImageHeight(wand);
-    *length = 0;
-    if (!width || !height || width > UINT32_MAX || height > UINT32_MAX ||
-        (uint64_t)width * height > 32ULL * 1024 * 1024 || !dds_fourcc(compression)) {
-        return NULL;
-    }
-    bool bc2 = !strcmp(compression, "dxt3");
-    const char *backend = bc2 ? "dxt5" : compression;
-    bool valid = MagickSetImageFormat(wand, "DDS") != MagickFalse &&
-        image_raster_configure_dds(wand, backend);
-    if (valid && strcmp(compression, "dxt1")) {
-        valid = MagickSetImageAlphaChannel(wand, ActivateAlphaChannel) != MagickFalse;
-    }
-    uint8_t *blob = valid ? MagickGetImageBlob(wand, length) : NULL;
-    valid = blob && verify_dds(blob, *length, (uint32_t)width, (uint32_t)height, backend);
-    if (valid && bc2) {
-        // ImageMagick can select DXT5 when asked for DXT3. Their four-color
-        // blocks are identical; generate BC2's explicit alpha ourselves.
-        valid = convert_bc2_alpha(wand, blob, width, height);
-    }
-    if (!valid || !verify_dds(blob, *length, (uint32_t)width, (uint32_t)height, compression)) {
-        if (blob) {
-            MagickRelinquishMemory(blob);
-        }
-        *length = 0;
-        return NULL;
-    }
-    return blob;
-}
-
-/** Writes a single BC2 still with validated four-bit alpha and exact block framing. */
-bool image_raster_write_dds_bc2(MagickWand *wand, const char *path)
-{
-    size_t length;
-    uint8_t *blob = encode_dds_blob(wand, "dxt3", &length);
-    if (!blob) {
-        return false;
-    }
-    FILE *file = fopen(path, "wb");
-    bool valid = file && fwrite(blob, 1, length, file) == length;
-    if (file && fclose(file)) {
-        valid = false;
-    }
-    MagickRelinquishMemory(blob);
-    if (!valid) {
-        remove(path);
-    }
-    return valid;
-}
-
-/** Streams validated BC payload bytes into an existing DDS or KTX level. */
-bool image_raster_write_dds_layer(FILE *file, uint32_t width, uint32_t height,
-                                  const uint8_t *rgba, const char *format)
-{
-    const char *compression = (!strcmp(format, "dds-bc1") || !strcmp(format, "ktx-bc1") ||
-        !strcmp(format, "ktx2-bc1")) ?
-        "dxt1" : (!strcmp(format, "dds-bc2") || !strcmp(format, "ktx-bc2") ||
-        !strcmp(format, "ktx2-bc2")) ? "dxt3" :
-        (!strcmp(format, "dds-bc3") || !strcmp(format, "ktx-bc3") ||
-        !strcmp(format, "ktx2-bc3")) ? "dxt5" : NULL;
-    if (!file || !rgba || !compression || !width || !height ||
-        (uint64_t)width * height > 32ULL * 1024 * 1024 || !IsMagickWandInstantiated()) {
-        return false;
-    }
-    bool opaque = !strcmp(compression, "dxt1");
-    if (opaque) {
-        for (size_t index = 0; index < (size_t)width * height; index++) {
-            if (rgba[4 * index + 3] != 255) {
-                return false;
-            }
-        }
-    }
-    MagickWand *wand = NewMagickWand();
-    bool valid = wand && MagickConstituteImage(wand, width, height, "RGBA", CharPixel, rgba) &&
-        MagickSetImageColorspace(wand, sRGBColorspace) && MagickSetImageDepth(wand, 8);
-    if (valid && opaque) {
-        valid = MagickSetImageType(wand, TrueColorType) != MagickFalse;
-    }
-    size_t length = 0;
-    uint8_t *blob = valid ? encode_dds_blob(wand, compression, &length) : NULL;
-    valid = blob && fwrite(blob + 128, 1, length - 128, file) == length - 128;
-    if (blob) {
-        MagickRelinquishMemory(blob);
-    }
-    if (wand) {
-        DestroyMagickWand(wand);
-    }
-    return valid;
-}
-
 /** Writes a little-endian field into a DIB or icon directory. */
 static void write_le(unsigned char *bytes, uint32_t value, unsigned count)
 {
     for (unsigned index = 0; index < count; index++) {
         bytes[index] = (unsigned char)(value >> (8 * index));
     }
-}
-
-/** Writes a 32-bit bottom-up DIB icon with an aligned one-bit AND mask. */
-bool image_raster_write_ico_dib(MagickWand *wand, const char *path)
-{
-    size_t width = MagickGetImageWidth(wand), height = MagickGetImageHeight(wand);
-    if (!width || !height || width > 256 || height > 256) {
-        return false;
-    }
-    size_t mask_stride = ((width + 31) / 32) * 4;
-    uint32_t payload = (uint32_t)(40 + (width * 4 + mask_stride) * height);
-    unsigned char header[62] = {0}, row[256 * 4], mask[32];
-    header[2] = 1;
-    header[4] = 1;
-    header[6] = (unsigned char)width;
-    header[7] = (unsigned char)height;
-    write_le(header + 10, 1, 2);
-    write_le(header + 12, 32, 2);
-    write_le(header + 14, payload, 4);
-    write_le(header + 18, 22, 4);
-    write_le(header + 22, 40, 4);
-    write_le(header + 26, (uint32_t)width, 4);
-    write_le(header + 30, (uint32_t)(height * 2), 4);
-    write_le(header + 34, 1, 2);
-    write_le(header + 36, 32, 2);
-    write_le(header + 42, payload - 40, 4);
-    FILE *file = fopen(path, "wb");
-    if (!file) {
-        return false;
-    }
-    bool success = fwrite(header, 1, sizeof(header), file) == sizeof(header);
-    for (size_t y = height; success && y > 0; y--) {
-        success = MagickExportImagePixels(wand, 0, (ssize_t)(y - 1), width, 1,
-            "BGRA", CharPixel, row) != MagickFalse &&
-            fwrite(row, 4, width, file) == width;
-    }
-    for (size_t y = height; success && y > 0; y--) {
-        memset(mask, 0, sizeof(mask));
-        success = MagickExportImagePixels(wand, 0, (ssize_t)(y - 1), width, 1,
-            "BGRA", CharPixel, row) != MagickFalse;
-        for (size_t x = 0; success && x < width; x++) {
-            if (!row[4 * x + 3]) {
-                mask[x / 8] |= (unsigned char)(0x80U >> (x % 8));
-            }
-        }
-        success = success && fwrite(mask, 1, mask_stride, file) == mask_stride;
-    }
-    if (fclose(file)) {
-        success = false;
-    }
-    if (!success) {
-        remove(path);
-    }
-    return success;
 }
 
 /** Encodes opaque RGB as a Windows 16-bit BI_BITFIELDS bitmap. */
@@ -512,31 +280,28 @@ static int palette_index(IndexedPalette *palette, const uint8_t *pixel, bool ins
     return (int)index;
 }
 
-/** Writes a lossless indexed BMP or DIB icon with an exact palette and binary icon alpha. */
-static bool write_indexed(MagickWand *wand, const char *path, unsigned depth, bool icon,
-                          bool rle)
+/** Writes a lossless indexed BMP with an exact palette and opaque alpha. */
+static bool write_indexed(MagickWand *wand, const char *path, unsigned depth, bool rle)
 {
     size_t width = MagickGetImageWidth(wand);
     size_t height = MagickGetImageHeight(wand);
-    if ((depth != 1 && depth != 4 && depth != 8) || (rle && (icon || depth == 1)) ||
+    if ((depth != 1 && depth != 4 && depth != 8) || (rle && depth == 1) ||
         !width || !height ||
-        width > 1000000 || height > 1000000 || (icon && (width > 256 || height > 256)) ||
+        width > 1000000 || height > 1000000 ||
         (uint64_t)width * height > 32ULL * 1024 * 1024) {
         return false;
     }
     IndexedPalette palette = {.limit = 1U << depth};
     size_t stride = ((width * depth + 31) / 32) * 4;
-    size_t mask_stride = ((width + 31) / 32) * 4;
     uint8_t *samples = g_try_malloc(width * 4);
     uint8_t *row = g_try_malloc0_n(rle ? width : stride, 1);
-    uint8_t *mask = icon ? g_try_malloc0_n(mask_stride, 1) : NULL;
-    bool valid = samples && row && (!icon || mask);
+    bool valid = samples && row;
     for (size_t y = 0; valid && y < height; y++) {
         valid = MagickExportImagePixels(wand, 0, (ssize_t)y, width, 1,
                                         "RGBA", CharPixel, samples) != MagickFalse;
         for (size_t x = 0; valid && x < width; x++) {
             const uint8_t *pixel = samples + x * 4;
-            valid = (pixel[3] == 255 || (icon && pixel[3] == 0)) &&
+            valid = pixel[3] == 255 &&
                 palette_index(&palette, pixel, true) >= 0;
         }
     }
@@ -546,36 +311,23 @@ static bool write_indexed(MagickWand *wand, const char *path, unsigned depth, bo
     valid = file != NULL;
     if (valid) {
         uint8_t header[40] = {0};
-        uint8_t prefix[22] = {0};
+        uint8_t prefix[14] = {0};
         uint32_t bitmap_size = (uint32_t)(stride * height);
         uint32_t palette_size = palette.limit * 4;
-        uint32_t payload = 40 + palette_size + bitmap_size +
-            (icon ? (uint32_t)(mask_stride * height) : 0);
-        if (icon) {
-            prefix[2] = 1;
-            prefix[4] = 1;
-            prefix[6] = (uint8_t)width;
-            prefix[7] = (uint8_t)height;
-            prefix[8] = (uint8_t)palette.limit;
-            write_le(prefix + 10, 1, 2);
-            write_le(prefix + 12, depth, 2);
-            write_le(prefix + 14, payload, 4);
-            write_le(prefix + 18, sizeof(prefix), 4);
-        } else {
-            prefix[0] = 'B';
-            prefix[1] = 'M';
-            write_le(prefix + 2, payload + 14, 4);
-            write_le(prefix + 10, 14 + 40 + palette_size, 4);
-        }
+        uint32_t payload = 40 + palette_size + bitmap_size;
+        prefix[0] = 'B';
+        prefix[1] = 'M';
+        write_le(prefix + 2, payload + 14, 4);
+        write_le(prefix + 10, 14 + 40 + palette_size, 4);
         write_le(header, sizeof(header), 4);
         write_le(header + 4, (uint32_t)width, 4);
-        write_le(header + 8, (uint32_t)(height * (icon ? 2 : 1)), 4);
+        write_le(header + 8, (uint32_t)height, 4);
         write_le(header + 12, 1, 2);
         write_le(header + 14, depth, 2);
         write_le(header + 16, rle ? (depth == 4 ? 2 : 1) : 0, 4);
         write_le(header + 20, rle ? 0 : bitmap_size, 4);
         write_le(header + 32, palette.limit, 4);
-        size_t prefix_size = icon ? sizeof(prefix) : 14;
+        size_t prefix_size = sizeof(prefix);
         valid = fwrite(prefix, 1, prefix_size, file) == prefix_size &&
             fwrite(header, 1, sizeof(header), file) == sizeof(header);
         for (unsigned index = 0; valid && index < palette.limit; index++) {
@@ -619,20 +371,8 @@ static bool write_indexed(MagickWand *wand, const char *path, unsigned depth, bo
             valid = !fseek(file, 34, SEEK_SET) && fwrite(field, 1, 4, file) == 4;
         }
     }
-    for (size_t y = height; icon && valid && y > 0; y--) {
-        memset(mask, 0, mask_stride);
-        valid = MagickExportImagePixels(wand, 0, (ssize_t)(y - 1), width, 1,
-                                        "RGBA", CharPixel, samples) != MagickFalse;
-        for (size_t x = 0; valid && x < width; x++) {
-            if (!samples[x * 4 + 3]) {
-                mask[x / 8] |= (uint8_t)(0x80U >> (x % 8));
-            }
-        }
-        valid = valid && fwrite(mask, 1, mask_stride, file) == mask_stride;
-    }
     g_free(samples);
     g_free(row);
-    g_free(mask);
     if (file) {
         if (fclose(file)) {
             valid = false;
@@ -645,13 +385,13 @@ static bool write_indexed(MagickWand *wand, const char *path, unsigned depth, bo
 }
 
 /** Writes exact palette samples using the conventional uncompressed bitmap layout. */
-bool image_raster_write_indexed(MagickWand *wand, const char *path, unsigned depth, bool icon)
+bool image_raster_write_indexed(MagickWand *wand, const char *path, unsigned depth)
 {
-    return write_indexed(wand, path, depth, icon, false);
+    return write_indexed(wand, path, depth, false);
 }
 
 /** Writes an opaque exact-palette BMP with lossless RLE4 or RLE8 compression. */
 bool image_raster_write_bmp_rle(MagickWand *wand, const char *path, unsigned depth)
 {
-    return write_indexed(wand, path, depth, false, true);
+    return write_indexed(wand, path, depth, true);
 }

@@ -1,0 +1,1692 @@
+# Production qualification — 0.1.39
+
+The complete C, C++, and Vala build and the strict release gate passed on
+Debian 13.5 in WSL2 under Xvfb. Qualification used Meson 1.7.0, Vala 0.56.18,
+GCC 14.2, GTK 4.18.6, KTX-Software 4.4.2, ASTC Encoder 5.2, LibRaw 0.21.4,
+and the sandbox-compatible libheif and libultrahdr SDK builds described in
+[packaging](packaging.md).
+
+| Check | Observed result |
+| --- | --- |
+| Foundation and strict release gates | Passed. Each ran all 20 mandatory Meson tests with zero failures or skips. |
+| Canonical corpus | 119 cases, all 37 format families, 138 selections and three additional ICC reference payloads. The gate checked preservation of all 100 frozen cases. |
+| Independent numerical comparisons | 138 passed, zero failed, including the twelve previously blocked comparisons. [Per-selection evidence](qualification-0.1.39-independent.json) |
+| Installed GTK rendering | 138 presentations passed through the sandboxed worker and a mapped installed ImageView. |
+| ABI and bindings | C, Vala and PyGObject consumers passed. Generated header, VAPI, GIR and typelib passed inspection and use. Exact exports and SONAME passed. |
+| Sandbox and lifecycle | Actual namespace and mount checks, hidden host configuration and desktop, no-new-privileges and kernel limits passed. Malformed response rejection, the worker deadline, cancellation, cleanup, and preparation slot reuse passed. |
+| Native resource and rejection cases | 148 deterministic rejection probes across 37 families passed. The standalone numerical tone-mapping test also passed with UBSan. |
+| Debian package build | `dpkg-checkbuilddeps` and `dpkg-buildpackage -us -uc -b` passed, including all 20 mandatory tests. The three packages' contents, file modes, and dependency metadata were inspected. |
+| Debian autopkgtest | The repository's `installed-api` test passed in a disposable Debian 13 QEMU guest with the actual binary packages installed. |
+| Debian installed-only strict gate | Passed against the packages in `/usr` in a disposable Debian root with private mount and PID namespaces at native CPU speed. The earlier software-emulated QEMU run stopped with a decoder failure at the first real RAW file. |
+| Physical HDR and SDR | Pending manual target qualification. WSLg exposed a 3,840 × 2,160 Weston RDP Wayland output at 60 Hz and scale factor 1, without the color-management protocol. Xvfb was used for automated rendering. |
+
+The [release corpus](../tests/fixtures-qualified/catalog.json) retains the 100
+frozen cases, HEVC HEIF SDR, PQ, HLG and collection, floating-point KTX2,
+animated JPEG XL, and odd-size ASTC. All twelve approved camera originals were
+downloaded, verified and imported with independent LibRaw references. Their
+identities, checksums and source terms are in the
+[approved manifest](../tests/fixtures-qualified/sources.json) and
+[RAW notice](../tests/fixtures-qualified/external/raw/NOTICE.md).
+
+The corpus contains 294,739,581 encoded bytes and 965,258,972 numerical reference
+bytes. Git LFS clean and smudge reproduced the catalog SHA-256 of all 24
+camera payloads covered by the LFS attributes, totaling 1,259,175,569 bytes. The working tree contains
+the verified asset bytes. GitHub publication and remote LFS and CI verification
+are pending owner approval of the project license, copyright notices, and
+maintainer identity.
+
+### Resource measurements
+
+| Scenario | Observed result |
+| --- | --- |
+| Maximum-size 4,096 × 4,096 HDR | 2,967.8 ms and 1,001,964 kB consumer peak RSS |
+| Maximum-size HDR with the actual Debian packages | 2,217.1 ms and 971,348 kB consumer peak RSS |
+| Concurrent HDR preparation, cancellation and slot reuse | 976,649 µs including test synchronization and 213,276 kB consumer peak RSS |
+| Installed corpus including twelve camera RAW files | Individual camera loads took 521.1–2,413.7 ms. Peak consumer RSS across the full 138-presentation run was 1,806,836 kB. |
+| Synthetic RAW under integration CPU and address-space caps | 1.43 s at 6,000 × 4,000 and 1.49 s at 6,400 × 4,800 |
+| APNG selected-frame tests | Exact pixels. Median pipe-inclusive times for frames 0, 12, and 23 were 63.2, 56.5, and 56.9 ms. |
+
+Consumer RSS reports process high-water marks. Worker, GPU and total system
+memory are outside these numbers.
+
+### Corrected defects
+
+- Corrected Meson's build ordering and generated C paths for the Vala, GIR and
+  typelib targets. The installed compiler-generated header excludes the two
+  internal decoder types.
+- Reworked private Vala async return values and cleanup to compile on the
+  target. Preparation admission and release now occur in the same coroutine,
+  closing a cancellation race that could retain a slot.
+- Normalized single-image worker responses to still-image timing and added
+  host validation for contradictory timing. The existing malformed-response
+  regression now reports the failed selector.
+- Corrected Ultra HDR decoder configuration after probing and packaged
+  single-task gain reconstruction. Configured HEIF tile and codec decoding
+  for the same sandbox limit and retained source NCLX on supporting libheif
+  versions. The libde265 SDK patch honors the one-thread request.
+- Corrected the KTX 4.4.2 conversion utility invocation and preserved the HLG
+  tag in the native 16-bit HEIF gain-map test generator. The frozen encoded
+  bytes, numerical references and tolerances were preserved.
+- Used the mapped widget's snapshot method for the raster integration test
+  after a fresh paint. The strict installed consumer also rendered every
+  canonical selection in a mapped window.
+
+The working evidence directories are `build/foundation-complete-evidence/`,
+`build/release-target-evidence/`, `build/debian-binaries/`,
+`build/debian-installed-evidence/`, and `build/autopkgtest-verified-evidence/`.
+The Debian package build log is `build/debian-packages-verified.log`.
+See `build/qualification-summary.json` for the run summary and
+[testing](testing.md) for the physical output, input and scaling procedure.
+
+---
+
+# Priority 14 qualification contract closure — 0.1.39 (retained history)
+
+The remaining identified qualification-contract deficiencies are closed. The
+viewer, native worker, public interfaces, resource limits and frozen corpus
+are unchanged. Full runtime and physical hardware qualification is not complete.
+
+An approved fixture ID now requires external classification and a matching
+reviewed format, artifact path, SHA-256, exact size or upper size bound. The
+existing catalog byte verification establishes the actual file identity;
+coverage counts only approved cases that pass these checks and the existing
+pixel-contract and provenance checks. Published provenance and checksum URLs
+are also checked when present. The regression reproduces a synthetic DNG
+relabeled as the pinned Sony DSC-F828 SRF, then checks a falsely external
+substitute, mismatched path, hash, format, exact size, upper bound and provenance.
+A valid test-only approval is counted without hiding the remaining missing
+assets. No test-only approval or replacement asset is included in the corpus.
+
+The existing concurrent HDR scenario now records monotonic elapsed time in
+microseconds alongside consumer peak RSS. The strict automated gate requires
+exactly one positive observation of each in the retained log. Elapsed time
+includes the admission/cancellation test synchronization; it is not a pure
+codec benchmark. No extra resource scenario, production timing mechanism or
+performance threshold is introduced.
+
+## Actual local verification
+
+| Check | Result |
+| --- | --- |
+| Python regression tests | 52/52 (8 documentation, 19 qualification, 25 fixtures) |
+| Declaration documentation | 1085/1085 |
+| Approved external asset regression | Passed, including actual pinned-ID substitution |
+| Concurrent HDR evidence regression | Passed, including missing, nonpositive, duplicate and wrong-unit observations |
+| Frozen fixtures | 100 cases, 116 selection references, three extra ICC references, 37 families; unchanged |
+| Independent comparisons | 104/116 passed, 12 blocked by missing tools |
+| Standalone tone mapping and UBSan | Passed |
+| Malformed-worker C helper compilation | Passed with warnings as errors |
+| Strict preflight | Correctly rejected seven missing variants and twelve missing camera assets |
+| Complete-from generation | Attempted; HEVC encoder unavailable; partial output removed |
+| Full foundation build | Attempted; Meson missing |
+| Debian binary package build | Attempted; unmet development dependencies |
+
+The independent comparison run reproduced the entire existing machine-readable
+[0.1.38 report](qualification-0.1.38-independent.json) exactly (JSON content
+comparison). The report is retained without duplication. Its twelve unresolved
+comparisons still require KTX, ASTC, Ultra HDR and AVIF inspection utilities.
+The earlier 457 native regression groups are historical, not rerun here.
+
+Remaining gates: acquire and integrate twelve actual hash-pinned camera assets;
+generate seven target variants; execute complete independent and native
+comparisons, full GTK/Vala build and installed selection tests, sandbox and
+resource measurements, actual GIR/typelib/ABI verification, Debian binary build
+and autopkgtest, and physical HDR/SDR and input/scale observations on the target.
+The elapsed-time instrumentation is source-only until the GTK integration test
+executes. No physical output or target timing/RSS measurement is claimed.
+License and maintainer metadata remain owner decisions. See the existing
+[testing instructions](testing.md) and [packaging instructions](packaging.md).
+
+This closes the identified source-level qualification contract, not all
+qualification execution. Do not expand viewing scope or relax the gates to
+obtain a passing release result.
+
+---
+
+# Priority 14 final qualification gates — 0.1.38
+
+The final qualification implementation is delivered, but **full runtime and
+hardware qualification is not complete**. No installed C/C++/Vala source,
+public interface, codec, resource policy, or original fixture is changed.
+
+## Freshly executed verification
+
+| Check | Result |
+| --- | --- |
+| Python regressions | 50/50 (8 documentation, 18 qualification, 24 fixtures) |
+| Declaration documentation | 1082/1082 |
+| Frozen corpus | 100 cases, 116 selected references, three extra ICC references, 37 families; unchanged |
+| Independent comparison report | 104/116 passed; 12 blocked by missing inspection/decoding utilities |
+| Tone mapping and UBSan | Passed |
+| Malformed-worker C helper compilation | Passed |
+| Maximum-size compressed TIFF test input generation | Passed; 4096 x 4096 float RGB, 2,529,536 encoded bytes; GTK measurement not executed |
+| Strict preflight on included corpus | Correctly failed; missing seven target variants and twelve pinned camera assets |
+| Target-only generation | Attempted; HEVC encoder unavailable, incomplete output removed |
+| Full foundation build | Attempted; missing Meson |
+
+The actual independent report is retained as
+[qualification-0.1.38-independent.json](qualification-0.1.38-independent.json).
+The 12 blocked comparisons comprise six KTX selections, two ASTC selections,
+one Ultra HDR JPEG selection and three AVIF repeat-metadata inspections. These
+are failed qualification entries, not successful codec assertions. The 457
+native worker regression groups reported by earlier milestones are historical,
+not freshly reproduced here. The new 50 Python regression results check the
+fixture and release-gate logic, not the compiled GTK widget.
+
+Missing target-generated cases: `astc-odd`, `heif-hevc`, `heif-hevc-collection`,
+`heif-hlg`, `heif-pq`, `jxl-animation`, `ktx2-float`. All twelve pinned actual
+camera assets remain unintegrated; network DNS resolution blocked acquisition.
+The local libheif lacks a usable HEVC encoder; required KTX, ASTC, Ultra HDR
+and AVIF inspection tools are unavailable. No references or checksums were
+fabricated to satisfy the strict inventory.
+
+## Remaining target execution
+
+The strict automated gate now requires unchanged frozen cases and pinned
+sources, expanded native pixel comparisons, every installed selection rendered
+through the mapped public widget, bounded real-camera decoding, maximum-size
+HDR and concurrent HDR consumer peak RSS, and exact evidence inventories.
+The actual compiler, GIR/typelib, GTK, sandbox and full codec SDKs are unavailable
+locally. The new Vala scenarios have not been compiled or run. No end-to-end
+HDR peak measurement, complete real-camera compatibility or physical display
+result is claimed. Binary Debian build, installed API and autopkgtest still
+require the target. Physical HDR/SDR feedback and instrument measurements and
+physical input/scale behavior remain separate requirements. Windows HDR enabled
+does not qualify WSLg HDR. The project license and maintainer decisions remain
+with the owner. See [testing](testing.md) for exact execution instructions.
+
+---
+
+# Priority 13 packaging and ABI qualification closure — 0.1.37
+
+The four outstanding audit findings are addressed without changing the viewer,
+its public members, native decoder, worker protocol or resource policy.
+`python3-tifffile` is declared in Debian Build-Depends and the documented
+build/test installation command, not in any binary package dependency list.
+The development package consumes `${gir:Depends}` and `${gir:Provides}` from
+`dh_girepository`, consistent with the Debian introspection mini-policy
+(https://sources.debian.org/src/gobject-introspection/1.84.0-1/debian/policy.txt).
+The existing runtime, development and typelib package split is unchanged.
+
+The ELF export map lists all 40 allowed symbols explicitly: 38 required public
+symbols and two optional compiler-support symbols. A synthetic shared library
+built with the real map demonstrates that public-prefix lookalike symbols and
+native helpers are hidden. The installed gate requires the existing public
+constructor, exact method and getter inventory, corresponding C identifiers,
+readable/non-writable properties, and the expected public type identities. It
+rejects duplicate or extra callables and properties, private constructors,
+non-introspectable methods and unexpected enum declarations. The installed GI
+consumer additionally checks actual readable and non-writable GObject flags.
+The GIR continues to be generated by Vala; no alternate declaration or wrapper
+library is introduced. The compiler's actual generated metadata and ELF
+exports remain subject to target execution.
+
+| Verification | Actual local result |
+| --- | --- |
+| Documentation checker regressions | 8/8 passed |
+| Qualification and runner regressions | 14/14 passed (four added) |
+| Fixture catalog regressions | 22/22 passed |
+| Total Python regressions | 44/44 passed |
+| Declaration documentation | 1063/1063 documented |
+| Fixture integrity | 100 original encoded assets and numerical references verified; 37 families |
+| Actual export map with synthetic ELF library | 40/40 allowed symbols; four private probes hidden |
+| GIR rejection and normalization tests | Passed on synthetic metadata |
+| Debian dependency metadata regression | Passed |
+| Standalone tone mapping | Passed normally and under UBSan |
+| Malformed-worker C helper | Compiled with warnings as errors |
+| Debian 0.1.37 source package generation and extraction | Passed |
+| Full native/installed qualification | Attempted; stopped at missing Meson |
+| Debian binary package build | Attempted; stopped at unmet build dependencies |
+| Actual GIR/typelib, runtime bindings and autopkgtest | Not executed |
+
+No native decoder changes were made; earlier 457 decoder regression results
+remain historical rather than freshly reproduced. Source-package generation
+is not proof of binary package construction. The target must build the actual
+library and validate generated GIR/typelib, ELF exports, public C/Vala/GI
+consumers, Debian dependency substitutions, binary packages and autopkgtest.
+The local environment lacks the required Meson/Vala/GTK/introspection and
+codec development toolchain. Local SDK packages must be supplied as described
+in packaging.md. No license or maintainer identity was invented; the existing
+private-build placeholders remain pending owner approval before publication.
+Priority 13's identified source corrections are closed, not certified runtime
+completion. Priority 14 remains full format and hardware qualification.
+
+---
+
+# Priority 13 public API integration and Debian packaging — 0.1.36
+
+The installed interface retains the Vala namespace, GType, C constructor,
+header, pkg-config identity and SONAME 0. Vala generates GIR metadata for
+`MajorisImage-0.1`; a narrowly scoped build step corrects the Vala 0.56
+private-setter property flags to match the existing read-only GObject flags.
+The typelib is compiled from that corrected GIR. The library uses hidden
+internal symbols and an export map; the qualification gate requires the
+existing public methods and rejects unexpected symbols. No decoder, resource
+limit, viewing behavior, or public Vala member has been added or changed.
+
+The installed-consumer defect in the Priority 12 gate is corrected. Independent
+C, Vala and PyGObject consumers exercise only the installed API, including
+actual async loads, metadata, selection and cancellation. The installed gate
+sets an intentionally invalid test-worker override; the production library
+must ignore it. The original instrumented numerical and lifecycle suite stays
+in the build tree. Strict HEVC checks retain the private numerical GTK tests
+and also exercise installed loading. Debian recipes split the runtime,
+development and introspection files; the installed-only release runner is
+reused by an autopkgtest against actual installed packages.
+
+| Verification | Actual local result |
+| --- | --- |
+| Python documentation, qualification and fixture regressions | 40/40 passed (3 new GIR/export gate tests) |
+| Declaration documentation | 1059/1059 documented |
+| Fixture hashes and original numerical references | Verified; 100 original images, 37 families |
+| Standalone tone mapping, GCC warnings-as-errors | Passed |
+| Standalone tone mapping, UBSan | Passed |
+| Malformed-worker C helper compilation | Passed |
+| ELF export-map probe with representative synthetic C symbols | Passed; private sample symbols hidden |
+| GIR normalization and ABI gate tests | Passed on synthetic test inputs, not a generated library GIR |
+| Debian changelog parsing and native source-package generation (`dpkg-source -b`) | Passed |
+| Debian binary-package build | Attempted; stopped at unmet build dependencies |
+| Complete native Meson and installed C/Vala/GI qualification | Attempted; stopped at missing Meson |
+| Actual compiler-generated GIR and typelib | Not generated or executed locally |
+| Installed Debian autopkgtest | Not executed |
+
+The target environment lacks Meson, Vala, GTK4 development files, GObject
+Introspection tooling, debhelper, PyGObject, bubblewrap and other codec SDKs.
+A package-manager update also failed due to repository DNS resolution.
+No binary `.deb` files, generated public bindings or successful real-library
+ABI qualification are claimed. Earlier native codec results remain historical;
+all native decoder source files and frozen fixtures are unchanged. The three
+new Python tests exercise synthetic metadata and symbol sets, not the real
+compiled library. The actual target must run the mandatory build-tree,
+installed-interface and Debian package checks. Local codec SDK packages and
+their dependency metadata must be supplied as described in packaging.md.
+The project license and real maintainer identity remain unapproved; the private
+Debian recipes intentionally use a placeholder address and do not authorize
+public distribution. Priority 14 remains the full format/hardware qualification.
+
+---
+
+# Priority 12 qualification closure — 0.1.35
+
+This focused release closes the identified source-level test and documentation
+items from the 0.1.34 audit. The existing malformed-worker integration test
+now emits a 1024 x 1024 float HDR image and checks concurrent admission through
+actual fallback work: two workers complete their first tone-mapped strip and
+wait at a cancellable, test-build-only checkpoint; a third load remains queued.
+Canceling one admitted load must release its slot after cleanup so that the
+waiting load can reach the checkpoint. The other load stays admitted. Releasing
+the checkpoint must yield two READY HDR images and no outstanding slots. The
+prior stalled-worker admission/cancellation test remains unchanged. Only the
+non-installed loading-test executable compiles the checkpoint; installed
+behavior, public API, worker protocol, dependencies and resource limits are
+unchanged. Sandbox verification additionally requires `statvfs("/")` to report
+`ST_RDONLY` instead of relying on a failed write alone. Meson owns test-level
+deadlines; the private-home wrapper no longer overrides them at 60 seconds.
+README and Meson milestone metadata identify Priority 12.
+
+| Verification | Actual local result |
+| --- | --- |
+| Documentation checker regression | 8/8 passed |
+| Qualification and isolated-runner regressions | 7/7 passed (2 added) |
+| Fixture catalog regression | 22/22 passed |
+| Declaration documentation | 1036/1036 documented |
+| Original encoded fixtures and pixel references | 100 verified; 37/37 families |
+| Standalone tone mapping | Fresh GCC warnings-as-errors build passed |
+| Standalone tone mapping under UBSan | Passed |
+| Malformed-worker C helper | Fresh warnings-as-errors build passed |
+| Concurrent multi-strip HDR admission and slot handoff | Implemented; not executed |
+| Direct read-only sandbox mount assertion | Implemented; not executed |
+| Full Meson/Vala/GTK and sandbox qualification | Blocked: Meson unavailable |
+
+The full qualification runner was attempted and stopped at `meson setup`.
+Vala, GTK4 development dependencies, bubblewrap and the complete codec
+build toolchain are unavailable locally. The previous release's native codec
+and resource measurements below are historical results, not newly reproduced
+worker results. No new runtime performance claim is made. The 0.1.34 HDR
+allocation bounds remain analytical, not end-to-end RSS measurements. Actual
+GTK fallback fidelity, admission/cancellation, sandbox execution, full-codec
+performance, maximum-size HDR and aggregate memory measurements, real camera
+files and physical display qualification remain outstanding. This is focused
+source-level closure, not unconditional runtime qualification. No further
+architecture or feature expansion is required by the identified closure items.
+
+---
+
+# Priority 12 bounded preparation closure — 0.1.34
+
+This release addresses the remaining avoidable HDR scratch allocation and
+concurrent preparation pressure from 0.1.33. It preserves public API, private
+worker protocol, decoder algorithms and resource ceilings. The existing GDK
+color conversion and tone map now operate on bounded strips with one image-wide
+peak. The explicit conversion payload is at most 1 MiB per strip, rather than
+up to 256 MiB for a full maximum-size linear download. Source pixels are shared
+by immutable GBytes slices; final source and SDR textures are retained. At the
+16 Mi-pixel float limit the source, SDR output and explicit linear scratch
+sum to at most 385 MiB instead of a possible 640 MiB for an independent full
+linear download. GDK padding, internal allocations and other live textures are
+not included. This is an analytical allocation bound, not an RSS measurement.
+The two-pass approach may increase conversion time; measure actual GTK latency
+and peak RSS on the target before declaring end-to-end qualification.
+
+A private process-local cap of two admitted preparations covers worker cleanup,
+response allocation, texture building and asynchronous fallback for every
+presentation path. Waiting reuses the existing cancellation-aware deadline
+wait with a 25 ms interval. Canceled work releases its slot after cleanup, not
+at cancellation notification. No worker service, cache, new dependencies or
+public API is introduced. Encoded data, ready textures and already prepared
+animation frames waiting for display are not subject to an aggregate memory cap.
+The selected two-slot policy limits concurrent transient work; it is not a
+fairness or total process memory guarantee.
+
+## Actual local verification
+
+| Test | Result |
+| --- | --- |
+| Native indexed / inherited raster, legacy, texture, additional, color, vector | 69 / 71 / 51 / 101 / 86 / 58 / 21 passed (457 total) |
+| Indexed suite under UBSan | 69/69 passed |
+| Resource suite | Passed normally and under UBSan: both synthetic RAW sizes, resource limits, 3 exact APNG frames and 148 malformed/mutation probes |
+| Large synthetic RAW native timing | 24 MP: 1.53 s; 30.72 MP: 1.17 s under existing AS/CPU caps |
+| Standalone tone mapping | Passed normally and under UBSan, including strip equality, global peak, hidden RGB, padded rows and cancellation |
+| Independent previous-version numerical comparison | Two deterministic 1024 x 513 linear HDR inputs (same pixels, distinct peak hints); split output byte-identical to original 0.1.33 tone mapper |
+| Python regression tests | 35/35 passed |
+| Declaration documentation | 1023/1023 documented |
+| Original fixtures and pixel references | 100 encoded fixtures and all references verified, 37/37 families retained |
+| Malformed-worker C helper | Compiled with warnings as errors |
+| Mapped multi-strip HDR and concurrent preparation tests | Added; not executed |
+| Full qualification runner | Blocked at meson setup: executable unavailable |
+
+Native builds use the actual available codec libraries with temporary external
+ABI declarations and missing-codec stubs, none of which are distributed. The
+new GTK bridge and Vala source have not been compiled locally. Passing native
+math tests does not verify GDK strip conversion, admission under GTK, real
+sandbox execution, full-library peak memory or physical HDR. The full target
+qualification, real RAW files, remaining upstream codec adapters and actual
+aggregate memory/latency measurements remain mandatory. No unrestricted worker
+fallback is introduced. Source changes address the identified implementation
+concerns; unconditional Priority 12 runtime completion is not certified.
+
+---
+
+# Priority 12 performance, security and lifecycle — 0.1.33
+
+This milestone makes measured, bounded improvements without adding viewing
+features or production dependencies. The worker has a separate RAW allowance
+(64 MiB encoded, 32 Mi-pixels, unchanged 8192 side limit); ordinary formats and
+SVGZ inflation retain their original limits. RGBA16 RAW still fits the existing
+256 MiB response ceiling. The AS budget is 768 MiB, CPU remains five seconds,
+and the cooperative preparation deadline remains 20 seconds. LibRaw releases
+its processing context before allocation of the final RGBA16 output. The host
+validates a fixed header before fallible exact payload allocation and validates
+float samples in cancellable 1 MiB chunks; no geometric response buffer growth
+or trailing-data drain is necessary. The existing sandbox remains mandatory.
+The widget prepares at most one next animation frame near its deadline, without
+presenting it early, and APNG skips irrelevant history at independent SOURCE
+frames while continuing to validate all container controls and CRCs.
+
+## Actual local measurements
+
+Native subset, GCC `-O2 -Wall -Wextra -Werror`, LibRaw 0.21.4, single-thread
+OpenMP/Rayon policy, Linux `prlimit`. Synthetic uncompressed Bayer DNGs, indexed
+RGBA16 output. `/usr/bin/time` includes native process and file transfer; RSS
+is peak resident memory, not virtual address space. The new AS cap is tested,
+not inferred from RSS. These are controlled native results, not full sandbox
+or real-camera measurements.
+
+| Workload | 0.1.32 | 0.1.33 |
+| --- | --- | --- |
+| 6000 x 4000, 48,000,464 bytes | Limit rejection | Success, 1.58 s elapsed, 421.4 MiB peak RSS, 192,000,076 response bytes |
+| 6400 x 4800, 61,440,464 bytes | Limit rejection | Success, 1.27 s elapsed, 536.8 MiB peak RSS, 245,760,076 response bytes |
+
+APNG benchmark: generated 24-frame 640 x 480 full SOURCE sequence, 40 ms
+per frame, five runs per selected index, median native subprocess time with
+output redirected to `/dev/null` (no GTK or bubblewrap). Exact pixels checked
+separately by the reproducible resource test. Times vary by machine and data.
+
+| Selected frame | 0.1.32 median | 0.1.33 median |
+| --- | --- | --- |
+| 0 | 27.0 ms | 24.5 ms |
+| 12 | 78.3 ms | 22.1 ms |
+| 23 | 132.3 ms | 20.3 ms |
+
+The last-frame benchmark is approximately 6.5 times faster. Dependent partial
+frames still replay the needed canvas history. Native GIF measurements on the
+same dimensions and frame count were approximately 71–81 ms; no speculative
+GIF decoder rewrite is included. The presentation timing change is source-only
+until GTK tests execute. There is no realtime guarantee or unbounded cache.
+
+## Verification
+
+| Test | Actual local result |
+| --- | --- |
+| Indexed native regression groups | 69/69 passed (six added) |
+| Indexed groups under UndefinedBehaviorSanitizer | 69/69 passed |
+| Resource tests, including 24 and 30.72 MP RAW | Passed normally and under UBSan |
+| Deterministic malformed/mutation probes | 148 across 37 families, passed normally and under UBSan |
+| Fixed APNG performance workload | Three selected frames, exact pixels; timings reported normally and under UBSan |
+| Ordinary encoded/pixel, absolute input and RAW side limits | Passed |
+| Inherited raster / legacy / texture / additional / color / vector | 71 / 51 / 101 / 86 / 58 / 21 passed (388 total) |
+| Standalone tone mapping | Passed |
+| Python regressions | 35/35 passed |
+| Declaration documentation | 1006/1006 documented |
+| Fixture integrity | 100 original encoded fixtures and references verified |
+| Malformed-worker C helper compilation | Passed |
+| GUI transport, cross-chunk float, partial-response cancellation and timing tests | Implemented; not executed |
+| Sandbox environment, network, root and kernel limit tests | Implemented; not executed |
+| Full Meson/Vala/GTK and sandbox qualification | Not run; Meson missing |
+
+The native subset uses actual available LibRaw, JXL, AVIF, HEIF and other
+previously exercised libraries. Temporary ABI declarations and missing-codec
+stubs are not included. The 37-family malformed probes include unqualified
+upstream codecs: rejection by a stub does not qualify that real codec. Neither
+UBSan nor these deterministic probes constitute an exhaustive security audit.
+The actual target must run all mandatory tests; full-codec resource usage,
+real-camera files, physical input/HDR, aggregate memory across multiple widgets
+and real sandbox lifecycle remain outstanding. The largest HDR fallback can
+still require a full linear download and SDR texture; the host transport
+improvement does not prove its end-to-end peak. No global concurrency or
+persistent decoder framework is introduced. Source closure is delivered for
+this bounded implementation; runtime qualification is not certified.
+
+---
+
+# Priority 11 scoped correctness closure — 0.1.32
+
+This release retains the viewing-only format and dependency boundary from
+0.1.31. APNG OVER uses linear intensity as specified by PNG Third Edition
+(https://www.w3.org/TR/png-3/). SDR returns to its original sample precision;
+ICC already produces linear float; PQ and HLG use the existing HDR transform
+and retain extended linear BT.2020. The synthetic SDR OVER oracle now checks
+linear-light rather than encoded-space blending. All frozen images and
+references are unchanged. Late image-wide color chunks are rejected.
+Animation repetition accounting commits a wrap only after its frame is ready.
+A canceled wrap cannot prematurely exhaust the play budget. The existing GTK
+suite checks that remapping resumes the remaining plays, and that a worker
+startup failure preserves the last good presentation. The existing upstream
+ETC1S/UASTC test additionally checks selected layers and mip levels with
+independent solid-color source images; those checks require target libktx and
+toktx. No new dependency, production API, or frame cache is introduced.
+
+| Verification | Actual local result |
+| --- | --- |
+| Indexed native regression groups | 63/63 passed (8 additional groups) |
+| Indexed groups under UndefinedBehaviorSanitizer | 63/63 passed |
+| Frozen selected presentation references | 26/26 passed within original tolerances |
+| Independently generated lossless JPEG XL frames | 3/3 exact; timing and plays verified |
+| Inherited standard raster groups | 71/71 passed |
+| Inherited legacy bitmap groups | 51/51 passed |
+| Available texture/icon groups | 101/101 passed |
+| Inherited additional format groups | 86/86 passed |
+| Available source color/gain map groups | 58/58 passed |
+| Vector resolution groups | 21/21 passed |
+| Available modern frozen comparisons | 13/16 passed; three not executed |
+| Standalone tone mapping | Passed |
+| Python regressions | 35/35 passed |
+| Declaration documentation | 988/988 documented |
+| Fixture integrity | 100 encoded files and original references verified |
+| GTK wrap cancellation and failed selection tests | Implemented; not executed |
+| ETC1S/UASTC indexed mip/layer tests | Implemented; not executed |
+| Full Meson/Vala/GTK and sandbox tests | Not run; missing toolchain |
+
+The local subset was freshly compiled with GCC -Wall -Wextra -Werror and
+uses real libjxl, libavif, libheif, libpng, libjpeg, libtiff, libwebp, giflib
+and the previously available native libraries. Temporary ABI declarations
+and unavailable-codec stubs are not distributed. EXR, Ultra HDR and external
+texture adapters (including Basis) remain unqualified locally. The full
+qualification runner stopped at the missing Meson executable. No Vala/GTK
+compilation or sandbox execution is claimed. Target-generated external fixtures,
+real-camera, and hardware qualification remain outstanding. Timed HEIF tracks
+are outside the pinned still-image API; no movie decoding stack is added.
+Per-request decoding latency can extend display duration; measured performance
+and broader resource/lifecycle qualification remain Priority 12. This is
+scoped source closure, not unconditional runtime completion.
+
+---
+
+# Priority 11 indexed viewing — 0.1.31
+
+Indexed selection and playback source is delivered for APNG, GIF, WebP, AVIF
+and JPEG XL animations; TIFF pages; HEIF top-level still items; ICO/ICNS
+representations; Netpbm streams; and DDS/KTX/KTX2 mip/layer/face/slice selection.
+The worker response adds a bounded count, index, duration and total plays.
+Existing color, sandbox and per-request resource policies remain unchanged.
+Timed HEIF tracks are not implemented by the pinned libheif item API. Basis
+subresource adapter changes require actual libktx compilation and execution.
+No new runtime dependency or production encoding API is introduced.
+
+| Verification | Actual local result |
+| --- | --- |
+| Indexed native regression groups | 55/55 passed |
+| Indexed groups under UndefinedBehaviorSanitizer | 55/55 passed |
+| Frozen selected presentation references | 26/26 passed within original tolerances |
+| Independently generated lossless JPEG XL frames | 3/3 exact; timing and plays verified |
+| Inherited standard raster groups | 71/71 passed |
+| Inherited legacy bitmap groups | 51/51 passed |
+| Available texture/icon groups | 101/101 passed |
+| Inherited additional format groups | 86/86 passed |
+| Available source color/gain map groups | 58/58 passed |
+| Vector resolution groups | 21/21 passed |
+| Available modern frozen comparisons | 13/16 passed; three not executed |
+| Standalone tone mapping | Passed |
+| Python regressions | 35/35 passed |
+| Declaration documentation | 983/983 documented |
+| Fixture integrity | 100 encoded files and all original references verified |
+| Full Meson/Vala/GTK and sandbox tests | Not run; missing toolchain |
+
+The locally compiled native subset uses real libjxl 0.11.1, libavif, libheif,
+libpng, libjpeg, libtiff, libwebp, giflib and the previously available codecs.
+Temporary ABI declarations and unavailable-codec stubs are not distributed.
+EXR, Ultra HDR JPEG and external texture adapters (including Basis) remain
+unqualified locally. The independent test-only JPEG XL encoder produced a
+three-frame lossless animation with two total plays; all selected pixels,
+delays and loop metadata match. Native test coverage also includes APNG
+partial rectangles, source/over, restore/background disposal, separate default
+image, texture offsets and supercompression, mixed Netpbm and malformed
+indices. The full target-generated fixture suite is not locally qualified.
+HDR/profiled APNG compositing and real-world animation performance remain
+qualification requirements. The implementation decodes on demand and does
+not guarantee realtime playback or predecode all later compressed frames.
+
+The mandatory mapped interaction test now includes manual TIFF selection,
+view transform preservation, finite GIF playback, out-of-range retention and
+active selection cancellation. Five malformed indexed-response cases were
+added to the existing isolated response test. Those GTK tests are registered
+but have not been compiled or executed. The qualification runner was attempted
+and stopped at the unavailable Meson executable. Source delivery is not a
+claim of unconditional runtime completion.
+
+---
+
+# Priority 10 interaction correctness closure — 0.1.30
+
+The two audited interaction defects have been corrected without changing the
+installed public API, worker protocol, codec dependencies, or rendering
+architecture. GTK scroll units distinguish wheel detents and smooth surface
+pixels. Forty logical surface pixels are equivalent to one wheel detent; the
+existing 1.2 scale factor and eight-step event clamp are retained. A shared
+zoom-bound calculation now applies immediately after allocation or rotation
+changes, preserving manual magnification if it remains within the new range.
+These choices prevent zoom-in from reducing an out-of-range magnification.
+
+The existing mandatory mapped integration test adds smooth-scroll and pinch
+geometry assertions through test-only resolved-unit/center hooks, cumulative
+pinch scale reversal and reset, min/max zoom, nonfinite inputs, tiny-image
+resize and rotation bounds, vector worker-start failure and recovery, clear
+cancellation, and normal unparent/dispose after an active refresh. GTK requires
+unparenting before explicit disposal; the latter tests that sequence rather than
+calling dispose on a parented widget. Fault injection uses the existing private
+worker-path validation, with a test-only in-process override; installed code
+cannot select an alternate worker through that hook. Physical input delivery
+remains separate from these assertions.
+
+| Verification | Actual local result |
+| --- | --- |
+| Native SVG/SVGZ resolution and rejection groups | 21/21 passed |
+| Same groups under UndefinedBehaviorSanitizer | 21/21 passed |
+| Inherited additional-format groups | 86/86 passed |
+| Inherited raster groups | 71/71 passed |
+| Inherited legacy groups | 51/51 passed |
+| Inherited texture/icon native subset | 101/101 passed |
+| Inherited color/HDR native subset | 58/58 passed |
+| Python documentation, qualification and fixture regressions | 35/35 passed |
+| Standalone SDR tone map | Passed |
+| Native subset GCC -O2 -Wall -Wextra -Werror | Passed |
+| Declaration documentation | 930/930 documented |
+| Frozen fixture corpus and engineering standards | Byte-for-byte preserved |
+| Full qualification | Blocked at meson setup: executable unavailable |
+| Vala compilation and mapped GTK tests | Not run |
+| Physical input, device scale and actual sandbox execution | Not run |
+
+The native subset was freshly compiled using the available real codec runtime
+libraries and temporary external ABI declarations and stubs for inherited
+unavailable codecs; those temporary files are not distributed. The new GTK
+source uses the scroll-unit API present in the Vala 0.56.18 GTK4 binding.
+This signature check is not a compilation result. Meson, valac, GTK4
+headers and bubblewrap are unavailable locally. Do not certify Priority 10
+runtime completion until the mandatory target build and mapped interaction
+suite pass. The real-camera corpus, inherited codec adapters and physical HDR
+qualification remain outstanding. The source milestone does not expand into
+Priority 11 sequence viewing or Priority 12 resource policy.
+
+---
+
+# Priority 10 viewing interactions — 0.1.29
+
+This milestone adds fit and actual-size viewing, bounded zoom, panning and
+view-only quarter-turn rotation to ImageView. Standard GTK controllers route
+wheel, pinch, drag and focused keyboard actions into the same view geometry.
+GTK snapshot transforms apply to both the original HDR texture and the cached
+SDR fallback. No image pixels are modified by the viewing transforms. The host
+owns UI controls. Manual zoom is measured in logical pixels per intrinsic image
+pixel, and rotation recenters the view. No editing, export, thumbnail, animation,
+subresource navigation, additional decoder family or renderer is added.
+
+SVG/SVGZ rerasterization retains the ready image's encoded bytes, uses the
+existing isolated worker with bounded private resolution arguments and preserves
+the intrinsic CSS viewport and source metadata. Requests debounce, cancel when
+superseded or unmapped, and replace only the current valid texture. Refresh
+failure retains READY and the last good texture. Existing resource budgets and
+60-byte response header are unchanged.
+
+| Verification | Actual local result |
+| --- | --- |
+| Native SVG/SVGZ resolution and rejection groups | 21/21 passed |
+| Same groups under UndefinedBehaviorSanitizer | 21/21 passed |
+| Inherited additional-format groups | 86/86 passed |
+| Inherited raster groups | 71/71 passed |
+| Inherited legacy groups | 51/51 passed |
+| Inherited texture/icon native subset | 101/101 passed |
+| Inherited color/HDR native subset | 58/58 passed |
+| Python documentation, qualification and fixture regressions | 35/35 passed |
+| Standalone SDR tone map | Passed |
+| Native subset GCC -O2 -Wall -Wextra -Werror | Passed |
+| Declaration documentation | 917/917 documented |
+| Frozen fixture corpus and engineering standards | Byte-for-byte preserved |
+| Python, JSON and TOML syntax | Passed |
+| Full native/GTK qualification | Blocked: Meson, Vala and GTK4 development tools unavailable |
+| Mapped GUI interaction test | Implemented and registered; not compiled or run locally |
+| Physical input and device-scale qualification | Pending |
+| Actual sandbox execution | Not run |
+
+The direct native tests use the real installed librsvg/Cairo, OpenJPEG, LibRaw
+and other available codec runtime libraries, with temporary ABI declarations
+and stubs only for inherited unavailable codecs. Those temporary files are not
+part of the release. The native subset results do not qualify the missing C++
+codec adapters. An attempted package index refresh failed DNS resolution;
+the qualification runner stopped at `meson setup`. The Vala implementation and
+its mapped test have been reviewed against GTK/Vala API signatures, but this
+is not a substitute for compilation and execution. The two new Meson tests are
+mandatory in the existing exact-name release gate. The GUI test uses mapped
+allocations, controller signals and rendered pixel assertions, active vector
+cancellation, resize, reparenting and HDR/SDR transform parity. Actual input
+backend delivery, physical pinch gestures, and high-DPI behavior require target
+execution. The real-camera corpus and inherited codec qualification remain
+outstanding; RAW resource policy is unchanged. Do not certify Priority 10 runtime
+completion until the mandatory target build and mapped tests pass.
+
+---
+
+# Priority 9 correctness closure — 0.1.28
+
+The three audited viewing defects are corrected without new public methods,
+production dependencies, modules, or changes to the worker protocol or resource
+budgets. SVG/SVGZ resolve absolute pixel and physical lengths (in, cm, mm, pt,
+pc) at 96 DPI when the opposite dimension is relative, retaining the existing
+viewBox fallback. XML dispatch checks the first markup character instead of
+mistaking a TGA's 60-byte image-ID length for XML. Photoshop marked merged RGB
+and gray composites are unblended from conventional white matte before ICC
+conversion; integer values are bounded, float HDR values retain extended range,
+and fully transparent pixels use zero color. Nonfinite input and float overflow
+are rejected. Opaque, indexed and extra-channel behavior is retained.
+
+The Photoshop negative layer count identifies merged transparency but does not
+reliably identify the producer's matte convention. Conventional white-matted
+RGB/gray composites are the supported default (consistent with ImageMagick's
+PSD alpha-unblend policy). Nonstandard straight-alpha composites with identical
+metadata remain ambiguous. No guessed per-pixel or producer-specific recovery,
+layer rendering, or editing API is introduced. The supplemental synthetic
+merged-alpha probes now represent conventional white-matted storage; the frozen
+reference corpus is unchanged.
+
+References for the interpretation and sizing policy:
+
+- https://gnome.pages.gitlab.gnome.org/librsvg/Rsvg-2.0/recommendations.html
+- https://sources.debian.org/data/main/i/imagemagick/8%3A6.9.10.23%2Bdfsg-2.1%2Bdeb10u1/www/formats.html
+
+| Verification | Actual local result |
+| --- | --- |
+| Priority 9 regression groups | 86/86 passed |
+| Priority 9 groups under UBSan | 86/86 passed |
+| Frozen Priority 9 comparisons | 9/9 passed; RAW at frozen reference precision |
+| Inherited raster/legacy/texture/color groups | 71/51/101/58 passed |
+| Python regressions | 35/35 passed |
+| Declaration documentation | 858/858 documented |
+| Fixture and reference integrity | Passed; original 100 images and 119 references unchanged |
+| Full Meson/Vala/GTK/sandbox | Not run; Meson unavailable |
+| External camera RAW | Not qualified; 12 pinned assets unavailable |
+
+The native subset uses actual OpenJPEG, librsvg, Cairo and LibRaw runtime
+libraries and temporary external ABI declarations with inherited unavailable
+codec stubs; none of these temporary files are distributed. The full inherited
+codec/GTK qualification remains outstanding. No real camera-model support is
+certified. The 32 MiB encoded-input limit, 8192-pixel dimension limit,
+16,777,216-pixel image limit, 512 MiB worker address-space limit and 5-second CPU
+budget remain unchanged. Ordinary contemporary RAW files can exceed them;
+measured RAW resource qualification is mandatory at Priorities 12 and 14.
+Zoom-dependent vector rerasterization remains Priority 10; multi-image viewing
+remains Priority 11. No additional specialist feature expansion is needed for
+the audited Priority 9 source scope.
+
+---
+
+# Priority 9 additional formats, vector and camera RAW — 0.1.27
+
+The seven additional still-image families are integrated into the existing
+isolated worker: JPEG 2000, J2K, PSD, PSB, SVG, SVGZ and camera RAW. OpenJPEG
+is reused for standalone JPEG 2000; Photoshop reads the stored composite
+without rendering layers; librsvg and Cairo rasterize the intrinsic viewport;
+LibRaw develops recognized sensor data with fixed viewing defaults. No public
+editing, encoding, RAW adjustment or vector authoring interface is introduced.
+The existing worker protocol and resource limits are unchanged. The only public
+API additions are format identifiers.
+
+| Verification | Actual local result |
+| --- | --- |
+| Priority 9 regression groups | 52/52 passed |
+| Priority 9 groups under UBSan | 52/52 passed |
+| Frozen Priority 9 comparisons | 9/9 passed; eight exact, RAW at frozen reference precision |
+| Inherited raster/legacy/texture/color groups | 71/51/101/58 passed |
+| Python regressions | 35/35 passed |
+| Declaration documentation | 857/857 documented |
+| Inherited modern baseline subset | 11/16 passed; five not run |
+| Standalone tone mapping | Passed |
+| Fixture and reference integrity | Passed; 100 images and 119 references unchanged |
+| External camera RAW qualification | 0/12; all pinned assets unavailable locally |
+| Full Meson/Vala/GTK/sandbox | Not run; target tools unavailable |
+
+The local C subset was compiled with `-O2 -Wall -Wextra -Werror` and with
+UndefinedBehaviorSanitizer. Priority 9 used the actual OpenJPEG, librsvg,
+Cairo and LibRaw runtime libraries (LibRaw 0.21.4). Temporary external ABI
+headers and stubs for unavailable inherited codecs are not distributed.
+The synthetic DNG and rotated DNG were developed at 16-bit precision; the
+original DNG matches a direct LibRaw reference and its frozen 8-bit oracle
+at the original precision. This tests the viewing policy, not independent
+validation of LibRaw's demosaicing algorithm. A pinned external camera file
+download failed; no physical camera file is claimed qualified. The strict
+external RAW test requires all 12 checksum-pinned assets and fails if they
+are missing or rejected by the existing resource limits.
+
+The new tests cover JPEG 2000 precision, alpha and profiles; Photoshop
+stored composites with raw, PackBits, ZIP and ZIP prediction, indexed and
+CMYK fallback, ICC and float HDR; SVG transparency, intrinsic sizing,
+embedded images, blocked external file references and bounded gzip decoding;
+and synthetic RAW development and orientation. Seven mapped-widget cases
+and malformed-response tests were added but not executed locally. The sandbox
+system-font mounts and fixed worker thread environment also require target
+verification. Inherited ASTC, BC, ETC/EAC, Basis, JPEG XL, OpenEXR and Ultra HDR
+qualification remains outstanding.
+
+Scope boundaries: Photoshop layer rendering, missing stored composites,
+Lab/duotone/multichannel data and producer-specific matte recovery are not
+implemented; vector rasterization is at the intrinsic viewport and zoom-time
+rerasterization is deferred to Priority 10. RAW output is fixed SDR viewing
+with 16-bit developed samples, not sensor bit depth or HDR mastering. Camera
+files exceeding the existing input, dimension, pixel or worker limits are
+not qualified. No new generalized codec framework is introduced. Full target
+qualification remains necessary before unconditional runtime completion.
+
+---
+
+# Priority 8 descriptor validation closure — 0.1.26
+
+The final focused correction resolves the residual KTX2 descriptor defects
+identified in the 0.1.25 audit. Explicit sRGB storage now requires its declared
+sRGB transfer, including rejection of unspecified transfer. The existing
+bounded storage validator checks datatype qualifiers and reference bounds for
+qualified normalized and floating-point layouts and compressed storage; the
+uncompressed sRGB alpha qualifier is checked as well. Packed unsigned float
+R11G11B10 and shared-exponent RGB9E5 validate their fixed sample descriptions.
+The RGB9E5 synthetic regression now uses the reference bounds generated by
+the pinned Khronos SDK; frozen source fixtures and pixel oracles are unchanged.
+HDR values beyond reference white are not clipped by reference-range checks.
+Basis universal descriptors remain owned by libktx. This is a storage-specific
+consistency check, not a general-purpose DFD interpreter or new format family.
+
+Reference: KTX 2.0 specification, section 3.10.1:
+https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html
+and the pinned SDK's descriptor construction rules:
+https://github.com/KhronosGroup/KTX-Software/blob/v4.4.2/external/dfdutils/createdfd.c.
+
+| Verification | Actual local result |
+| --- | --- |
+| Native texture/icon groups | 101/101 passed (previously 84) |
+| Native texture/icon groups under UBSan | 101/101 passed |
+| Four residual malformed-descriptor probes | All rejected as required |
+| Frozen texture/icon comparisons | 13/15 passed; two ASTC not run |
+| Inherited raster/legacy/color groups | 71/51/58 passed |
+| Python regressions | 35/35 passed |
+| Declaration documentation | 810/810 documented |
+| Inherited modern baseline subset | 11/16 passed; five not run |
+| Standalone tone mapping | Passed |
+| Fixture and reference integrity | Passed; original 100 images and 119 references unchanged |
+| Full Meson/Vala/GTK/sandbox | Attempted; Meson unavailable |
+
+The native C subset was built with `-O2 -Wall -Wextra -Werror` and with
+UndefinedBehaviorSanitizer. Temporary external Little CMS declarations and
+unavailable-codec stubs are not distributed. Four additional target-only
+positive checks cover KTX2 signed BC4, unsigned/signed BC6H and explicit HDR
+ASTC descriptors; they require the actual upstream libraries and were not
+executed locally. Existing upstream BC, ETC/EAC, ASTC and Basis qualification
+remains pending. No new production module, dependency, API, worker protocol
+or presentation change is introduced. Existing BC1–BC5 is retained until
+upstream equivalence is established on the target.
+
+The audited source corrections are delivered. Nonlinear PQ/HLG float KTX2,
+UASTC HDR 6x6 intermediate and specialist GPU data layouts remain outside
+qualified representations. Subresource selection remains Priority 11. No
+further feature expansion is recommended before Priority 9; unconditional
+runtime completion requires the target codec/GTK/sandbox qualification.
+
+---
+
+# Priority 8 correctness closure — 0.1.25
+
+The final focused correction addresses the ordinary DDS luminance and packed
+RGB cases, equivalent KTX1 luminance and packed RGBA layouts, KTX1 linear ASTC
+HDR inference and inconsistent KTX2 descriptors identified in the 0.1.24 audit.
+Luminance replication shares the existing surface unpacker; independent alpha,
+precision and byte order are preserved. The KTX2 validator reuses the existing
+surface and block layout mapping, checking model, geometry, planes and sample
+bounds, plus ordinary component and normalized packed channel positions. It is
+not a general-purpose DFD interpreter. The descriptor rules are based on the
+KTX specification and Khronos data-format model identifiers:
+https://github.khronos.org/KTX-Specification/ktxspec.v2.html and
+https://github.com/KhronosGroup/DataFormat/blob/main/headers/khr_df.h.
+
+KTX1 linear ASTC infers HDR blocks using the existing inspector, retaining linear
+LDR decoding when no HDR blocks are present. Explicit sRGB KTX1 and LDR KTX2
+retain their stricter profile contract. Five temporary dispatch-only probes
+confirmed raw ASTC, linear/sRGB KTX1 and LDR/HDR KTX2 profile arguments. Those
+probes use an unavailable-codec stub and establish dispatch, not decoded pixels.
+Three mandatory target ASTC profile regression groups were added; not run locally.
+
+| Verification | Actual local result |
+| --- | --- |
+| Native texture/icon groups | 84/84 passed (previously 62) |
+| Native texture/icon groups under UBSan | 84/84 passed |
+| Previously failing DDS/KTX descriptor probes | All ten addressed and passed |
+| Frozen texture/icon comparisons | 13/15 passed; two ASTC not run |
+| Inherited raster/legacy/color groups | 71/51/58 passed |
+| Python regressions | 35/35 passed |
+| Declaration documentation | 808/808 documented |
+| Inherited modern baseline subset | 11/16 passed; five not run |
+| Standalone tone mapping | Passed |
+| Fixture and reference integrity | Passed; original 100 images and 119 references unchanged |
+| Full Meson/Vala/GTK/sandbox | Attempted; Meson unavailable |
+
+Native C subset builds used GCC with `-O2 -Wall -Wextra -Werror`, and a separate
+UndefinedBehaviorSanitizer build. Temporary external Little CMS declarations
+and unavailable-codec stubs are not distributed. The C++ adapter modifications
+require compilation against the actual installed astcenc, bcdec, detex and
+libktx SDKs. The existing BC1–BC5 unsigned decoder was reviewed and retained:
+without the actual bcdec header, numerical equivalence and legacy BC1 alpha
+behavior cannot be established. Consolidating its shared block sizing avoids
+one duplication without replacing verified decoding. No new dependency,
+production file, public API, worker wire field or rendering architecture was
+introduced.
+
+The scoped ordinary viewing corrections are delivered. HDR 6x6 intermediate
+Basis, proprietary/specialized GPU layouts and authoring remain outside this
+milestone; interactive subresource selection remains Priority 11. No further
+specialist format expansion is recommended. Full upstream codec, GTK and
+sandbox execution remain required for target qualification before claiming
+unconditional Priority 8 completion.
+
+---
+
+# Priority 8 packed HDR and indexed icon closure — 0.1.24
+
+The six scoped readers retain the same public API and private worker header.
+Packed unsigned HDR R11G11B10 and RGB9E5 now share existing DDS/KTX/KTX2
+surface handling, with float32 output and source component precision. Classic
+ICNS one-, four- and eight-bit images use the fixed Macintosh palettes and
+matching masks, including rectangular mini icons. The mask lookup is shared
+with classic RGB. No new production dependency or source file is introduced.
+Palette values follow the classic system CLUT documented by the Macintosh
+16-color reference (https://lospec.com/palette-list/macintosh-default-16-color)
+and the eight-bit cube/ramp arrangement documented by the ICNS format
+reference (https://old-file-viewer.bobpritchett.com/docs/palettes-and-colour-models/).
+
+ASTC profile inspection is HDR-capable; LDR reconstruction selects the actual
+linear or sRGB decoding profile. Raw LDR ASTC assumes sRGB. UASTC HDR 4x4
+uses the same ASTC block decoder (see the Basis technical details at
+https://subquantumtech.com/basisu_wiki/KTX2-File-Format-Support-Technical-Details.html),
+validates the native block descriptor and rejects nonopaque output. The
+positive UASTC block test requires astcenc; inconsistent descriptor tests run
+locally. UASTC HDR 6x6 intermediate requires a different transcoding API and
+remains explicitly unsupported with the pinned stable KTX SDK. This does not
+justify introducing a second Basis implementation or a prerelease dependency.
+
+| Verification | Actual local result |
+| --- | --- |
+| Native texture/icon groups | 62/62 passed (previously 48) |
+| Native texture/icon groups under UBSan | 62/62 passed |
+| Frozen texture/icon references | 13/15; two ASTC not run |
+| Inherited raster/legacy/color checks | 71/51/58 passed |
+| Python regressions | 35/35 passed |
+| Detected declaration documentation | 798/798 documented |
+| Frozen fixture/reference integrity | Passed; original 100 images and 119 references preserved |
+| Full Meson/Vala/GTK/sandbox | Attempted; Meson unavailable |
+
+The native C subset was compiled with GCC `-O2 -Wall -Wextra -Werror`,
+and separately with UndefinedBehaviorSanitizer, using external temporary
+Little CMS declarations and stubs for unavailable codec libraries. These
+are not distributed. The modified native C readers and their positive
+numerical tests were executed; the C++ texture adapters, their ASTC profile
+changes, BC signed/BC6H/BC7, ETC/EAC, LDR Basis and positive UASTC HDR tests
+require the actual target libraries and tools. Full GTK validation of the
+packed HDR source-depth contract remains pending. The existing frozen ASTC
+fixtures and mandatory upstream tests have not been marked passed.
+
+The scoped ordinary default-view implementation is delivered. Unsupported
+specialist storage formats, theme variants, the distinct HDR 6x6 intermediate
+transcoder, and interactive subresource selection are not claimed as supported.
+Selection remains Priority 11; performance and hardware qualification remain
+Priorities 12 and 14. Full Priority 8 runtime completion cannot be established
+until the target dependencies and integration tests pass.
+
+---
+
+# Priority 8 default texture and icon representation closure — 0.1.23
+
+The release expands the existing readers, without introducing a selection API,
+texture editor, volume renderer or new public format identifiers. DDS, KTX1
+and KTX2 select the first stored base-level layer, face or slice and validate
+complete declared subresource extents. Packed normalized RGB/RGBA layouts
+retain native precision; KTX2 handles qualified PQ/HLG metadata without
+changing stored integer samples. ICNS tagged ARGB shares the classic run
+reader. The new detex CPU adapter covers ETC1-compatible ETC2 RGB, ETC2
+punchthrough/RGBA and unsigned/signed EAC, preserving eleven-bit normalized
+channels in sixteen-bit storage. No vendored upstream source is included.
+
+| Verification | Actual local result |
+| --- | --- |
+| Native texture/icon check groups | 48/48 passed |
+| Same native subset under UBSan | 48/48 passed |
+| Frozen texture/icon references | 13/15; two ASTC not run |
+| Existing raster/legacy/color suites | 71/51/58 passed |
+| Python regressions | 35/35 passed |
+| Declaration documentation | 787/787 detected declarations |
+| Full Meson/GTK/sandbox build | Not run; Meson unavailable |
+
+The native C subset was compiled against available codec libraries using
+external temporary Little CMS declarations and unavailable-codec stubs for
+uninstalled libraries, including the upstream texture adapters. These are
+not distributed. ETC/EAC numerical endpoint tests are registered in the
+mandatory target suite; the actual detex build and adapter execution are not
+verified locally. Signed BC4/5, BC6H/BC7, ASTC, Basis and full GTK qualification
+remain outstanding. The tests cover synthetic uncompressed arrays, cubemaps
+and volumes, DDS BC1 subresources, packed color and malformed extents, PQ/HLG
+metadata, and ICNS ARGB run bounds. The inherited 100 encoded fixtures and
+119 numerical references are unchanged.
+
+The pinned stable KTX-Software SDK supports LDR Basis transcoding, not HDR
+Basis. HDR Basis remains explicitly unsupported rather than risking SDR
+quantization or adding a prerelease dependency. Unqualified storage/color
+encodings, specialized icon representations (including older indexed ICNS),
+and selectable subresources are not added. The first stored 2D view is not
+interactive 3D/volume inspection. The source is substantially closer to the
+Priority 8 viewing milestone, but complete codec qualification and remaining
+ordinary representation coverage are not claimed.
+
+---
+
+# Priority 8 texture and icon source delivery — 0.1.22
+
+This release builds on the audited 0.1.21 viewing-only scope. Six new static
+reader entry points use the existing isolated worker, native RGBA transport
+and GTK presentation. No writing, editing, GPU renderer or selection API is
+introduced. Selectable mip levels and alternate icon representations remain
+Priority 11. OpenJPEG is used only for embedded ICNS JP2 at this milestone.
+
+| Verification | Actual local result |
+| --- | --- |
+| Texture and icon numerical/rejection groups | 27/27 available subset passed |
+| Frozen texture/icon references | 13/15 passed (11 exact, 2 BC within tolerance); 2 ASTC not run |
+| Texture and icon suite under UBSan | 27/27 available subset passed |
+| Existing raster checks | 71/71 passed |
+| Existing legacy checks | 51/51 passed |
+| Existing color and gain-map checks | 58/58 passed |
+| Python regressions | 35/35 passed |
+| Baseline modern comparisons | 11/16 passed; five unavailable |
+| Full Meson build and GTK/sandbox qualification | Attempted; Meson unavailable |
+
+The C native subset compiles with `-O2 -Wall -Wextra -Werror` using the
+actual libzstd/OpenJPEG libraries and available inherited libraries. The local
+build uses temporary Little CMS declarations and unavailable-codec stubs
+outside the source tree. Signed BC4/5, BC6H/BC7, ASTC and Basis require the
+upstream bcdec, astcenc and libktx adapter build; neither compilation against
+those dependencies nor their runtime checks has been performed locally.
+The mandatory Meson texture test runs all fifteen frozen cases and the
+additional external codec cases without the local subset option.
+The new mapped-widget tests are source only until the target GTK build runs.
+
+Supported source representations are documented in README and architecture.
+The current readers are limited to ordinary 2D textures with a default base
+mip or largest supported icon. Arrays, cubemaps, volumes, unqualified GPU
+storage (including ETC/EAC), HDR Basis and other specialist icon encodings
+remain unsupported; there is no claim of complete Priority 8 qualification.
+Standalone JPEG 2000 and J2K remain Priority 9. Full physical HDR qualification
+remains Priority 14. Existing fixture images and numerical oracles are preserved.
+
+---
+
+# Priority 7 legacy palette correctness — 0.1.21
+
+All nine legacy families in the original roadmap have bounded static readers:
+PBM, PGM, PPM, PAM, PCX, XBM, XPM, WBMP and Farbfeld. Existing source format
+identifiers are unchanged; nine values are appended to the public ImageFormat
+and private worker enums. There are no new methods, widgets, wire fields,
+production dependencies, image authoring capabilities or custom renderers.
+The existing asynchronous, isolated worker and GTK memory texture path is
+retained. Original fixtures and engineering standards are unchanged.
+
+The final Priority 7 correction preserves explicit monochrome palette entries,
+including identical nonblack or black entries, while retaining historical
+version 0/3 defaults. Indexed PCX now decodes all bounded scanlines before
+looking for an exact 769-byte palette trailer. The existing RGBA output holds
+indices temporarily; the final palette is applied in place without another
+image-sized allocation. This fixes grayscale raster bytes mistaken for a
+palette marker and accepts valid appended palettes on low-bit indexed images.
+Malformed, truncated and unexpected trailers remain rejected. No other format
+coverage or decoding policy is changed.
+
+| Verification | Actual local outcome |
+| --- | --- |
+| Priority 7 legacy check groups | 51/51 passed (18 original fixtures + 33 supplemental/rejection groups) |
+| Original 18 legacy numerical oracles | Exact pixels and metadata |
+| Inherited standard raster checks | 71/71 passed |
+| Inherited color and gain-map checks | 58/58 passed |
+| Modern baseline subset | 11/16 passed; five not run |
+| Supplemental HEIF alpha, PFM, TIFF and Radiance checks | Passed |
+| Python documentation, qualification and fixture regressions | 35/35 passed |
+| Detected declaration documentation | 682/682 |
+| Standalone SDR tone map and selection/cancellation checks | Passed |
+| UndefinedBehaviorSanitizer legacy suite | 51/51 passed |
+| Deterministic legacy truncation/mutation probes | 288 inputs passed in 0.1.20; not rerun as a separate mutation campaign in 0.1.21 |
+| Frozen fixture and numerical reference integrity | Passed (100 images, 119 references) |
+| New mapped-widget and invalid-response tests | Implemented, not executed locally |
+| Full Meson/Vala/GTK, sandbox and installed consumers | Attempted; Meson unavailable |
+
+The available native subset was compiled with `-O2 -Wall -Wextra -Werror`.
+As in 0.1.19, external temporary Little CMS ABI declarations and stubs for
+unavailable JPEG XL, OpenEXR and Ultra HDR were used only for subset linkage.
+None are distributed. All nine legacy readers use their actual implementations and the legacy
+suite does not use the unavailable-codec stubs. The new mandatory Meson legacy
+suite is part of the release gate, and one mapped-widget test per family plus
+four malformed legacy response cases exercise the existing GTK contract on the
+target system. Full inherited codec and hardware qualification remains pending.
+
+The scope boundary is ordinary static viewing: P1–P7 visual tuples, qualified
+PCX packed and planar layouts, X10/X11 bitmap arrays, XPM2/XPM3 visual data,
+type-zero WBMP and straight Farbfeld RGBA16. Untagged Netpbm uses the original
+fixture sRGB policy. XBM uses the reference corpus's one-is-white convention.
+Unsupported specialist layouts, undefined visual tuples, other WBMP types,
+XPM1 or arbitrary source-language constructs and multi-image sequences are
+not silently decoded. The latter belong to Priority 11 where applicable.
+No new external color database is required: X11 names use a frozen data-only
+lookup with attribution. Weak-signature collisions favor exact WBMP raster
+length over a plausible footerless TGA header.
+
+References: https://netpbm.sourceforge.net/doc/pgm.html,
+https://netpbm.sourceforge.net/doc/pam.html,
+https://techheap.packetizer.com/compression/graphics/pcxfmt.html,
+https://xorg.freedesktop.org/releases/current/doc/libX11/libX11/libX11.html.
+
+## Previous Priority 6 qualification evidence
+
+# Priority 6 correctness and consolidation — 0.1.19
+
+The final focused source correction removes the parallel intermediate-PQ
+AVIF/HEIF gain path and identity-YUV repacking. The existing floating-point
+reconstruction is the single numerical contract for AVIF and ISO HEIF;
+legacy Apple and Ultra HDR JPEG retain their representation-specific adapters.
+Embedded HDR ICC profiles share one resolver with ordinary decoding, retain
+absolute HDR transfer interpretation where explicitly defined, and reject
+conflicting or ambiguous HDR metadata. Existing SDR ICC transforms remain
+unchanged. The former restricted multi-container HEIF fallback is removed;
+recognized ISO and legacy Apple maps are decoded natively. Unknown auxiliary
+representations continue to fail rather than flatten to SDR.
+
+Positive target luminance headroom qualifies explicit PQ, HLG and extended-
+linear surface preferences. The theoretical encoding peak alone is insufficient.
+Immutable memory-texture SDR download and tone mapping now run on a GIO task;
+request cancellation is checked before download and between rows, and stale
+results cannot commit. GTK retains renderer ownership. No public API, wire
+header, production dependency, custom renderer or out-of-scope editing feature
+has been added. The private wire validator accepts ordinary qualified float
+HDR ICC output without requiring gain-map headroom.
+
+| Verification | Actual result |
+| --- | --- |
+| Native color and gain-map checks | 58/58 locally runnable passed |
+| Native raster checks | 71/71 passed |
+| Baseline HDR/modern checks | 11/16 passed; five not run |
+| Supplemental linear and HEIF rendition/alpha checks | Passed |
+| Standalone tone mapping, cancellation and destination policy | Passed |
+| Python regressions | 35/35 passed |
+| Declaration documentation | 602/602 detected declarations documented |
+| Frozen images and numerical references | Integrity passed; unchanged |
+| Complete native codec, Vala/GTK and sandbox qualification | Not run locally; Meson unavailable |
+| GTK asynchronous fallback and destination-switch regression | Implemented; not run |
+| Real HEVC ISO/Apple and physical display qualification | Outstanding |
+
+The eight-stop synthetic sRGB case retains about 147.86 linear units in all
+profiled/unprofiled AVIF and HEIF variants, exceeding the former 49.26-unit
+PQ ceiling. Non-unit gamma, nonzero offsets and HDR-base preservation pass
+independent numerical oracles, as do ordinary PQ/HLG ICC sources and conflict
+rejection. The 58 local checks include the inherited synthetic AV1 and native
+uncompressed 16-bit HEIF cases, not real HEVC gain-map photographs.
+
+The available native subset was compiled with `-O2 -Wall -Wextra -Werror`
+using external temporary Little CMS ABI declarations and unavailable-codec
+stubs for JPEG XL, OpenEXR and libultrahdr. Neither is distributed. The full
+qualification runner stopped because Meson was unavailable. GTK/Vala build,
+actual compositor feedback and native HDR/SDR presentation must still be
+verified on the target system. WSLg HDR output remains unverified. Resource
+and performance measurement belongs to Priority 12; physical hardware and
+complete format qualification belongs to Priority 14.
+
+Priority 6's focused ordinary-viewing source corrections are delivered. Do
+not expand into unspecified absolute ICC encodings, undefined CLUT axes,
+custom-axis HLG, unknown metadata versions or independent derived-item
+transformation graphs. These deliberately unsupported specialist cases are
+not new feature milestones. Full target qualification is not claimed.
+
+---
+
+# Priority 6 extended gain-map closure — 0.1.18
+
+The existing AVIF/ISO HEIF reconstruction now supports qualified custom RGB
+matrix-shaper base and alternate ICC axes, CICP-qualified RGB CLUT profiles,
+explicit HDR ICC encodings and native gain planes through 16 bits. The float
+path avoids ICC-to-integer repacking. Named unprofiled cases retain the
+existing codec reconstruction. Matching apertures are checked before gain
+interpolation; encoded HEIF NCLX overrides default decoded RGB color tags.
+No public API, worker protocol, renderer or production dependency changes.
+
+| Verification | Actual result |
+| --- | --- |
+| Native color and gain-map checks | 51/51 locally runnable passed |
+| Native raster checks | 71/71 passed |
+| Baseline HDR/modern checks | 11/16 passed; five not run |
+| Standalone tone mapping and destination policy | Passed |
+| Python regressions | 35/35 passed |
+| Declaration documentation | 591/591 detected declarations documented |
+| Frozen images and numerical references | Integrity passed |
+| Complete native codec, Vala/GTK and sandbox qualification | Not run locally |
+| Full HEVC ISO gain-map and physical display qualification | Outstanding |
+
+Local native subset compilation used external Little CMS ABI declarations
+and unavailable-codec stubs for JPEG XL, OpenEXR and Ultra HDR, not included
+in the package. The new native HEIF tests use libheif and libavif directly,
+including uncompressed 16-bit gain samples; they are not HEVC qualification.
+Qualified custom matrix-shaper axes and explicitly CICP-qualified profiles
+are supported, not arbitrary CLUT axes without an equivalent declared space.
+Custom-axis HLG, absolute ICC encodings without a qualified equivalent,
+unknown metadata versions, independent derived tone-map transforms and
+ambiguous independent crops remain rejected. Actual Apple HEVC images,
+complete target builds and physical HDR/SDR switching remain unqualified;
+WSLg HDR output has not been verified. Ordinary viewing is the scope, not
+arbitrary color authoring, exhaustive container processing or specialist
+profile manipulation.
+
+---
+
+# Priority 6 native HEIF gain-map closure — 0.1.17
+
+Version-zero ISO HEIF tone-map items now use libheif native-precision input
+and the same libavif reconstruction used for AVIF. The reader validates item
+references and bounded gain metadata, resolves qualified base and alternate
+color profiles, restores straight alpha at native precision, and transforms
+complete reconstructed pixels. The focused alternate color-property lookup
+exists because libheif 1.19 does not expose the derived item's known color
+property through its item API. No public API, wire format, production dependency
+or display architecture changes are introduced.
+
+| Verification | Actual result |
+| --- | --- |
+| Native color and gain-map checks | 38/38 locally runnable passed |
+| Native standard raster checks | 71/71 passed |
+| Native ISO HEIF synthetic AV1 cases | Precision, ICC, associated/straight alpha, rotation, varying gain and alternate color passed |
+| Common-denominator metadata and invalid metadata rejection | Passed |
+| Baseline HDR/modern comparisons | 11/16 passed; five not run |
+| Standalone tone mapping and destination policy | Passed |
+| Python regressions | 35/35 passed |
+| Original frozen images and references | Preserved |
+| Full HEVC ISO gain-map generation and decoding | Mandatory target test; not run |
+| Full Meson/Vala/GTK, sandbox and installed consumers | Attempted; Meson unavailable |
+
+The synthetic HEIF inputs are AV1-coded, not real HEVC photographs. Local
+native builds used temporary external Little CMS declarations and stubs for
+unavailable JPEG XL, OpenEXR and libultrahdr; these are not distributed.
+Native ISO HEIF reconstruction does not use those stubs. The compound
+12-bit profiled and rotated-alpha fixture is included in the GTK tests but
+that integration has not run locally. Actual Apple HEVC images, HEVC ISO,
+full codec builds and physical HDR/SDR switching remain unqualified.
+
+Qualified gain-map ICC conversion is restricted to matched matrix-shaper
+sRGB, BT.2020 and Display P3 axes. Arbitrary axes, CLUT profiles, absolute-HDR
+ICC base profiles, independently transformed tone-map items, unqualified
+crop geometry, gain-map precision above 12 bits and unknown metadata versions
+remain explicitly unsupported. Other recognized multi-container inputs retain
+the restricted libultrahdr fallback. This is a focused source improvement,
+not a claim of exhaustive Priority 6 or native HDR qualification. WSLg HDR
+output remains unverified.
+
+---
+
+# Priority 6 profiled and transparent gain maps — 0.1.16
+
+The existing public API, worker protocol, presentation selection and production
+dependency set are unchanged. AVIF gain-map reconstruction uses libavif's RGB
+entry point after resolving actual embedded matrix-shaper profile axes through
+Little CMS. Base ICC transfer is linearized in the matched RGB space before
+per-channel gain application; alternate ICC axes are resolved independently.
+The existing geometry path is applied to the reconstructed straight-alpha
+image. Three named axes are qualified; unmatched axes, CLUT profiles and
+absolute-HDR ICC bases are not silently approximated.
+
+ISO HEIF reconstruction remains delegated to the mandatory HEIF-enabled
+libultrahdr 2.0.1. Native alpha is restored with libheif after validating
+geometry, depth and the straight-alpha contract. The installed upstream
+adapter forces eight-bit base decoding and does not interpret embedded base
+ICC, so higher precision and base ICC are rejected. A local synthetic rotated
+HEIF probe revealed a mismatch between primary geometry and alpha sampling;
+transformed-alpha ISO HEIF is explicitly rejected rather than presenting
+incorrect transparency. Associated-alpha ISO HEIF is also rejected. The
+native alpha-plane restoration probe passed all eight untransformed samples
+without changing HDR RGB; full ISO reconstruction requires the target codec.
+The test-only generated transparent ISO fixture and transformed-alpha rejection
+are mandatory in the target color suite, along with the existing HEVC case.
+
+| Verification | Actual result |
+| --- | --- |
+| Python regression tests | 35/35 passed |
+| Detected declaration documentation | 548/548 |
+| Frozen fixture and reference integrity | Passed; 100 images and 119 references |
+| Native raster checks | 71/71 passed |
+| Native color and gain-map checks | 28/28 locally runnable passed |
+| Profiled AVIF base and alternate axes, per-channel gain, alpha and rotation | Passed |
+| Native HEIF alpha plane restoration probe | Exact eight alpha samples; RGB unchanged |
+| Baseline HDR/modern checks | 11/16 passed; five not run |
+| Supplemental HEIF alpha and linear/rendition probes | Passed |
+| Standalone tone mapping and HDR selection policy | Passed |
+| ISO HEVC and transparent ISO HEIF end-to-end reconstruction | Implemented tests; not run |
+| Full Meson/Vala/GTK, sandbox and installed consumers | Attempted; Meson unavailable |
+
+The available native subset was compiled with `-O2 -Wall -Wextra -Werror`,
+using external temporary Little CMS declarations and unavailable-codec stubs
+for JPEG XL, OpenEXR and libultrahdr. They are not distributed. The target
+custom EXR/JXL color tests, actual Apple HEVC images, complete ISO HEIF
+reconstruction and native HDR/SDR surface switching still require execution.
+Native HDR through WSLg is not established. Priority 6 remains incomplete for
+the unsupported profile, precision and alpha/geometry combinations above;
+these are not merely dependency availability issues.
+
+---
+
+# Priority 6 HDR fidelity closure — 0.1.15
+
+This release preserves the public API and existing 60-byte worker protocol.
+Recognized legacy Apple gain maps use libheif auxiliary decoding, bounded
+Exif/MakerNote and XMP checks, and Apple's documented headroom formula.
+Tests exercise varied gain samples, rotation and malformed metadata using a
+synthetic AV1-coded HEIF auxiliary. Real Apple HEVC photographs have not yet
+been qualified. The implementation is deliberately restricted to the known
+legacy metadata and qualified geometry; unknown variants fail explicitly.
+
+Wayland feedback now requires reported target luminance headroom rather than
+the theoretical PQ encoding peak. Parametric feedback is requested where
+advertised, and manager removal invalidates the preference. Generic linear,
+ICC-only, absent and SDR descriptions remain conservative SDR fallbacks.
+The existing SDR shoulder now compresses out-of-gamut RGB toward equal-
+luminance neutral. Test-only destination switching exercises the cached SDR and
+original HDR textures without reloading, with SDR sources remaining unchanged.
+The actual GTK integration and compositor feedback tests are not run locally.
+
+| Verification | Actual result |
+| --- | --- |
+| Python regressions | 35/35 passed |
+| Detected declaration documentation | 540/540 |
+| Frozen fixture/reference integrity | Passed; 100 images, 119 references |
+| Native raster check groups | 71/71 passed |
+| Source color and gain-map checks | 22/22 locally runnable passed |
+| Native HDR/modern baseline | 11/16 passed; five not run |
+| Supplemental HEIF alpha and linear/rendition probes | Passed |
+| Standalone tone mapping and HDR selection policy | Passed |
+| Target custom EXR chromaticities and JPEG XL profile regression | Implemented; not run |
+| Target ISO HEIF and profiled AVIF gain-map regression | Implemented; not run |
+| Full Meson/Vala/GTK, sandbox and installed consumers | Attempted; Meson unavailable |
+
+Native subset testing uses external temporary Little CMS ABI declarations and
+unavailable-codec stubs for JPEG XL, OpenEXR and Ultra HDR; none are distributed.
+The target tests use Pillow and system Ghostscript reference profiles, plus
+`cjxl`, solely for regression testing. Full codec and display qualification
+remains necessary. ISO HEIF gain maps with alpha, ICC-bearing AVIF gain maps
+with alpha or container transformations, and unqualified legacy variants are
+still rejected. These are coverage limitations, not tests reported as passing.
+The conservative surface policy does not prove HDR scanout or recognize every
+possible HDR destination description. Physical display and WSLg qualification
+remain outstanding. Large-image fallback latency should be measured at
+Priority 12 rather than introducing speculative asynchronous processing.
+
+References: [Apple legacy HDR gain map reconstruction](https://developer.apple.com/documentation/appkit/applying-apple-hdr-effect-to-your-photos),
+[Wayland color management protocol](https://wayland.app/protocols/color-management-v1),
+[libultrahdr](https://github.com/google/libultrahdr).
+
+## Previous Priority 6 correction evidence
+
+# Priority 6 color and HDR presentation corrections — 0.1.14
+
+This release extends 0.1.13 without changing the public API or 60-byte wire
+header. Calibrated BMP and TIFF, embedded BMP ICC and TGA correction tables
+now use the existing color path. Linked profiles remain rejected. Gain-map
+headroom and frame-average metadata contribute to the SDR peak hint; minimum
+luminance is validated rather than treated as the output black level.
+
+Read-only Wayland surface feedback replaces the display-wide protocol check.
+An explicit PQ/HLG description with positive reported headroom selects the
+original tagged texture. Unknown, SDR, ICC-only and generic linear descriptions
+select the cached SDR rendition. Feedback changes queue a redraw without image
+reloading. GTK still owns the surface, renderer and output negotiation. The
+source does not establish physical HDR scanout, nor cover every HDR compositor
+preference representation. WSLg HDR remains unverified.
+
+ISO HEIF and qualified ICC-bearing AVIF gain maps route through mandatory
+libultrahdr 2.0.1+ multi-container decoding. The two generated target regression
+cases must pass the regular Meson suite; a build without the necessary HEIF
+support must fail that qualification. These paths were not compiled or executed
+locally. Legacy Apple gain maps, gain-map alpha/geometry combinations and
+arbitrary ICC combinations remain unqualified or rejected. This release does
+not claim complete Priority 6 coverage.
+
+| Verification | Actual result |
+| --- | --- |
+| Python regressions | 35/35 passed |
+| Detected declaration documentation | 518/518 |
+| Frozen fixture/reference integrity | Passed; 100 images, 119 references |
+| Native raster check groups | 71/71 passed |
+| Dedicated color checks | 12/12 locally runnable passed; two target-generated cases not run |
+| Native HDR/modern baseline | 11/16 passed; five not run |
+| Supplemental HEIF alpha and linear/rendition probes | Passed |
+| Standalone tone mapping and HDR selection policy | Passed |
+| Frozen AVIF gain-map regeneration | Byte-for-byte identical |
+| Complete worker, Meson/Vala/GTK and sandbox | Not run; Meson unavailable |
+
+The available native subset uses the same external temporary Little CMS ABI
+shim and unavailable-codec stubs described below. They are not distributed.
+Remaining work: qualify the complete codec and GTK build, the two generated
+ISO gain-map cases, Wayland feedback and actual destination switching; extend
+qualified gain-map/profile representations where necessary; add direct numerical
+regressions for gray/CMYK profiles, modern embedded ICC, custom EXR chromaticities
+and additional wide-gamut presentation. Physical output is Priority 14. The
+cached SDR texture is currently built synchronously once per HDR load; measure
+large-image latency before introducing additional asynchronous processing.
+
+## Previous Priority 6 implementation evidence
+
+# Priority 6 color management and HDR presentation — 0.1.13
+
+This is a partial implementation of Priority 6, not a completed HDR display
+qualification. Existing reader, isolation and widget architecture is retained.
+Little CMS transforms supported embedded profiles to extended linear RGB;
+AVIF gain maps reconstruct at full headroom using libavif 1.2. The linear output
+of its gain-map API clips above one, so reconstruction uses 16-bit PQ followed
+by an inverse PQ conversion to float. The private 60-byte header transports
+bounded luminance hints. A small GDK bridge uses native GTK color negotiation
+on managed Wayland and a cached SDR highlight shoulder on known unmanaged
+paths. Neither a Wayland protocol global nor Windows host HDR is proof of
+native HDR output to a particular monitor.
+
+| Verification | Local outcome |
+|---|---|
+| Python regressions | 34 passed |
+| Declaration documentation | 463/463 detected declarations |
+| Frozen fixture integrity | 100 encoded images and 119 numerical payloads |
+| Standard raster worker | 71 check groups passed; four ICC cases now have a dedicated suite |
+| Available HDR/modern baseline | 11/16 passed; five not run |
+| Additional HEIF alpha and linear/rendition probes | Passed |
+| Four ICC PNG profiles, PNG content-light and AVIF gain-map | 6/6 passed |
+| Standalone SDR fallback test | Passed |
+| Meson/Vala/GTK/isolated integration | Not run; Meson unavailable |
+
+The native subset was compiled against available codec headers and the installed
+Little CMS runtime using a temporary ABI declaration shim for the unavailable
+Little CMS development header. Temporary unavailable-codec stubs for JPEG XL,
+OpenEXR and Ultra HDR were used for subset linkage only. Neither shim nor stubs
+are distributed. The complete mandatory worker has not been compiled.
+
+Remaining Priority 6 work: reconstruct HEIF ISO/other qualified gain maps;
+handle ICC-bearing AVIF gain maps; complete BMP ICC, calibrated TIFF transfer
+and chromaticity and TGA correction representations; finish source luminance
+metadata interpretation (including minimum luminance and Ultra HDR headroom);
+reliably distinguish SDR and HDR destinations on color-managed Wayland. GTK
+4.18 exposes no stable public per-surface destination color-state query; the
+current fallback does not establish automatic SDR tone mapping for all managed
+Wayland outputs or native HDR scanout. Full ICC/modern codec and mapped widget
+qualification also remains mandatory. Physical monitor qualification is still
+Priority 14. No public editing, color grading, authoring or display-control API
+has been added.
+
+# Priority 5 HDR and modern format closure — 0.1.12
+
+The 36-byte protocol and public API are unchanged. The host now verifies
+native-endian floating-point samples independently of the isolated worker.
+HEIF detection uses libheif item IDs/types and auxiliary-image filters; ISO
+`tmap` and non-alpha/depth auxiliaries are rejected. AVIF/HEIF gain-map
+reconstruction and display-dependent luminance metadata remain Priority 6.
+The strict release gate additionally loads the generated HEVC cases through
+the installed ImageView. Seven new compact regression assets are required by
+the existing native and GTK tests; no optional codec switches are introduced.
+
+| Local verification | Result |
+| --- | --- |
+| Available native subset, GCC `-O2 -Wall -Wextra -Werror` | Passed; temporary unavailable-codec stubs outside archive |
+| Standard raster worker checks | 75 passed |
+| Baseline HDR/modern worker comparisons | 11/16 passed; five unavailable-codec cases not run |
+| Supplemental HEIF alpha worker comparison | Exact match |
+| HEIF auxiliary and ISO tone-map negative probes | Rejected as expected |
+| PFM/RGBE and half-float TIFF supplementary checks | Passed |
+| Four new JXL fixtures | FFmpeg decoded pixels exact; source precision and transfer verified by ffprobe; production JXL adapter not run |
+| New tiled EXR | OpenCV independently recovered exact raw Y/A samples; display-window placement oracle is analytic; production EXR adapter not run |
+| New oriented Ultra HDR | Structural EXIF/MPF verification; HDR reconstruction not run |
+| Malformed float helper | Six selected payloads emitted and checked in an empty chroot; host Vala rejection not run |
+| Python regressions | 34/34 passed |
+| Declaration documentation | 429/429 detected declarations |
+| Baseline fixture integrity | 100 images and 119 numerical references preserved |
+| Supplemental regeneration | Seven images, seven oracles and catalog reproduced locally |
+| Complete production codec build | Not run; libjxl, OpenEXR, libultrahdr development headers unavailable |
+| Native Vala/GTK, sandbox, installed consumers and HEVC | Not run; Meson and target development tools unavailable |
+
+The JXL decoder uses libjxl's default codestream orientation behavior; the new
+regressions cover lossy XYB, 16-bit alpha, PQ and HLG, not an additional oriented
+JXL codestream. Source metadata and native HDR display adaptation are assigned
+to Priority 6; physical HDR verification remains Priority 14. The standalone
+fixture probes do not establish production decoding for unavailable codecs or
+full GTK/sandbox qualification. Run the complete release gate on the target.
+
+## Previous Priority 5 implementation evidence
+
+# Priority 5 HDR and modern formats — 0.1.11
+
+The full source contains mandatory libavif, libheif, libjxl, OpenEXR and
+libultrahdr adapters, HDR PNG/TIFF and PFM/RGBE readers. No production
+fallback or per-codec build switches exist. For local verification only, the
+available subset was linked with temporary unavailable-codec stubs outside the
+source archive. This is not a complete production build.
+
+| Local verification | Result |
+| --- | --- |
+| Native available subset, GCC `-O2 -Wall -Wextra -Werror` | Passed |
+| Standard raster checks | 75 passed; four prior HDR rejection checks superseded by decoding tests |
+| Frozen Priority 5 comparisons | 11/16 passed; JXL (2), EXR (2), Ultra HDR (1) not executed |
+| PFM grayscale scale/signed samples and invalid data | Passed |
+| RGBE alternate orientation, planar RLE and truncation | Passed |
+| Half-float TIFF associated alpha and signed samples | Passed |
+| Deferred AVIF animation and HEIF collection | Rejected as expected |
+| Python regression tests | 34/34 passed |
+| Declaration documentation | 417/417 detected declarations documented |
+| Frozen fixture integrity | All 100 cases and 119 references verified |
+| HEVC-generated still images | Not generated or executed here |
+| Complete native codec build | Not run; libjxl, OpenEXR and libultrahdr development headers unavailable |
+| Vala, GTK, sandbox, installed consumers | Not run; target development tools unavailable |
+| Physical HDR output and explicit SDR tone mapping | Priorities 6 and 14; not qualified |
+
+Run the complete `meson test -C build --print-errorlogs` on the target toolchain.
+Strict release qualification also requires the full generated HEVC cases and
+existing external reference corpus. Scene-linear samples retain the documented
+reference-white assumption; no physical HDR scanout is claimed.
+
+## Previous milestone evidence
+
+# Priority 4 raster fidelity closure — 0.1.10
+
+The eight static SDR readers retain the existing isolated worker and GTK
+loading pipeline. The private response separates source depth from RGBA storage
+precision. TIFF palettes and BMP bitfields above eight bits retain distinct
+samples; TGA premultiplied alpha is normalized; QOI channel declarations do not
+restrict encoded alpha. No new production dependencies or public APIs are added.
+ICC, HDR, animation and multipage qualification remain later milestones.
+The original 100 encoded images, 119 numerical references and Engineering
+Standards v1.8 remain unchanged.
+
+| Check | Actual result |
+| --- | --- |
+| Native raster worker and malformed-response helper, GCC GNU11 with `-O2 -Wall -Wextra -Werror` | Passed |
+| Frozen raster comparisons | 31 passed; eight families |
+| Supplemental raster comparisons | 18 passed, including TIFF palette/associated alpha, BMP 10-bit, QOI header compatibility, TGA premultiplied alpha, WebP orientation and GIF interlace |
+| Decoded lossy comparisons | Seven passed; all exact locally (JPEG permits max 2, WebP max 1; mean 0.5) |
+| Complete native test output | 79 passing check groups, including malformed, deferred and resource-limit inputs |
+| Python regression suites | 34 passed (7 documentation, 5 qualification, 22 fixtures) |
+| Declaration documentation | 339/339 detected; not semantic proof |
+| Frozen fixture integrity | 100 images, 119 numerical references passed |
+| Supplemental raster regeneration | All 17 generated files reproduced byte-for-byte |
+| GTK integration source | 25 representative snapshot cases; source texture precision checks and 14 malformed responses |
+| Meson/Vala/GTK, installed consumer and actual bubblewrap execution | Not run: development tools unavailable locally |
+| Full external fixture qualification | Still outstanding from Priority 2 |
+
+The decoded lossy oracles are produced by Pillow separately from the worker;
+Pillow may use the same underlying codec libraries. Source-pattern comparisons
+remain in place. The new GTK tests assert the source texture format and samples,
+not only eight-bit rendered screenshots. These integration tests are implemented
+but unexecuted. Use `python3 -B tests/release/check_qualification.py --foundation-only`
+in the target graphical environment to qualify the native build and installed
+library. The default command additionally requires the strict external fixture
+gate. The project license remains an owner decision.
+
+## Retained Priority 3 qualification history
+
+### Priority 3 qualification — 0.1.8
+
+Priority 3 retains the Vala loading, metadata and GTK presentation source and
+isolated private libpng pilot worker. Version 0.1.8 closes the lifecycle and
+rendering audit with no new codecs or public API. The original 100 encoded fixtures and
+119 numerical reference datasets and Engineering Standards v1.8 remain
+unchanged. The seven full-toolchain fixture and twelve RAW acquisitions are
+still Priority 2 execution obligations. The project license remains unselected.
+
+| Check | Result in this environment |
+| --- | --- |
+| C pilot worker, GCC GNU11 with `-Wall -Wextra -Werror` | Passed |
+| Controlled worker pixel and metadata oracles | Three exact frozen matches and explicit sRGB-tagged RGB match |
+| Unsupported representation rejection | Seven cases passed |
+| Truncation, trailing bytes, CRC, dimensions and encoded-byte limit | Passed |
+| Expanded malformed-response helper, GCC with `-Wall -Wextra -Werror` | Passed |
+| Eight malformed-response layouts in an empty chroot | Passed; helper only, not GTK or bubblewrap qualification |
+| Python regression suites | 33 passed (6 documentation, 5 qualification, 22 fixtures) |
+| Frozen fixture integrity | 100 cases and all 119 oracles passed |
+| Declaration documentation | 254/254 detected, not semantic proof |
+| Python/JSON/TOML syntax, local documentation links and archive integrity | Passed |
+| Meson/Vala/GTK build | Not run: Meson, valac and GTK development tooling unavailable |
+| Actual sandbox/GTK, active cancellation, deadline and installed-consumer execution | Not run: bubblewrap and native toolchain unavailable |
+| Strict external fixture qualification | Not passed; existing missing assets and tools |
+| HDR output | Not implemented; later priorities |
+
+The new integration assertions cover RGB/RGBA/one-pixel rendering, fit and
+centering, transparency, clear/failure, active caller and stream cancellation,
+detachment, disposal, eight malformed responses and the real 20-second
+worker deadline. The installed consumer intentionally receives an invalid
+test-worker override, which must not affect production loading. The test
+runner compiles the override only into its non-installed executable. GLib
+2.82 is the minimum to guarantee documented subprocess SIGPIPE behavior.
+
+The native worker test runs directly only on controlled test data. It does not
+establish sandbox security or GTK rendering. No runtime fallback is permitted.
+The native release gate registers the new tests and repeats the loading/rendering
+scenario against a private installed library and worker. Run on Debian with the
+required dependencies and namespace support before claiming full qualification:
+
+```sh
+python3 -B tests/release/check_qualification.py --foundation-only
+```
+
+This historical option includes all native tests, including Priority 3, and
+skips the strict full-corpus external fixture gate. The retained independent
+fixture validation report belongs to 0.1.6; it is not fresh production evidence.
+
+---
+
+# Retained Priority 2 qualification history — 0.1.6
+
+Production ImageView and the shared engineering standard are unchanged. The
+fixture infrastructure is ready for representative viewing coverage, not an
+exhaustive conformance corpus for every encoding variant. Additional cases
+belong with their corresponding readers. The project license remains pending
+owner selection; the PngSuite images carry their own redistribution notice.
+
+| Check | Result |
+| --- | --- |
+| Required format inventory | 37/37 baseline families |
+| Frozen asset verification | 100 images, 116 selection oracles, three color-conversion oracles |
+| Baseline regeneration | Not rerun for this contract-only release; 97 generated images in 0.1.5 |
+| Independent selection comparisons | 104 passed; 12 blocked by unavailable external tools |
+| Independent PngSuite references | Three bundled cases; Go oracles verified with Pillow |
+| Extended generation | Not rerun; unchanged generator and existing 0.1.5 coverage |
+| Documentation regression | Six passed |
+| Foundation gate regression | Five passed |
+| Fixture infrastructure regression | Twenty-two passed |
+| Declaration documentation | 176/176 detected declarations; not semantic proof |
+| Reference acquisition and merge | Bundled offline cache and both merge paths passed |
+| External RAW acquisition | Twelve existing pinned assets; acquisition not run in this release |
+| Full generation | Not run; HEVC, Khronos, libjxl CLI and ASTC tools required |
+| Native configuration, compilation, GTK and installed consumers | Not run |
+| Production decode, display and HDR | Not implemented; priorities 3 onward |
+
+The JSON report at [fixture-validation.json](fixture-validation.json) records
+fresh actual selection comparisons. Nine blocked selections require KTX,
+ASTC or Ultra HDR tools; three AVIF selections require `avifdec` for the new
+loop-count check. A separate local probe in 0.1.5 linked against libavif confirmed the
+AVIF fixture has three frames, eight-bit depth and infinite repetition. Its
+three pixel comparisons also passed separately; the packaged CLI check was
+not executed. The Linux-compatible DDS binary16 reader passed exactly and
+retained values above 1.0. Incorrect JPEG orientation, indexed PNG depth,
+PNG alpha and AVIF transfer expectations were rejected by the actual
+metadata validators. No available numerical comparison failed. The strict gate remains failing until seven target-generated
+fixtures and twelve pinned RAW assets are integrated and every selection passes
+fresh independent validation. It does not rely on descriptive pending labels
+or the checked-in report as evidence of success.
+
+## 0.1.5 corrective closure (retained history)
+
+The 100 frozen encoded images and all 119 numerical reference files are
+unchanged. The indexed PNG catalog now specifies its actual two-bit index
+precision; AVIF and JPEG XL animation cases record infinite looping. The
+mandatory-variant mapping checks intended format and essential characteristics,
+including HEVC configuration for the new full-toolchain HEIF cases. The
+reference validator verifies encoded identity and essential source metadata
+where independently observable; it is not a general metadata parser.
+Extended generation accepts `--catalog` for imported or generated collections.
+
+## 0.1.6 final contract corrections
+
+The five required encoded representations are checked directly against the
+fixture bytes and their observations are required in the independent report.
+Ordinary PSD/PSB, uncompressed KTX2, BC1 DDS and noninterlaced PNG substitutions
+are rejected, including a hash-updated PSD in the strict coverage path.
+External RAW source precision and orientation may be unknown; their null
+expectations are not asserted against the production observation. Known values
+remain strict. Import regression uses a controlled LibRaw result, not an actual
+acquired camera sample. The frozen images, reference pixels, production widget,
+format inventory and engineering standard are unchanged. No new dependency,
+production metadata field or general-purpose reader was introduced.
+
+## Scope decisions
+
+The initial external requirement is representative real-camera RAW data plus
+independently sourced PNG conformance files. Generated source-pattern oracles
+are sufficient for the other baseline formats; separate external photographs
+or conformance files for every codec are not required to design the viewer core.
+Additional compression profiles, image-sequence variants, multipart images and
+color metadata fixtures are qualified with the readers that implement them.
+This is not a reduction of the supported-format or HDR presentation requirements.
+See [testing](testing.md) for the exact acquisition and qualification workflow.

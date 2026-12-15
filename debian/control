@@ -1,70 +1,50 @@
 Source: majoris-image
 Section: libs
 Priority: optional
-Maintainer: Majoris contributors <packages@majoris.invalid>
-Build-Depends: debhelper-compat (= 13), meson (>= 1.4), ninja-build, valac, pkgconf,
- libglib2.0-dev, libgee-0.8-dev, libjson-glib-dev, zlib1g-dev, libzstd-dev, libopenjp2-7-dev,
- libgtk-4-dev (>= 4.16), libwayland-dev (>= 1.23), libwayland-bin,
- wayland-protocols (>= 1.41), libglycin-1-dev, glycin-loaders,
- libvips-dev, libpng-dev, libxml2-dev, libssl-dev, libtiff-dev (>= 4.5), libmagickwand-dev, libastcenc-dev (>= 5.2), libturbojpeg0-dev (>= 1:3.1.2), libktx-dev (>= 4.4.2), libktx-dev (<< 5), libraw-dev, liblcms2-dev, libiccproflib-dev (>= 2.3.1), libheif-dev (>= 1.19), libbrotli-dev, libjxl-dev (>= 0.11), libopenexr-dev,
- librsvg2-dev, libgexiv2-dev, bubblewrap (>= 0.10.0), xvfb, xauth, libxtst-dev <!nocheck>,
- girepository-tools,
- libheif-plugin-libde265, libheif-plugin-dav1d, libheif-plugin-x265, libheif-plugin-aomenc,
- libavif-dev <!pkg.majoris-image.nosequence>,
- libheif-dev (>= 1.23.7) <!pkg.majoris-image.nosequence>,
- libuhdr-dev (>= 2.0.2) <!pkg.majoris-image.nogainmap>
-Standards-Version: 4.7.0
+Maintainer: Majoris Project <packaging@majoris.invalid>
+Build-Depends: debhelper-compat (= 13),
+ meson (>= 1.3), ninja-build, valac (>= 0.56), pkg-config,
+ libglib2.0-dev (>= 2.82), libgtk-4-dev (>= 4.18),
+ gobject-introspection, dh-sequence-gir, gir1.2-gtk-4.0-dev, gir1.2-freedesktop-dev,
+ libwayland-dev, libwayland-bin, wayland-protocols (>= 1.41),
+ libpng-dev, zlib1g-dev, liblcms2-dev (>= 2.14), libjpeg-dev, libtiff-dev (>= 4.5),
+ libwebp-dev, libgif-dev, libavif-dev (>= 1.2), libheif-dev (>= 1.19),
+ libjxl-dev (>= 0.11), libopenexr-dev (>= 3.1), libzstd-dev, libopenjp2-7-dev,
+ libraw-dev (>= 0.21), librsvg2-dev, libcairo2-dev, libastcenc-dev (>= 5.2),
+ libktx-dev (>= 4.4.2) | ktx-software (>= 4.4.2),
+ ktx-tools (>= 4.4.2) | ktx-software (>= 4.4.2),
+ libuhdr-dev (>= 2.0.1) | libultrahdr-dev (>= 2.0.1),
+ libdetex-dev (>= 0.1.2), bcdec-dev,
+ bubblewrap, util-linux, python3 (>= 3.11),
+ python3-pil, python3-numpy, python3-tifffile, python3-gi, libgs-common, libjxl-tools, astcenc,
+ libheif-plugin-libde265, libheif-plugin-x265, libheif-plugin-aomenc,
+ libheif-plugin-dav1d, fontconfig, fonts-dejavu-core, xvfb, xauth
+Standards-Version: 4.7.2
 Rules-Requires-Root: no
 
-Package: libmajoris-image6
-Architecture: any
-Multi-Arch: same
-Depends: ${shlibs:Depends}, ${misc:Depends}, majoris-image-worker (= ${binary:Version}), glycin-loaders
-Breaks: libmajoris-image-1 (>= 2.0.0~)
-Replaces: libmajoris-image-1 (>= 2.0.0~)
-Description: shared sandboxed image processing library
- Majoris Image provides asynchronous image opening, metadata, floating-point
- image data, region rendering, export and headless PNG thumbnail generation.
+Package: libmajoris-image-0
+Architecture: linux-any
+Depends: ${shlibs:Depends}, ${misc:Depends}, bubblewrap, util-linux,
+ libheif-plugin-libde265, libheif-plugin-dav1d, fontconfig, fonts-dejavu-core
+Description: reusable GTK4 image viewing control
+ Majoris Image provides a color-managed GTK4 widget for viewing still images,
+ animations and selectable image representations. Decoding runs in an isolated
+ private worker. This package includes the versioned library and decoder.
 
-Package: libmajoris-image-gtk4-6
-Architecture: any
-Multi-Arch: same
-Depends: ${shlibs:Depends}, ${misc:Depends}, libmajoris-image6 (= ${binary:Version})
-Breaks: libmajoris-image-gtk4-1 (>= 2.0.0~)
-Replaces: libmajoris-image-gtk4-1 (>= 2.0.0~)
-Recommends: glycin-loaders
-Description: reusable Majoris Image GTK4 controls
- Provides image viewing, rectangular cropping and mutable raster presentation
- with zoom, navigation and color-managed SDR/HDR rendering. Applications
- can construct the controls with GtkBuilder.
-
-Package: majoris-image-worker
-Architecture: any
-Multi-Arch: foreign
-Breaks: libmajoris-image2, libmajoris-image-gtk4-2, libmajoris-image3, libmajoris-image-gtk4-3,
- libmajoris-image4, libmajoris-image-gtk4-4, libmajoris-image5, libmajoris-image-gtk4-5
-Depends: ${shlibs:Depends}, ${misc:Depends}, bubblewrap (>= 0.10.0),
- libheif-plugin-libde265, libheif-plugin-dav1d, libheif-plugin-x265, libheif-plugin-aomenc
-Suggests: gvfs-backends
-Description: isolated Majoris Image decoding worker
- Runs native codec, color-management and image-processing operations inside
- the sandbox created by the Majoris Image core library.
-
-Package: majoris-image-thumbnailer
-Section: graphics
-Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}, libmajoris-image6 (= ${binary:Version})
-Suggests: glycin-loaders, libheif-plugin-libde265, libheif-plugin-dav1d
-Description: desktop thumbnail generator using Majoris Image
- Generates color-managed PNG thumbnails for supported image formats using
- the Majoris Image worker.
+Package: gir1.2-majorisimage-0.1
+Architecture: linux-any
+Section: introspection
+Depends: ${misc:Depends}, ${gir:Depends}, libmajoris-image-0 (= ${binary:Version})
+Description: GObject introspection typelib for Majoris Image
+ Runtime introspection metadata for the Majoris Image GTK4 viewing control.
 
 Package: libmajoris-image-dev
+Architecture: linux-any
 Section: libdevel
-Architecture: any
-Multi-Arch: same
-Depends: ${misc:Depends}, libmajoris-image6 (= ${binary:Version}),
- libmajoris-image-gtk4-6 (= ${binary:Version}), libglib2.0-dev, libgtk-4-dev (>= 4.16)
-Description: Majoris Image public development interfaces
- C headers, Vala bindings, pkg-config metadata and examples for the Majoris
- Image core and GTK4 libraries.
+Provides: ${gir:Provides}
+Depends: ${misc:Depends}, ${gir:Depends}, libmajoris-image-0 (= ${binary:Version}),
+ gir1.2-majorisimage-0.1 (= ${binary:Version}), libglib2.0-dev (>= 2.82),
+ libgtk-4-dev (>= 4.18)
+Description: development files for the Majoris Image GTK4 control
+ C headers, linker symlink, pkg-config metadata, Vala bindings and GIR XML
+ for applications embedding the viewing control.

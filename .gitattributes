@@ -1,7 +1,6 @@
-* text=auto eol=lf
-debian/rules text eol=lf
-*.png binary
-*.tiff binary
-*.exr binary
-*.bin binary
-*.avif binary
+tests/fixtures/** -text
+tests/fixtures-qualified/** -text
+tests/fixtures-qualified/external/raw/** filter=lfs diff=lfs merge=lfs -text
+tests/fixtures-qualified/external/raw/NOTICE.md !filter !diff !merge text
+tests/fixtures-qualified/pixels/raw-*-0.bin filter=lfs diff=lfs merge=lfs -text
+tests/fixtures-qualified/pixels/raw-synthetic-dng-0.bin !filter !diff !merge -text

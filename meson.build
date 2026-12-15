@@ -1,61 +1,35 @@
 project(
   'majoris-image',
   ['c', 'cpp', 'vala'],
-  version: '0.1.62',
-  license: 'GPL-3.0-or-later',
-  meson_version: '>=1.4',
-  default_options: ['c_std=gnu11', 'cpp_std=c++17', 'warning_level=1'],
+  version: '0.1.39',
+  meson_version: '>=1.3.0',
+  default_options: ['c_std=gnu11', 'cpp_std=c++17', 'warning_level=2'],
 )
 
-# ABI 6 deliberately retires specialist interfaces from the 0.1 development line.
-abi_library_version = '6.0.0'
-pkg = import('pkgconfig')
-c_compiler = meson.get_compiler('c')
-add_project_arguments('-DGETTEXT_PACKAGE="majoris-image"', language: 'c')
-
-gio = dependency('gio-2.0', version: '>=2.76')
-gee = dependency('gee-0.8')
-json = dependency('json-glib-1.0')
-math = c_compiler.find_library('m')
-
-glycin = dependency('glycin-1', required: get_option('glycin'))
-gir_compiler = find_program(
-  'gi-compile-repository',
-  'g-ir-compiler',
-  required: get_option('introspection'),
-)
-
-config = configuration_data()
-config.set_quoted(
-  'WORKER_PATH',
-  get_option('prefix') / get_option('libexecdir') / 'majoris-image-worker',
-)
-configure_file(output: 'config.h', configuration: config)
-
-subdir('src/core')
-subdir('native')
-subdir('src/worker')
-if get_option('gtk')
-  subdir('src/gtk')
-  subdir('examples')
+pkgconfig = import('pkgconfig')
+python = import('python').find_installation('python3')
+if not python.language_version().version_compare('>=3.11')
+  error('Python 3.11 or later is required for development checks.')
 endif
-subdir('src/api')
-subdir('src/thumbnail')
+vala_compiler = meson.get_compiler('vala')
+if not vala_compiler.version().version_compare('>=0.56.0')
+  error('Vala 0.56 or later is required.')
+endif
+
+# GTK 4.18 is the intended baseline for the later color-aware rendering path.
+glib_dep = dependency('glib-2.0', version: '>=2.82')
+gobject_dep = dependency('gobject-2.0', version: '>=2.82')
+gio_dep = dependency('gio-2.0', version: '>=2.82')
+gtk_dep = dependency('gtk4', version: '>=4.18')
+image_deps = [glib_dep, gobject_dep, gio_dep, gtk_dep]
+
+add_project_arguments('--target-glib=2.82', language: 'vala')
+subdir('src')
 subdir('tests')
 
-summary(
-  {
-    'GTK4': get_option('gtk'),
-    'Glycin': glycin.found(),
-    'Ultra HDR': uhdr.found(),
-    'Ultra HDR HEIF and AVIF containers': ultra_containers,
-    'AVIF timed sequences': avif_sequence.found(),
-    'HEIF timed sequences': heif_sequence,
-    'Introspection typelibs': gir_compiler.found(),
-    'Tests': get_option('tests'),
-    'Extended GTK tests': get_option('tests') and get_option('gtk') and get_option('extended_tests'),
-    'libFuzzer harness': get_option('tests') and get_option('libfuzzer'),
-  },
-  section: 'Majoris Image features',
-  bool_yn: true,
-)
+summary({
+  'Milestone': 'Priority 14: Complete format and hardware qualification',
+  'Image decoding': 'Static raster, HDR/modern, legacy, texture/icon, composites, vector and RAW',
+  'HDR presentation': 'Color-tagged textures, conservative surface feedback and cached SDR fallback',
+  'GTK': gtk_dep.version(),
+}, section: 'Majoris Image')

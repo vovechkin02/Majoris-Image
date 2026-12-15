@@ -1,0 +1,334 @@
+"""Verify indexed presentations, animation timing and bounded selection."""
+
+import json
+import math
+import struct
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
+from test_color_worker import embedded_profile, encode, linear_sample
+from test_decode_worker import compare_pixels
+from test_texture_worker import dds, ktx2_one_level
+
+
+CASES = {
+    'apng-frames', 'gif-frames', 'gif-disposal', 'webp-frames', 'tiff-pages',
+    'avif-animation', 'heif-collection', 'ico-multiple', 'icns-multiple',
+    'ktx-mipmaps', 'heif-hevc-collection', 'jxl-animation',
+}
+
+
+def decode(worker, source, index, status=0):
+    """Check the exact indexed response size, including its selected index."""
+    result = subprocess.run([str(worker), '--image-index', str(index)],
+                            input=source, capture_output=True, timeout=15)
+    assert result.returncode == status, (index, result.returncode, result.stderr)
+    if status:
+        assert not result.stdout
+        return None, None
+    header = struct.unpack('<19I', result.stdout[:76])
+    pixels = result.stdout[76:]
+    assert len(pixels) == header[0] * header[1] * 4 * (header[5] // 8)
+    if index != 'default':
+        assert header[16] == index
+    return header, pixels
+
+
+def frozen(worker, root):
+    """Compare all frozen independent selection references without replacing them."""
+    for case in json.loads((root / 'catalog.json').read_text())['cases']:
+        if case['id'] not in CASES:
+            continue
+        data = (root / case['image']['path']).read_bytes()
+        expected = case['expected']
+        refs = case['references']
+        delays = expected['frame_durations_ms']
+        count = len(refs)
+        plays = expected.get('loop_count', 1) if delays else 1
+        if case['format'] == 'GIF' and plays:
+            plays += 1
+        for index, ref in enumerate(refs):
+            header, pixels = decode(worker, data, index)
+            assert header[15:] == (count, index, delays[index] if delays else 0,
+                                   plays), (case['id'], header[15:])
+            oracle = (root / ref['artifact']['path']).read_bytes()
+            compare_pixels(pixels, oracle, ref['layout'], ref['max_error'],
+                           ref['mean_error'])
+            print(f'PASS {case["id"]} selection {index}')
+        header, pixels = decode(worker, data, 'default')
+        assert header[15] == count
+        ref = refs[header[16]]
+        compare_pixels(pixels, (root / ref['artifact']['path']).read_bytes(),
+                       ref['layout'], ref['max_error'], ref['mean_error'])
+        decode(worker, data, count, 3)
+        print(f'PASS {case["id"]} default and index bounds')
+
+
+def chunk(kind, data):
+    """Encode a PNG chunk with an independently calculated checksum."""
+    return (struct.pack('>I', len(data)) + kind + data +
+            struct.pack('>I', zlib.crc32(kind + data)))
+
+
+def apng(worker):
+    """Exercise partial frames, alpha blending, restore and background disposal."""
+    red = bytes((255, 0, 0, 255))
+    green = bytes((0, 255, 0, 128))
+    blue = bytes((0, 0, 255, 255))
+    start = b'\x89PNG\r\n\x1a\n' + chunk(
+        b'IHDR', struct.pack('>2I5B', 2, 1, 8, 6, 0, 0, 0))
+    start += chunk(b'acTL', struct.pack('>2I', 4, 2))
+    data = start
+    sequence = 0
+    for i, (width, x, dispose, blend, pixels) in enumerate((
+        (2, 0, 0, 0, red * 2), (1, 0, 2, 1, green),
+        (1, 1, 1, 0, blue), (1, 0, 0, 0, bytes(4)),
+    )):
+        data += chunk(b'fcTL', struct.pack('>5I2H2B', sequence, width, 1, x, 0,
+                                          1, 10, dispose, blend))
+        sequence += 1
+        compressed = zlib.compress(b'\0' + pixels)
+        if i == 0:
+            data += chunk(b'IDAT', compressed)
+        else:
+            data += chunk(b'fdAT', struct.pack('>I', sequence) + compressed)
+            sequence += 1
+    data += chunk(b'IEND', b'')
+    for index, expected in enumerate((red * 2, bytes((encode(127 / 255), encode(128 / 255), 0, 255)) + red,
+                                      red + blue, bytes(8))):
+        header, pixels = decode(worker, data, index)
+        assert header[15:] == (4, index, 100, 2) and pixels == expected, index
+        print(f'PASS APNG blend/disposal frame {index}')
+    decode(worker, data[:-1], 0, 3)
+    bad = bytearray(data)
+    bad[44] ^= 1
+    decode(worker, bad, 0, 3)
+    print('PASS APNG truncated container and CRC rejection')
+    # Default image is a fallback, not a member of the animation.
+    data = start[:33] + chunk(b'acTL', struct.pack('>2I', 2, 1))
+    data += chunk(b'IDAT', zlib.compress(b'\0' + red * 2))
+    for index, pixel in enumerate((blue, green)):
+        data += chunk(b'fcTL', struct.pack('>5I2H2B', index * 2, 2, 1, 0, 0,
+                                          1, 10, 0, 0))
+        data += chunk(b'fdAT', struct.pack('>I', index * 2 + 1) +
+                      zlib.compress(b'\0' + pixel * 2))
+    data += chunk(b'IEND', b'')
+    assert decode(worker, data, 'default')[1] == blue * 2
+    assert decode(worker, data, 1)[1] == green * 2
+    print('PASS APNG separate default image excluded')
+
+
+
+def apng_restart(worker):
+    """Full SOURCE restarts must not skip canvas dependencies or restore-previous."""
+    red = bytes((255, 0, 0, 255))
+    green = bytes((0, 255, 0, 255))
+    blue = bytes((0, 0, 255, 255))
+    white = bytes((255, 255, 255, 255))
+    data = b'\x89PNG\r\n\x1a\n' + chunk(
+        b'IHDR', struct.pack('>2I5B', 2, 1, 8, 6, 0, 0, 0))
+    data += chunk(b'acTL', struct.pack('>2I', 5, 1))
+    sequence = 0
+    for index, (width, x, dispose, pixels) in enumerate((
+        (2, 0, 0, red * 2), (2, 0, 2, green * 2), (1, 1, 0, blue),
+        (2, 0, 0, white * 2), (1, 0, 0, red),
+    )):
+        data += chunk(b'fcTL', struct.pack('>5I2H2B', sequence, width, 1, x, 0,
+                                          1, 10, dispose, 0))
+        sequence += 1
+        raster = zlib.compress(b'\0' + pixels)
+        if index == 0:
+            data += chunk(b'IDAT', raster)
+        else:
+            data += chunk(b'fdAT', struct.pack('>I', sequence) + raster)
+            sequence += 1
+    data += chunk(b'IEND', b'')
+    for index, expected in enumerate((red * 2, green * 2, red + blue,
+                                      white * 2, red + white)):
+        assert decode(worker, data, index)[1] == expected
+        print(f'PASS APNG independent restart and restore frame {index}')
+    corrupt = bytearray(data)
+    corrupt[corrupt.index(b'IDAT') + 4] ^= 1
+    decode(worker, corrupt, 4, 3)
+    print('PASS APNG skipped-frame CRC rejection')
+
+
+def two_frame_apng(depth, metadata, background, foreground):
+    """Construct a two-frame, one-pixel APNG with independently encoded samples."""
+    start = b'\x89PNG\r\n\x1a\n' + chunk(
+        b'IHDR', struct.pack('>2I5B', 1, 1, depth, 6, 0, 0, 0))
+    data = start + metadata + chunk(b'acTL', struct.pack('>2I', 2, 1))
+    layout = '>4H' if depth == 16 else '>4B'
+    for i, pixel in enumerate((background, foreground)):
+        data += chunk(b'fcTL', struct.pack('>5I2H2B', i, 1, 1, 0, 0,
+                                          1, 10, 0, i))
+        raster = zlib.compress(b'\0' + struct.pack(layout, *pixel))
+        data += (chunk(b'IDAT', raster) if i == 0 else
+                 chunk(b'fdAT', struct.pack('>I', 2) + raster))
+    return data + chunk(b'IEND', b'')
+
+
+def apng_color(worker, root):
+    """Check linear HDR and profiled OVER without altering frozen SDR references."""
+    for transfer in (16, 18):
+        background = (24000, 24000, 24000, 32768)
+        foreground = (52000, 52000, 52000, 16384)
+        metadata = chunk(b'cICP', bytes((9, transfer, 0, 1)))
+        metadata += chunk(b'cLLi', struct.pack('>2I', 10000000, 2500000))
+        data = two_frame_apng(16, metadata, background, foreground)
+        values = []
+        for pixel in (background, foreground):
+            value = pixel[0] / 65535
+            if transfer == 16:
+                power = value ** (1 / 78.84375)
+                linear = (max(power - .8359375, 0) /
+                          (18.8515625 - 18.6875 * power)) ** (1 / .1593017578125)
+                linear *= 10000 / 203
+            else:
+                scene = (value * value / 3 if value <= .5 else
+                         (math.exp((value - .55991073) / .17883277) + .28466892) / 12)
+                linear = scene ** 1.2 * 1000 / 203
+            values.append(linear)
+        a = foreground[3] / 65535
+        b = background[3] / 65535 * (1 - a)
+        expected = (values[0] * b + values[1] * a) / (a + b)
+        for index, rgb, alpha in ((0, values[0], background[3] / 65535),
+                                  (1, expected, a + b)):
+            header, pixels = decode(worker, data, index)
+            assert header[:9] == (1, 1, 1, 0, 16, 32, 1, 9, 8)
+            assert header[11:13] == (10000000, 2500000)
+            actual = struct.unpack('=4f', pixels)
+            assert max(abs(x - y) for x, y in zip(actual, (rgb,) * 3 + (alpha,))) < .0001
+            assert header[15:] == (2, index, 100, 1)
+        print(f'PASS APNG linear HDR transfer {transfer} and alpha')
+    profile = embedded_profile((root / 'images/png-icc.png').read_bytes())
+    metadata = chunk(b'iCCP', b'sRGB\0\0' + zlib.compress(profile))
+    data = two_frame_apng(8, metadata, (32, 96, 192, 255), (224, 128, 64, 128))
+    header, pixels = decode(worker, data, 1)
+    assert header[:9] == (1, 1, 1, 0, 8, 32, 0, 1, 8)
+    expected = tuple((linear_sample(x) * 127 + linear_sample(y) * 128) / 255
+                     for x, y in zip((32, 96, 192), (224, 128, 64))) + (1,)
+    assert max(abs(x - y) for x, y in zip(struct.unpack('=4f', pixels), expected)) < .001
+    print('PASS APNG embedded ICC linear OVER')
+    data = two_frame_apng(8, chunk(b'gAMA', struct.pack('>I', 50000)),
+                          (0, 0, 0, 255), (255, 255, 255, 128))
+    header, pixels = decode(worker, data, 1)
+    # The source gamma precision is retained before the final SDR normalization.
+    expected = encode((round(math.sqrt(128 / 255) * 255) / 255) ** 2)
+    assert pixels == bytes((expected, expected, expected, 255))
+    print('PASS APNG explicit gamma OVER')
+    for transfer in (1, 8, 13):
+        data = two_frame_apng(8, chunk(b'cICP', bytes((1, transfer, 0, 1))),
+                              (0, 0, 0, 255), (255, 255, 255, 128))
+        header, pixels = decode(worker, data, 1)
+        expected = (round((1.099 * (128 / 255) ** .45 - .099) * 255)
+                    if transfer == 1 else 128 if transfer == 8 else encode(128 / 255))
+        assert header[5:9] == (8, 0, 1, transfer)
+        assert pixels == bytes((expected, expected, expected, 255))
+        print(f'PASS APNG named SDR transfer {transfer}')
+    data = two_frame_apng(8, b'', (0, 0, 0, 255), (255, 255, 255, 128))
+    for metadata in (chunk(b'cICP', bytes((9, 16, 0, 1))),
+                     chunk(b'gAMA', struct.pack('>I', 50000))):
+        decode(worker, data[:-12] + metadata + data[-12:], 0, 3)
+    print('PASS APNG late image-wide color metadata rejected')
+
+def textures(worker):
+    """Validate nondefault array, mip, cube and depth selections."""
+    first = struct.pack('<HHI', 0xf800, 0x07e0, 0)
+    other = struct.pack('<HHI', 0x07e0, 0, 0)
+    source = bytearray(dds(4, 4, b'DX10', first + other * 2 + first,
+                           levels=2, dxgi=72, mode=3))
+    struct.pack_into('<I', source, 140, 2)
+    for index, (width, color) in enumerate(((4, 0), (2, 1), (4, 1), (2, 0))):
+        header, pixels = decode(worker, source, index)
+        rgb = bytes((255, 0, 0, 255)) if color == 0 else bytes((0, 255, 0, 255))
+        assert header[:2] == (width, width) and header[15] == 4
+        assert pixels == rgb * width * width
+    print('PASS DDS array/mip offsets')
+    for layers, faces, depth in ((2, 1, 0), (0, 6, 0), (0, 1, 2), (2, 6, 0)):
+        count = max(layers, 1) * faces * max(depth, 1)
+        data = b''.join(bytes((i, 20, 30, 255)) for i in range(count))
+        header = b'\xabKTX 11\xbb\r\n\x1a\n' + struct.pack(
+            '<13I', 0x04030201, 0x1401, 1, 0x1908, 0x8058, 0x1908,
+            1, 1, depth, layers, faces, 1, 0)
+        size = 4 if faces == 6 and not layers else len(data)
+        source = header + struct.pack('<I', size) + data
+        for i in range(count):
+            h, p = decode(worker, source, i)
+            assert h[15] == count and p == data[i * 4:i * 4 + 4]
+        samples = [(i * 8, 8, i if i < 3 else 15, 0, 255) for i in range(4)]
+        source = bytearray(ktx2_one_level(37, 1, 1, 1, 1, (0, 0, 0, 0), 4,
+                                          samples, data))
+        struct.pack_into('<3I', source, 28, depth, layers, faces)
+        for i in range(count):
+            h, p = decode(worker, source, i)
+            assert h[15] == count and p == data[i * 4:i * 4 + 4]
+        print(f'PASS KTX/KTX2 indexed layers/faces/depth {layers}/{faces}/{depth}')
+
+    # KTX2 stores smallest mip first; the logical selection order starts at base.
+    samples = [(i * 8, 8, i if i < 3 else 15, 0, 255) for i in range(4)]
+    source = ktx2_one_level(37, 1, 2, 2, 1, (0, 0, 0, 0), 4,
+                            samples, bytes(16))
+    dfd_size = struct.unpack_from('<I', source, 52)[0]
+    dfd = source[104:104 + dfd_size]
+    base = bytes((10, 20, 30, 255)) * 4
+    small = bytes((40, 50, 60, 255))
+    for scheme in (0, 3):
+        header = bytearray(source[:80])
+        struct.pack_into('<3I', header, 40, 2, scheme, 128)
+        payload = [zlib.compress(p) if scheme else p for p in (base, small)]
+        offset = 128 + len(dfd)
+        small_offset = (offset + 3) & ~3
+        base_offset = (small_offset + len(payload[1]) + 3) & ~3
+        result = (header + struct.pack('<6Q', base_offset, len(payload[0]), 16,
+                                      small_offset, len(payload[1]), 4) + dfd)
+        result += bytes(small_offset - len(result)) + payload[1]
+        result += bytes(base_offset - len(result)) + payload[0]
+        for index, expected in enumerate((base, small)):
+            h, p = decode(worker, result, index)
+            assert h[15] == 2 and p == expected
+        print(f'PASS KTX2 reversed mip offsets, supercompression {scheme}')
+
+
+def netpbm(worker):
+    """Check mixed Netpbm images and bounds without a collection cache."""
+    data = b'P5\n1 1\n255\n\x11P6\n1 1\n255\n\x01\x02\x03'
+    for index, expected in enumerate((bytes((17, 17, 17, 255)), bytes((1, 2, 3, 255)))):
+        header, pixels = decode(worker, data, index)
+        assert header[15:] == (2, index, 0, 1) and pixels == expected
+    decode(worker, data, 2, 3)
+    decode(worker, data[:-1], 0, 3)
+    print('PASS Netpbm mixed collection and malformed tail')
+    single = b'P5\n1 1\n255\n\x11'
+    decode(worker, single * 4097, 0, 4)
+    for index in ('-1', '1x', '4096', '99999999999999999999'):
+        decode(worker, single, index, 3)
+    print('PASS bounded collection and malformed selector rejection')
+
+
+def main():
+    """Run indexed frozen, independent animation and malformed-input checks."""
+    worker, root, generator = map(Path, sys.argv[1:4])
+    frozen(worker, root)
+    if '--frozen-only' in sys.argv[4:]:
+        return
+    apng(worker)
+    apng_restart(worker)
+    apng_color(worker, root)
+    textures(worker)
+    netpbm(worker)
+    source = subprocess.check_output([str(generator)], timeout=15)
+    for index in range(3):
+        header, pixels = decode(worker, source, index)
+        assert header[15:] == (3, index, 100 * (index + 1), 2)
+        rgb = bytes(255 if i == index or i == 3 else 0 for i in range(4))
+        assert pixels == rgb * 6
+        print(f'PASS lossless JPEG XL animation frame {index}')
+    decode(worker, source, 3, 3)
+    print('PASS JPEG XL index bounds')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,488 @@
+{
+  "version": 1,
+  "approved": [
+    {
+      "id": "raw-sony-a7iii-arw",
+      "format": "Camera RAW",
+      "raw_format": "ARW",
+      "make": "Sony",
+      "model": "a7 III",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Sony-a7III.ARW",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 2414; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/Sony-a7III.ARW",
+        "max_size": 41943040,
+        "sha256": "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f"
+      }
+    },
+    {
+      "id": "raw-canon-eos-r-cr3",
+      "format": "Camera RAW",
+      "raw_format": "CR3",
+      "make": "Canon",
+      "model": "EOS R",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Canon-EOS-R.CR3",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 4611; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/Canon-EOS-R.CR3",
+        "max_size": 41943040,
+        "sha256": "cfd118af4477ef37538eb953421572a7a5c80694e59764049223107cc0c9ae83"
+      }
+    },
+    {
+      "id": "raw-canon-5d-mark-iv-cr2",
+      "format": "Camera RAW",
+      "raw_format": "CR2",
+      "make": "Canon",
+      "model": "EOS 5D Mark IV",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Canon-5D-Mark-IV.CR2",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 983; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/Canon-5D-Mark-IV.CR2",
+        "max_size": 41943040,
+        "sha256": "02b23f9cc6dc4c99fb39aa4d1f65ac227804d06461ac1bd0f842aa2f3beb8fe4"
+      }
+    },
+    {
+      "id": "raw-nikon-z6-nef",
+      "format": "Camera RAW",
+      "raw_format": "NEF",
+      "make": "Nikon",
+      "model": "Z 6",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Nikon-Z6.NEF",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 3581; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/Nikon-Z6.NEF",
+        "max_size": 41943040,
+        "sha256": "8ca94584578b35a422744c1a610174ce37df0691588edfdecaec3111b3fbbb02"
+      }
+    },
+    {
+      "id": "raw-fujifilm-x-t4-raf",
+      "format": "Camera RAW",
+      "raw_format": "RAF",
+      "make": "Fujifilm",
+      "model": "X-T4",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Fujifilm-X-T4.RAF",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 3918; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/Fujifilm-X-T4.RAF",
+        "max_size": 41943040,
+        "sha256": "871836938ffa695f4c41765ddb107c2703ce755f7f3ced7e10f9e04746f1734e"
+      }
+    },
+    {
+      "id": "raw-panasonic-g9-rw2",
+      "format": "Camera RAW",
+      "raw_format": "RW2",
+      "make": "Panasonic",
+      "model": "Lumix DC-G9",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Panasonic-G9.RW2",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 3219; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/Panasonic-G9.RW2",
+        "max_size": 41943040,
+        "sha256": "cfb015a89d7af92306328868e6d87ac7974c427612608016821dfb336e8e3faa"
+      }
+    },
+    {
+      "id": "raw-om-system-om-1-orf",
+      "format": "Camera RAW",
+      "raw_format": "ORF",
+      "make": "OM System",
+      "model": "OM-1",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/OM-System-OM-1.ORF",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 5283; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/OM-System-OM-1.ORF",
+        "max_size": 41943040,
+        "sha256": "bf2eef6becc0851e48231617c3e2eac27a2cdb44c75b93035c561d837952c18b"
+      }
+    },
+    {
+      "id": "raw-ricoh-gr-iii-dng",
+      "format": "Camera RAW",
+      "raw_format": "DNG",
+      "make": "Ricoh",
+      "model": "GR III",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Ricoh-GR-III.DNG",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 3115; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/Ricoh-GR-III.DNG",
+        "max_size": 41943040,
+        "sha256": "05513ee72f7cac4165534c9f64995412084f414a033c80c473c79fd94154292e"
+      }
+    },
+    {
+      "id": "raw-canon-eos-d60-crw",
+      "format": "Camera RAW",
+      "raw_format": "CRW",
+      "make": "Canon",
+      "model": "EOS D60",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Canon-EOS-D60.CRW",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 2010; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/Canon-EOS-D60.CRW",
+        "max_size": 41943040,
+        "sha256": "2b98659ecff170af1dfe44f89b493139e75e995b2979686f6ff0847cfb56b97f"
+      }
+    },
+    {
+      "id": "raw-nikon-coolpix-p1000-nrw",
+      "format": "Camera RAW",
+      "raw_format": "NRW",
+      "make": "Nikon",
+      "model": "Coolpix P1000",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Nikon-Coolpix-P1000.NRW",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 3381; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/Nikon-Coolpix-P1000.NRW",
+        "max_size": 41943040,
+        "sha256": "1d9470ee083f914e51aa0be782161b432f27f87dbef551a59ec435f5dbc289dd"
+      }
+    },
+    {
+      "id": "raw-sony-dsc-r1-sr2",
+      "format": "Camera RAW",
+      "raw_format": "SR2",
+      "make": "Sony",
+      "model": "DSC-R1",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Sony-DSC-R1.SR2",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 3221; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/Sony-DSC-R1.SR2",
+        "max_size": 41943040,
+        "sha256": "921c5f2513dd1671a9089e73fc778fc3573bc4cb70a3a555d0414661d0e62274"
+      }
+    },
+    {
+      "id": "raw-sony-dsc-f828-srf",
+      "format": "Camera RAW",
+      "raw_format": "SRF",
+      "make": "Sony",
+      "model": "DSC-F828",
+      "coverage": [
+        "camera-raw"
+      ],
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Sony-DSC-F828.SRF",
+      "revision": "v1 (2026-09-18), release commit f36e3ec",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "attribution": "Original photographer via raw.pixls.us, archive ID 1351; mirror tellodaniel/revelraw-sample-raw-files",
+      "review_note": "Release declares CC0 for these byte-identical samples; published SHA-256 recorded from expanded release assets. Image bytes and decoder output still require verification.",
+      "provenance_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+      "checksum_url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1",
+      "artifact": {
+        "path": "external/raw/Sony-DSC-F828.SRF",
+        "max_size": 41943040,
+        "sha256": "07739f94bcab0c7e198d418ac65172d0dce04bb84a7683ecffd0bfe4b32f6d79"
+      }
+    },
+    {
+      "id": "pngsuite-basn0g01",
+      "format": "PNG",
+      "variant": "1-bit grayscale",
+      "coverage": [
+        "png-conformance"
+      ],
+      "url": "https://raw.githubusercontent.com/golang/go/go1.23.2/src/image/png/testdata/pngsuite/basn0g01.png",
+      "revision": "Go go1.23.2, bundled PngSuite from libpng 1.6.26",
+      "license": "PngSuite permissive notice (README.original)",
+      "attribution": "Willem van Schaik, 1999; distributed with Go",
+      "license_url": "https://github.com/golang/go/blob/go1.23.2/src/image/png/testdata/pngsuite/README.original",
+      "review_note": "Original PngSuite file from installed Go 1.23.2; redistribution notice bundled. Pixel oracle decoded using Go image/png (straight NRGBA8).",
+      "artifact": {
+        "path": "external/pngsuite/basn0g01.png",
+        "size": 164,
+        "sha256": "c23c1848002082e128f533dc3c24a49fc57329293cc1468cc9dc36339b1abcac"
+      },
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 1,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "linear sRGB (assumed primaries)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pngsuite-basn0g01-0.bin",
+            "size": 4096,
+            "sha256": "661985e83f94a569510ded43e65edb11f4ced1121c611209f7abe9a9c40c71a8"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "reference_basis": "Go 1.23.2 image/png independent NRGBA8 decoding",
+      "bundled": true
+    },
+    {
+      "id": "pngsuite-basn3p04",
+      "format": "PNG",
+      "variant": "4-bit indexed",
+      "coverage": [
+        "png-conformance"
+      ],
+      "url": "https://raw.githubusercontent.com/golang/go/go1.23.2/src/image/png/testdata/pngsuite/basn3p04.png",
+      "revision": "Go go1.23.2, bundled PngSuite from libpng 1.6.26",
+      "license": "PngSuite permissive notice (README.original)",
+      "attribution": "Willem van Schaik, 1999; distributed with Go",
+      "license_url": "https://github.com/golang/go/blob/go1.23.2/src/image/png/testdata/pngsuite/README.original",
+      "review_note": "Original PngSuite file from installed Go 1.23.2; redistribution notice bundled. Pixel oracle decoded using Go image/png (straight NRGBA8).",
+      "artifact": {
+        "path": "external/pngsuite/basn3p04.png",
+        "size": 216,
+        "sha256": "96e34367290e1776aa4b5971272d6df136cf530baced82c63569b56adc021b16"
+      },
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 4,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "linear sRGB (assumed primaries)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pngsuite-basn3p04-0.bin",
+            "size": 4096,
+            "sha256": "a7abc212cf1a44c85df377773f3722dc118f0c4159df89fdac2dfe6911abe378"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "reference_basis": "Go 1.23.2 image/png independent NRGBA8 decoding",
+      "bundled": true
+    },
+    {
+      "id": "pngsuite-basn6a08",
+      "format": "PNG",
+      "variant": "8-bit RGBA",
+      "coverage": [
+        "png-conformance"
+      ],
+      "url": "https://raw.githubusercontent.com/golang/go/go1.23.2/src/image/png/testdata/pngsuite/basn6a08.png",
+      "revision": "Go go1.23.2, bundled PngSuite from libpng 1.6.26",
+      "license": "PngSuite permissive notice (README.original)",
+      "attribution": "Willem van Schaik, 1999; distributed with Go",
+      "license_url": "https://github.com/golang/go/blob/go1.23.2/src/image/png/testdata/pngsuite/README.original",
+      "review_note": "Original PngSuite file from installed Go 1.23.2; redistribution notice bundled. Pixel oracle decoded using Go image/png (straight NRGBA8).",
+      "artifact": {
+        "path": "external/pngsuite/basn6a08.png",
+        "size": 184,
+        "sha256": "756a03364c02e3c9f85d6f4029eb3cef2488c081dc537d46e102bebcb9e02732"
+      },
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "linear sRGB (assumed primaries)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pngsuite-basn6a08-0.bin",
+            "size": 4096,
+            "sha256": "2eb6a2cb3166e9c188add371157e9f81caa18fdf34d218844ed930b53b7431d2"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "reference_basis": "Go 1.23.2 image/png independent NRGBA8 decoding",
+      "bundled": true
+    }
+  ],
+  "candidates": [
+    {
+      "source": "raw.pixls.us",
+      "url": "https://raw.pixls.us/",
+      "purpose": "Real camera RAW files; prefer individually CC0-licensed samples"
+    },
+    {
+      "source": "imagecodecs samples",
+      "url": "https://github.com/cgohlke/imagecodecs-samples",
+      "purpose": "Independent synthetic image variants, including JPEG_R; check per-file CC BY 4.0 attribution"
+    },
+    {
+      "source": "libultrahdr",
+      "url": "https://github.com/google/libultrahdr",
+      "purpose": "Independent gain-map reference codec and qualified samples"
+    },
+    {
+      "source": "JPEG XL conformance",
+      "url": "https://github.com/libjxl/conformance",
+      "purpose": "Reference decoded pixels and bitstreams"
+    },
+    {
+      "source": "PngSuite",
+      "url": "http://www.schaik.com/pngsuite/",
+      "purpose": "PNG decoding variations; review fixture terms and obtain HTTPS mirror"
+    },
+    {
+      "source": "OpenEXR test images",
+      "url": "https://openexr.com/en/latest/test_images/index.html",
+      "purpose": "High-precision channels, tiles and display windows"
+    },
+    {
+      "source": "KTX Software",
+      "url": "https://github.com/KhronosGroup/KTX-Software",
+      "purpose": "Texture variants and independent validation"
+    },
+    {
+      "source": "ASTC Encoder",
+      "url": "https://github.com/ARM-software/astc-encoder",
+      "purpose": "Independent LDR and HDR block validation"
+    },
+    {
+      "source": "libavif",
+      "url": "https://github.com/AOMediaCodec/libavif",
+      "purpose": "AVIF HDR, alpha and sequence samples"
+    },
+    {
+      "source": "libheif",
+      "url": "https://github.com/strukturag/libheif",
+      "purpose": "HEVC-coded HEIF and HDR samples"
+    },
+    {
+      "source": "psd-tools",
+      "url": "https://github.com/psd-tools/psd-tools",
+      "purpose": "Layered PSD and PSB composite samples"
+    }
+  ]
+}

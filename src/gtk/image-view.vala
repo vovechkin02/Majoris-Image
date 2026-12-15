@@ -1,1293 +1,1038 @@
-[CCode (gir_namespace = "ImageKitGtk", gir_version = "6.0")]
-namespace ImageKit {
-    /** Reusable GTK4 image widget for loading, presentation, navigation and gestures. */
-    [CCode (cname = "ImageKitView")]
+using GLib;
+
+namespace Majoris.Image {
+    /**
+     * Neutral GTK4 image surface with asynchronous, isolated loading.
+     * Construct and operate on the GTK main context. Host applications own
+     * layout and controls. Viewing transforms never modify the source pixels.
+     */
     public sealed class ImageView : Gtk.Widget {
-        /** Current image-loading lifecycle state exposed by the widget. */
-        public ViewState state { get; private set; default = ViewState.EMPTY; }
-        /** Document currently presented by this widget; null when empty or loading. */
-        public ImageDocument? document {
-            get {
-                return current_document;
-            }
-        }
-        /** The presented frame or page, or null while no source document is displayed.
-         * Unlike document, this changes as animation frames are presented. Retain the returned
-         * document to capture the selection independently of subsequent playback.
-         */
-        public ImageDocument? selected_document {
-            get {
-                if (disposed || state != ViewState.READY) {
-                    return null;
-                }
-                return frame_source != null ? frame_source : current_document;
-            }
-        }
-        private ImageDocument? current_document;
-        /** Requests a fresh custom crop snapshot after asynchronous tile publication. */
-        internal signal void crop_pixels_changed ();
-        /** Width of the currently displayed image in pixels. */
-        public int image_width { get; private set; }
-        /** Height of the currently displayed image in pixels. */
-        public int image_height { get; private set; }
-        /** Number of document pages, distinct from its animation frame count. */
-        public int page_count { get; private set; }
-        /** Zero-based page currently shown in the view. */
-        public int current_page { get; private set; }
-        /** Parsed metadata for the displayed document, or null before a document is ready. */
-        public ImageMetadata? metadata { get; private set; }
-        /** Nonfatal decoder or presentation diagnostic shown to the caller. */
-        public string warning { get; private set; default = ""; }
-        /** Most recent fatal loading or presentation error shown by the widget. */
-        public string error_message { get; private set; default = ""; }
-        /** Whether the displayed source contains HDR information. */
-        public bool hdr_source { get; private set; }
-        /** Policy used to choose HDR/SDR output presentation. */
-        public PresentationPolicy presentation_policy { get; set; default = PresentationPolicy.AUTOMATIC; }
-        /** Current presentation mode selected for the output. */
-        public PresentationStatus presentation_status { get; private set; }
-        /** Whether the image contains animation frames. */
-        public bool animated { get; private set; }
-        /** Whether frame playback is currently active. */
-        public bool playing { get; private set; }
-        /** Number of native animation frames, or zero when no animation is available. */
-        public int frame_count {
-            get {
-                return animated && document != null ? document.frame_count : 0;
-            }
-        }
-        /** Zero-based animation frame currently presented by the widget. */
-        public int current_frame { get; private set; }
-        /** Duration of the current frame in milliseconds. */
-        public int frame_duration_ms { get; private set; }
-        /** Rule used to fit image dimensions into the allocated viewport. */
-        public FitMode fit_mode { get; set; default = FitMode.CONTAIN; }
-        /** Per-image description. Host-provided GTK accessible labels are independent. */
-        public string accessible_description { get; set; default = ""; }
-        /** Whether user interaction is permitted to change the zoom level. */
-        public bool allow_zoom { get; set; default = true; }
-        /** Whether user interaction is permitted to pan the image. */
-        public bool allow_pan { get; set; default = true; }
-        /** Whether pixel sampling avoids interpolation in rendering or display. */
-        public bool nearest_neighbor { get; set; }
-        /** Effective image scale multiplier after fit mode and output scaling. */
-        public double zoom {
-            get {
-                return effective_zoom ();
-            }
-        }
+        /** Wall-clock deadline for one load, including input and decoder I/O. */
+        private const uint REQUEST_TIMEOUT_MS = 20000;
+        /** Prepare at most one next frame shortly before its display deadline. */
+        private const uint ANIMATION_LEAD_MS = 100;
 
-        /** Emitted when interactive rotation, flip, zoom or pan changes the presentation. */
-        public signal void transformed ();
+        /** Limit simultaneous decoder and fallback preparation pipelines in this process. */
+        private const int MAX_PREPARATIONS = 2;
+        /** Count of admitted pipelines, including canceled ones until cleanup completes. */
+        private static int active_preparations = 0;
 
-        /** Internal notification from the read-only compositor feedback adapter. */
-        internal signal void output_feedback_changed ();
+        /** State of the most recent request; failures leave the view empty. */
+        public LoadState load_state { get; private set; default = LoadState.EMPTY; }
+        /** Metadata of the displayed image, or null when there is none. */
+        public ImageInfo? info { get; private set; }
 
-        /** Starts read-only feedback for the current mapped surface. */
-        [CCode (cname = "image_output_feedback_start", cheader_filename = "output-feedback.h")]
-        private extern static void start_output_feedback (Gtk.Widget widget);
-
-        /** Releases the feedback subscription before unmapping. */
-        [CCode (cname = "image_output_feedback_stop", cheader_filename = "output-feedback.h")]
-        private extern static void stop_output_feedback (Gtk.Widget widget);
-
-        /** Requests a fresh preference after output topology changes. */
-        [CCode (cname = "image_output_feedback_refresh", cheader_filename = "output-feedback.h")]
-        private extern static void refresh_output_feedback (Gtk.Widget widget);
-
-        private AnimationController animation;
+        /** The immutable GTK texture for the currently displayed image. */
         private Gdk.Texture? texture;
-        private Gdk.Texture? sdr_fallback;
-        private ImageDocument? sdr_fallback_source;
-        private PresentationDecision sdr_fallback_decision;
-        private PresentationDecision presented;
-        private ImageDocument? frame_source;
-        private uint presentation_generation;
-        private Cancellable presentation_work = new Cancellable ();
-        private bool presentation_pending;
-        private PresentationDecision pending_decision;
-        private ListModel? monitors;
-        private ulong monitors_changed;
-        private ulong surface_scale_changed;
-        private Cancellable pending = new Cancellable ();
-        private uint generation;
-        private bool disposed;
-        // GTK owns these controllers. Using fields avoids capturing the controllers
-        // and the view together in their signal closures.
-        private unowned Gtk.EventControllerScroll scroll_controller;
-        private unowned Gtk.GestureZoom pinch_controller;
-        private TileCache tiles = new TileCache ();
-        private double custom_zoom = 1;
-        private FitMode applied_fit_mode = FitMode.CONTAIN;
-        private double applied_zoom = 1;
-        private uint transform_revision;
-        private int transform_width;
-        private int transform_height;
+        /** Cached SDR fallback for HDR images on displays without color negotiation. */
+        private Gdk.Texture? sdr_texture;
+        /** A unique cancellation token identifies the current request. */
+        private Cancellable? active_request;
+
+        /** Explicit disposal prevents new requests even during signal delivery. */
+        private bool disposed = false;
+        /** Prevents reentrant loading while a root is being detached. */
+        private bool detaching = false;
+
+        /** True when the oriented image automatically fits the current allocation. */
+        public bool fit_mode { get; private set; default = true; }
+        /** Current magnification in logical pixels per intrinsic image pixel. */
+        public double zoom { get; private set; default = 1.0; }
+        /** Clockwise view-only rotation in degrees: 0, 90, 180 or 270. */
+        public int rotation { get; private set; default = 0; }
+
+        /** Horizontal image-center displacement in widget logical pixels. */
         private double pan_x;
+        /** Vertical image-center displacement in widget logical pixels. */
         private double pan_y;
-        private double start_x;
-        private double start_y;
-        private double pinch_start;
-        private double pointer_x;
-        private double pointer_y;
-        private int turns;
-        private bool flipped_x;
-        private bool flipped_y;
-        private weak Gdk.Surface? watched_surface;
-        private ulong entered_monitor;
-        private ulong left_monitor;
+        /** Last cumulative drag displacement, used to handle clamp reversal. */
+        private double drag_x;
+        /** Last cumulative vertical drag displacement. */
+        private double drag_y;
+        /** Last pointer x coordinate, negative when outside the widget. */
+        private double pointer_x = -1;
+        /** Last pointer y coordinate, negative when outside the widget. */
+        private double pointer_y = -1;
+        /** Last cumulative pinch scale, used for incremental anchored zoom. */
+        private double pinch_scale = 1;
+        /** Scroll controller supplies the unit of each wheel or surface event. */
+        private Gtk.EventControllerScroll scroll;
+        /** Pinch controller also prevents simultaneous single-pointer panning. */
+        private Gtk.GestureZoom pinch;
 
-        static construct {
-            set_accessible_role (Gtk.AccessibleRole.IMG);
+        /** True when animation playback is requested; hidden widgets suspend the clock. */
+        public bool playing { get; private set; default = false; }
+        /** Encoded bytes retained only for a multi-image source. */
+        private Bytes? sequence_source;
+        /** Identity and cancellation token of the current presentation selection. */
+        private Cancellable? sequence_request;
+        /** Distinguishes a playback advance from an explicit selection. */
+        private bool sequence_automatic;
+        /** Single one-shot timer for the displayed frame. */
+        private TimeoutSource? animation_timer;
+        /** Number of completed traversals during the current playback session. */
+        private uint completed_plays;
+
+        /** Encoded bytes retained only for the current SVG or SVGZ. */
+        private Bytes? vector_source;
+        /** Identity and cancellation token of the latest vector refresh. */
+        private Cancellable? vector_request;
+        /** One debounce source, destroyed when a newer resolution is requested. */
+        private TimeoutSource? vector_timer;
+        /** Requested raster width in physical pixels. */
+        private int vector_width;
+        /** Requested raster height in physical pixels. */
+        private int vector_height;
+
+        /** Creates an empty widget using normal GTK floating-reference ownership. */
+        public ImageView () {
+            Object ();
         }
 
-        /** Ensures the public ImageView GType is registered for GtkBuilder consumers. */
-        public static void register_type () {
-            typeof (ImageView).ensure ();
-        }
-
+        /** Installs standard GTK controllers for both direct and GtkBuilder construction. */
         construct {
-            animation = new AnimationController (this);
-            hexpand = true;
-            vexpand = true;
-            focusable = true;
-            overflow = Gtk.Overflow.HIDDEN;
-            notify["accessible-description"].connect (update_accessible_description);
-            notify["state"].connect (() => {
-                update_accessible_description ();
-                notify_property ("selected-document");
-                update_state (Gtk.AccessibleState.BUSY, state == ViewState.LOADING, -1);
-            });
-            notify["fit-mode"].connect (() => {
-                if (applied_fit_mode != fit_mode) {
-                    update_transform ();
-                }
-            });
-            notify["nearest-neighbor"].connect (() => queue_draw ());
-            notify["animated"].connect (() => notify_property ("frame-count"));
-            notify["document"].connect (() => notify_property ("frame-count"));
-            tiles.changed.connect (() => {
-                queue_draw ();
-                crop_pixels_changed ();
-            });
-            notify["presentation-policy"].connect (update_presentation);
-            output_feedback_changed.connect (update_presentation);
-            notify["scale-factor"].connect (update_output_scale);
-            map.connect (() => {
-                watch_output ();
-                update_presentation ();
-                update_transform ();
-                animation.resume_if_requested ();
-            });
-            unmap.connect (() => {
-                watch_output (false);
-                tiles.reset (null);
-                animation.suspend ();
-                update_presentation ();
-            });
-
+            set_focusable (true);
             var motion = new Gtk.EventControllerMotion ();
-            motion.motion.connect ((x, y) => {
-                pointer_x = x;
-                pointer_y = y;
-            });
+            motion.enter.connect (remember_pointer);
+            motion.motion.connect (remember_pointer);
+            motion.leave.connect (forget_pointer);
             add_controller (motion);
-            var scroll = new Gtk.EventControllerScroll (Gtk.EventControllerScrollFlags.BOTH_AXES);
-            scroll_controller = scroll;
-            scroll.propagation_phase = Gtk.PropagationPhase.BUBBLE;
-            scroll.scroll.connect ((dx, dy) => {
-                var modifiers = scroll_controller.get_current_event_state ();
-                if (dy == 0 ||
-                    Math.fabs (dx) >= Math.fabs (dy) ||
-                    (modifiers & (Gdk.ModifierType.SHIFT_MASK | shortcut_modifiers ())) != 0 ||
-                    (modifiers & Gdk.ModifierType.CONTROL_MASK) == 0) {
-                    return false;
-                }
-                return interactive_zoom (zoom * Math.pow (1.15, -dy), pointer_x, pointer_y);
-            });
+
+            scroll = new Gtk.EventControllerScroll (Gtk.EventControllerScrollFlags.VERTICAL);
+            scroll.scroll.connect (on_scroll);
             add_controller (scroll);
-            var drag = new Gtk.GestureDrag ();
-            drag.drag_begin.connect (() => {
-                grab_focus ();
-                start_x = pan_x;
-                start_y = pan_y;
-            });
-            drag.drag_update.connect ((x, y) => {
-                if (!allow_pan) {
-                    return;
-                }
-                pan_x = start_x + x;
-                pan_y = start_y + y;
-                update_transform ();
-            });
-            add_controller (drag);
-            var pinch = new Gtk.GestureZoom ();
-            pinch_controller = pinch;
-            pinch.begin.connect (() => pinch_start = zoom);
-            pinch.scale_changed.connect (scale => {
-                if (!allow_zoom) {
-                    return;
-                }
-                double x, y;
-                if (pinch_controller.get_bounding_box_center (out x, out y)) {
-                    interactive_zoom (pinch_start * scale, x, y);
-                }
-            });
+
+            pinch = new Gtk.GestureZoom ();
+            pinch.begin.connect (on_pinch_begin);
+            pinch.scale_changed.connect (on_pinch);
             add_controller (pinch);
-            var click = new Gtk.GestureClick ();
-            click.pressed.connect ((count, x, y) => {
-                grab_focus ();
-                if (allow_zoom && count == 2) {
-                    if (fit_mode != FitMode.CONTAIN) {
-                        fit_to_view ();
-                    } else {
-                        zoom_to (1.0 / device_scale (), x, y);
-                    }
-                }
-            });
-            add_controller (click);
+
+            var drag = new Gtk.GestureDrag ();
+            drag.set_button (1);
+            drag.drag_begin.connect (on_drag_begin);
+            drag.drag_update.connect (on_drag_update);
+            add_controller (drag);
+
             var keys = new Gtk.EventControllerKey ();
-            keys.key_pressed.connect ((key, code, modifiers) => {
-                if (texture == null ||
-                    (modifiers & (shortcut_modifiers () | Gdk.ModifierType.CONTROL_MASK)) != 0) {
-                    return false;
-                }
-                switch (key) {
-                    case Gdk.Key.plus:
-                    case Gdk.Key.equal:
-                    case Gdk.Key.KP_Add:
-                        return interactive_zoom (zoom * 1.25);
-                    case Gdk.Key.minus:
-                    case Gdk.Key.KP_Subtract:
-                        return interactive_zoom (zoom / 1.25);
-                    case 0x30:
-                    case Gdk.Key.KP_0:
-                        if (!allow_zoom) {
-                            return false;
-                        }
-                        fit_to_view ();
-                        return true;
-                    case Gdk.Key.Left:
-                        return keyboard_pan (64, 0);
-                    case Gdk.Key.Right:
-                        return keyboard_pan (-64, 0);
-                    case Gdk.Key.Up:
-                        return keyboard_pan (0, 64);
-                    case Gdk.Key.Down:
-                        return keyboard_pan (0, -64);
-                    default:
-                        return false;
-                }
-            });
+            keys.key_pressed.connect (on_key_pressed);
             add_controller (keys);
+            notify["scale-factor"].connect (on_scale_factor_changed);
         }
 
-        /** Returns the modifier mask required for the widget keyboard shortcuts. */
-        private static Gdk.ModifierType shortcut_modifiers () {
-            return Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.META_MASK |
-                   Gdk.ModifierType.HYPER_MASK;
-        }
-
-        /** Refreshes the accessible description from current image and loading state. */
-        private void update_accessible_description () {
-            if (accessible_description != null && accessible_description != "") {
-                update_property (Gtk.AccessibleProperty.DESCRIPTION, accessible_description, -1);
-            } else if (texture != null) {
-                update_property (Gtk.AccessibleProperty.DESCRIPTION, _("Image preview"), -1);
-            } else {
-                reset_property (Gtk.AccessibleProperty.DESCRIPTION);
+        /** Returns to centered aspect-fit without changing the viewing rotation. */
+        public void fit_to_view () {
+            if (info == null || disposed) {
+                return;
             }
+            freeze_notify ();
+            fit_mode = true;
+            pan_x = 0;
+            pan_y = 0;
+            update_geometry ();
+            thaw_notify ();
         }
 
-        /** Changes the viewport center by a keyboard-directed amount. */
-        private bool keyboard_pan (double x, double y) {
-            if (!allow_pan) {
+        /** Sets absolute magnification about the viewport center; 1.0 is actual size. */
+        public void zoom_to (double magnification) {
+            zoom_at (magnification, get_width () / 2.0, get_height () / 2.0);
+        }
+
+        /** Pans by logical pixels; smaller image axes remain centered. */
+        public void pan_by (double dx, double dy) {
+            if (info == null || disposed || fit_mode ||
+                !(Math.fabs (dx) <= double.MAX && Math.fabs (dy) <= double.MAX)) {
+                return;
+            }
+            pan_x += dx;
+            pan_y += dy;
+            clamp_pan ();
+            queue_draw ();
+        }
+
+        /** Rotates the presentation by clockwise quarter turns, leaving source metadata intact. */
+        public void rotate (int quarter_turns) {
+            if (info == null || disposed || quarter_turns % 4 == 0) {
+                return;
+            }
+            freeze_notify ();
+            rotation = (rotation + 360 + (quarter_turns % 4) * 90) % 360;
+            pan_x = 0;
+            pan_y = 0;
+            update_geometry ();
+            queue_resize ();
+            thaw_notify ();
+        }
+
+        /** Width of the oriented presentation before magnification. */
+        private int oriented_width () {
+            return info == null ? 0 : rotation % 180 == 0 ? info.width : info.height;
+        }
+
+        /** Height of the oriented presentation before magnification. */
+        private int oriented_height () {
+            return info == null ? 0 : rotation % 180 == 0 ? info.height : info.width;
+        }
+
+        /** Computes the fit ratio from logical allocation, not the vector raster size. */
+        private double fit_scale () {
+            if (info == null || get_width () <= 0 || get_height () <= 0) {
+                return 1;
+            }
+            return Math.fmin ((double) get_width () / oriented_width (),
+                              (double) get_height () / oriented_height ());
+        }
+
+        /** Restricts displacement to overflow on each axis, with no exposed blank edges. */
+        private void clamp_pan () {
+            double limit_x = Math.fmax (0, (oriented_width () * zoom - get_width ()) / 2);
+            double limit_y = Math.fmax (0, (oriented_height () * zoom - get_height ()) / 2);
+            pan_x = Math.fmax (-limit_x, Math.fmin (limit_x, pan_x));
+            pan_y = Math.fmax (-limit_y, Math.fmin (limit_y, pan_y));
+        }
+
+        /** Clamps manual magnification against the current oriented viewport. */
+        private double bounded_zoom (double magnification) {
+            // Very small images can fit above 64x, and large images below 1/64x.
+            double fitted = fit_scale ();
+            double lower = Math.fmin (1.0 / 64, fitted);
+            double upper = Math.fmax (64, fitted * 4);
+            return Math.fmax (lower, Math.fmin (upper, magnification));
+        }
+
+        /** Recomputes fit and clamp after allocation or a view transform. */
+        private void update_geometry () {
+            freeze_notify ();
+            double next = zoom;
+            if (fit_mode) {
+                next = fit_scale ();
+            } else if (get_width () > 0 && get_height () > 0) {
+                next = bounded_zoom (zoom);
+            }
+            if (zoom != next) {
+                zoom = next;
+            }
+            clamp_pan ();
+            queue_draw ();
+            schedule_vector_render ();
+            thaw_notify ();
+        }
+
+        /** Anchors the same source point at the given widget coordinate where clamping permits. */
+        private void zoom_at (double magnification, double x, double y) {
+            if (info == null || disposed || !(magnification > 0 && magnification <= double.MAX)) {
+                return;
+            }
+            double next = bounded_zoom (magnification);
+            double ratio = next / zoom;
+            double dx = x - get_width () / 2.0;
+            double dy = y - get_height () / 2.0;
+            freeze_notify ();
+            pan_x = dx + (pan_x - dx) * ratio;
+            pan_y = dy + (pan_y - dy) * ratio;
+            fit_mode = false;
+            zoom = next;
+            update_geometry ();
+            thaw_notify ();
+        }
+
+        /** Records widget-local pointer coordinates for wheel anchoring. */
+        private void remember_pointer (double x, double y) {
+            pointer_x = x;
+            pointer_y = y;
+        }
+
+        /** Falls back to viewport-centered zoom when the pointer leaves. */
+        private void forget_pointer () {
+            pointer_x = -1;
+            pointer_y = -1;
+        }
+
+        /** Applies wheel or touchpad zoom using the last local pointer position. */
+        private bool on_scroll (double dx, double dy) {
+            return scroll_at_pointer (dy, scroll.get_unit ());
+        }
+
+        /** Converts smooth surface-pixel deltas to wheel-equivalent zoom steps. */
+        private bool scroll_at_pointer (double dy, Gdk.ScrollUnit unit) {
+            if (info == null || disposed || dy == 0 || !(Math.fabs (dy) <= double.MAX)) {
                 return false;
             }
-            double previous_x = pan_x, previous_y = pan_y;
-            pan_by (x, y);
-            return pan_x != previous_x || pan_y != previous_y;
+            // Forty logical pixels of smooth scrolling equal one wheel detent.
+            double units = unit == Gdk.ScrollUnit.SURFACE ? dy / 40.0 : dy;
+            double step = Math.fmax (-8, Math.fmin (8, units));
+            zoom_at (zoom * Math.pow (1.2, -step),
+                pointer_x < 0 ? get_width () / 2.0 : pointer_x,
+                pointer_y < 0 ? get_height () / 2.0 : pointer_y);
+            return true;
         }
 
-        /** Invalidates cached drawing state and schedules a new widget snapshot. */
-        private uint invalidate () {
-            generation++;
-            cancel_presentation ();
-            frame_source = null;
-            sdr_fallback = null;
-            sdr_fallback_source = null;
-            pending.cancel ();
-            pending = new Cancellable ();
-            animation.reset ();
-            animated = false;
-            current_frame = frame_duration_ms = 0;
-            tiles.reset (null);
-            return generation;
+        /** Resets the incremental pinch baseline for a new gesture. */
+        private void on_pinch_begin (Gdk.EventSequence? sequence) {
+            pinch_scale = 1;
         }
 
-        /** Resets the widget to an empty image state, invalidating pending asynchronous work. */
-        public void clear () {
-            if (!disposed) {
-                clear_request ();
+        /** Applies the relative pinch scale around the gesture's current center. */
+        private void on_pinch (double scale) {
+            double x, y;
+            if (pinch.get_bounding_box_center (out x, out y)) {
+                apply_pinch_scale (scale, x, y);
             }
         }
 
-        /** Cancels outstanding loads and prevents superseded callbacks from publishing. */
-        private uint clear_request (bool take_description = false) {
-            freeze_notify ();
-            uint request = invalidate ();
-            if (!take_description || state != ViewState.EMPTY) {
-                accessible_description = "";
+        /** Applies cumulative gesture scale incrementally at a resolved widget-local center. */
+        private void apply_pinch_scale (double scale, double x, double y) {
+            if (scale > 0 && scale <= double.MAX) {
+                zoom_at (zoom * (scale / pinch_scale), x, y);
+                pinch_scale = scale;
             }
-            current_document = null;
-            notify_property ("document");
-            notify_property ("selected-document");
-            texture = null;
-            image_width = image_height = current_page = page_count = 0;
-            metadata = null;
-            warning = error_message = "";
-            hdr_source = false;
-            presented = {};
-            presentation_status = PresentationStatus.NONE;
-            update_accessible_description ();
-            state = ViewState.EMPTY;
-            turns = 0;
-            flipped_x = flipped_y = false;
-            pan_x = pan_y = 0;
-            if (fit_mode == FitMode.CUSTOM) {
-                fit_mode = FitMode.CONTAIN;
-            }
-            uint revision = transform_revision;
-            thaw_notify ();
-            if (is_current (request) && transform_revision == revision) {
-                update_transform ();
-            }
-            return request;
         }
 
-        /** Updates the display texture and associated presentation data. */
-        public void set_texture (Gdk.Texture value) {
-            if (disposed) {
+        /** Starts a primary-button pan and allows keyboard navigation when focused. */
+        private void on_drag_begin (double x, double y) {
+            drag_x = 0;
+            drag_y = 0;
+            if (info != null) {
+                grab_focus ();
+            }
+        }
+
+        /** Uses incremental offsets so reversing at a pan limit responds immediately. */
+        private void on_drag_update (double x, double y) {
+            if (!pinch.is_active ()) {
+                pan_by (x - drag_x, y - drag_y);
+            }
+            drag_x = x;
+            drag_y = y;
+        }
+
+        /** Handles focused viewing shortcuts without taking modified host shortcuts. */
+        private bool on_key_pressed (uint keyval, uint keycode, Gdk.ModifierType state) {
+            if (info == null || (state & (Gdk.ModifierType.CONTROL_MASK |
+                Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK)) != 0) {
+                return false;
+            }
+            // Let host navigation see arrow keys when the respective axis cannot pan.
+            if ((keyval == Gdk.Key.Left || keyval == Gdk.Key.Right) &&
+                (fit_mode || oriented_width () * zoom <= get_width ())) {
+                return false;
+            }
+            if ((keyval == Gdk.Key.Up || keyval == Gdk.Key.Down) &&
+                (fit_mode || oriented_height () * zoom <= get_height ())) {
+                return false;
+            }
+            switch (keyval) {
+                case Gdk.Key.plus:
+                case Gdk.Key.equal:
+                case Gdk.Key.KP_Add:
+                    zoom_to (zoom * 1.2);
+                    break;
+                case Gdk.Key.minus:
+                case Gdk.Key.KP_Subtract:
+                    zoom_to (zoom / 1.2);
+                    break;
+                case Gdk.Key.@0:
+                case Gdk.Key.KP_0:
+                    fit_to_view ();
+                    break;
+                case Gdk.Key.@1:
+                case Gdk.Key.KP_1:
+                    zoom_to (1);
+                    break;
+                case Gdk.Key.r:
+                    rotate (1);
+                    break;
+                case Gdk.Key.R:
+                    rotate (-1);
+                    break;
+                case Gdk.Key.Left:
+                    pan_by (32, 0);
+                    break;
+                case Gdk.Key.Right:
+                    pan_by (-32, 0);
+                    break;
+                case Gdk.Key.Up:
+                    pan_by (0, 32);
+                    break;
+                case Gdk.Key.Down:
+                    pan_by (0, -32);
+                    break;
+                default:
+                    return false;
+            }
+            return true;
+        }
+
+        /** Recomputes viewport geometry after a GTK logical allocation change. */
+        public override void size_allocate (int width, int height, int baseline) {
+            base.size_allocate (width, height, baseline);
+            update_geometry ();
+        }
+
+        /** Requests a new sampling density when GTK changes the device scale. */
+        private void on_scale_factor_changed (ParamSpec pspec) {
+            schedule_vector_render ();
+        }
+
+        /** Stops pending or active SVG refresh without clearing the last good presentation. */
+        private void cancel_vector_render () {
+            vector_timer?.destroy ();
+            vector_timer = null;
+            var previous = vector_request;
+            vector_request = null;
+            previous?.cancel ();
+        }
+
+        /** Requests at most one debounced bounded vector raster for the latest view density. */
+        private void schedule_vector_render () {
+            if (vector_source == null || info == null || !get_mapped () || disposed ||
+                get_width () <= 0 || get_height () <= 0) {
                 return;
             }
-            var retained = value;
-            uint request = clear_request (true);
-            if (!is_current (request)) {
+            double density = zoom * get_scale_factor ();
+            // Keep the same intrinsic aspect ratio and the existing worker limits.
+            density = Math.fmin (density, (double) ImageLoader.MAX_DIMENSION /
+                Math.fmax (info.width, info.height));
+            density = Math.fmin (density, Math.sqrt ((double) ImageLoader.MAX_PIXELS /
+                info.width / info.height));
+            int width = (int) Math.fmax (1, Math.floor (info.width * density));
+            int height = (int) Math.fmax (1, Math.floor (info.height * density));
+            if (vector_request != null && width == vector_width && height == vector_height) {
                 return;
             }
-            freeze_notify ();
-            texture = retained;
-            image_width = retained.get_width ();
-            image_height = retained.get_height ();
-            page_count = 1;
-            bool external_hdr;
-            var decision = PresentationOutput.external (retained, out external_hdr);
-            hdr_source = external_hdr;
-            publish_presentation (decision);
-            state = ViewState.READY;
-            thaw_notify ();
-            if (is_current (request)) {
-                update_transform ();
+            cancel_vector_render ();
+            if (texture != null && width == texture.get_width () &&
+                height == texture.get_height ()) {
+                return;
             }
+            var request = new Cancellable ();
+            vector_request = request;
+            vector_width = width;
+            vector_height = height;
+            vector_timer = new TimeoutSource (120);
+            vector_timer.set_callback (() => {
+                vector_timer = null;
+                if (vector_request == request && vector_source != null) {
+                    render_vector_async.begin (vector_source, width, height, request);
+                }
+                return Source.REMOVE;
+            });
+            vector_timer.attach (MainContext.ref_thread_default ());
         }
 
-        /** Presents an opened document asynchronously, with cancellation and error propagation. */
-        public async void load_document (ImageDocument value, Cancellable? cancel = null)
-                                          throws Error {
-            if (disposed) {
-                throw new IOError.CLOSED ("Image view is disposed");
-            }
-            uint request = clear_request (true);
-            if (!is_current (request)) {
-                throw new IOError.CANCELLED ("Image request was replaced");
-            }
-            var stop = pending;
-            ulong handler = cancel != null ? cancel.connect (() => stop.cancel ()) : 0;
-            state = ViewState.LOADING;
+        /** Replaces only the vector texture after a current, validated refresh succeeds. */
+        private async void render_vector_async (Bytes source, int width, int height,
+                                                Cancellable request) {
+            var deadline = new TimeoutSource (REQUEST_TIMEOUT_MS);
+            deadline.set_callback (() => {
+                request.cancel ();
+                return Source.REMOVE;
+            });
+            deadline.attach (MainContext.ref_thread_default ());
             try {
-                yield present_document (value, request, stop);
+                var result = yield prepare_image_async (source, request, width, height);
+                request.set_error_if_cancelled ();
+                if (vector_request != request || disposed || info == null ||
+                    result.info.format != info.format) {
+                    return;
+                }
+                texture = result.texture;
+                queue_draw ();
             } catch (Error error) {
-                if (is_current (request)) {
-                    show_error (error);
+                // Refresh is best effort; the original READY image remains visible.
+            } finally {
+                deadline.destroy ();
+                if (vector_request == request) {
+                    vector_request = null;
+                }
+            }
+        }
+
+        /** Cancels pending frame advancement or selection without changing ready pixels. */
+        private void cancel_selection () {
+            animation_timer?.destroy ();
+            animation_timer = null;
+            var previous = sequence_request;
+            sequence_request = null;
+            sequence_automatic = false;
+            previous?.cancel ();
+        }
+
+        /** Pauses timed playback while retaining the currently displayed frame. */
+        public void pause () {
+            animation_timer?.destroy ();
+            animation_timer = null;
+            if (sequence_automatic) {
+                cancel_selection ();
+            }
+            playing = false;
+        }
+
+        /** Starts timed playback from the current frame, with a fresh repetition budget. */
+        public void play () {
+            if (disposed || detaching || info == null || !info.is_animated || playing) {
+                return;
+            }
+            completed_plays = 0;
+            playing = true;
+            schedule_animation ();
+        }
+
+        /** Schedules one next frame only while the current animation is visible. */
+        private void schedule_animation () {
+            if (!playing || info == null || !info.is_animated || sequence_source == null ||
+                !get_mapped () || disposed || sequence_request != null || animation_timer != null) {
+                return;
+            }
+            uint hold = uint.max (20, info.frame_duration_ms);
+            int64 not_before = get_monotonic_time () + (int64) hold * TimeSpan.MILLISECOND;
+            bool terminal = info.image_index + 1 == info.image_count && info.play_count != 0 &&
+                completed_plays >= info.play_count - 1;
+            uint delay = terminal ? hold : hold - uint.min (hold, ANIMATION_LEAD_MS);
+            var timer = new TimeoutSource (delay);
+            animation_timer = timer;
+            timer.set_callback (() => {
+                animation_timer = null;
+                if (!playing || info == null || !get_mapped () || disposed) {
+                    return Source.REMOVE;
+                }
+                int next = info.image_index + 1;
+                if (next == info.image_count) {
+                    if (info.play_count != 0 && completed_plays >= info.play_count - 1) {
+                        playing = false;
+                        return Source.REMOVE;
+                    }
+                    next = 0;
+                }
+                select_presentation_async.begin (next, null, true, not_before, (obj, result) => {
+                    try {
+                        select_presentation_async.end (result);
+                    } catch (Error error) {
+                        // The request owner already paused on failure or was superseded.
+                    }
+                });
+                return Source.REMOVE;
+            });
+            timer.attach (MainContext.ref_thread_default ());
+        }
+
+        /** Selects an independent image or animation frame and pauses automatic playback. */
+        public async void select_image_async (int index, Cancellable? cancellable = null)
+                                              throws Error {
+            if (disposed || detaching || info == null || index < 0 || index >= info.image_count) {
+                throw new ImageError.INVALID_DATA ("Image index is outside the current collection");
+            }
+            if (cancellable != null) {
+                cancellable.set_error_if_cancelled ();
+            }
+            var previous_info = info;
+            cancel_selection ();
+            playing = false;
+            if (info != previous_info || sequence_request != null || disposed || detaching) {
+                throw new IOError.CANCELLED ("Image selection superseded");
+            }
+            if (index == previous_info.image_index) {
+                return;
+            }
+            yield select_presentation_async (index, cancellable, false);
+        }
+
+        /** Waits on the initiating context until a deadline or cancellation. */
+        private static async void wait_until_async (int64 not_before, Cancellable request)
+                                                         throws Error {
+            request.set_error_if_cancelled ();
+            int64 remaining = not_before - get_monotonic_time ();
+            if (remaining <= 0) {
+                return;
+            }
+            var timer = new TimeoutSource ((uint) ((remaining + 999) / 1000));
+            timer.set_callback (() => {
+                wait_until_async.callback ();
+                return Source.REMOVE;
+            });
+            // Cancellation can arrive from another thread. Only make the source ready;
+            // resuming the async method and publishing GTK state stay on its context.
+            ulong handler = request.connect ((source) => { timer.set_ready_time (0); });
+            timer.attach (MainContext.ref_thread_default ());
+            yield;
+            if (handler != 0) {
+                request.disconnect (handler);
+            }
+            timer.destroy ();
+            request.set_error_if_cancelled ();
+        }
+
+        /** Decodes one presentation and atomically replaces the ready texture on success. */
+        private async void select_presentation_async (int index, Cancellable? caller,
+                                                       bool automatic, int64 not_before = 0)
+                                                       throws Error {
+            if (sequence_source == null || info == null || disposed || detaching) {
+                throw new IOError.CANCELLED ("Image collection no longer available");
+            }
+            var source = sequence_source;
+            var previous_info = info;
+            var request = new Cancellable ();
+            sequence_request = request;
+            sequence_automatic = automatic;
+            ulong handler = 0;
+            if (caller != null) {
+                handler = caller.connect ((source) => { request.cancel (); });
+            }
+            bool expired = false;
+            var deadline = new TimeoutSource (REQUEST_TIMEOUT_MS);
+            deadline.set_callback (() => {
+                if (sequence_request == request && !request.is_cancelled ()) {
+                    expired = true;
+                    request.cancel ();
+                }
+                return Source.REMOVE;
+            });
+            deadline.attach (MainContext.ref_thread_default ());
+            try {
+                var result = yield prepare_image_async (source, request, 0, 0, index);
+                request.set_error_if_cancelled ();
+                bool netpbm = previous_info.format >= ImageFormat.PBM &&
+                    previous_info.format <= ImageFormat.PAM && result.info.format >= ImageFormat.PBM &&
+                    result.info.format <= ImageFormat.PAM;
+                if ((!netpbm && result.info.format != previous_info.format) ||
+                    result.info.image_count != previous_info.image_count ||
+                    result.info.is_animated != previous_info.is_animated ||
+                    result.info.play_count != previous_info.play_count) {
+                    throw new ImageError.INVALID_DATA ("Inconsistent image collection metadata");
+                }
+                request.set_error_if_cancelled ();
+                // The decode deadline covers actual preparation, not the intentional hold.
+                deadline.destroy ();
+                if (automatic) {
+                    yield wait_until_async (not_before, request);
+                }
+                request.set_error_if_cancelled ();
+                if (sequence_request != request || disposed || info != previous_info) {
+                    throw new IOError.CANCELLED ("Image selection superseded");
+                }
+                sequence_request = null;
+                sequence_automatic = false;
+                freeze_notify ();
+                // Count only a successfully displayed wrap, not an attempted decode.
+                if (automatic && index == 0 && previous_info.play_count != 0) {
+                    completed_plays++;
+                }
+                texture = result.texture;
+                sdr_texture = result.fallback;
+                info = result.info;
+                queue_resize ();
+                update_geometry ();
+                thaw_notify ();
+                schedule_animation ();
+            } catch (Error error) {
+                if (sequence_request == request) {
+                    sequence_request = null;
+                    sequence_automatic = false;
+                    if (playing) {
+                        playing = false;
+                    }
+                }
+                if (expired) {
+                    throw new ImageError.TIMED_OUT ("Image selection exceeded its deadline");
+                }
+                request.set_error_if_cancelled ();
+                throw error;
+            } finally {
+                deadline.destroy ();
+                if (caller != null && handler != 0) {
+                    caller.disconnect (handler);
+                }
+            }
+        }
+
+        /** Loads a GIO file; opens and closes its stream without blocking GTK. */
+        public async void load_async (File file, Cancellable? cancellable = null) throws Error {
+            yield load_source_async (file, null, null, cancellable);
+        }
+
+        /** Loads from the stream's current position; the caller retains stream ownership. */
+        public async void load_stream_async (InputStream stream,
+                                             Cancellable? cancellable = null) throws Error {
+            yield load_source_async (null, stream, null, cancellable);
+        }
+
+        /** Loads immutable encoded bytes without requiring a filename. */
+        public async void load_bytes_async (Bytes bytes,
+                                            Cancellable? cancellable = null) throws Error {
+            yield load_source_async (null, null, bytes, cancellable);
+        }
+
+        /** Cancels the active request and clears metadata and pixels synchronously. */
+        public void clear () {
+            if (disposed) {
+                return;
+            }
+            var previous = active_request;
+            active_request = null;
+            previous?.cancel ();
+            publish (LoadState.EMPTY, null, null);
+        }
+
+        /** Atomically updates the observable state before emitting property notifications. */
+        private void publish (LoadState state, ImageInfo? image_info, Gdk.Texture? image_texture,
+                              Gdk.Texture? fallback = null, Bytes? encoded_source = null) {
+            freeze_notify ();
+            cancel_vector_render ();
+            cancel_selection ();
+            bool vector = image_info != null && (image_info.format == ImageFormat.SVG ||
+                image_info.format == ImageFormat.SVGZ);
+            vector_source = vector ? encoded_source : null;
+            sequence_source = image_info != null && image_info.image_count > 1 ?
+                encoded_source : null;
+            completed_plays = 0;
+            playing = image_info != null && image_info.is_animated;
+            fit_mode = true;
+            rotation = 0;
+            pan_x = 0;
+            pan_y = 0;
+            texture = image_texture;
+            sdr_texture = fallback;
+            info = image_info;
+            load_state = state;
+            queue_resize ();
+            update_geometry ();
+            thaw_notify ();
+            schedule_animation ();
+        }
+
+        /** Cancels superseded work and commits only the still-current request. */
+        private async void load_source_async (File? file, InputStream? stream, Bytes? bytes,
+                                              Cancellable? caller) throws Error {
+            if (disposed || detaching) {
+                throw new IOError.CLOSED ("ImageView is disposed or detaching");
+            }
+            var previous = active_request;
+            var request = new Cancellable ();
+            active_request = request;
+            previous?.cancel ();
+            // The caller may cancel from another thread. Record the first cause
+            // atomically before forwarding cancellation to the private token.
+            // 0: no cause, 1: caller cancellation, 2: deadline.
+            int cancellation_reason = 0;
+            ulong handler = 0;
+            if (caller != null) {
+                handler = caller.connect ((source) => {
+                    AtomicInt.compare_and_exchange (ref cancellation_reason, 0, 1);
+                    request.cancel ();
+                });
+            }
+            var deadline = new TimeoutSource (REQUEST_TIMEOUT_MS);
+            deadline.set_callback (() => {
+                if (active_request == request && !request.is_cancelled () &&
+                    AtomicInt.compare_and_exchange (ref cancellation_reason, 0, 2)) {
+                    request.cancel ();
+                }
+                return Source.REMOVE;
+            });
+            deadline.attach (MainContext.ref_thread_default ());
+            FileInputStream? owned_stream = null;
+            publish (LoadState.LOADING, null, null);
+            try {
+                request.set_error_if_cancelled ();
+                if (file != null) {
+                    owned_stream = yield file.read_async (Priority.DEFAULT, request);
+                    stream = owned_stream;
+                }
+                if (stream != null) {
+                    bytes = yield ImageLoader.read_limited (stream, ImageLoader.MAX_INPUT, request);
+                }
+                if (bytes == null) {
+                    throw new ImageError.INVALID_DATA ("No image input supplied");
+                }
+                var result = yield prepare_image_async (bytes, request);
+                request.set_error_if_cancelled ();
+                if (active_request != request || disposed) {
+                    throw new IOError.CANCELLED ("Image request superseded");
+                }
+                active_request = null;
+                bool vector = result.info.format == ImageFormat.SVG ||
+                    result.info.format == ImageFormat.SVGZ;
+                publish (LoadState.READY, result.info, result.texture, result.fallback,
+                         vector || result.info.image_count > 1 ? bytes : null);
+            } catch (Error error) {
+                // Freeze the cause before publishing state (notifications may reenter).
+                int reason = AtomicInt.get (ref cancellation_reason);
+                bool timed_out = reason == 2;
+                bool cancelled = reason == 1 || request.is_cancelled ();
+                if (active_request == request) {
+                    active_request = null;
+                    publish (cancelled && !timed_out ? LoadState.EMPTY :
+                             LoadState.FAILED, null, null);
+                }
+                if (timed_out) {
+                    throw new ImageError.TIMED_OUT ("Image request exceeded its deadline");
+                }
+                if (cancelled) {
+                    throw new IOError.CANCELLED ("Image request cancelled");
                 }
                 throw error;
             } finally {
-                if (handler != 0) {
-                    cancel.disconnect (handler);
+                deadline.destroy ();
+                if (caller != null && handler != 0) {
+                    caller.disconnect (handler);
+                }
+                if (owned_stream != null) {
+                    owned_stream.close_async.begin (Priority.DEFAULT, null);
                 }
             }
         }
 
-        /** Rejects an obsolete async result when its generation or document is no longer active. */
-        internal bool is_current (uint request) {
-            return !disposed && request == generation;
+        /** Completed texture preparation, published atomically by the caller. */
+        private struct PreparedImage {
+            /** Validated metadata for the selected image. */
+            public ImageInfo info;
+            /** Native texture retaining the source presentation precision. */
+            public Gdk.Texture texture;
+            /** Tone-mapped texture for an SDR destination, when needed. */
+            public Gdk.Texture? fallback;
         }
 
-        /** Publishes the decoded preview and triggers output presentation selection. */
-        private async void present_document (ImageDocument value, uint request, Cancellable stop) throws Error {
-            stop.set_error_if_cancelled ();
-            if (!is_current (request)) {
-                throw new IOError.CANCELLED ("Image request was replaced");
-            }
-            var animation_error = "";
-            if (can_play (value) && value.mime_type == "image/apng" &&
-                value.decoder != "apng-native" &&
-                DecoderRoute.from_label (value.decoder) != DecoderRoute.FALLBACK) {
-                try {
-                    value = yield value.open_frame (value.frame, stop);
-                    if (DecoderRoute.from_label (value.decoder) != DecoderRoute.FALLBACK) {
-                        animation_error = _("APNG animation requires Glycin.");
-                    }
-                } catch (Error error) {
-                    if (error is IOError.CANCELLED) {
-                        throw error;
-                    }
-                    animation_error = _("Animation unavailable: ") + error.message;
-                }
-            }
-            while (is_current (request)) {
-                var decision = PresentationOutput.inspect (this, presentation_policy, value.hdr);
-                var requested = decision;
-                Gdk.Texture prepared;
-                try {
-                    prepared = yield PresentationOutput.render_texture (value, decision, stop);
-                } catch (Error error) {
-                    if (decision.encoding == PresentationEncoding.WORKING || stop.is_cancelled ()) {
-                        throw error;
-                    }
-                    decision = PresentationOutput.failed (presentation_policy, value.hdr);
-                    prepared = yield PresentationOutput.render_texture (value, decision, stop);
-                }
-                stop.set_error_if_cancelled ();
-                var latest = PresentationOutput.inspect (this, presentation_policy, value.hdr);
-                if (!requested.same_pixels (latest)) {
-                    continue;
-                }
-                if (!is_current (request)) {
-                    throw new IOError.CANCELLED ("Image request was replaced");
-                }
-                show_document (value, prepared, decision.same_pixels (latest) ? latest : decision,
-                    animation_error);
-                // READY/document notifications can synchronously replace this source.
-                stop.set_error_if_cancelled ();
-                if (!is_current (request)) {
-                    throw new IOError.CANCELLED ("Image request was replaced");
-                }
-                return;
-            }
-            throw new IOError.CANCELLED ("Image request was replaced");
-        }
-
-        /** Attaches or detaches output monitor/surface signals for HDR changes. */
-        private void watch_output (bool attach = true) {
-            stop_output_feedback (this);
-            if (watched_surface != null) {
-                watched_surface.disconnect (entered_monitor);
-                watched_surface.disconnect (left_monitor);
-                watched_surface.disconnect (surface_scale_changed);
-            }
-            if (monitors != null) {
-                monitors.disconnect (monitors_changed);
-                monitors = null;
-            }
-            watched_surface = attach ? get_native ()?.get_surface () : null;
-            if (watched_surface != null) {
-                entered_monitor = watched_surface.enter_monitor.connect ((monitor) => output_topology_changed ());
-                left_monitor = watched_surface.leave_monitor.connect ((monitor) => output_topology_changed ());
-                surface_scale_changed =
-                    watched_surface.notify["scale"].connect (update_output_scale);
-                monitors = watched_surface.get_display ().get_monitors ();
-                monitors_changed = monitors.items_changed.connect (() => output_topology_changed ());
-                start_output_feedback (this);
-            }
-        }
-
-        /** Invalidates the previous preferred encoding before a monitor transition. */
-        private void output_topology_changed () {
-            refresh_output_feedback (this);
-            update_presentation ();
-        }
-
-        /** Recalculates display scaling after output changes. */
-        private void update_output_scale () {
-            update_presentation ();
-            if (!disposed && fit_mode == FitMode.ACTUAL && zoom != applied_zoom) {
-                update_transform ();
-            }
-        }
-
-        /** Cancels presentation conversion made obsolete by a newer request. */
-        private void cancel_presentation () {
-            presentation_generation++;
-            presentation_work.cancel ();
-            presentation_work = new Cancellable ();
-            presentation_pending = false;
-        }
-
-        /** Retains a bounded SDR still preview to avoid a blank frame on downgrade. */
-        private void remember_sdr_fallback (PresentationDecision decision) {
-            if (!animated && document != null && hdr_source &&
-                decision.tone_map && texture != null &&
-                (int64) texture.get_width () * texture.get_height () * 16 <= 32 * 1024 * 1024) {
-                sdr_fallback = texture;
-                sdr_fallback_source = document;
-                sdr_fallback_decision = decision;
-            }
-        }
-
-        /** Publishes a completed presentation texture only if its generation is current. */
-        private void publish_presentation (PresentationDecision decision) {
-            presented = decision;
-            remember_sdr_fallback (decision);
-            tiles.reset_encoding (get_mapped () && !animated && texture != null ? document : null,
-                decision.tone_map, decision.encoding);
-            presentation_status = decision.status;
-            queue_draw ();
-            crop_pixels_changed ();
-        }
-
-        /** Selects the appropriate output profile and updates the displayed pixels. */
-        private void update_presentation () {
-            var source = frame_source ?? document;
-            if (disposed) {
-                return;
-            }
-            if (source == null) {
-                if (texture != null) {
-                    bool external_hdr;
-                    publish_presentation (PresentationOutput.external (texture, out external_hdr));
-                }
-                return;
-            }
-            var hdr = source.hdr;
-            var decision = PresentationOutput.inspect (this, presentation_policy, hdr);
-            if (presentation_pending && pending_decision.same_pixels (decision)) {
-                // A duplicate monitor/feedback notification does not restart conversion.
-                pending_decision = decision;
-                return;
-            }
-            cancel_presentation ();
-            if (texture != null && presented.same_pixels (decision)) {
-                publish_presentation (decision);
-                animation.resume_after_presentation ();
-                return;
-            }
-            if (decision.tone_map && !animated && sdr_fallback != null &&
-                sdr_fallback_source == source && sdr_fallback_decision.same_pixels (decision)) {
-                texture = sdr_fallback;
-                publish_presentation (decision);
-                animation.resume_after_presentation ();
-                return;
-            }
-            tiles.reset (null);
-            presentation_pending = true;
-            pending_decision = decision;
-            if (presented.encoding != PresentationEncoding.WORKING) {
-                presentation_status = PresentationStatus.NONE;
-            }
-            queue_draw ();
-            crop_pixels_changed ();
-            animation.hold_for_presentation ();
-            refresh_presentation.begin (source, hdr, decision, presentation_generation,
-                presentation_work);
-        }
-
-        /** Rebuilds presentation decisions after output capability changes. */
-        private async void refresh_presentation (ImageDocument source, bool hdr, PresentationDecision decision,
-            uint request, Cancellable stop) {
-            try {
-                Gdk.Texture prepared;
-                try {
-                    prepared = yield PresentationOutput.render_texture (source, decision, stop);
-                } catch (Error error) {
-                    if (decision.encoding == PresentationEncoding.WORKING || stop.is_cancelled ()) {
-                        throw error;
-                    }
-                    decision = PresentationOutput.failed (presentation_policy, hdr);
-                    prepared = yield PresentationOutput.render_texture (source, decision, stop);
-                }
-                if (disposed || stop.is_cancelled () || request != presentation_generation) {
-                    return;
-                }
-                var latest = PresentationOutput.inspect (this, presentation_policy, hdr);
-                if (!pending_decision.same_pixels (latest)) {
-                    update_presentation ();
-                    return;
-                }
-                pending_decision = latest;
-                texture = prepared;
-                presentation_pending = false;
-                publish_presentation (decision.same_pixels (pending_decision) ?
-                    pending_decision : PresentationOutput.failed (presentation_policy, hdr));
-            } catch (Error error) {
-                if (!stop.is_cancelled () && request == presentation_generation) {
-                    warning = error.message;
-                    if (presented.encoding != PresentationEncoding.WORKING) {
-                        // Never retain stale encoded pixels on an incompatible output.
-                        texture = null;
-                        presented = {};
-                        presentation_status = PresentationStatus.NONE;
-                        queue_draw ();
-                        crop_pixels_changed ();
-                    } else {
-                        publish_presentation (presented);
-                    }
-                }
-            } finally {
-                if (!disposed && request == presentation_generation) {
-                    presentation_pending = false;
-                    queue_draw ();
-                    crop_pixels_changed ();
-                    animation.resume_after_presentation ();
-                }
-            }
-        }
-
-        /** Checks whether document animation has frames and supported playback timing. */
-        private static bool can_play (ImageDocument value) {
-            return value.animated && value.frame_count > 1 &&
-                (value.capabilities & ImageCapabilities.ANIMATION) != 0;
-        }
-
-        /** Displays an already opened image document in this widget. */
-        private void show_document (ImageDocument value, Gdk.Texture prepared, PresentationDecision decision,
-                                    string animation_error) {
-            uint request = generation;
-            freeze_notify ();
-            cancel_presentation ();
-            current_document = value;
-            sdr_fallback = null;
-            sdr_fallback_source = null;
-            notify_property ("document");
-            notify_property ("selected-document");
-            frame_source = null;
-            texture = prepared;
-            image_width = value.width;
-            image_height = value.height;
-            page_count = value.page_count;
-            current_page = value.page;
-            warning = animation_error != "" ? animation_error : value.warning;
-            metadata = value.metadata;
-            hdr_source = value.hdr;
-            animated = can_play (value) && animation_error == "";
-            current_frame = value.frame;
-            frame_duration_ms = value.frame_duration_ms;
-            animation.set_initial_frame (value);
-            publish_presentation (decision);
-            state = ViewState.READY;
-            thaw_notify ();
-            if (is_current (request)) {
-                update_transform ();
-            }
-        }
-
-        /**
-         * Opens and displays a GIO file asynchronously without blocking GTK. Errors propagate to
-         * the caller.
-         */
-        public async void load_file (File file, DecodeOptions? options = null,
-            Cancellable? cancel = null) throws Error {
-            yield load_source (new ImageSource (file), options, cancel);
-        }
-
-        /** Loads a stream from its current position; the caller retains and closes the stream. */
-        public async void load_stream (InputStream stream, DecodeOptions? options = null,
-                                       Cancellable? cancel = null) throws Error {
-            yield open_input (null, stream, options, cancel);
-        }
-
-        /** Loads encoded image bytes using the same bounded staging and decoding path. */
-        public async void load_bytes (Bytes bytes, DecodeOptions? options = null,
-                                      Cancellable? cancel = null) throws Error {
-            yield load_stream (new MemoryInputStream.from_bytes (bytes), options, cancel);
-        }
-
-        /** Captures the selected original raster and view orientation for ordinary conversion. */
-        public ImageCrop capture_image () throws Error {
-            var selection = require_export_selection ();
-            int rotation;
-            bool flip_x, flip_y;
-            crop_orientation (out rotation, out flip_x, out flip_y);
-            return new ImageCrop (selection,
-                PixelRegion (0, 0, selection.width, selection.height),
-                (CropRotation) rotation, flip_x, flip_y);
-        }
-
-        /** Rejects stale selections and presentation-only textures before saving. */
-        private ImageDocument require_export_selection () throws Error {
-            var selection = selected_document;
-            if (state != ViewState.READY || selection == null ||
-                (selection.timed_sequence && !selection.animated) ||
-                (selection.animated && selection.frame != current_frame) ||
-                (!selection.animated && selection.page != current_page)) {
-                throw new IOError.INVALID_ARGUMENT ("No exportable image selection is ready");
-            }
-            return selection;
-        }
-
-        /** Keep the supplied source alive, including privately staged stream or memory inputs. */
-        public async void load_source (ImageSource source, DecodeOptions? options = null,
-                                        Cancellable? cancel = null) throws Error {
-            yield open_input (source, null, options, cancel);
-        }
-
-        /** Owns staging, decoding and presentation under a single cancellable generation. */
-        private async void open_input (ImageSource? source, InputStream? stream,
-                                       DecodeOptions? options, Cancellable? cancel) throws Error {
-            if (disposed) {
-                throw new IOError.CLOSED ("Image view is disposed");
-            }
-            uint request = clear_request (true);
-            if (!is_current (request)) {
-                throw new IOError.CANCELLED ("Image request was replaced");
-            }
-            var stop = pending;
-            ulong handler = cancel != null ? cancel.connect (() => stop.cancel ()) : 0;
-            var decode = (options ?? new DecodeOptions ()).copy ();
-            decode.sdr_presentation = false;
-            state = ViewState.LOADING;
-            var registry = new DecoderRegistry ();
-            try {
-                stop.set_error_if_cancelled ();
-                if (source == null) {
-                    assert (stream != null);
-                    source = yield ImageSource.from_stream (stream, stop);
-                }
-                stop.set_error_if_cancelled ();
-                if (!is_current (request)) {
-                    throw new IOError.CANCELLED ("Image request was replaced");
-                }
-                var result = yield registry.open (source, decode, stop);
-                stop.set_error_if_cancelled ();
-                if (is_current (request)) {
-                    yield present_document (result, request, stop);
-                }
-                stop.set_error_if_cancelled ();
-                if (!is_current (request)) {
-                    throw new IOError.CANCELLED ("Image request was replaced");
-                }
-            } catch (Error e) {
-                if (is_current (request)) {
-                    show_error (e);
-                }
-                throw e;
-            } finally {
-                if (handler != 0) {
-                    cancel.disconnect (handler);
-                }
-            }
-        }
-
-        /** Reports a fatal image failure and clears obsolete presentation state. */
-        private void show_error (Error error) {
-            freeze_notify ();
-            error_message = (error is IOError.CANCELLED) ? "" : error.message;
-            if (error is IOError.CANCELLED) {
-                state = ViewState.CANCELED;
-            } else if (error is ImageError.UNSUPPORTED || error is ImageError.RAW_UNSUPPORTED) {
-                state = ViewState.UNSUPPORTED;
-            } else if (error is ImageError.CODEC_MISSING) {
-                state = ViewState.DECODER_UNAVAILABLE;
-            } else if (error is ImageError.CORRUPT) {
-                state = ViewState.CORRUPT;
-            } else {
-                state = ViewState.ERROR;
-            }
-            thaw_notify ();
-        }
-
-        /**
-         * Navigates to the requested zero-based page asynchronously. Errors propagate to the
-         * caller.
-         */
-        public async void set_page (int page, Cancellable? cancel = null) throws Error {
-            if (disposed) {
-                throw new IOError.CLOSED ("Image view is disposed");
-            }
-            if (document == null) {
-                throw new IOError.INVALID_ARGUMENT ("No image is loaded");
-            }
-            var source = document;
-            if (page < 0 || page >= source.page_count) {
-                throw new IOError.INVALID_ARGUMENT ("Page is outside the active document");
-            }
-            cancel?.set_error_if_cancelled ();
-            if (state == ViewState.READY && page == current_page) {
-                return;
-            }
-            // Keep the previous selection intact until a new page can be presented.
-            // Supersede pending source/page work without clearing its visible pixels.
-            freeze_notify ();
-            uint request = ++generation;
-            pending.cancel ();
-            pending = new Cancellable ();
-            var stop = pending;
-            animation.reset ();
-            ulong handler = cancel != null ? cancel.connect (() => stop.cancel ()) : 0;
-            state = ViewState.LOADING;
-            thaw_notify ();
-            try {
-                stop.set_error_if_cancelled ();
-                var result = yield source.open_page (page, stop);
-                stop.set_error_if_cancelled ();
-                if (!is_current (request)) {
-                    throw new IOError.CANCELLED ("Image request was replaced");
-                }
-                yield present_document (result, request, stop);
-            } catch (Error e) {
-                if (is_current (request) && state == ViewState.LOADING) {
-                    freeze_notify ();
-                    state = ViewState.READY;
-                    if (!(e is IOError.CANCELLED)) {
-                        warning = e.message;
-                    }
-                    var selected = frame_source ?? source;
-                    animation.set_initial_frame (selected);
-                    thaw_notify ();
-                }
-                throw e;
-            } finally {
-                if (handler != 0) {
-                    cancel.disconnect (handler);
-                }
-            }
-        }
-
-        /** Begins timed frame advancement when the image can play. */
-        public void play () {
-            animation.play ();
-        }
-
-        /** Stops timed advancement while retaining the current frame. */
-        public void pause () {
-            animation.pause ();
-        }
-
-        /**
-         * Advances the animation by one frame in the requested direction. Errors propagate to
-         * the caller.
-         */
-        public void step_frame () {
-            animation.step_frame ();
-        }
-
-        /** Seek within the active timed sequence. Older frame requests are canceled. */
-        public async void seek_frame (int frame, Cancellable? cancel = null) throws Error {
-            yield animation.seek_frame (frame, cancel);
-        }
-
-        /** Reports whether the view has entered teardown and must reject callbacks. */
-        internal bool is_disposed () {
-            return disposed;
-        }
-
-        /** Returns the active load generation used to reject obsolete results. */
-        internal uint get_document_generation () {
-            return generation;
-        }
-
-        /** Indicates whether a presentation conversion is still in progress. */
-        internal bool is_presentation_pending () {
-            return presentation_pending;
-        }
-
-        /** Synchronizes the public playback flag with controller state. */
-        internal void update_playing (bool value) {
-            playing = value;
-        }
-
-        /** Reports failed frame loading without letting old work overwrite the view. */
-        internal void report_animation_error (Error error) {
-            warning = error.message;
-        }
-
-        /** Displays a decoded animation frame through the presentation pipeline. */
-        internal void show_animation_frame (AnimationFrame loaded, int index) {
-            freeze_notify ();
-            current_frame = index;
-            frame_duration_ms = (int) (loaded.duration_us / 1000).clamp (0, int.MAX);
-            frame_source = loaded.source;
-            texture = loaded.texture;
-            bool geometry_changed = false;
-            if (frame_source != null) {
-                geometry_changed = image_width != frame_source.width || image_height != frame_source.height;
-                image_width = frame_source.width;
-                image_height = frame_source.height;
-                hdr_source = frame_source.hdr;
-                metadata = frame_source.metadata;
-            }
-            uint request = generation;
-            notify_property ("selected-document");
-            if (frame_source != null && (presentation_pending ||
-                this.presented.status != loaded.decision.status ||
-                    !this.presented.same_pixels (loaded.decision))) {
-                cancel_presentation ();
-                publish_presentation (loaded.decision);
-            }
-            queue_draw ();
-            thaw_notify ();
-            if (geometry_changed && is_current (request)) {
-                update_transform ();
-            }
-        }
-
-        /** Returns the effective output scale factor for widget pixel calculations. */
-        private double device_scale () {
-            var surface = get_native ()?.get_surface ();
-            return surface != null ? surface.get_scale () : get_scale_factor ();
-        }
-
-        /** Computes displayed geometry after quarter turns and axis flips. */
-        private void rotated_image_size (out int width, out int height) {
-            var quarter_turn = turns % 2 != 0;
-            width = quarter_turn ? image_height : image_width;
-            height = quarter_turn ? image_width : image_height;
-        }
-
-        /** Shares the snapshot orientation as crop-then-rotate-then-flip recipe values. */
-        internal void crop_orientation (out int rotation, out bool flip_x, out bool flip_y) {
-            rotation = turns;
-            flip_x = turns % 2 == 0 ? flipped_x : flipped_y;
-            flip_y = turns % 2 == 0 ? flipped_y : flipped_x;
-        }
-
-        /** Returns oriented image bounds in GTK logical coordinates, including viewport pan. */
-        internal void crop_viewport (out double x, out double y, out double scale,
-                                     out int width, out int height) {
-            rotated_image_size (out width, out height);
-            scale = zoom;
-            x = get_width () / 2.0 + pan_x - width * scale / 2;
-            y = get_height () / 2.0 + pan_y - height * scale / 2;
-        }
-
-        /** Maps widget logical coordinates to original image pixel-edge coordinates.
-         * Returns false for invalid geometry or points outside the half-open image bounds.
-         * The output coordinates remain useful for clamping a drag outside the image.
-         */
-        public bool widget_to_image (double x, double y, out double image_x, out double image_y) {
-            image_x = image_y = 0;
-            if (!has_mapping () || !x.is_finite () || !y.is_finite ()) {
-                return false;
-            }
-            var transform = viewport_transform ();
-            transform.to_image (x, y, out image_x, out image_y);
-            return image_x >= 0 && image_y >= 0 && image_x < image_width && image_y < image_height;
-        }
-
-        /** Maps original image pixel-edge coordinates to widget logical coordinates.
-         * Returns false for invalid geometry or coordinates outside the closed image rectangle.
-         * A valid point may lie outside the visible widget when the image is zoomed or panned.
-         */
-        public bool image_to_widget (double image_x, double image_y, out double x, out double y) {
-            x = y = 0;
-            if (!has_mapping () || !image_x.is_finite () || !image_y.is_finite () ||
-                image_x < 0 || image_y < 0 || image_x > image_width || image_y > image_height) {
-                return false;
-            }
-            var transform = viewport_transform ();
-            transform.to_widget (image_x, image_y, out x, out y);
-            return true;
-        }
-
-        /** Checks whether the current allocation and image define meaningful coordinates. */
-        private bool has_mapping () {
-            return !disposed && texture != null && image_width > 0 && image_height > 0 &&
-                get_width () > 0 && get_height () > 0 && zoom.is_finite () && zoom > 0;
-        }
-
-        /** Captures the same transform used by the image snapshot and tile planner. */
-        private ViewportTransform viewport_transform () {
-            double scale = zoom;
-            return ViewportTransform (get_width () / 2.0 + pan_x, get_height () / 2.0 + pan_y,
-                -image_width * scale / 2.0, -image_height * scale / 2.0, scale,
-                turns, flipped_x, flipped_y);
-        }
-
-        /** Indicates whether a texture may be drawn during an asynchronous color transition. */
-        private bool can_draw_texture () {
-            if (texture == null) {
-                return false;
-            }
-            if (presented.encoding != PresentationEncoding.WORKING) {
-                var source = frame_source ?? document;
-                var latest = PresentationOutput.inspect (this, presentation_policy,
-                    source != null ? source.hdr : hdr_source);
-                return !presentation_pending && presented.same_pixels (latest);
-            }
-            return true;
-        }
-
-        /** Computes display zoom after the selected fitting policy is applied. */
-        private double effective_zoom () {
-            if (texture == null || image_width < 1 || image_height < 1) {
-                return 1;
-            }
-            if (fit_mode == FitMode.CUSTOM) {
-                return custom_zoom;
-            }
-            if (get_width () < 1 || get_height () < 1) {
-                return 1;
-            }
-            int rotated_width;
-            int rotated_height;
-            rotated_image_size (out rotated_width, out rotated_height);
-            double width = (double) get_width () / rotated_width;
-            double height = (double) get_height () / rotated_height;
-            switch (fit_mode) {
-                case FitMode.ACTUAL:
-                    return 1.0 / device_scale ();
-                default:
-                    return double.min (width, height);
-            }
-        }
-
-        /** Updates cached zoom, pan and orientation geometry for rendering. */
-        private void update_transform () {
-            if (disposed) {
-                return;
-            }
-            transform_revision++;
-            applied_fit_mode = fit_mode;
-            transform_width = get_width ();
-            transform_height = get_height ();
-            double scale = zoom;
-            var allocated = transform_width > 0 && transform_height > 0;
-            if (allocated) {
-                int rotated_width;
-                int rotated_height;
-                rotated_image_size (out rotated_width, out rotated_height);
-                double max_x = double.max (0, (rotated_width * scale - transform_width) / 2);
-                double max_y = double.max (0, (rotated_height * scale - transform_height) / 2);
-                pan_x = pan_x.clamp (-max_x, max_x);
-                pan_y = pan_y.clamp (-max_y, max_y);
-            }
-            if (scale != applied_zoom) {
-                applied_zoom = scale;
-                notify_property ("zoom");
-            }
-            queue_draw ();
-            if (allocated) {
-                transformed ();
-            }
-        }
-
-        /** Computes the image scale dictated by the selected fit policy. */
-        private void apply_fit_mode (FitMode mode) {
-            uint revision = transform_revision;
-            if (fit_mode != mode) {
-                fit_mode = mode;
-            }
-            // A direct property assignment normally updates through notify.
-            // Apply immediately when notifications are frozen or mode is unchanged.
-            if (transform_revision == revision) {
-                update_transform ();
-            }
-        }
-
-        /** Recomputes viewport geometry and cached presentation on GTK allocation. */
-        protected override void size_allocate (int width, int height, int baseline) {
-            base.size_allocate (width, height, baseline);
-            if (transform_width != get_width () || transform_height != get_height ()) {
-                update_transform ();
-            }
-        }
-
-        /** Clamps an interactive scale to the fixed zoom limits. */
-        private double bounded_zoom (double value) {
-            return value.clamp (0.01, 64);
-        }
-
-        /** Applies a zoom gesture about its focal point while preserving pan context. */
-        private bool interactive_zoom (double value, double x = -1, double y = -1) {
-            if (!allow_zoom || texture == null || !value.is_finite () || bounded_zoom (value) == zoom) {
-                return false;
-            }
-            zoom_to (value, x, y);
-            return true;
-        }
-
-        /** Sets the image scale to a requested bounded multiplier. */
-        public void zoom_to (double value, double x = -1, double y = -1) {
-            if (texture == null || !value.is_finite ()) {
-                return;
-            }
-            double next = bounded_zoom (value);
-            if (fit_mode == FitMode.CUSTOM && applied_fit_mode == FitMode.CUSTOM &&
-                next == custom_zoom) {
-                return;
-            }
-            double anchor_x = x >= 0 ? x - get_width () / 2.0 : 0;
-            double anchor_y = y >= 0 ? y - get_height () / 2.0 : 0;
-            double ratio = next / zoom;
-            pan_x = anchor_x - (anchor_x - pan_x) * ratio;
-            pan_y = anchor_y - (anchor_y - pan_y) * ratio;
-            custom_zoom = next;
-            apply_fit_mode (FitMode.CUSTOM);
-        }
-
-        /** Increases the view magnification by the configured step. */
-        public void zoom_in () {
-            zoom_to (zoom * 1.25);
-        }
-
-        /** Decreases the view magnification by the configured step. */
-        public void zoom_out () {
-            zoom_to (zoom / 1.25);
-        }
-
-        /** Chooses a zoom level that keeps the image inside the viewport. */
-        public void fit_to_view () {
-            if (fit_mode == FitMode.CONTAIN && applied_fit_mode == FitMode.CONTAIN &&
-                pan_x == 0 && pan_y == 0) {
-                return;
-            }
-            pan_x = pan_y = 0;
-            apply_fit_mode (FitMode.CONTAIN);
-        }
-
-        /** Displays pixels at the actual-size scale for the current output. */
-        public void actual_size () {
-            if (fit_mode != FitMode.ACTUAL || applied_fit_mode != FitMode.ACTUAL ||
-                zoom != applied_zoom) {
-                apply_fit_mode (FitMode.ACTUAL);
-            }
-        }
-
-        /** Moves the visible image within viewport bounds by the requested offsets. */
-        public void pan_by (double x, double y) {
-            if (!x.is_finite () || !y.is_finite ()) {
-                return;
-            }
-            pan_x += x;
-            pan_y += y;
-            update_transform ();
-        }
-
-        /** Applies an orthogonal rotation relative to the current presentation. */
-        public void rotate (CropRotation rotation) {
-            if ((int) rotation <= 0 || (int) rotation > 3) {
-                return;
-            }
-            turns = (turns + (int) rotation) % 4;
-            update_transform ();
-        }
-
-        /** Mirrors the current presentation horizontally without modifying image bytes. */
-        public void flip_horizontal () {
-            if (turns % 2 == 0) {
-                flipped_x = !flipped_x;
-            } else {
-                flipped_y = !flipped_y;
-            }
-            update_transform ();
-        }
-
-        /** Mirrors the current presentation vertically without modifying image bytes. */
-        public void flip_vertical () {
-            if (turns % 2 == 0) {
-                flipped_y = !flipped_y;
-            } else {
-                flipped_x = !flipped_x;
-            }
-            update_transform ();
-        }
-
-        /** Restores the unrotated and unflipped viewport fitting state. */
-        public void reset_view () {
-            if (turns == 0 && !flipped_x && !flipped_y) {
-                fit_to_view ();
-                return;
-            }
-            turns = 0;
-            flipped_x = flipped_y = false;
-            pan_x = pan_y = 0;
-            apply_fit_mode (FitMode.CONTAIN);
-        }
-
-        /** Computes the current image bounds in widget coordinates. */
-        private Graphene.Rect bounds (double x, double y, double width, double height) {
-            Graphene.Rect rect = {};
-            return rect.init ((float) x, (float) y, (float) width, (float) height);
-        }
-
-        /** Draws the visible texture and tiles using the current orthogonal orientation. */
-        protected override void snapshot (Gtk.Snapshot snapshot) {
-            if (!can_draw_texture ()) {
-                return;
-            }
-            double scale = zoom;
-            double center_x = get_width () / 2.0 + pan_x, center_y = get_height () / 2.0 + pan_y;
-            double offset_x = -image_width * scale / 2.0, offset_y = -image_height * scale / 2.0;
-            double pixel_zoom = scale * device_scale ();
-            var filter = nearest_neighbor ? Gsk.ScalingFilter.NEAREST : Gsk.ScalingFilter.LINEAR;
-            Graphene.Point center = {};
-            center.init ((float) center_x, (float) center_y);
-            snapshot.save ();
-            snapshot.translate (center);
-            snapshot.rotate (90 * turns);
-            snapshot.scale (flipped_x ? -1 : 1, flipped_y ? -1 : 1);
-            var preview_rect = bounds (offset_x, offset_y, -2 * offset_x, -2 * offset_y);
-            if (document == null || animated || texture.get_width () >= image_width * pixel_zoom &&
-                (document == null || !document.vector)) {
-                snapshot.append_scaled_texture (texture, filter, preview_rect);
-                snapshot.restore ();
-                return;
-            }
-
-            var viewport = TileBounds.from_view (get_width (), get_height (), center_x, center_y,
-                offset_x, offset_y, scale, turns, flipped_x, flipped_y, 0);
-            var visible = tiles.visible (viewport, pixel_zoom);
-            var ready = false;
-            foreach (var tile in visible) {
-                if (tile.texture != null) {
-                    ready = true;
+        /** Shares admission, decoding and fallback preparation across all presentation paths. */
+        private static async PreparedImage prepare_image_async (Bytes source, Cancellable request,
+            int render_width = 0,
+            int render_height = 0, int image_index = -1) throws Error {
+            // Take ownership in the same coroutine that releases the slot.
+            // A cancellable async handoff can discard a successful admission.
+            while (true) {
+                request.set_error_if_cancelled ();
+                int active = AtomicInt.get (ref active_preparations);
+                if (active < MAX_PREPARATIONS && AtomicInt.compare_and_exchange (
+                    ref active_preparations, active, active + 1)) {
                     break;
                 }
+                yield wait_until_async (get_monotonic_time () + 25 * TimeSpan.MILLISECOND,
+                    request);
             }
-            if (ready) {
-                // Punch out tile areas so transparent pixels composite exactly once.
-                snapshot.push_mask (Gsk.MaskMode.INVERTED_ALPHA);
-                Gdk.RGBA opaque = { 0, 0, 0, 1 };
-                foreach (var tile in visible) {
-                    if (tile.texture != null) {
-                        snapshot.append_color (opaque,
-                            bounds (offset_x + tile.x * scale, offset_y + tile.y * scale,
-                                                                  tile.width * scale, tile.height * scale));
+            try {
+                var result = yield ImageLoader.decode_async (source, request, render_width,
+                    render_height, image_index);
+                request.set_error_if_cancelled ();
+                if (render_width > 0 && (result.info.is_hdr ||
+                    (result.info.format != ImageFormat.SVG && result.info.format != ImageFormat.SVGZ) ||
+                    result.info.width != render_width || result.info.height != render_height)) {
+                    throw new ImageError.INVALID_DATA ("Invalid vector refresh response");
+                }
+                var image_texture = create_texture (result);
+                Gdk.Texture? sdr = null;
+                if (result.info.is_hdr) {
+                    size_t stride = (size_t) result.info.width * (result.storage_depth / 8 * 4);
+                    try {
+                        sdr = yield create_sdr_texture_async (image_texture, result.pixels,
+                            stride, result.peak_nits, request);
+                    } catch (Error error) {
+                        request.set_error_if_cancelled ();
+                        throw new ImageError.RESOURCE_LIMIT ("Cannot create SDR presentation");
                     }
                 }
-                snapshot.pop ();
+                request.set_error_if_cancelled ();
+                return {result.info, image_texture, sdr};
+            } finally {
+                AtomicInt.add (ref active_preparations, -1);
             }
-            snapshot.append_scaled_texture (texture, filter, preview_rect);
-            if (ready) {
-                snapshot.pop ();
-            }
-            foreach (var tile in visible) {
-                if (tile.texture == null) {
-                    continue;
-                }
-                snapshot.push_clip (bounds (offset_x + tile.x * scale, offset_y + tile.y * scale,
-                                            tile.width * scale, tile.height * scale));
-                snapshot.append_scaled_texture (tile.texture, filter,
-                    bounds (offset_x + tile.decode_x * scale, offset_y + tile.decode_y * scale,
-                            tile.decode_width * scale, tile.decode_height * scale));
-                snapshot.pop ();
-            }
-            snapshot.restore ();
         }
 
-        /** Cancels pending work and disconnects observers before GTK destroys the widget. */
-        protected override void dispose () {
+        /** Creates a native GDK texture without quantizing or mislabeling HDR samples. */
+        private static Gdk.Texture create_texture (DecodedImage result) throws Error {
+            var memory_format = result.storage_depth == 32 ? Gdk.MemoryFormat.R32G32B32A32_FLOAT :
+                result.storage_depth == 16 ? Gdk.MemoryFormat.R16G16B16A16 :
+                Gdk.MemoryFormat.R8G8B8A8;
+            size_t stride = (size_t) result.info.width * (result.storage_depth / 8 * 4);
+            if (result.primaries == 1 && result.transfer == 13) {
+                return new Gdk.MemoryTexture (result.info.width, result.info.height,
+                    memory_format, result.pixels, stride);
+            }
+            return new_color_texture (result.info.width, result.info.height, memory_format,
+                                      result.pixels, stride, result.primaries, result.transfer);
+        }
+
+        /** Bridges the small GDK color builder API absent from baseline Vala bindings. */
+        [CCode (cname = "image_texture_new_with_color", cheader_filename = "texture-color.h")]
+        private static extern Gdk.Texture new_color_texture (int width, int height,
+            Gdk.MemoryFormat format, Bytes bytes, size_t stride, uint primaries,
+            uint transfer) throws Error;
+
+        /** Tracks the preferred native surface description while mapped. */
+        [CCode (cname = "image_view_track_output", cheader_filename = "texture-color.h")]
+        private static extern void track_output (Gtk.Widget widget, bool mapped);
+
+        /** Selects HDR only when the compositor supplies positive surface feedback. */
+        [CCode (cname = "image_view_prefers_hdr", cheader_filename = "texture-color.h")]
+        private static extern bool prefers_hdr (Gtk.Widget widget);
+
+        /** Starts asynchronous output feedback on mapping. */
+        public override void map () {
+            base.map ();
+            track_output (this, true);
+            update_geometry ();
+            schedule_animation ();
+        }
+
+        /** Stops output feedback before the native surface can be detached. */
+        public override void unmap () {
+            cancel_vector_render ();
+            cancel_selection ();
+            track_output (this, false);
+            base.unmap ();
+        }
+
+        /** Produces an SDR fallback using GTK color conversion and a highlight shoulder. */
+        [CCode (cname = "image_texture_sdr_fallback_async",
+                finish_name = "image_texture_sdr_fallback_finish", cheader_filename = "texture-color.h")]
+        private static extern async Gdk.Texture create_sdr_texture_async (Gdk.Texture texture,
+            Bytes pixels, size_t stride, double peak_nits, Cancellable request) throws Error;
+
+        /** Supplies a resolved scroll unit without synthesizing a hardware event. */
+#if IMAGEVIEW_TEST
+        internal bool scroll_for_test (double delta, Gdk.ScrollUnit unit) {
+            return scroll_at_pointer (delta, unit);
+        }
+
+        /** Resets the pinch baseline without requiring a physical touchscreen. */
+        internal void begin_pinch_for_test () {
+            on_pinch_begin (null);
+        }
+
+        /** Exercises the production pinch math with a resolved gesture center. */
+        internal void pinch_for_test (double scale, double x, double y) {
+            apply_pinch_scale (scale, x, y);
+        }
+
+        /** Observes the complete lifetime of a pending or running vector refresh. */
+        internal bool vector_pending_for_test () {
+            return vector_request != null;
+        }
+
+        /** Observes a pending indexed request in the non-installed integration tests. */
+        internal Cancellable? running_selection_for_test () {
+            return sequence_request;
+        }
+
+        /** Supplies the current source or refreshed vector texture to non-installed tests. */
+        internal Gdk.Texture? source_texture_for_test () {
+            return texture;
+        }
+        /** Observes an already started vector request only in the non-installed test build. */
+        internal Cancellable? running_vector_request_for_test () {
+            return vector_timer == null ? vector_request : null;
+        }
+
+        /** Exercises the same fallback task and cancellation in the non-installed test build. */
+        internal static async Gdk.Texture prepare_fallback_for_test (Gdk.Texture source,
+            Bytes pixels, size_t stride, Cancellable request) throws Error {
+            return yield create_sdr_texture_async (source, pixels, stride, 0, request);
+        }
+
+        /** Observes admitted work without retaining any additional request objects. */
+        internal static int active_preparations_for_test () {
+            return AtomicInt.get (ref active_preparations);
+        }
+
+        /** Overrides only the test build's destination decision, never the installed library. */
+        private int test_destination = -1;
+
+        /** Simulates a destination change to exercise the actual snapshot selection. */
+        internal void select_destination_for_test (int destination) {
+            test_destination = destination;
+            queue_draw ();
+        }
+        /** Cancels pending work when detached from a root; ready pixels survive reparenting. */
+#endif
+        public override void unroot () {
+            detaching = true;
+            cancel_selection ();
+            if (active_request != null) {
+                clear ();
+            }
+            base.unroot ();
+            detaching = false;
+        }
+
+        /** Releases resources and prevents a late result from committing after disposal. */
+        public override void dispose () {
             if (!disposed) {
                 disposed = true;
-                watch_output (false);
-                invalidate ();
-                animation.detach ();
-                current_document = null;
+                freeze_notify ();
+                cancel_vector_render ();
+                vector_source = null;
+                cancel_selection ();
+                sequence_source = null;
+                playing = false;
+                track_output (this, false);
+                var previous = active_request;
+                active_request = null;
+                previous?.cancel ();
                 texture = null;
-                metadata = null;
-                presented = {};
+                sdr_texture = null;
+                info = null;
+                load_state = LoadState.EMPTY;
+                fit_mode = true;
+                zoom = 1;
+                rotation = 0;
+                pan_x = 0;
+                pan_y = 0;
+                thaw_notify ();
             }
             base.dispose ();
+        }
+
+        /** Supplies the image's natural size without imposing a minimum on the host layout. */
+        public override void measure (Gtk.Orientation orientation, int for_size,
+                                      out int minimum, out int natural,
+                                      out int minimum_baseline, out int natural_baseline) {
+            minimum = 0;
+            natural = 0;
+            minimum_baseline = -1;
+            natural_baseline = -1;
+            natural = orientation == Gtk.Orientation.HORIZONTAL ? oriented_width () :
+                oriented_height ();
+        }
+
+        /** Draws the transformed image with viewport clipping only where necessary. */
+        public override void snapshot (Gtk.Snapshot snapshot) {
+            if (texture == null || info == null || get_width () <= 0 || get_height () <= 0) {
+                return;
+            }
+            bool hdr_destination = prefers_hdr (this);
+#if IMAGEVIEW_TEST
+            if (test_destination >= 0) {
+                hdr_destination = test_destination != 0;
+            }
+#endif
+            Gdk.Texture? displayed = info.is_hdr && !hdr_destination ? sdr_texture : texture;
+            if (displayed == null) {
+                return;
+            }
+            float width = (float) (info.width * zoom);
+            float height = (float) (info.height * zoom);
+            float center_x = (float) (get_width () / 2.0 + pan_x);
+            float center_y = (float) (get_height () / 2.0 + pan_y);
+            bool clipped = oriented_width () * zoom > get_width () + 0.001 ||
+                oriented_height () * zoom > get_height () + 0.001;
+            Graphene.Rect bounds = Graphene.Rect ();
+            if (clipped) {
+                bounds.init (0, 0, get_width (), get_height ());
+                snapshot.push_clip (bounds);
+            }
+            if (rotation == 0) {
+                bounds.init (center_x - width / 2, center_y - height / 2, width, height);
+                snapshot.append_texture (displayed, bounds);
+            } else {
+                snapshot.save ();
+                Graphene.Point center = Graphene.Point ();
+                center.init (center_x, center_y);
+                snapshot.translate (center);
+                snapshot.rotate ((float) rotation);
+                bounds.init (-width / 2, -height / 2, width, height);
+                snapshot.append_texture (displayed, bounds);
+                snapshot.restore ();
+            }
+            if (clipped) {
+                snapshot.pop ();
+            }
         }
     }
 }

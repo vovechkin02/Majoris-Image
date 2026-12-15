@@ -1,0 +1,1027 @@
+using GLib;
+using Majoris.Image;
+
+/** Reads a frozen fixture for the bytes/stream entry points of the public API. */
+private Bytes fixture_bytes (string root, string name) throws Error {
+    uint8[] data;
+    FileUtils.get_data (Path.build_filename (root, "images", name), out data);
+    return new Bytes.take ((owned) data);
+}
+
+/** Drives the GTK main context until an allocated, mapped view exists. */
+private void wait_for_mapping (ImageView view) {
+    int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+    while ((!view.get_mapped () || view.get_width () <= 0 || view.get_height () <= 0) &&
+           get_monotonic_time () < deadline) {
+        MainContext.default ().iteration (false);
+        Thread.usleep (1000);
+    }
+    assert (view.get_mapped () && view.get_width () > 0 && view.get_height () > 0);
+}
+
+/** Waits for a fresh painted frame so the previous image cannot satisfy a new test. */
+private Gsk.RenderNode? snapshot_view (ImageView view) {
+    wait_for_mapping (view);
+    var clock = view.get_frame_clock ();
+    assert (clock != null);
+    bool painted = false;
+    ulong handler = clock.after_paint.connect (() => {
+        painted = true;
+    });
+    view.queue_draw ();
+    int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+    while (!painted && get_monotonic_time () < deadline) {
+        MainContext.default ().iteration (false);
+        Thread.usleep (1000);
+    }
+    clock.disconnect (handler);
+    assert (painted);
+    var snapshot = new Gtk.Snapshot ();
+    view.snapshot (snapshot);
+    return snapshot.to_node ();
+}
+
+/** Converts a little-endian canonical oracle sample to an eight-bit visual expectation. */
+private int oracle_sample (uint8[] oracle, int offset, int sample_bytes) {
+    if (sample_bytes == 1) {
+        return oracle[offset];
+    }
+    return ((int) oracle[offset] + ((int) oracle[offset + 1] << 8) + 128) / 257;
+}
+
+/** Compares rendered pixels to source oracle samples, allowing GPU rounding. */
+private void verify_pixel_snapshot (Gtk.Window window, ImageView view, uint8[] oracle,
+                                    int sample_bytes) {
+    var node = snapshot_view (view);
+    assert (node != null && view.info != null);
+    var renderer = window.get_renderer ();
+    assert (renderer != null);
+    Graphene.Rect viewport = Graphene.Rect ();
+    viewport.init (0, 0, view.get_width (), view.get_height ());
+    var rendered = renderer.render_texture (node, viewport);
+    var downloader = new Gdk.TextureDownloader (rendered);
+    downloader.set_format (Gdk.MemoryFormat.R8G8B8A8);
+    size_t stride;
+    var pixels = downloader.download_bytes (out stride);
+    unowned uint8[]? data = pixels.get_data ();
+    assert (data != null);
+    int width = rendered.get_width ();
+    int height = rendered.get_height ();
+    int source_width = view.info.width;
+    int source_height = view.info.height;
+    assert (width == view.get_width () && height == view.get_height ());
+    assert (oracle.length == source_width * source_height * 4 * sample_bytes);
+    double horizontal = (double) width / source_width;
+    double vertical = (double) height / source_height;
+    double scale = horizontal < vertical ? horizontal : vertical;
+    double fitted_width = source_width * scale;
+    double fitted_height = source_height * scale;
+    double left = (width - fitted_width) / 2;
+    double top = (height - fitted_height) / 2;
+    // Sample pixel centers, not high-contrast resampling boundaries.
+    for (int row = 0; row < 2; row++) {
+        for (int column = 0; column < 2; column++) {
+            int sx = source_width * (1 + column * 2) / 4;
+            int sy = source_height * (1 + row * 2) / 4;
+            int x = (int) (left + (sx + 0.5) * scale);
+            int y = (int) (top + (sy + 0.5) * scale);
+            size_t offset = (size_t) y * stride + (size_t) x * 4;
+            int expected = (sy * source_width + sx) * 4 * sample_bytes;
+            assert (offset + 3 < pixels.get_size ());
+            int expected_alpha = oracle_sample (oracle, expected + 3 * sample_bytes,
+                                                sample_bytes);
+            int actual_alpha = data[(int) offset + 3];
+            assert (actual_alpha - expected_alpha >= -8 && actual_alpha - expected_alpha <= 8);
+            for (int channel = 0; channel < 3; channel++) {
+                int value = oracle_sample (oracle, expected + channel * sample_bytes,
+                                           sample_bytes);
+                // Premultiplied comparison ignores undefined RGB under zero alpha.
+                int delta = (data[(int) offset + channel] * actual_alpha -
+                             value * expected_alpha) / 255;
+                assert (delta >= -12 && delta <= 12);
+            }
+        }
+    }
+    // Check any actual gutter; an image matching the viewport has none.
+    if (left > 2 || top > 2) {
+        int gutter_x = left > 2 ? (int) (left / 2) : width / 2;
+        int gutter_y = left > 2 ? height / 2 : (int) (top / 2);
+        size_t first = (size_t) gutter_y * stride + (size_t) gutter_x * 4;
+        size_t last = (size_t) (height - 1 - gutter_y) * stride +
+            (size_t) (width - 1 - gutter_x) * 4;
+        assert (data[(int) first + 3] == 0 && data[(int) last + 3] == 0);
+    }
+    var bounds = node.get_bounds ();
+    assert (bounds.origin.x > left - 1 && bounds.origin.x < left + 1);
+    assert (bounds.origin.y > top - 1 && bounds.origin.y < top + 1);
+    assert (bounds.size.width > fitted_width - 1 && bounds.size.width < fitted_width + 1);
+    assert (bounds.size.height > fitted_height - 1 && bounds.size.height < fitted_height + 1);
+    if (sample_bytes == 2) {
+        // Check the actual source texture, not just an eight-bit rendered download.
+        var direct = new Gtk.Snapshot ();
+        view.snapshot (direct);
+        var source_node = direct.to_node ();
+        assert (source_node != null);
+        assert (source_node.get_node_type () == Gsk.RenderNodeType.TEXTURE_NODE);
+        var source_texture = ((Gsk.TextureNode) source_node).get_texture ();
+        assert (source_texture.get_format () == Gdk.MemoryFormat.R16G16B16A16);
+    }
+}
+
+/** Loads the existing frozen source oracle and checks its rendered representation. */
+private void verify_snapshot (Gtk.Window window, ImageView view, string root,
+                              string identity) throws Error {
+    uint8[] oracle;
+    var path = identity.has_prefix ("jpeg-") || identity == "webp-lossy" ?
+        Path.build_filename (root, "raster", identity + ".rgba") :
+        Path.build_filename (root, "pixels", identity + "-0.bin");
+    FileUtils.get_data (path, out oracle);
+    int sample_bytes = oracle.length / (view.info.width * view.info.height * 4);
+    assert (sample_bytes == 1 || sample_bytes == 2);
+    verify_pixel_snapshot (window, view, oracle, sample_bytes);
+}
+
+/** Verifies that clearing or failing a load removes the previous rendered content. */
+private void verify_empty_snapshot (ImageView view) {
+    assert (view.info == null && snapshot_view (view) == null);
+}
+
+/** Cancels a genuinely pending pipe read through caller, detach or explicit disposal. */
+private async void verify_pending_stream (Gtk.Window window, ImageView view,
+                                          string action) throws Error {
+    var sleeper = new Subprocess.newv ({"/usr/bin/sleep", "60"}, SubprocessFlags.STDOUT_PIPE);
+    var stream = sleeper.get_stdout_pipe ();
+    var caller = new Cancellable ();
+    bool acted = false;
+    var trigger = new IdleSource ();
+    trigger.set_callback (() => {
+        assert (view.load_state == LoadState.LOADING);
+        acted = true;
+        switch (action) {
+            case "caller":
+                caller.cancel ();
+                break;
+            case "detach":
+                window.child = null;
+                break;
+            case "dispose":
+                view.dispose ();
+                break;
+            default:
+                assert_not_reached ();
+        }
+        return Source.REMOVE;
+    });
+    trigger.attach (MainContext.ref_thread_default ());
+    try {
+        try {
+            yield view.load_stream_async (stream, caller);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert (acted && view.load_state == LoadState.EMPTY && view.info == null);
+            assert (!stream.is_closed ());
+        }
+    } finally {
+        trigger.destroy ();
+        sleeper.force_exit ();
+        try {
+            sleeper.wait (null);
+        } catch (Error error) {
+            GLib.error ("Cannot reap the test subprocess: %s", error.message);
+        }
+    }
+    if (action == "detach") {
+        window.child = view;
+    }
+}
+
+/** Creates a private malformed-worker selector after the recognized PNG signature. */
+private Bytes response_case (uint8 selector) {
+    uint8[] bytes = {137, 80, 78, 71, 13, 10, 26, 10, selector};
+    return new Bytes (bytes);
+}
+
+/** Cancels queued and admitted loads across widgets, then verifies slot reuse. */
+private async void verify_preparation_limit () throws Error {
+    var first = new ImageView ();
+    var second = new ImageView ();
+    var queued = new ImageView ();
+    var first_token = new Cancellable ();
+    var second_token = new Cancellable ();
+    var queued_token = new Cancellable ();
+    int completed = 0;
+    first.load_bytes_async.begin (response_case (43), first_token, (obj, result) => {
+        try {
+            first.load_bytes_async.end (result);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            completed++;
+        } catch (Error error) {
+            assert_not_reached ();
+        }
+    });
+    second.load_bytes_async.begin (response_case (43), second_token, (obj, result) => {
+        try {
+            second.load_bytes_async.end (result);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            completed++;
+        } catch (Error error) {
+            assert_not_reached ();
+        }
+    });
+    int64 admitted = get_monotonic_time () + 5 * TimeSpan.SECOND;
+    while (ImageView.active_preparations_for_test () < 2 && get_monotonic_time () < admitted) {
+        MainContext.default ().iteration (false);
+        Thread.usleep (1000);
+    }
+    assert (ImageView.active_preparations_for_test () == 2);
+    var trigger = new TimeoutSource (100);
+    trigger.set_callback (() => {
+        assert (ImageView.active_preparations_for_test () == 2);
+        queued_token.cancel ();
+        return Source.REMOVE;
+    });
+    trigger.attach (MainContext.ref_thread_default ());
+    try {
+        try {
+            yield queued.load_bytes_async (response_case (42), queued_token);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert (queued.load_state == LoadState.EMPTY && queued.info == null);
+            assert (ImageView.active_preparations_for_test () == 2);
+        }
+    } finally {
+        trigger.destroy ();
+        first_token.cancel ();
+        second_token.cancel ();
+    }
+    int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+    while (completed < 2 && get_monotonic_time () < deadline) {
+        MainContext.default ().iteration (false);
+        Thread.usleep (1000);
+    }
+    assert (completed == 2 && ImageView.active_preparations_for_test () == 0);
+    assert (first.load_state == LoadState.EMPTY && second.load_state == LoadState.EMPTY);
+    yield queued.load_bytes_async (response_case (42));
+    assert (queued.load_state == LoadState.READY && ImageView.active_preparations_for_test () == 0);
+    queued.clear ();
+}
+
+/** Holds or releases the non-installed fallback worker's actual-strip checkpoint. */
+[CCode (cname = "image_test_hold_fallback_strips", cheader_filename = "texture-color.h")]
+private extern void hold_fallback_strips (bool hold);
+
+/** Observes workers that have completed their first tone-mapped strip. */
+[CCode (cname = "image_test_held_fallback_strips", cheader_filename = "texture-color.h")]
+private extern int held_fallback_strips ();
+
+/** Verifies admission spans actual multi-strip HDR fallback work and cleanup. */
+private void verify_hdr_preparation_limit () {
+    var first = new ImageView ();
+    var second = new ImageView ();
+    var queued = new ImageView ();
+    var first_token = new Cancellable ();
+    var second_token = new Cancellable ();
+    var queued_token = new Cancellable ();
+    bool first_cancelled = false;
+    bool second_ready = false;
+    bool queued_ready = false;
+    assert (ImageView.active_preparations_for_test () == 0 && held_fallback_strips () == 0);
+    hold_fallback_strips (true);
+    try {
+        first.load_bytes_async.begin (response_case (44), first_token, (obj, result) => {
+            try {
+                first.load_bytes_async.end (result);
+                assert_not_reached ();
+            } catch (IOError.CANCELLED error) {
+                first_cancelled = true;
+            } catch (Error error) {
+                assert_not_reached ();
+            }
+        });
+        second.load_bytes_async.begin (response_case (44), second_token, (obj, result) => {
+            try {
+                second.load_bytes_async.end (result);
+                second_ready = true;
+            } catch (Error error) {
+                assert_not_reached ();
+            }
+        });
+        int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+        while (held_fallback_strips () != 2 && get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        assert (held_fallback_strips () == 2 && ImageView.active_preparations_for_test () == 2);
+        assert (first.load_state == LoadState.LOADING && second.load_state == LoadState.LOADING);
+        queued.load_bytes_async.begin (response_case (44), queued_token, (obj, result) => {
+            try {
+                queued.load_bytes_async.end (result);
+                queued_ready = true;
+            } catch (Error error) {
+                assert_not_reached ();
+            }
+        });
+        // Give the waiting request several admission polling intervals.
+        deadline = get_monotonic_time () + 100 * TimeSpan.MILLISECOND;
+        while (get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            assert (held_fallback_strips () == 2 &&
+                    ImageView.active_preparations_for_test () == 2 && !queued_ready);
+            Thread.usleep (1000);
+        }
+        assert (queued.load_state == LoadState.LOADING && queued.info == null);
+        first_token.cancel ();
+        deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+        // The second worker remains held. The third must replace the canceled first.
+        while ((!first_cancelled || held_fallback_strips () != 2) &&
+               get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        assert (first_cancelled && first.load_state == LoadState.EMPTY && first.info == null);
+        assert (held_fallback_strips () == 2 && ImageView.active_preparations_for_test () == 2);
+        assert (!second_ready && !queued_ready);
+    } finally {
+        hold_fallback_strips (false);
+    }
+    int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+    while ((!second_ready || !queued_ready) && get_monotonic_time () < deadline) {
+        MainContext.default ().iteration (false);
+        Thread.usleep (1000);
+    }
+    assert (second_ready && queued_ready && held_fallback_strips () == 0 &&
+            ImageView.active_preparations_for_test () == 0);
+    assert (second.load_state == LoadState.READY && second.info.is_hdr &&
+            second.info.width == 1024 && second.info.height == 1024);
+    assert (queued.load_state == LoadState.READY && queued.info.is_hdr &&
+            queued.info.width == 1024 && queued.info.height == 1024);
+    second.clear ();
+    queued.clear ();
+}
+
+/** Tests each invalid response and a stalled isolated worker's real deadline. */
+private async void verify_invalid_responses (ImageView view) throws Error {
+    for (uint8 selector = 0; selector < 42; selector++) {
+        if (selector == 8) {
+            continue;
+        }
+        try {
+            yield view.load_bytes_async (response_case (selector));
+            GLib.error ("Unexpected success for invalid worker response %u", selector);
+        } catch (ImageError.INVALID_DATA error) {
+            // Trailing data is rejected after the declared payload, not after the global cap.
+        }
+        assert (view.load_state == LoadState.FAILED && view.info == null);
+    }
+    // A valid payload crossing the chunk boundary must still reach READY.
+    yield view.load_bytes_async (response_case (42));
+    assert (view.info != null && view.info.width == 257 && view.info.height == 256 &&
+            view.info.is_hdr && view.load_state == LoadState.READY);
+    view.select_destination_for_test (0);
+    var snapshot = new Gtk.Snapshot ();
+    view.snapshot (snapshot);
+    var node = snapshot.to_node ();
+    assert (node != null && node.get_node_type () == Gsk.RenderNodeType.TEXTURE_NODE);
+    var shown = ((Gsk.TextureNode) node).get_texture ();
+    size_t stride;
+    var fallback = download_color_texture (shown, Gdk.MemoryFormat.R16G16B16A16,
+        1, 13, out stride);
+    unowned uint8[]? pixels = fallback.get_data ();
+    assert (pixels != null && pixels.length >= stride * 256);
+    uint16 first = 0;
+    uint16 last = 0;
+    Memory.copy (&first, &pixels[0], 2);
+    Memory.copy (&last, &pixels[255 * (int) stride + 256 * 8], 2);
+    assert (first > 62000 && first < 64000 && last == 65535);
+    view.select_destination_for_test (-1);
+    // Exercise cancellation both before the header and during a partial payload.
+    uint8[] stalled = {8, 43};
+    foreach (uint8 selector in stalled) {
+        var caller = new Cancellable ();
+        var trigger = new TimeoutSource (250);
+        trigger.set_callback (() => {
+            assert (view.load_state == LoadState.LOADING);
+            caller.cancel ();
+            return Source.REMOVE;
+        });
+        trigger.attach (MainContext.ref_thread_default ());
+        try {
+            try {
+                yield view.load_bytes_async (response_case (selector), caller);
+                assert_not_reached ();
+            } catch (IOError.CANCELLED error) {
+                assert (view.load_state == LoadState.EMPTY && view.info == null);
+            }
+        } finally {
+            trigger.destroy ();
+        }
+    }
+    yield verify_preparation_limit ();
+    verify_hdr_preparation_limit ();
+    int64 started = get_monotonic_time ();
+    try {
+        yield view.load_bytes_async (response_case (8));
+        assert_not_reached ();
+    } catch (ImageError.TIMED_OUT error) {
+        int64 elapsed = get_monotonic_time () - started;
+        assert (elapsed >= 19 * TimeSpan.SECOND && elapsed < 30 * TimeSpan.SECOND);
+        assert (view.load_state == LoadState.FAILED && view.info == null);
+    }
+}
+
+/** Waits for a cancelled earlier callback without accepting an unbounded test hang. */
+private async void verify_supersession (ImageView view, Bytes rgb, Bytes? replacement)
+                                         throws Error {
+    bool old_completed = false;
+    bool old_cancelled = false;
+    view.load_bytes_async.begin (rgb, null, (source, result) => {
+        try {
+            view.load_bytes_async.end (result);
+        } catch (IOError.CANCELLED error) {
+            old_cancelled = true;
+        } catch (Error error) {
+            stderr.printf ("Superseded request: %s\n", error.message);
+        }
+        old_completed = true;
+    });
+    if (replacement != null) {
+        yield view.load_bytes_async (replacement);
+    } else {
+        view.clear ();
+    }
+    int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+    while (!old_completed && get_monotonic_time () < deadline) {
+        MainContext.default ().iteration (false);
+        Thread.usleep (1000);
+    }
+    assert (old_completed && old_cancelled);
+    if (replacement != null) {
+        assert (view.load_state == LoadState.READY && view.info.has_alpha);
+    } else {
+        assert (view.load_state == LoadState.EMPTY && view.info == null);
+    }
+}
+
+/** Loads one frozen raster variant through the public isolated API and renders it. */
+private async void verify_raster (Gtk.Window window, ImageView view, string root,
+                                  string identity, string extension, ImageFormat format,
+                                  int width, int height, int depth, bool alpha) throws Error {
+    yield view.load_bytes_async (fixture_bytes (root, identity + extension));
+    assert (view.load_state == LoadState.READY && view.info != null);
+    assert (view.info.format == format && view.info.width == width && view.info.height == height);
+    assert (view.info.bit_depth == depth && view.info.has_alpha == alpha && !view.info.is_hdr);
+    verify_snapshot (window, view, root, identity);
+}
+
+/** Downloads the actual texture in its source RGB state for headless fidelity checks. */
+[CCode (cname = "test_color_texture_download", cheader_filename = "test-color-texture.h")]
+private extern Bytes download_color_texture (Gdk.Texture texture, Gdk.MemoryFormat format,
+    uint primaries, uint transfer, out size_t stride);
+
+/** Checks HDR source metadata, native texture precision, color state and stored pixels. */
+private async void verify_modern (Gtk.Window window, ImageView view, string root,
+    string identity, string extension, ImageFormat format, int width, int height,
+    int depth, bool alpha, bool hdr, uint primaries, uint transfer, int storage,
+    int reference_channels, double tolerance) throws Error {
+    yield view.load_bytes_async (fixture_bytes (root, identity + extension));
+    assert (view.info != null && view.load_state == LoadState.READY);
+    assert (view.info.format == format && view.info.width == width && view.info.height == height);
+    assert (view.info.bit_depth == depth && view.info.has_alpha == alpha && view.info.is_hdr == hdr);
+    var texture = view.source_texture_for_test ();
+    assert (texture != null);
+    var layout = storage == 32 ? Gdk.MemoryFormat.R32G32B32A32_FLOAT :
+        storage == 16 ? Gdk.MemoryFormat.R16G16B16A16 : Gdk.MemoryFormat.R8G8B8A8;
+    size_t stride;
+    var actual = download_color_texture (texture, layout, primaries, transfer, out stride);
+    unowned uint8[]? samples = actual.get_data ();
+    uint8[] oracle;
+    FileUtils.get_data (Path.build_filename (root, "pixels", identity + "-0.bin"), out oracle);
+    int sample_bytes = storage / 8;
+    assert (oracle.length == width * height * reference_channels * sample_bytes && samples != null);
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            for (int c = 0; c < reference_channels; c++) {
+                int offset = (int) ((size_t) y * stride) + (x * 4 + c) * sample_bytes;
+                int reference = ((y * width + x) * reference_channels + c) * sample_bytes;
+                // On little-endian Debian, float oracles are directly represented as IEEE bytes.
+                if (storage == 32) {
+                    float value = 0;
+                    float expected = 0;
+                    Memory.copy (&value, &samples[offset], 4);
+                    Memory.copy (&expected, &oracle[reference], 4);
+                    assert ((double) value >= expected - tolerance && (double) value <= expected + tolerance);
+                } else if (storage == 16) {
+                    uint16 value = 0;
+                    Memory.copy (&value, &samples[offset], 2);
+                    int expected = oracle[reference] | ((int) oracle[reference + 1] << 8);
+                    assert ((double) value >= expected - tolerance && (double) value <= expected + tolerance);
+                } else {
+                    assert ((double) samples[offset] >= oracle[reference] - tolerance &&
+                            (double) samples[offset] <= oracle[reference] + tolerance);
+                }
+            }
+        }
+    }
+    // Also exercise the actual mapped widget snapshot, without claiming physical HDR output.
+    var painted = snapshot_view (view);
+    assert (painted != null && window.get_renderer () != null);
+}
+
+/** Checks color-managed SDR and reconstructed HDR with a mapped widget. */
+private async void verify_color_sources (ImageView view, string root) throws Error {
+    stdout.printf ("Checking ProPhoto PNG presentation\n");
+    yield view.load_bytes_async (fixture_bytes (root, "png-prophoto.png"));
+    assert (view.info != null && !view.info.is_hdr);
+    var source = view.source_texture_for_test ();
+    assert (source != null);
+    size_t stride;
+    var samples = download_color_texture (source, Gdk.MemoryFormat.R32G32B32A32_FLOAT,
+        1, 8, out stride);
+    assert (samples.get_size () >= stride && snapshot_view (view) != null);
+    view.select_destination_for_test (1);
+    var sdr_snapshot = new Gtk.Snapshot ();
+    view.snapshot (sdr_snapshot);
+    var sdr_node = sdr_snapshot.to_node ();
+    assert (sdr_node != null && sdr_node.get_node_type () == Gsk.RenderNodeType.TEXTURE_NODE);
+    assert (((Gsk.TextureNode) sdr_node).get_texture () == source);
+    view.select_destination_for_test (-1);
+    uint8[] encoded;
+    FileUtils.get_data (Path.build_filename (root, "color", "avif-gainmap.avif"), out encoded);
+    stdout.printf ("Checking AVIF gain-map presentation\n");
+    yield view.load_bytes_async (new Bytes.take ((owned) encoded));
+    assert (view.info != null && view.info.is_hdr && view.info.width == 4 && view.info.height == 2);
+    source = view.source_texture_for_test ();
+    assert (source != null);
+    samples = download_color_texture (source, Gdk.MemoryFormat.R32G32B32A32_FLOAT,
+        9, 8, out stride);
+    unowned uint8[]? pixels = samples.get_data ();
+    assert (pixels != null && pixels.length >= 16);
+    float highlight = 0;
+    Memory.copy (&highlight, &pixels[0], 4);
+    assert (highlight > 2.30f && highlight < 2.32f);
+    // A higher-priority idle must run while the fallback task is awaiting completion.
+    var request = new Cancellable ();
+    var trigger = new IdleSource ();
+    bool dispatched = false;
+    trigger.set_priority (Priority.HIGH);
+    trigger.set_callback (() => {
+        dispatched = true;
+        request.cancel ();
+        return Source.REMOVE;
+    });
+    trigger.attach (MainContext.ref_thread_default ());
+    try {
+        yield ImageView.prepare_fallback_for_test (source, samples, stride, request);
+        assert_not_reached ();
+    } catch (IOError.CANCELLED error) {
+        assert (dispatched && view.source_texture_for_test () == source);
+    } finally {
+        trigger.destroy ();
+    }
+    view.select_destination_for_test (0);
+    var direct = new Gtk.Snapshot ();
+    view.snapshot (direct);
+    var node = direct.to_node ();
+    assert (node != null && node.get_node_type () == Gsk.RenderNodeType.TEXTURE_NODE);
+    var shown = ((Gsk.TextureNode) node).get_texture ();
+    assert (shown != source);
+    var fallback = download_color_texture (shown, Gdk.MemoryFormat.R16G16B16A16,
+        1, 13, out stride);
+    unowned uint8[]? rendered = fallback.get_data ();
+    assert (rendered != null && rendered.length >= 8);
+    uint16 red = 0;
+    uint16 alpha = 0;
+    Memory.copy (&red, &rendered[0], 2);
+    Memory.copy (&alpha, &rendered[6], 2);
+    assert (red > 64000 && alpha == 65535);
+    view.select_destination_for_test (1);
+    direct = new Gtk.Snapshot ();
+    view.snapshot (direct);
+    node = direct.to_node ();
+    assert (node != null && node.get_node_type () == Gsk.RenderNodeType.TEXTURE_NODE);
+    assert (((Gsk.TextureNode) node).get_texture () == source);
+    view.select_destination_for_test (0);
+    direct = new Gtk.Snapshot ();
+    view.snapshot (direct);
+    node = direct.to_node ();
+    assert (node != null && node.get_node_type () == Gsk.RenderNodeType.TEXTURE_NODE);
+    assert (((Gsk.TextureNode) node).get_texture () == shown);
+    assert (view.source_texture_for_test () == source && view.info.is_hdr);
+    view.select_destination_for_test (-1);
+    assert (snapshot_view (view) != null);
+
+    // Exercise native ISO HEIF reconstruction through the installed pixel contract.
+    FileUtils.get_data (Path.build_filename (root, "color", "heif-icc12-alpha-rotated.heif"),
+        out encoded);
+    yield view.load_bytes_async (new Bytes.take ((owned) encoded));
+    assert (view.info != null && view.info.format == ImageFormat.HEIF && view.info.is_hdr);
+    assert (view.info.width == 2 && view.info.height == 4 && view.info.bit_depth == 12 &&
+        view.info.has_alpha);
+    source = view.source_texture_for_test ();
+    assert (source != null);
+    samples = download_color_texture (source, Gdk.MemoryFormat.R32G32B32A32_FLOAT,
+        9, 8, out stride);
+    unowned uint8[]? heif_pixels = samples.get_data ();
+    assert (heif_pixels != null && (size_t) heif_pixels.length >= 3 * stride + 32);
+    for (int y = 0; y < 4; y++) {
+        for (int x = 0; x < 2; x++) {
+            int offset = (int) ((size_t) y * stride) + x * 16;
+            float value = 0;
+            float opacity = 0;
+            Memory.copy (&value, &heif_pixels[offset], 4);
+            Memory.copy (&opacity, &heif_pixels[offset + 12], 4);
+            double expected = 4 * Math.pow (((2048 + 3 - y + x * 4) / 4095.0 + 0.055) /
+                1.055, 2.4);
+            double expected_alpha = (500 + 257 * (3 - y) + 11 * x) / 4095.0;
+            assert (Math.fabs (value - expected) < 0.003 &&
+                Math.fabs (opacity - expected_alpha) < 0.0001);
+        }
+    }
+    assert (snapshot_view (view) != null);
+}
+
+/** Exercises every new family with the existing numerical fixtures through ImageView. */
+private async void verify_modern_formats (Gtk.Window window, ImageView view, string root) throws Error {
+    yield verify_modern (window, view, root, "png-pq16", ".png", ImageFormat.PNG,
+        32, 32, 16, false, true, 9, 16, 16, 4, 0);
+    yield verify_modern (window, view, root, "png-hlg16", ".png", ImageFormat.PNG,
+        32, 32, 16, false, true, 9, 18, 16, 4, 0);
+    yield verify_modern (window, view, root, "tiff-float", ".tiff", ImageFormat.TIFF,
+        32, 32, 32, false, true, 1, 8, 32, 3, 0.0001);
+    yield verify_modern (window, view, root, "avif-sdr", ".avif", ImageFormat.AVIF,
+        32, 32, 8, false, false, 1, 13, 8, 4, 10);
+    yield verify_modern (window, view, root, "avif-alpha", ".avif", ImageFormat.AVIF,
+        32, 32, 8, true, false, 1, 13, 8, 4, 10);
+    yield verify_modern (window, view, root, "avif-pq", ".avif", ImageFormat.AVIF,
+        32, 32, 10, false, true, 9, 16, 16, 4, 100);
+    yield verify_modern (window, view, root, "avif-hlg", ".avif", ImageFormat.AVIF,
+        32, 32, 10, false, true, 9, 18, 16, 4, 100);
+    yield verify_modern (window, view, root, "heif-uncompressed", ".heif", ImageFormat.HEIF,
+        32, 32, 8, false, false, 1, 13, 8, 4, 0);
+    yield verify_modern (window, view, root, "jxl-lossless", ".jxl", ImageFormat.JXL,
+        32, 32, 8, false, false, 1, 13, 8, 4, 0);
+    yield verify_modern (window, view, root, "jxl-hdr", ".jxl", ImageFormat.JXL,
+        32, 32, 32, false, true, 1, 8, 32, 3, 0.0001);
+    yield verify_modern (window, view, root, "exr-float", ".exr", ImageFormat.EXR,
+        32, 32, 32, false, true, 1, 8, 32, 3, 0.0001);
+    yield verify_modern (window, view, root, "exr-half", ".exr", ImageFormat.EXR,
+        16, 8, 16, false, true, 1, 8, 32, 3, 0.0001);
+    yield verify_modern (window, view, root, "radiance-rgbe", ".hdr", ImageFormat.RADIANCE,
+        32, 32, 8, false, true, 1, 8, 32, 3, 0.001);
+    yield verify_modern (window, view, root, "pfm-le", ".pfm", ImageFormat.PFM,
+        32, 32, 32, false, true, 1, 8, 32, 3, 0.0001);
+    yield verify_modern (window, view, root, "pfm-be", ".pfm", ImageFormat.PFM,
+        32, 32, 32, false, true, 1, 8, 32, 3, 0.0001);
+    yield verify_modern (window, view, root, "ultra-hdr-gain-map", ".jpg", ImageFormat.ULTRA_HDR,
+        32, 32, 8, false, true, 1, 8, 32, 3, 0.03);
+}
+
+/** Exercises the compact reader-specific HDR and modern regression corpus. */
+private async void verify_modern_regressions (Gtk.Window window, ImageView view,
+                                              string root) throws Error {
+    var supplemental = Path.build_filename (root, "modern");
+    yield verify_modern (window, view, supplemental, "jxl-alpha16", ".jxl", ImageFormat.JXL,
+        16, 8, 16, true, false, 1, 13, 16, 4, 0);
+    yield verify_modern (window, view, supplemental, "jxl-lossy", ".jxl", ImageFormat.JXL,
+        16, 8, 8, false, false, 1, 13, 8, 4, 2);
+    yield verify_modern (window, view, supplemental, "jxl-pq", ".jxl", ImageFormat.JXL,
+        16, 8, 16, false, true, 9, 16, 16, 4, 2);
+    yield verify_modern (window, view, supplemental, "jxl-hlg", ".jxl", ImageFormat.JXL,
+        16, 8, 16, false, true, 9, 18, 16, 4, 2);
+    yield verify_modern (window, view, supplemental, "heif-alpha", ".heif", ImageFormat.HEIF,
+        16, 8, 8, true, false, 1, 13, 8, 4, 0);
+    yield verify_modern (window, view, supplemental, "exr-tiled-window", ".exr", ImageFormat.EXR,
+        4, 3, 16, true, true, 1, 8, 32, 4, 0.0001);
+    yield verify_modern (window, view, supplemental, "ultra-hdr-oriented", ".jpg",
+        ImageFormat.ULTRA_HDR, 32, 64, 8, false, true, 1, 8, 32, 3, 0.03);
+}
+
+/** Checks generated HEVC still images through the same installed ImageView and GDK path. */
+private async void verify_hevc_formats (Gtk.Window window, ImageView view,
+                                        string root) throws Error {
+    yield verify_modern (window, view, root, "heif-hevc", ".heic", ImageFormat.HEIF,
+        64, 32, 8, false, false, 1, 13, 8, 4, 0);
+    yield verify_modern (window, view, root, "heif-pq", ".heic", ImageFormat.HEIF,
+        32, 32, 10, false, true, 9, 16, 16, 4, 150);
+    yield verify_modern (window, view, root, "heif-hlg", ".heic", ImageFormat.HEIF,
+        32, 32, 10, false, true, 9, 18, 16, 4, 150);
+}
+
+/** Exercises all eight reader families and the new precision and orientation paths. */
+private async void verify_rasters (Gtk.Window window, ImageView view, string root) throws Error {
+    yield verify_raster (window, view, root, "jpeg-baseline", ".jpg", ImageFormat.JPEG,
+                         32, 32, 8, false);
+    yield verify_raster (window, view, root, "jpeg-orientation-odd", ".jpg", ImageFormat.JPEG,
+                         13, 17, 8, false);
+    yield verify_raster (window, view, root, "jpeg-cmyk", ".jpg", ImageFormat.JPEG,
+                         32, 32, 8, false);
+    yield verify_raster (window, view, root, "png-indexed", ".png", ImageFormat.PNG,
+                         32, 32, 2, false);
+    yield verify_raster (window, view, root, "png-gray-odd", ".png", ImageFormat.PNG,
+                         17, 13, 8, false);
+    yield verify_raster (window, view, root, "png-interlaced", ".png", ImageFormat.PNG,
+                         17, 13, 8, false);
+    yield verify_raster (window, view, root, "png-sdr16", ".png", ImageFormat.PNG,
+                         32, 32, 16, false);
+    yield verify_raster (window, view, root, "png-alpha16", ".png", ImageFormat.PNG,
+                         17, 13, 16, true);
+    yield verify_raster (window, view, root, "tiff-rgb", ".tiff", ImageFormat.TIFF,
+                         32, 32, 8, false);
+    yield verify_raster (window, view, root, "tiff-tiled16", ".tiff", ImageFormat.TIFF,
+                         17, 13, 16, true);
+    yield verify_raster (window, view, root, "webp-lossless", ".webp", ImageFormat.WEBP,
+                         32, 32, 8, true);
+    yield verify_raster (window, view, root, "webp-lossy", ".webp", ImageFormat.WEBP,
+                         32, 32, 8, false);
+    yield verify_raster (window, view, root, "gif-static", ".gif", ImageFormat.GIF,
+                         32, 32, 8, false);
+    yield verify_raster (window, view, root, "bmp-indexed", ".bmp", ImageFormat.BMP,
+                         32, 32, 8, false);
+    yield verify_raster (window, view, root, "bmp-rgb-odd", ".bmp", ImageFormat.BMP,
+                         17, 13, 8, false);
+    yield verify_raster (window, view, root, "qoi-rgb", ".qoi", ImageFormat.QOI,
+                         32, 32, 8, false);
+    yield verify_raster (window, view, root, "qoi-alpha", ".qoi", ImageFormat.QOI,
+                         32, 32, 8, true);
+    yield verify_raster (window, view, root, "tga-rle-alpha", ".tga", ImageFormat.TGA,
+                         32, 32, 8, true);
+    yield verify_raster (window, view, root, "tga-gray", ".tga", ImageFormat.TGA,
+                         17, 13, 8, false);
+}
+
+/** Exercises every new legacy family through the existing mapped widget texture contract. */
+private async void verify_legacy (Gtk.Window window, ImageView view, string root) throws Error {
+    yield verify_raster (window, view, root, "pbm-odd", ".pbm", ImageFormat.PBM, 17, 13, 1, false);
+    yield verify_raster (window, view, root, "pgm-16", ".pgm", ImageFormat.PGM, 17, 13, 16, false);
+    yield verify_raster (window, view, root, "ppm-16", ".ppm", ImageFormat.PPM, 17, 13, 16, false);
+    yield verify_raster (window, view, root, "pam-alpha", ".pam", ImageFormat.PAM, 32, 32, 8, true);
+    yield verify_raster (window, view, root, "pcx-odd", ".pcx", ImageFormat.PCX, 17, 13, 8, false);
+    yield verify_raster (window, view, root, "xbm-odd", ".xbm", ImageFormat.XBM, 17, 13, 1, false);
+    yield verify_raster (window, view, root, "xpm-indexed", ".xpm", ImageFormat.XPM, 32, 32, 8, false);
+    yield verify_raster (window, view, root, "wbmp-mono", ".wbmp", ImageFormat.WBMP, 32, 32, 1, false);
+    yield verify_raster (window, view, root, "farbfeld-alpha", ".ff", ImageFormat.FARBFELD, 32, 32, 16, true);
+}
+
+/** Checks each new texture and icon family through the existing mapped widget. */
+private async void verify_texture_formats (Gtk.Window window, ImageView view,
+    string root) throws Error {
+    yield verify_raster (window, view, root, "dds-rgba", ".dds", ImageFormat.DDS,
+        32, 32, 8, true);
+    yield verify_raster (window, view, root, "ktx-rgba", ".ktx", ImageFormat.KTX,
+        32, 32, 8, true);
+    yield verify_raster (window, view, root, "ktx2-zlib", ".ktx2", ImageFormat.KTX2,
+        32, 32, 8, true);
+    yield verify_raster (window, view, root, "ico-png", ".ico", ImageFormat.ICO,
+        32, 32, 8, true);
+    yield verify_raster (window, view, root, "icns-png", ".icns", ImageFormat.ICNS,
+        32, 32, 8, true);
+    yield verify_raster (window, view, root, "astc-ldr", ".astc", ImageFormat.ASTC,
+        32, 32, 8, true);
+    yield verify_modern (window, view, root, "dds-float", ".dds", ImageFormat.DDS,
+        16, 8, 16, true, true, 1, 8, 32, 4, 0);
+    yield verify_modern (window, view, root, "astc-hdr", ".astc", ImageFormat.ASTC,
+        32, 32, 16, true, true, 1, 8, 32, 4, 0);
+}
+
+/** Exercises the seven additional families through the mapped, sandboxed widget. */
+private async void verify_additional_formats (Gtk.Window window, ImageView view,
+                                              string root) throws Error {
+    yield verify_raster (window, view, root, "jp2-lossless", ".jp2", ImageFormat.JP2,
+        32, 32, 8, false);
+    yield verify_raster (window, view, root, "j2k-lossless", ".j2k", ImageFormat.J2K,
+        32, 32, 8, false);
+    yield verify_raster (window, view, root, "psd-layered", ".psd", ImageFormat.PSD,
+        32, 24, 8, false);
+    yield verify_raster (window, view, root, "psb-layered", ".psb", ImageFormat.PSB,
+        32, 24, 8, false);
+    yield verify_raster (window, view, root, "svg-rectangles", ".svg", ImageFormat.SVG,
+        32, 32, 8, false);
+    yield verify_raster (window, view, root, "svgz-rectangles", ".svgz", ImageFormat.SVGZ,
+        32, 32, 8, false);
+    yield view.load_bytes_async (fixture_bytes (root, "raw-synthetic-dng.dng"));
+    assert (view.info != null && view.info.format == ImageFormat.RAW &&
+        view.info.width == 128 && view.info.height == 128 && view.info.bit_depth == 16 &&
+        !view.info.has_alpha && !view.info.is_hdr);
+    var texture = view.source_texture_for_test ();
+    assert (texture != null && texture.get_format () == Gdk.MemoryFormat.R16G16B16A16);
+    size_t stride;
+    var actual = download_color_texture (texture, Gdk.MemoryFormat.R16G16B16A16,
+        1, 1, out stride);
+    unowned uint8[]? pixels = actual.get_data ();
+    uint8[] oracle;
+    FileUtils.get_data (Path.build_filename (root, "pixels", "raw-synthetic-dng-0.bin"),
+        out oracle);
+    assert (pixels != null && oracle.length == 128 * 128 * 4);
+    for (int y = 0; y < 128; y++) {
+        for (int x = 0; x < 128 * 4; x++) {
+            int offset = (int) ((size_t) y * stride) + x * 2;
+            uint16 sample = 0;
+            Memory.copy (&sample, &pixels[offset], 2);
+            int delta = (sample >> 8) - oracle[y * 128 * 4 + x];
+            assert (delta >= -1 && delta <= 1);
+        }
+    }
+    assert (snapshot_view (view) != null);
+}
+
+/** Verifies that source precision does not select the GTK pixel storage layout. */
+private async void verify_precision (Gtk.Window window, ImageView view, string root,
+                                     string filename, string oracle_name, ImageFormat format,
+                                     int depth, int sample_bytes, bool alpha) throws Error {
+    var path = Path.build_filename (root, "raster", filename);
+    yield view.load_async (File.new_for_path (path));
+    assert (view.load_state == LoadState.READY && view.info != null);
+    assert (view.info.format == format && view.info.bit_depth == depth &&
+            view.info.has_alpha == alpha && !view.info.is_hdr);
+    uint8[] oracle;
+    FileUtils.get_data (Path.build_filename (root, "raster", oracle_name), out oracle);
+    verify_pixel_snapshot (window, view, oracle, sample_bytes);
+    if (sample_bytes == 2) {
+        var snapshot = new Gtk.Snapshot ();
+        view.snapshot (snapshot);
+        var node = snapshot.to_node ();
+        assert (node != null && node.get_node_type () == Gsk.RenderNodeType.TEXTURE_NODE);
+        var texture = ((Gsk.TextureNode) node).get_texture ();
+        var downloader = new Gdk.TextureDownloader (texture);
+        downloader.set_format (Gdk.MemoryFormat.R16G16B16A16);
+        size_t stride;
+        var pixels = downloader.download_bytes (out stride);
+        unowned uint8[]? data = pixels.get_data ();
+        assert (data != null && stride >= (size_t) view.info.width * 8);
+        assert (pixels.get_size () >= stride * (size_t) (view.info.height - 1) +
+                (size_t) view.info.width * 8);
+        // Compare native-endian texture samples to the little-endian reference.
+        for (int y = 0; y < view.info.height; y++) {
+            for (int x = 0; x < view.info.width * 4; x++) {
+                size_t offset = (size_t) y * stride + (size_t) x * 2;
+                int expected = (y * view.info.width * 4 + x) * 2;
+                uint16 actual_value = (uint16) (data[(int) offset] |
+                    ((uint16) data[(int) offset + 1] << 8));
+                actual_value = uint16.from_little_endian (actual_value);
+                uint16 expected_value = (uint16) (oracle[expected] |
+                    ((uint16) oracle[expected + 1] << 8));
+                assert (actual_value == expected_value);
+            }
+        }
+    }
+}
+
+/** Exercises the installed or build-tree API, including real sandboxed loading. */
+private async void verify_loading (string root, string mode) throws Error {
+    var window = new Gtk.Window ();
+    window.title = "ImageView loading and rendering test";
+    window.set_default_size (640, 480);
+    var view = new ImageView ();
+    window.child = view;
+    window.present ();
+    try {
+        if (mode == "hevc") {
+            yield verify_hevc_formats (window, view, root);
+            return;
+        }
+        if (mode == "hdr-admission") {
+            // Fresh process: measure the existing actual HDR admission workload
+            // without peak RSS from unrelated rendering and malformed-input tests.
+            int64 started = get_monotonic_time ();
+            verify_hdr_preparation_limit ();
+            int64 elapsed_us = get_monotonic_time () - started;
+            stdout.printf ("Concurrent HDR elapsed: %" + int64.FORMAT + " us\n", elapsed_us);
+            string status;
+            FileUtils.get_contents ("/proc/self/status", out status);
+            foreach (string line in status.split ("\n")) {
+                if (line.has_prefix ("VmHWM:")) {
+                    stdout.printf ("Peak concurrent HDR consumer RSS: %s\n",
+                                   line.substring (6).strip ());
+                    return;
+                }
+            }
+            throw new IOError.FAILED ("Concurrent HDR consumer peak RSS unavailable");
+        }
+        var rgb = fixture_bytes (root, "png-rgb.png");
+        var alpha = fixture_bytes (root, "png-alpha.png");
+        assert (view.load_state == LoadState.EMPTY && view.info == null);
+        if (mode == "missing-worker") {
+            try {
+                yield view.load_bytes_async (rgb);
+                assert_not_reached ();
+            } catch (ImageError.DECODER_FAILED error) {
+                assert (view.load_state == LoadState.FAILED && view.info == null);
+            }
+            return;
+        }
+        if (mode == "invalid-response") {
+            yield verify_invalid_responses (view);
+            return;
+        }
+        var file = File.new_for_path (Path.build_filename (root, "images", "png-rgb.png"));
+        yield view.load_async (file);
+        assert (view.load_state == LoadState.READY && view.info != null);
+        assert (view.info.format == ImageFormat.PNG && view.info.width == 32);
+        assert (view.info.height == 32 && view.info.bit_depth == 8);
+        assert (!view.info.has_alpha && !view.info.is_hdr);
+        verify_snapshot (window, view, root, "png-rgb");
+        var stream = new MemoryInputStream.from_bytes (alpha);
+        yield view.load_stream_async (stream);
+        assert (!stream.is_closed () && view.info.has_alpha);
+        verify_snapshot (window, view, root, "png-alpha");
+        yield view.load_bytes_async (fixture_bytes (root, "png-single-pixel.png"));
+        verify_snapshot (window, view, root, "png-single-pixel");
+        stdout.printf ("Checking raster fixtures\n");
+        yield verify_rasters (window, view, root);
+        stdout.printf ("Checking legacy fixtures\n");
+        yield verify_legacy (window, view, root);
+        stdout.printf ("Checking texture fixtures\n");
+        yield verify_texture_formats (window, view, root);
+        stdout.printf ("Checking additional formats\n");
+        yield verify_additional_formats (window, view, root);
+        stdout.printf ("Checking modern fixtures\n");
+        yield verify_modern_formats (window, view, root);
+        stdout.printf ("Checking modern regressions\n");
+        yield verify_modern_regressions (window, view, root);
+        stdout.printf ("Checking source colors\n");
+        yield verify_color_sources (view, root);
+        stdout.printf ("Checking palette TIFF precision\n");
+        yield verify_precision (window, view, root, "palette.tiff", "palette.rgba16",
+                                ImageFormat.TIFF, 8, 2, false);
+        stdout.printf ("Checking BMP bitfield precision\n");
+        yield verify_precision (window, view, root, "precision.bmp", "precision.rgba16",
+                                ImageFormat.BMP, 10, 2, false);
+        stdout.printf ("Checking premultiplied TGA\n");
+        yield verify_precision (window, view, root, "premultiplied.tga", "premultiplied.rgba",
+                                ImageFormat.TGA, 8, 1, true);
+        yield view.load_bytes_async (alpha);
+        var other = new ImageView ();
+        yield other.load_bytes_async (rgb);
+        assert (!other.info.has_alpha && view.info.has_alpha);
+        other.clear ();
+        assert (other.load_state == LoadState.EMPTY && other.info == null);
+        stdout.printf ("Checking animated AVIF\n");
+        yield view.load_bytes_async (fixture_bytes (root, "avif-animation.avif"));
+        view.pause ();
+        assert (view.load_state == LoadState.READY && view.info.is_animated &&
+                view.info.image_count == 3);
+        yield view.load_bytes_async (rgb);
+        verify_snapshot (window, view, root, "png-rgb");
+        try {
+            yield view.load_bytes_async (new Bytes ({137, 80, 78, 71, 13, 10, 26, 10}));
+            assert_not_reached ();
+        } catch (ImageError.INVALID_DATA error) {
+            assert (view.load_state == LoadState.FAILED && view.info == null);
+        }
+        var cancelled = new Cancellable ();
+        cancelled.cancel ();
+        try {
+            yield view.load_bytes_async (rgb, cancelled);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert (view.load_state == LoadState.EMPTY && view.info == null);
+        }
+        yield verify_pending_stream (window, view, "caller");
+        yield verify_pending_stream (window, view, "detach");
+        var disposed_view = new ImageView ();
+        yield verify_pending_stream (window, disposed_view, "dispose");
+        try {
+            yield disposed_view.load_bytes_async (rgb);
+            assert_not_reached ();
+        } catch (IOError.CLOSED error) {
+            assert (disposed_view.info == null);
+        }
+        yield verify_supersession (view, rgb, alpha);
+        verify_snapshot (window, view, root, "png-alpha");
+        yield verify_supersession (view, rgb, null);
+        yield view.load_bytes_async (rgb);
+        verify_snapshot (window, view, root, "png-rgb");
+        view.clear ();
+        assert (view.load_state == LoadState.EMPTY && view.info == null);
+        verify_empty_snapshot (view);
+    } finally {
+        window.destroy ();
+    }
+}
+
+/** Runs the asynchronous test to completion with a display-required skip policy. */
+int main (string[] args) {
+    if (args.length < 2 || !Gtk.init_check ()) {
+        stderr.printf ("A fixture directory and GTK display are required.\n");
+        return args.length < 2 ? 1 : 77;
+    }
+    var loop = new MainLoop ();
+    int status = 1;
+    bool finished = false;
+    verify_loading.begin (args[1], args.length > 2 ? args[2] : "normal", (source, result) => {
+        try {
+            verify_loading.end (result);
+            status = 0;
+        } catch (Error error) {
+            stderr.printf ("ImageView integration: %s\n", error.message);
+        }
+        finished = true;
+        loop.quit ();
+    });
+    if (!finished) {
+        loop.run ();
+    }
+    return status;
+}

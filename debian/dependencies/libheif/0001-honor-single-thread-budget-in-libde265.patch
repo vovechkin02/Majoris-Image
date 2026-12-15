@@ -1,0 +1,21 @@
+Honor a request for one codec thread without starting a background worker.
+The decoder already runs on the calling thread. The isolated Majoris Image
+worker cannot create additional tasks.
+
+--- a/libheif/plugins/decoder_libde265.cc
++++ b/libheif/plugins/decoder_libde265.cc
+@@ -203,10 +203,12 @@
+   de265_set_parameter_bool(decoder->ctx, DE265_DECODER_PARAM_DISABLE_DEBLOCKING, 1);
+   de265_set_parameter_bool(decoder->ctx, DE265_DECODER_PARAM_DISABLE_SAO, 1);
+ #else
+-  int nThreads = (options->num_threads ? options->num_threads : 1);
++  int nThreads = options->num_threads ? options->num_threads - 1 : 1;
+ 
+   // Worker threads are not supported when running on Emscripten.
+-  de265_start_worker_threads(decoder->ctx, nThreads);
++  if (nThreads > 0) {
++    de265_start_worker_threads(decoder->ctx, nThreads);
++  }
+ #endif
+ 
+   decoder->strict_decoding = options->strict_decoding;

@@ -1,4 +1,0 @@
-[Thumbnailer Entry]
-TryExec=majoris-image-thumbnailer
-Exec=majoris-image-thumbnailer %u %o %s
-MimeType=

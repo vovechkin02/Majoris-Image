@@ -1,11 +1,15 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Majoris Image
+Source: Private Majoris project source archive
+Comment: Internal packaging draft only. The owner has not approved a project
+ license or a public maintainer address. Do not publish or redistribute these
+ packages until the license, copyright holders and third-party notices have
+ been reviewed and approved. This metadata grants no new permissions.
 
 Files: *
-Copyright: 2026 Majoris contributors
-License: GPL-3+
- This program is free software: you can redistribute it and/or modify it
- under the terms of the GNU General Public License as published by the Free
- Software Foundation, either version 3, or (at your option) any later version.
- .
- On Debian systems the complete text is in /usr/share/common-licenses/GPL-3.
+Copyright: Copyright holders to be confirmed by the project owner.
+License: License-Pending
+ The project-wide license decision remains pending; see LICENSE. Existing
+ third-party code, standards and fixture provenance retain their own terms.
+ This private build recipe is not a declaration that all files are licensed
+ under a single license.

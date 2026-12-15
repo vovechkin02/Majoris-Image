@@ -1,77 +1,456 @@
-# Testing
+# Testing and fixture policy
 
-Build with the full codec stack and a non-root user. A complete software run:
+## Current tests
+
+| Registered Meson test | Suite | Contract |
+| --- | --- | --- |
+| ImageView type registration | unit | GType name and GTK subtype |
+| ImageView construction and GtkBuilder | integration | Direct construction and parent ownership |
+| Source declaration documentation | unit | Declaration documentation coverage |
+| Documentation checker regression | unit | Missing/filler summaries and declaration scope |
+| Foundation qualification regression | unit | Exact passing registration inventory, timeout ownership, generated GIR callable/property contract, real linker map on synthetic ELF symbols and Debian dependency metadata |
+| Fixture catalog integrity and oracle regression | unit | Asset hashes, comparison contracts, acquisition and strict gate regressions |
+| Standard raster decoder pixels and rejection | unit | 31 frozen raster oracles, seven decoded lossy references, 18 supplemental cases, default sequence and malformed inputs |
+| Legacy bitmap decoder pixels and rejection | unit | All 18 frozen legacy inputs, plus 27 focused numerical/rejection groups covering every family, including maxval, alpha, palettes, padding, weak-signature precedence and resource bounds |
+| Texture and icon decoder pixels and rejection | unit | 15 frozen base-level/default icon oracles; analytical BC, mip, KTX byte order/swizzle, compressed levels, ICO mask, ICNS JP2 and upstream ASTC/Basis cases |
+| Additional still-image decoder pixels and rejection | unit | Nine frozen JP2/J2K/PSD/PSB/SVG/SVGZ/RAW cases and targeted compression, precision, profile, vector resource, orientation and malformed-input checks |
+| HDR and modern decoder pixels and rejection | unit | 16 frozen HDR/modern cases, seven reader-specific supplemental cases, PFM/RGBE edge cases, default sequence and rendition checks; strict release also requires three HEVC cases |
+| Source color and gain map fidelity | unit | Four ICC PNG sources, calibrated BMP/TIFF, TGA correction, Radiance calibration, PNG light metadata, analytic AVIF/legacy Apple/native ISO HEIF reconstruction, embedded RGB/gray/CMYK profiles, custom gain axes, CICP-qualified ICC, ordinary HDR ICC, full-headroom equivalence, gain gamma/offsets and HDR-base cases, 16-bit native HEIF gain samples, matching apertures, and mandatory target ISO HEIF/ICC AVIF, custom EXR and JXL profile cases |
+| SDR fallback numerical fidelity | unit | Monotonic highlight shoulder, wide-gamut compression, SDR values, straight alpha, cancellation, invalid sample rejection and global-peak equivalence across padded/partial strips |
+| ImageView isolated loading and rendering | integration | File, stream, bytes, 25 raster, nine legacy, eight texture/icon, seven additional-family and 23 modern/HDR texture checks, including integer/float precision and source color state, three additional ICC/gain-map cases, simulated HDR/SDR destination switching, cancellable asynchronous fallback and cached pixel checks, fit, centering, gutters, clear/failure, pending stream cancellation/detach/disposal |
+| Indexed images and animation fidelity | unit | Frozen frame/page/representation pixels, timings, loops, APNG disposal and blending, texture offsets, mixed Netpbm, JPEG XL, and index bounds |
+| Worker resource and performance qualification | unit | Synthetic 24/30.72 MP DNG under AS/CPU caps, retained sample precision, ordinary and RAW limits, exact APNG first/mid/last pixels and latency observations, deterministic malformed-input probes across 37 families |
+| SVG raster resolution and limits | unit | Native SVG/SVGZ sampling density, intrinsic CSS viewport, invalid arguments, nonvector and resource-limit rejection |
+| ImageView viewing interactions | integration | Mapped fit, actual size, anchored scroll and drag controller signals, keyboard, view rotation, clipping, child resize, HDR/SDR transform parity, SVG/SVGZ refresh and supersession |
+| ImageView sandbox failure is closed | integration | Missing worker fails without fallback |
+| ImageView validates isolated worker response | integration | Additional malformed legacy and Priority 9 metadata cases plus the original response cases, active cancellation and deadline; header-first/trailing/partial and cross-chunk float validation, partial-payload cancellation, host configuration and desktop environment hidden, read-only root, no-new-privileges, network and kernel limits |
+
+All standard tests run offline. Source-color tests use Pillow, the Ghostscript
+gray/CMYK reference profiles (`libgs-common`) and `cjxl`; these are test-only
+dependencies. Synthetic legacy HEIF probes use an AV1 auxiliary and do not replace
+qualification with real Apple HEVC photographs. The release runner additionally builds and tests a
+fresh private installation, verifies installed C/Vala/GI interfaces, exact ABI
+exports, exact GIR callable identities and readable/non-writable metadata,
+runtime property flags, and requires real
+image loading despite an invalid test-worker override. The instrumented tests
+are built and run separately, never compiled against the installed public VAPI.
+Strict mode additionally runs independent fixture qualification, expanded
+indexed/texture and HEVC pixel comparisons, all catalog presentations through
+the installed public API, and resource measurements. `--foundation-only` excludes strict external
+fixture qualification but includes mandatory native/GUI tests and installed
+loading. `--installed-prefix /usr --libdir lib/<multiarch> --foundation-only`
+checks an existing Debian installation only. See [packaging](packaging.md).
+Failed build and validation work trees are retained; successful ones are deleted.
+
+The standalone worker test uses controlled checked-in fixtures; the widget
+never invokes the decoder without bubblewrap. Native integration runs require a
+working graphical session or Xvfb plus sandbox support. Missing namespaces
+fail the sandboxed loading tests, rather than becoming a passing skip.
+
+## Frozen corpus
+
+`tests/fixtures/catalog.json` includes 100 encoded files, 116 selection-specific
+pixel references, and three additional ICC-to-sRGB references. All 37 required
+format families are represented, including a synthetic Bayer DNG. There are 15
+HDR fixtures. Of the 100 cases, 97 are generated and three are original
+PngSuite images. Priority 4 tests 31 eligible frozen raster cases plus 18
+focused supplemental cases and seven decoded lossy oracles. See
+[the supplemental corpus](../tests/fixtures/raster/README.md) for provenance and
+regeneration. The PngSuite gAMA=1.0 references retain their source
+samples; the raster presentation test derives an sRGB oracle independently.
+Priority 7 reuses the 18 original PBM/PGM/PPM/PAM/PCX/XBM/XPM/WBMP/Farbfeld
+fixtures and generates small analytical cases in the native legacy test, with
+no new external fixture or runtime dependency. The 0.1.21 PCX regressions
+cover equal explicit palettes, a coincidental raster marker, low-bit appended
+palettes, grayscale-hint precedence and malformed trailers. Priority 5 tests 16 additional frozen still-image/HDR cases plus seven
+[reader-specific regressions](../tests/fixtures/modern/README.md). Priority 6 adds ICC and calibrated-color comparisons, an AVIF gain-map oracle,
+and synthetic native ISO HEIF precision, profile, alpha and geometry regressions.
+The existing color suite additionally generates custom ICC base/alternate,
+CICP-qualified CLUT and HDR ICC cases, plus native uncompressed 16-bit HEIF
+gain maps using `make-heif-gainmap16`. Matching apertures, HLG source metadata
+and mismatched geometry are checked without a new test framework. Equivalent
+profiled/unprofiled AVIF and HEIF cases check full headroom beyond the PQ
+ceiling, non-unit gamma/offsets and HDR-base preservation. Ordinary PQ/HLG ICC
+images and conflicting HDR declarations have numerical and rejection oracles.
+The GTK test requests fallback generation, dispatches a cancellation idle on the
+initiating context and verifies the existing source texture survives.
+The mandatory real HEVC ISO generation/decoding test still requires the full
+target toolchain. The compound HEIF color fixture also exercises the GTK path.
+Unsupported color representations remain rejected. Priority 11 tests every
+frozen animation frame and selectable representation using the indexed protocol,
+plus an independent test-only lossless JPEG XL animation generator. Numerical
+APNG probes cover straight-alpha linear-light OVER for SDR, gamma, PQ/HLG and
+embedded ICC, and rejection of late image-wide color metadata. A mapped-widget
+regression cancels an active wrap by hiding the widget and checks the full
+remaining play budget after remapping. Failed selection must retain READY.
+The existing upstream Basis tests additionally generate two layers and two mip
+levels with distinct colors for each encoding. Their target execution remains
+required. Timed HEIF tracks remain unsupported.
+
+In addition to the original baseline, the corpus includes non-square EXIF
+orientation, odd row widths, a 1x1 PNG, high-precision RGBA PNG and tiled TIFF,
+16-bit PGM/PPM, multi-resolution ICO/ICNS, GIF disposal and partial frames,
+PQ and HLG AVIF, linear float JPEG XL, half-float EXR, floating-point DDS and
+KTX1, and generated Display P3, Adobe RGB and ProPhoto RGB ICC profiles.
+
+The expanded baseline adds animated AVIF, a two-item HEIF collection, layered
+PSD and PSB composites, BC3 alpha DDS, two KTX mip levels, zlib-supercompressed
+KTX2, and an odd-sized Adam7 PNG. The `--full` generator additionally requires
+HEVC HEIF SDR/PQ/HLG, an HEVC collection, floating-point KTX2, lossless animated
+JPEG XL and odd-sized nonconstant ASTC. All seven cases passed independent,
+native and mapped installed-widget qualification. Additional
+format variants, including HEIF timed sequences, Basis transcoding, BC6H/BC7,
+EXR multipart images, complex gain maps and detailed color metadata, belong with
+the readers that implement them; do not construct specialist authoring test suites
+before those readers exist.
+
+### Fixture contract
+
+Each case has an ID, source, generator or external provenance, encoded path,
+SHA-256, exact size, format, variant, dimensions, orientation, source precision,
+color interpretation, dynamic range, image/frame counts, timing and optional
+loop count. Reference records define canonical layout, actual selection geometry,
+maximum and mean numerical errors, and optionally per-channel error limits.
+`frames_per_image` permits unequal frame inventories. `verify_observation()`
+requires the actual pixel layout and uses selection-specific geometry and optional
+selection metadata; callers must not substitute expected data for observations.
+
+Canonical layouts are top-down straight `RGBA8`, `RGBA16LE`, `RGBF32LE` and
+`RGBAF32LE`. Integer samples are encoded RGB; float HDR samples are linear in
+the documented fixture space. RAW development is an explicitly versioned LibRaw
+policy rather than a unique mathematically correct rendering. Unknown real RAW
+source bit depth and source orientation are recorded as null unless a reviewed
+source entry supplies `source_bit_depth` or `source_orientation` (EXIF values
+1–8). The developed pixel reference has already had LibRaw's viewing orientation
+applied; its orientation does not establish the original source orientation.
+`verify_observation()` does not assert those two unknown external RAW values;
+known values, selected dimensions, layout, color and pixels remain mandatory.
+Synthetic and non-RAW fixtures cannot use null for these fields.
+
+ICC cases include both encoded values and a separate relative-colorimetric sRGB
+oracle. Independent checks confirm the encoded family from signatures or decoder
+identification, essential source orientation, depth and alpha where observable,
+PNG cICP/ICC, AVIF/HEIF nclx, HEIF item metadata, linear JXL precision, and
+animation loop/timing where applicable. The required variant gate checks
+format and essential properties, not only fixture IDs. For the five mandatory
+encoded variants it also observes actual stored PSD/PSB layer counts (baseline
+8-bit layer info), KTX2 Zlib supercompression, DDS BC3 compression and PNG Adam7
+interlacing from the encoded bytes, then requires those observations in fresh
+validation evidence. These are test-only checks, not public ImageView metadata
+requirements or general-purpose parsers. AVIF infinite looping
+is checked using libavif; JPEG XL looping is checked through decoded APNG. These checks do not establish exhaustive metadata conformance for
+every format. Future production tests must observe actual metadata and pixels.
+
+## Generation and independent validation
+
+See [fixture dependencies](fixture-dependencies.md). Use a fresh output directory:
 
 ```sh
-meson setup build -Dextended_tests=true -Dglycin=enabled -Dsequence=enabled \
-  -Dultrahdr=enabled -Dintrospection=enabled
-meson compile -C build
-meson test -C build --print-errorlogs --suite unit --suite integration --suite security --suite extended
-meson test -C build --benchmark --suite performance --print-errorlogs
+mkdir -p build
+python3 -B tests/support/make_fixtures.py build/generated-fixtures \
+  --complete-from tests/fixtures/catalog.json
+python3 -B tests/support/validate_encodings.py \
+  --catalog build/generated-fixtures/catalog.json \
+  --report build/fixture-validation.json
+python3 -B tests/support/make_extended_fixtures.py build/extended-fixtures
 ```
 
-Use a headless build and a Glycin-disabled diagnostic build to exercise conditional
-compilation. Use Xvfb for GTK tests; retain sanitizer and fuzz runs. External RAW
-and corpus tests require lawful local fixtures; configure `-Draw_fixtures` and
-`-Dimage_corpus` for those tests and run the interoperability suite. Missing external
-fixtures are not evidence of successful interoperability.
+The release workflow preserves every frozen case and adds only the seven missing
+target variants. `--full` remains available for separate regeneration studies;
+its regenerated references are not a substitute for the frozen release corpus.
+Without `--full` or `--complete-from`, the generator produces the 97 generated frozen cases using
+the locally available encoders. The three independently sourced PngSuite files
+and their oracles are copied from the bundled corpus during reference acquisition
+and integration; they are not generated. Output byte identity can vary by codec versions and profile
+timestamps; review regenerated snapshots before replacing the frozen assets.
+The normal tests do not regenerate or download anything. The validator no longer
+contains an unconditional format bypass: it attempts KTX conversion/extraction,
+ASTC decompression, full Ultra HDR reconstruction and precision-preserving DDS
+conversion via independent tools. An unavailable tool or numerical mismatch is a
+failed result. Every selection reports image/oracle hashes, actual decoded hash,
+comparison errors, decoder identity, reported version (or an explicit unavailable
+version), selected metadata evidence and status in JSON. See the actual
+[qualification evidence](qualification.md).
 
-## Test responsibilities
+The extended generator creates four bounded negative candidates per frozen case
+plus targeted malformed dimensions, compressed streams, ICC/CICP, animation
+rectangles, offsets, ASTC blocks and SVG resources/expansion. It also creates
+seven performance fixtures: large PNG and JPEG, tiled floating-point TIFF,
+BC1 DDS, large SVG, long GIF animation and multipage TIFF. These are test inputs,
+not evidence of sandbox or production performance correctness. Extended assets
+are generated in build directories and are not bundled. Pass `--catalog PATH`
+to `make_extended_fixtures.py` to use an expanded or imported catalog instead
+of the frozen corpus.
 
-| Area | Coverage |
-| --- | --- |
-| `unit` | Native formats, color/HDR, geometry, pixel transport and scheduling; source and release policy |
-| `integration` | Public conversion, source decoding, crops, mutable pixels, thumbnails, GTK and consumer workflows |
-| `security` | Worker protocol, malformed input, fuzz smoke, isolation and failure handling |
-| `extended` | Large-image tile coverage and repeated GTK lifecycle |
-| `interoperability` | External RAW and real-world corpus fixtures |
-| `platform` | Opt-in Wayland lifecycle |
-| `performance` | Representative benchmark workloads; run with `--benchmark` |
+## External reference acquisition and integration
 
-Source-only checks can run without native dependencies:
+`tests/fixtures/sources.json` contains twelve selected real-camera release assets
+from the [CC0 sample collection](https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1),
+originally from raw.pixls.us. Exact hashes are from the
+[published release asset listing](https://github.com/tellodaniel/revelraw-sample-raw-files/releases/expanded_assets/v1).
+The release identifies the upstream RAW archive IDs and camera models. Two
+other release assets identified as containing GPS metadata were not selected.
+Each selected file has a 40 MiB reviewed upper bound and a published SHA-256;
+exact file sizes are recorded after verified acquisition. The selected files,
+camera identities, image content and metadata were reviewed. See the
+[RAW fixture notice](../tests/fixtures-qualified/external/raw/NOTICE.md).
+The source manifest also includes three independently sourced PNG cases from
+Go 1.23.2's PngSuite collection (1-bit grayscale, 4-bit indexed, 8-bit RGBA).
+The original files and their redistribution notice are bundled under
+`tests/fixtures/external/pngsuite/`. Numerical straight RGBA8 oracles were
+created with Go's standard `image/png` decoder, then compared using Pillow.
+Go is not a normal build or test dependency. Other candidate corpora remain
+available for targeted reader qualification; asset-specific provenance and
+oracles are required before adding them.
 
 ```sh
-python3 -m unittest discover -s tests/release -p 'test_*.py'
-python3 tests/release/check_source_docs.py
+python3 -B tests/support/reference_images.py build/reference-cache --fetch
+python3 -B tests/support/reference_images.py build/reference-cache
+python3 -B tests/support/import_references.py build/reference-cache \
+  build/qualified-fixtures --catalog build/generated-fixtures/catalog.json
 ```
 
-Meson registers the same unittest discovery once as `Source and release policy`,
-with a separate declaration-documentation check. CI also runs those commands as
-an independent early check. Do not register individual policy modules again.
-Integration tests link the ordinary Core library. Focused native and protocol
-tests use private implementation sources without a duplicate Core build.
-Specialist input layouts remain tested using independent or test-only fixtures;
-ordinary writers are checked against the currently supported output settings.
-The worker regression checks unsupported versions once, with separate current-schema
-field, type, geometry, selection and route validation. Qualification requires exact
-registered test names and fresh successful results. The installed consumer checks
-exercise the actual headers, VAPI and introspection, not just build-tree linkage.
+Alternatively, `--import-from /path/to/reviewed-assets` imports known local bytes
+into the cache. `--manifest` selects an explicitly reviewed source manifest. A
+source entry specifies ID, format, HTTPS URL, revision, license, attribution,
+license URL, review note, artifact path and checksum with exact size or upper
+bound. RAW entries carry model, make, raw_format and coverage fields. Imported
+RAW references use the defined external LibRaw development policy; this is not
+an independent check of LibRaw against itself, but provides a reference for the
+later production decoder. Non-RAW sources must supply reviewed `expected`,
+`references` and `reference_basis`; place the checksum-pinned reference payloads
+in the cache before integration. Bundled assets and their oracles seed the
+cache offline; an exact previously imported bundled case is reused, not duplicated. The importer makes a new catalog with actual
+verified artifacts and provenance. It does not modify the original corpus.
 
-## Representative performance comparison
+Acquisition is opt-in and uses HTTPS, path validation, bounded reads and pinned
+checksums. Never assume a repository code license applies to every image asset.
 
-The permanent performance suite retains representative Glycin, native codec,
-worker, viewer, raster and canvas measurements. The optional current collector
-compares 26 measurements: five ordinary consumer workloads, two APNG workloads,
-six viewer memory metrics, nine raster/canvas timings, three host/worker peaks,
-and default PNG latency. PNG diagnostic pixel/size checks still run for levels
-0, 1, 3, 6 and 9. Both small and large viewer lifecycle measurements remain.
+## Strict qualification
 
-Compile the exact source and build before collecting. Use identical machine,
-codec versions, build settings, fixtures and harness on reference and candidate.
-Store outputs outside source directories:
+The release corpus is in `tests/fixtures-qualified/` and contains the 100
+frozen cases, seven additional generated variants and twelve approved camera
+files. For Git checkouts, enable Git LFS and retrieve the qualified corpus
+before running the release job. A runner using `actions/checkout` should set
+`lfs: true`. The offline Meson tests continue to use `tests/fixtures/`.
 
 ```sh
-python3 tests/release/collect_performance.py --source "$PWD" --build "$PWD/build" \
-  --workdir /tmp/image-reference-run --output /tmp/image-reference.json
-# Repeat from the independently built candidate tree with distinct output paths.
-python3 tests/release/compare_performance.py --baseline /tmp/image-reference.json \
-  --current /tmp/image-candidate.json --output /tmp/image-comparison.json
+git lfs pull --include='tests/fixtures-qualified/**'
+python3 -B tests/support/verify_fixtures.py
+python3 -B tests/support/verify_fixtures.py --require-all \
+  --catalog tests/fixtures-qualified/catalog.json
+xvfb-run -a python3 -B tests/release/check_qualification.py \
+  --catalog tests/fixtures-qualified/catalog.json \
+  --evidence-dir build/release-evidence
 ```
 
-Schema 4 requires new measurements. There is no automatic rewriting of older
-source trees. Comparison retains the existing 15% relative latency/live-memory
-limit, 20% MAD fraction and 64/128 MiB retained/live absolute growth limits.
-Incomplete, noncomparable or noisy measurements are inconclusive, not passes.
-The long-cycle viewer diagnostic remains available in `tests/benchmarks/` for
-investigating retained RSS; resident memory alone does not prove a leak.
-Collect fresh matched reference and candidate measurements when the harness changes.
+The strict gate uses a separately defined mandatory-case and external-category
+inventory and validates all approved assets against the integrated catalog.
+It executes fresh comparisons and matches the report's exact selection inventory,
+image/oracle identities and tolerance results. Editing descriptive pending text
+or replaying a stale report cannot satisfy the gate. The offline baseline
+omits the seven target-generated cases and twelve real-camera assets.
+Priority 2 requires representative external RAW and independent PNG references,
+not a separately downloaded photograph or conformance corpus for every format.
+Generated fixtures with independent comparison provide the other baseline
+oracles. Reader-specific external and advanced variants are added alongside their
+readers, without weakening the complete 37-family viewing requirement.
+
+## GTK and HDR qualification
+
+Every required format must eventually pass the production decoder and GTK
+rendering tests. Use 640 x 480 logical pixels for compact widget tests, 800 x 600
+for standard interaction integration and 960 x 720 for a future interactive demo. Wait for
+actual mapping/allocation before geometry-dependent actions. The current widget
+creates source-tagged static SDR/HDR GDK textures. Separate encoded HDR,
+texture precision, compositor
+capability and physical output evidence. Windows 11 has HDR enabled on the WSL
+host, but WSLg HDR remains unverified. Headless screenshots cannot prove HDR output.
+
+Priority 8 checks retain all original fixture references. The mandatory texture
+suite runs upstream ASTC and Basis tool-generated cases, ETC/EAC endpoint cases and the frozen
+oracles. A developer-only `--native-subset` argument permits the explicit local
+subset when external codec libraries are unavailable; it is not used by Meson
+or release qualification. The two frozen ASTC cases, signed BC4, BC6H, BC7 and
+upstream ASTC/Basis and ETC/EAC cases require target libraries and tools.
+The same suite tests first stored subresources, packed masks and unsigned HDR
+layouts, PQ/HLG metadata, classic indexed ICNS palettes and masks, and ICNS
+ARGB. ASTC-compatible UASTC HDR 4x4 has a target-only positive block test and
+locally runnable inconsistent-descriptor rejection checks. The default 2D view
+does not qualify interactive subresource selection.
+
+The focused Priority 8 closure adds legacy luminance/alpha and packed RGB/RGBA
+comparisons, including big-endian KTX1, and malformed KTX2 descriptor geometry,
+plane, model and sample checks. Mandatory target cases verify KTX1 linear ASTC
+HDR inference, explicit LDR rejection and linear LDR interpretation. Native
+subset results do not establish upstream ASTC pixel correctness.
+
+## Priority 9 native and camera qualification
+
+`test_additional_worker.py` is a mandatory offline Meson test. It retains all nine
+original inputs and references, compares JPEG 2000 samples with independently
+generated Pillow/OpenJPEG fixtures, checks Photoshop raw/RLE/ZIP/prediction with
+analytical tuples, checks ICC conversion and HDR float preservation, and tests
+SVG transparency, UTF-16, viewBox, physical sizing, embedded resources, blocked
+external files and malformed/bounded gzip. The LibRaw synthetic DNG and rotated
+variant compare against the existing independent C-API development policy at
+16-bit output; the original frozen eight-bit oracle must still match the upper
+byte of each developed sample. This verifies integration and policy, not the
+accuracy of one demosaic algorithm against another. The GTK integration test
+exercises each new family and four malformed metadata layouts.
+
+The strict installed release gate now invokes the same test's explicit real-camera
+qualification mode on the integrated fixture catalog. To run separately:
+
+```sh
+OMP_NUM_THREADS=1 python3 -B tests/unit/test_additional_worker.py \
+  build/src/worker/majoris-image-decode build/qualified-fixtures --external-raw
+```
+
+The mode verifies pinned hashes, requires a successful RAW worker response and
+compares its oriented 16-bit pixels with the external LibRaw C-API output.
+Missing or resource-limited camera files are reported and prevent a passing real
+camera gate. No sample is automatically downloaded; qualification is subject to
+the current request limits and installed codec versions. Model-specific support
+remains unverified until those real files have passed.
+
+## Priority 10 viewing qualification
+
+The native resolution suite runs the real isolated-worker executable directly
+for numerical comparison, including SVG and SVGZ at several raster resolutions,
+a subpixel feature that resolves only at higher density, physical units, invalid
+CLI arguments and bounded allocation. This does not qualify sandbox execution.
+The mapped interaction test requests an 800 x 600 logical window, verifies its
+actual child allocation, renders snapshot nodes to a texture and compares color
+samples. A deliberate sibling visibility change triggers reallocation without
+assuming an exact window-manager geometry. The test inspects and emits the
+actual GTK controller signals; these are not hardware-injected events and do
+not qualify touchscreen gestures or backend input delivery. It also tests
+view geometry after source reload and HDR/SDR switching, vector metadata and
+refresh supersession, and uses the actual widget device scale in raster requests.
+The corrected interaction suite also tests wheel-equivalent smooth deltas,
+resolved pinch-center magnification and baseline resets, minimum and maximum
+zoom, invalid nonfinite input, manual zoom bounds after resize and rotation,
+a failed vector worker start followed by recovery, and active cancellation on
+clear and normal unparent/dispose. The scroll and pinch checks exercise the
+production geometry path with resolved units/centers through test-only hooks.
+The failed-start check uses a test-build-only invalid worker path override,
+not a mutable environment or a production fault-injection option.
+Both tests are mandatory in the existing exact-name qualification inventory.
+Run the mapped test additionally with `GDK_SCALE=2` on a suitable X11 display
+and with the target Wayland configuration; confirm the actual GTK scale factor
+and test physical wheel, drag and pinch delivery. No local GTK execution is
+claimed for this release. The existing headless HDR caveat remains unchanged.
+
+## Priority 12 resource and lifecycle qualification
+
+`test_resource_worker.py` generates larger DNGs temporarily with the existing
+synthetic sensor generator, compares sampled interior colors with the small
+reference and checks the complete 16-bit payload length under `prlimit` AS/CPU
+caps. It measures a fixed 24-frame APNG workload and requires exact selected
+pixels without machine-dependent latency assertions. It also executes fixed
+truncations and one deterministic mutation per represented family. These are
+bounded native regression probes, not exhaustive fuzzing or proof of isolation.
+The existing GTK malformed-worker test checks header-first and chunked payload
+handling, trailing bytes, cancellation during a partial response and kernel
+sandbox restrictions, including direct `statvfs()` read-only mount status in
+addition to a root write probe. The valid cross-chunk HDR response places its visible
+peak at the last pixel, requiring the SDR result from earlier strips to use the
+same shoulder. The malformed-worker integration also starts two stalled loads
+in separate widgets, cancels a third waiting request, cancels both admitted
+requests, and requires slot reuse and successful recovery. A second admission
+regression uses three 1024 x 1024 float HDR responses, each requiring sixteen
+conversion strips per pass. A test-only checkpoint after the first tone-mapped
+strip holds two admitted fallback workers; a third request must remain waiting.
+Canceling the first lets the third reach the checkpoint while the second stays
+held. Releasing the checkpoint must produce two READY images and zero active
+slots. The checkpoint is compiled only into the non-installed loading test,
+and responds to the real request cancellation token. These tests exercise the
+real private preparation path, not a mock scheduler. The standalone C
+fallback test compares contiguous and split-row processing, including a peak
+in a final partial strip, hidden RGB, padded input, cancellation in both passes
+and invalid samples. The interaction test verifies that early preparation does
+not shorten a frame's display delay. Run all mandatory tests on the target;
+local subset measurements do not qualify unavailable codecs, actual GTK
+interaction, the full sandbox, real-camera compatibility or hardware output.
+
+Meson owns individual test deadlines (75 or 180 seconds as registered). The
+private-home wrapper no longer applies an independent 60-second deadline;
+standalone invocations must supply an external deadline if needed. Its
+regression checks that no timeout is passed to the child, that ordinary and
+skip exit statuses are forwarded, and that temporary homes are removed on
+normal child exit. The release runner retains its separate overall command
+limit. No production request deadline or worker resource limit changes.
+
+
+## Priority 14 final qualification
+
+The strict gate requires the original 100 cases and their exact reference
+contracts, all seven target-generated variants and all twelve pinned RAW
+assets. A larger catalog may add cases but cannot remove, replace or weaken
+frozen cases or remove approved source identities. An approved case must be
+external and match the reviewed format, artifact path, verified SHA-256, exact
+size or upper size bound and provenance, including published provenance and
+checksum URLs when supplied. Generated substitutes cannot satisfy approved IDs.
+The baseline remains immutable. `--complete-from` copies a verified corpus into a new location and
+adds only missing target variants; failed generation removes the incomplete
+copy. Use the acquisition and import commands above to integrate pinned RAW.
+
+The installed Vala consumer loads every canonical image or frame selection on
+a mapped widget, checks source metadata, waits for a frame clock update and
+renders via the public paintable and GSK renderer. Its exact ordered pass
+inventory must match the verified catalog plan. Numerical fidelity is checked
+separately by the decoder suites and independent decoder report; rendering a
+nonempty snapshot does not by itself certify pixel fidelity. The expanded
+indexed and texture suites use the same frozen numerical assertions for newly
+generated variants. Pinned camera decoding is bounded by production AS/CPU
+limits and a 20-second deadline, with the existing developed-pixel comparison.
+
+A fresh installed consumer loads a 4096 x 4096 compressed float TIFF, within
+the ordinary encoded/decoded limits, and reports elapsed time and Linux
+`VmHWM`. A fresh instrumented consumer runs the existing concurrent HDR
+admission and cancellation test and reports its own `VmHWM` and complete
+workload monotonic elapsed time in microseconds. The strict gate requires one
+positive observation of each. This duration includes the existing deterministic
+test synchronization and cancellation; it is not a pure decode benchmark. These are host
+consumer peak RSS measurements, not summed worker/GPU/process-wide bounds.
+The maximum-size test records the actual encoded identity. No new memory
+ceiling or performance claim is inferred from unexecuted tests.
+
+Pass `--evidence-dir` with a new directory to retain logs, exact selection
+plans, Meson results, independent comparison JSON and a scope-marked summary
+on automated success. On failure, the runner prints and retains its work tree.
+`--foundation-only` and `--installed-prefix` are partial gates and do not
+certify a complete release. Run binary package build and autopkgtest separately
+as described in [packaging](packaging.md).
+
+### Actual output observation (not an offscreen HDR test)
+
+Use the existing instrumented interaction executable on the target desktop,
+not under Xvfb or a forced test destination. Build first with all dependencies.
+Set the existing test-worker path to the real sandboxed build worker:
+
+```sh
+export MAJORIS_IMAGE_TEST_WORKER="$PWD/build/src/worker/majoris-image-decode"
+build/tests/test-view-interactions --output-hdr tests/fixtures/images/png-pq16.png
+build/tests/test-view-interactions --output-hdr tests/fixtures/images/png-hlg16.png
+build/tests/test-view-interactions --output-hdr tests/fixtures/images/pfm-le.pfm
+```
+
+For an actual SDR destination, repeat with `--output-sdr` for these three
+sources, and with `tests/fixtures/images/png-rgb.png` for ordinary SDR. Repeat
+the SDR source on the actual HDR destination using `--output-hdr`. The test
+checks actual compositor feedback and the selected source/fallback texture,
+then keeps the mapped window visible for 30 seconds. Missing HDR feedback is
+not a pass for HDR; the SDR mode also covers conservative fallback on systems
+without HDR feedback. Record OS, compositor and session/backend versions,
+monitor identity, display mode, color profile, scale, calibration and actual
+feedback. Record measured patch luminance/color with a calibrated instrument,
+reference white and display headroom against the source transfer and active
+output policy. Inspect SDR appearance, HDR highlights, clipping, color and
+transparency against the existing numerical references. Record physical wheel,
+drag, touchpad/pinch and scale-change behavior separately. Do not infer physical
+HDR from a screenshot, offscreen texture, source metadata or Windows HDR being
+enabled. A passing surface observation is not a physical-luminance certificate.
+Actual hardware observations, full-codec runtime tests, and installed binary
+package results are required before claiming Priority 14 runtime completion.

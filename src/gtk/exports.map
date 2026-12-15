@@ -1,0 +1,46 @@
+/* Explicit public ABI; keep in sync with the installed qualification gate. */
+{
+    global:
+        majoris_image_image_error_get_type;
+        majoris_image_image_error_quark;
+        majoris_image_image_format_get_type;
+        majoris_image_image_info_get_bit_depth;
+        majoris_image_image_info_get_format;
+        majoris_image_image_info_get_frame_duration_ms;
+        majoris_image_image_info_get_has_alpha;
+        majoris_image_image_info_get_height;
+        majoris_image_image_info_get_image_count;
+        majoris_image_image_info_get_image_index;
+        majoris_image_image_info_get_is_animated;
+        majoris_image_image_info_get_is_hdr;
+        majoris_image_image_info_get_play_count;
+        majoris_image_image_info_get_type;
+        majoris_image_image_info_get_width;
+        majoris_image_image_view_clear;
+        majoris_image_image_view_construct;
+        majoris_image_image_view_fit_to_view;
+        majoris_image_image_view_get_fit_mode;
+        majoris_image_image_view_get_info;
+        majoris_image_image_view_get_load_state;
+        majoris_image_image_view_get_playing;
+        majoris_image_image_view_get_rotation;
+        majoris_image_image_view_get_type;
+        majoris_image_image_view_get_zoom;
+        majoris_image_image_view_load_async;
+        majoris_image_image_view_load_bytes_async;
+        majoris_image_image_view_load_bytes_finish;
+        majoris_image_image_view_load_finish;
+        majoris_image_image_view_load_stream_async;
+        majoris_image_image_view_load_stream_finish;
+        majoris_image_image_view_new;
+        majoris_image_image_view_pan_by;
+        majoris_image_image_view_pause;
+        majoris_image_image_view_play;
+        majoris_image_image_view_rotate;
+        majoris_image_image_view_select_image_async;
+        majoris_image_image_view_select_image_finish;
+        majoris_image_image_view_zoom_to;
+        majoris_image_load_state_get_type;
+    local:
+        *;
+};

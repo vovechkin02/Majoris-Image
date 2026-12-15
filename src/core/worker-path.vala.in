@@ -1,0 +1,4 @@
+namespace Majoris.Image {
+    /** Absolute installed path to the private decoder executable. */
+    internal const string WORKER_PATH = "@WORKER_PATH@";
+}

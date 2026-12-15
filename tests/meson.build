@@ -1,129 +1,135 @@
-if get_option('tests')
-  python = find_program('python3')
+# Native tests use the production build-tree library and isolated test homes.
+type_test = executable(
+  'test-type-registration',
+  'test-type-registration.vala',
+  dependencies: image_dep,
+)
+view_test = executable(
+  'test-image-view',
+  'test-image-view.vala',
+  dependencies: image_dep,
+)
+isolated_runner = files('support/run_isolated.py')
+test('ImageView type registration', python,
+  args: isolated_runner + [type_test], suite: 'unit', timeout: 75)
+test('ImageView construction and GtkBuilder', python,
+  args: isolated_runner + [view_test], suite: 'integration', timeout: 75)
+test(
+  'Source declaration documentation',
+  python,
+  args: isolated_runner + [python.full_path()] + files('../tools/check_documentation.py') +
+    [meson.project_source_root()],
+  suite: 'unit',
+  timeout: 75,
+)
+test(
+  'Documentation checker regression',
+  python,
+  args: isolated_runner + [python.full_path()] + files('test_documentation.py'),
+  suite: 'unit',
+  timeout: 75,
+)
+test(
+  'Foundation qualification regression',
+  python,
+  args: isolated_runner + [python.full_path()] + files('test_qualification.py'),
+  suite: 'unit',
+  timeout: 75,
+)
+test(
+  'Fixture catalog integrity and oracle regression',
+  python,
+  args: isolated_runner + [python.full_path()] + files('unit/test_fixtures.py'),
+  suite: 'unit',
+  timeout: 75,
+)
 
-  test(
-    'Source and release policy',
-    python,
-    args: ['-m', 'unittest', 'discover', '-s', meson.current_source_dir() / 'release', '-p', 'test_*.py'],
-    suite: 'unit',
-    timeout: 60,
-  )
-  # Enforce the repository's declaration-documentation contract in all test builds.
-  test(
-    'Source declaration documentation',
-    python,
-    args: [
-      meson.current_source_dir() / 'release/check_source_docs.py',
-      '--source-root',
-      meson.project_source_root(),
-    ],
-    suite: 'unit',
-  )
-  fs = import('fs')
-  isolated = files('support/run_isolated.py')
-  fixture_dir = meson.current_source_dir() / 'fixtures'
-  fixture_build_dir = meson.current_build_dir()
-  installed_viewer_source = files('release/test-installed-viewer.vala')
-  installed_gainmap_source = files('release/test-installed-gainmap.vala')
-  test_zlib = dependency('zlib')
+fixture_root = meson.current_source_dir() / 'fixtures'
+loading_test = executable(
+  'test-image-loading',
+  'integration/test-image-loading.vala',
+  'integration/test-color-texture.c',
+  image_sources,
+  dependencies: image_deps + [math_dep, wayland_dep],
+  include_directories: include_directories('../src/gtk', 'integration'),
+  vala_args: ['--define=IMAGEVIEW_TEST'],
+  c_args: ['-DIMAGEVIEW_TEST'],
+)
+test('Standard raster decoder pixels and rejection', python,
+  args: isolated_runner + [python.full_path()] + files('unit/test_decode_worker.py') +
+    [decode_worker, fixture_root], suite: 'unit', timeout: 75)
+test('Legacy bitmap decoder pixels and rejection', python,
+  args: isolated_runner + [python.full_path()] + files('unit/test_legacy_worker.py') +
+    [decode_worker, fixture_root], suite: 'unit', timeout: 75)
+find_program('astcenc', required: true)
+find_program('toktx', required: true)
+test('Texture and icon decoder pixels and rejection', python,
+  args: isolated_runner + [python.full_path()] + files('unit/test_texture_worker.py') +
+    [decode_worker, fixture_root], suite: 'unit', timeout: 180)
+test('Additional still-image decoder pixels and rejection', python,
+  args: isolated_runner + [python.full_path()] + files('unit/test_additional_worker.py') +
+    [decode_worker, fixture_root],
+  env: ['OMP_NUM_THREADS=1', 'RAYON_NUM_THREADS=1'], suite: 'unit', timeout: 75)
+test('HDR and modern decoder pixels and rejection', python,
+  args: isolated_runner + [python.full_path()] + files('unit/test_modern_worker.py') +
+    [decode_worker, fixture_root / 'catalog.json'], suite: 'unit', timeout: 75)
+test('ImageView isolated loading and rendering', python,
+  args: isolated_runner + [loading_test, fixture_root],
+  env: ['MAJORIS_IMAGE_TEST_WORKER=' + decode_worker.full_path()],
+  depends: decode_worker,
+  suite: 'integration', timeout: 75)
+interaction_test = executable(
+  'test-view-interactions',
+  'integration/test-view-interactions.vala',
+  image_sources,
+  dependencies: image_deps + [math_dep, wayland_dep],
+  include_directories: include_directories('../src/gtk'),
+  vala_args: ['--define=IMAGEVIEW_TEST'],
+  c_args: ['-DIMAGEVIEW_TEST'],
+)
+test('SVG raster resolution and limits', python,
+  args: isolated_runner + [python.full_path()] + files('unit/test_vector_resolution.py') +
+    [decode_worker], suite: 'unit', timeout: 75)
+test('ImageView viewing interactions', python,
+  args: isolated_runner + [interaction_test, fixture_root],
+  env: ['MAJORIS_IMAGE_TEST_WORKER=' + decode_worker.full_path()],
+  depends: decode_worker, suite: 'integration', timeout: 75)
+test('ImageView sandbox failure is closed', python,
+  args: isolated_runner + [loading_test, fixture_root, 'missing-worker'],
+  env: ['MAJORIS_IMAGE_TEST_WORKER=' + (meson.current_build_dir() / 'absent-decoder')],
+  depends: decode_worker,
+  suite: 'integration', timeout: 75)
+invalid_worker = executable('invalid-worker', 'integration/invalid-worker.c')
+test('ImageView validates isolated worker response', python,
+  args: isolated_runner + [loading_test, fixture_root, 'invalid-response'],
+  env: ['MAJORIS_IMAGE_TEST_WORKER=' + invalid_worker.full_path()],
+  depends: invalid_worker,
+  suite: 'integration', timeout: 75)
 
-  # Packaging and installed consumers use the generated large.tiff in this directory.
-  fixture_maker = executable('make-fixtures', 'support/make-fixtures.c', dependencies: native_api)
-  fixtures = custom_target(
-    'large and animated fixtures',
-    output: [
-      'large.tiff',
-      'animated.gif',
-      'animated.webp',
-      'jpeg2000.jp2',
-      'profiled.png',
-      'profiled.tiff',
-      'adobe.png',
-      'gray-profile.png',
-      'still.webp',
-      'navigation.jpg',
-      'photo-workload.jpg',
-    ],
-    command: [fixture_maker, '@OUTPUT@'],
-    build_by_default: true,
-  )
-  large_tiff_fixture = fixtures[0]
-  animated_gif_fixture = fixtures[1]
-  animated_webp_fixture = fixtures[2]
-  profiled_png_fixture = fixtures[4]
-  still_webp_fixture = fixtures[8]
-  navigation_jpeg_fixture = fixtures[9]
+# Source color conversion and the bounded SDR shoulder use independent oracles.
+avif_gainmap_generator = executable('make-avif-gainmap', 'support/make_avif_gainmap.c',
+  dependencies: avif_dep)
+heif_gainmap16_generator = executable('make-heif-gainmap16', 'support/make_heif_gainmap16.c',
+  dependencies: heif_dep)
+heif_gainmap_generator = executable('make-heif-gainmap', 'support/make_heif_gainmap.c',
+  dependencies: uhdr_dep)
+test('Source color and gain map fidelity', python,
+  args: isolated_runner + [python.full_path()] + files('unit/test_color_worker.py') +
+    [decode_worker, fixture_root, avif_gainmap_generator, heif_gainmap16_generator,
+     heif_gainmap_generator],
+  suite: 'unit', timeout: 180)
+tone_test = executable('test-tone-map', 'unit/test-tone-map.c', '../src/gtk/tone-map.c',
+  include_directories: include_directories('../src/gtk'), dependencies: math_dep)
+test('SDR fallback numerical fidelity', python,
+  args: isolated_runner + [tone_test], suite: 'unit', timeout: 75)
 
-  extra_formats = custom_target(
-    'legacy and APNG fixtures',
-    input: 'support/make_formats.py',
-    depend_files: files('fixtures/heic-sequence.heic'),
-    output: [
-      'fallback.qoi',
-      'partial.apng',
-      'orientation-1.tiff',
-      'orientation-2.tiff',
-      'orientation-3.tiff',
-      'orientation-4.tiff',
-      'orientation-5.tiff',
-      'orientation-6.tiff',
-      'orientation-7.tiff',
-      'orientation-8.tiff',
-      'fallback.bmp',
-      'fallback.ico',
-      'fallback.tga',
-      'fallback.dds',
-      'fallback.pgm',
-      'invalid-profile.png',
-      'srgb.png',
-      'cicp.png',
-      'infinite.heic',
-      'offset.heic',
-      'invalid-timing.heic',
-      'rate.heic',
-      'composition.heic',
-      'trimmed.heic',
-      'linear.qoi',
-      'partial-repeat.heic',
-      'wide.apng',
-      'glycin-rgb16.png',
-      'glycin-rgba16.png',
-      'glycin-gray16.png',
-      'glycin-gray-alpha16.png',
-      'delta-pq.apng',
-      'delta-hlg.apng',
-      'navigation.apng',
-      'sdr-cicp.png',
-      'gamma.png',
-    ],
-    command: [python, '@INPUT@', profiled_png_fixture, '@OUTPUT@'],
-    build_by_default: true,
-  )
-  fallback_qoi_fixture = extra_formats[0]
-  partial_apng_fixture = extra_formats[1]
-  wide_apng_fixture = extra_formats[26]
-  hdr_delta_apng_fixture = extra_formats[31]
-
-
-  # Long APNGs exercise cursor scaling; the larger composited source tests
-  # partial-frame blending and disposal behavior with realistic pixel regions.
-  apng_perf_fixtures = custom_target(
-    'APNG decoder scaling fixtures',
-    input: 'support/make_apng_benchmarks.py',
-    output: [
-      'animation-10.apng', 'animation-50.apng', 'animation-100.apng',
-      'animation-composite.apng',
-    ],
-    command: [python, '@INPUT@', '@OUTPUT@'],
-  )
-
-  worker_env = environment(
-    {'MAJORIS_IMAGE_WORKER': worker.full_path(), 'G_DEBUG': 'fatal-criticals'},
-  )
-
-  subdir('unit')
-  # Integration tests also use the fault-injection executable.
-  subdir('security')
-  subdir('integration')
-  subdir('benchmarks')
-endif
+# Independent test-only encoder for indexed JPEG XL animation fidelity.
+jxl_animation_generator = executable('make-jxl-animation', 'support/make_jxl_animation.c',
+  dependencies: jxl_dep)
+test('Indexed images and animation fidelity', python,
+  args: isolated_runner + [python.full_path()] + files('unit/test_sequence_worker.py') +
+    [decode_worker, fixture_root, jxl_animation_generator],
+  suite: 'unit', timeout: 180)
+test('Worker resource and performance qualification', python,
+  args: isolated_runner + [python.full_path()] + files('unit/test_resource_worker.py') +
+    [decode_worker, fixture_root], suite: 'unit', timeout: 75)

@@ -1,0 +1,17 @@
+Run JPEG gain-map reconstruction on the calling thread. Majoris Image's
+isolated worker has a single-task process limit. Keep the upstream gain
+algorithm and existing CPU thread selection for encoder paths.
+
+--- a/lib/src/jpegr.cpp
++++ b/lib/src/jpegr.cpp
+@@ -1815,5 +1815,2 @@
+-  const int threads = (std::min)(GetCPUCoreCount(), 4u);
+-  std::vector<std::thread> workers;
+-  for (int th = 0; th < threads - 1; th++) {
+-    workers.push_back(std::thread(applyRecMap));
+-  }
++  // Run gain reconstruction within the decoder sandbox's single-task budget.
++  const int threads = 1;
+@@ -1827,2 +1824,1 @@
+   applyRecMap();
+-  std::for_each(workers.begin(), workers.end(), [](std::thread& t) { t.join(); });

@@ -1,0 +1,3 @@
+usr/lib/*/libmajoris-image.so.0
+usr/lib/*/libmajoris-image.so.0.*
+usr/libexec/majoris-image-decode

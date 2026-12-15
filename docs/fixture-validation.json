@@ -1,0 +1,2413 @@
+{
+  "version": 1,
+  "catalog_sha256": "81c63b0db744df048c37c4415858d05ea0cdad6f7f4a05718ce789fa160d964b",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "results": [
+    {
+      "id": "jpeg-baseline",
+      "image_sha256": "41a89754c51d00236f0f92af12f7d0cf57d1306ce1fb9cd2a261d2de58287515",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "JPEG",
+        "orientation": 1,
+        "has_alpha": false,
+        "bit_depth": 8
+      },
+      "max_error": 1,
+      "mean_error": 0.125,
+      "layout": "RGBA8",
+      "actual_sha256": "aca17b05a416e9af961668f543d41eaabe1e285634e154502077d738bf6d3e7d"
+    },
+    {
+      "id": "jpeg-progressive",
+      "image_sha256": "79f47c5310ffd8b94d3f0aea84368cf66061e2c512fad8b1b005c74710f6ba58",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "JPEG",
+        "orientation": 1,
+        "has_alpha": false,
+        "bit_depth": 8
+      },
+      "max_error": 1,
+      "mean_error": 0.125,
+      "layout": "RGBA8",
+      "actual_sha256": "aca17b05a416e9af961668f543d41eaabe1e285634e154502077d738bf6d3e7d"
+    },
+    {
+      "id": "jpeg-grayscale",
+      "image_sha256": "e4d1e7992d6b51524cf743a30d94a3fa4f5dbf67e10d4eab662bec0dc6211271",
+      "reference_sha256": "596605d7d540c5a9e05288809aaf271b5c546f847740717002ee6c0dee509ded",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "JPEG",
+        "orientation": 1,
+        "has_alpha": false,
+        "bit_depth": 8
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "596605d7d540c5a9e05288809aaf271b5c546f847740717002ee6c0dee509ded"
+    },
+    {
+      "id": "jpeg-orientation",
+      "image_sha256": "5d34cdd4d8027d8d980481879d3ec0c403711674651da23d24ecea01f01b2a21",
+      "reference_sha256": "90fd3e739d18a96a83304915e71d9dfd5ba3eb26ed69b1ff5e3df9e836d6d4d8",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "JPEG",
+        "orientation": 6,
+        "has_alpha": false,
+        "bit_depth": 8
+      },
+      "max_error": 1,
+      "mean_error": 0.125,
+      "layout": "RGBA8",
+      "actual_sha256": "e9c1fcdd13ec33be78f938c37471c8553ac957e942ada3fd16c014fc35293968"
+    },
+    {
+      "id": "jpeg-cmyk",
+      "image_sha256": "b5b8d8619f31aab5859afd0ea9f645be69a7ea0e286139473d4849c148aa89d8",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "JPEG",
+        "orientation": 1,
+        "has_alpha": false,
+        "bit_depth": 8
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "png-rgb",
+      "image_sha256": "fa0892b57b768a618efb5a83aab9ab2877598915456741138321b342652f71e1",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": false,
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "png-alpha",
+      "image_sha256": "f8b5591a7a4055a845e65fd2c7e58d3db054e89f0254340784bf75a009e1c2aa",
+      "reference_sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": true,
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178"
+    },
+    {
+      "id": "png-indexed",
+      "image_sha256": "6f4f99866ca72ac7c72a1fe2b966c0722f4a0f4337817cd2a21f15fe790aee4e",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 2,
+        "has_alpha": false,
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "png-icc",
+      "image_sha256": "5103a7001e0dd10d7bb257d4849e31d944841d778c66c6202a22ba332ba55248",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": false,
+        "orientation": 1,
+        "icc_sha256": "ae65bf2f1ebe79871b56c465bba4f70e76090db10d587e1ce4498f8250cc05a9"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "png-sdr16",
+      "image_sha256": "d3a68ffda9a44c2677726e44ddc6f2c6e7a59e450ca64c8f4d4c2be28dcb377e",
+      "reference_sha256": "12ffbc134e37a306e42a8d31c83053e37b5171cb58dff39fa5323f460a26334a",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "OpenCV",
+        "version": "4.13.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 16,
+        "has_alpha": false,
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA16LE",
+      "actual_sha256": "12ffbc134e37a306e42a8d31c83053e37b5171cb58dff39fa5323f460a26334a"
+    },
+    {
+      "id": "png-hlg16",
+      "image_sha256": "e9f9c40746c98e388c1f8814c036a47341f863934aeb606579c7de5fd2f7888b",
+      "reference_sha256": "12ffbc134e37a306e42a8d31c83053e37b5171cb58dff39fa5323f460a26334a",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "OpenCV",
+        "version": "4.13.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 16,
+        "has_alpha": false,
+        "transfer": "HLG",
+        "dynamic_range": "HDR",
+        "cicp": [
+          9,
+          18,
+          0,
+          1
+        ],
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA16LE",
+      "actual_sha256": "12ffbc134e37a306e42a8d31c83053e37b5171cb58dff39fa5323f460a26334a"
+    },
+    {
+      "id": "png-pq16",
+      "image_sha256": "df700c13a97f706faba4af18fa22b4f349b52db237660a12ddcc56773967c349",
+      "reference_sha256": "d4924b6c8d53b4ea9e81ea907c824c19078962e963d9e6eb48b7c4d508f7355e",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "OpenCV",
+        "version": "4.13.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 16,
+        "has_alpha": false,
+        "transfer": "PQ",
+        "dynamic_range": "HDR",
+        "cicp": [
+          9,
+          16,
+          0,
+          1
+        ],
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA16LE",
+      "actual_sha256": "d4924b6c8d53b4ea9e81ea907c824c19078962e963d9e6eb48b7c4d508f7355e"
+    },
+    {
+      "id": "apng-frames",
+      "image_sha256": "8eab97b904aff836248637ae47e4f4e010928b038b6885e0f4b77babce773a8c",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": false,
+        "orientation": 1,
+        "frame_count": 3,
+        "loop_count": 0
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "apng-frames",
+      "image_sha256": "8eab97b904aff836248637ae47e4f4e010928b038b6885e0f4b77babce773a8c",
+      "reference_sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35",
+      "image_index": 0,
+      "frame_index": 1,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": false,
+        "orientation": 1,
+        "frame_count": 3,
+        "loop_count": 0
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35"
+    },
+    {
+      "id": "apng-frames",
+      "image_sha256": "8eab97b904aff836248637ae47e4f4e010928b038b6885e0f4b77babce773a8c",
+      "reference_sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36",
+      "image_index": 0,
+      "frame_index": 2,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": false,
+        "orientation": 1,
+        "frame_count": 3,
+        "loop_count": 0
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36"
+    },
+    {
+      "id": "gif-frames",
+      "image_sha256": "56e1e38b6f0e6487d9961eea0ea96709bc1ed760094ad9f953dc0cd39a072a95",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "GIF",
+        "orientation": 1,
+        "has_alpha": false,
+        "frame_count": 3,
+        "loop_count": 0
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "gif-frames",
+      "image_sha256": "56e1e38b6f0e6487d9961eea0ea96709bc1ed760094ad9f953dc0cd39a072a95",
+      "reference_sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35",
+      "image_index": 0,
+      "frame_index": 1,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "GIF",
+        "orientation": 1,
+        "has_alpha": false,
+        "frame_count": 3,
+        "loop_count": 0
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35"
+    },
+    {
+      "id": "gif-frames",
+      "image_sha256": "56e1e38b6f0e6487d9961eea0ea96709bc1ed760094ad9f953dc0cd39a072a95",
+      "reference_sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36",
+      "image_index": 0,
+      "frame_index": 2,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "GIF",
+        "orientation": 1,
+        "has_alpha": false,
+        "frame_count": 3,
+        "loop_count": 0
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36"
+    },
+    {
+      "id": "webp-frames",
+      "image_sha256": "15585ae891fe9709134871f971fb31aa00669dd5eb87a45d9d877c3b2ca1779c",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "WebP",
+        "orientation": 1,
+        "has_alpha": false,
+        "frame_count": 3,
+        "loop_count": 0
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "webp-frames",
+      "image_sha256": "15585ae891fe9709134871f971fb31aa00669dd5eb87a45d9d877c3b2ca1779c",
+      "reference_sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35",
+      "image_index": 0,
+      "frame_index": 1,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "WebP",
+        "orientation": 1,
+        "has_alpha": false,
+        "frame_count": 3,
+        "loop_count": 0
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35"
+    },
+    {
+      "id": "webp-frames",
+      "image_sha256": "15585ae891fe9709134871f971fb31aa00669dd5eb87a45d9d877c3b2ca1779c",
+      "reference_sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36",
+      "image_index": 0,
+      "frame_index": 2,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "WebP",
+        "orientation": 1,
+        "has_alpha": false,
+        "frame_count": 3,
+        "loop_count": 0
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36"
+    },
+    {
+      "id": "tiff-rgb",
+      "image_sha256": "3b656673cfecda7fbb84438286f33aca1b2926ba2864c53c7792972452c6f569",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "TIFF",
+        "orientation": 1,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "image_count": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "tiff-pages",
+      "image_sha256": "cf805b1ea8ade1ded394dd809bd550c9e141f6b56dee1ea4a0c5adb953afc67e",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "TIFF",
+        "orientation": 1,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "image_count": 3
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "tiff-pages",
+      "image_sha256": "cf805b1ea8ade1ded394dd809bd550c9e141f6b56dee1ea4a0c5adb953afc67e",
+      "reference_sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35",
+      "image_index": 1,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "TIFF",
+        "orientation": 1,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "image_count": 3
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35"
+    },
+    {
+      "id": "tiff-pages",
+      "image_sha256": "cf805b1ea8ade1ded394dd809bd550c9e141f6b56dee1ea4a0c5adb953afc67e",
+      "reference_sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36",
+      "image_index": 2,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "TIFF",
+        "orientation": 1,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "image_count": 3
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36"
+    },
+    {
+      "id": "webp-lossless",
+      "image_sha256": "20b65dc813bc97efc7d4ebba5a90623b56188f2eed3dd64351c73ce88a3193de",
+      "reference_sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "WebP",
+        "orientation": 1,
+        "has_alpha": true
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178"
+    },
+    {
+      "id": "webp-lossy",
+      "image_sha256": "867a6fe9b38e2866ce8f0a81d48179deb53772daeba49c9085a46317985ca31f",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "WebP",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 124,
+      "mean_error": 3.419677734375,
+      "layout": "RGBA8",
+      "actual_sha256": "4fa6a64ed8b4054a15885256ee925dbab92300b14d49eab2306e42d6d135b003"
+    },
+    {
+      "id": "gif-static",
+      "image_sha256": "c4da98a203265541605377baf376fd28ac6d3ba3811128593b518e579c43dcb6",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "GIF",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "bmp-rgb",
+      "image_sha256": "18ba9972b366c3b875ee3095aa297803c16c07c33288add4215356b64619345f",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "BMP",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "bmp-indexed",
+      "image_sha256": "7153218149ce14eaab9577cf426496139df3db6d507f12f8c9f78740dc0169ea",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "BMP",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "qoi-rgb",
+      "image_sha256": "dee3ff65c81c99fc97a18966f638659828a196dfde422671cc97205b6acd1a0f",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "QOI",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "qoi-alpha",
+      "image_sha256": "0d81e147ec232a45eb69321753d61de53396f719170e84ab413ac7bbce54207a",
+      "reference_sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "QOI",
+        "orientation": 1,
+        "has_alpha": true
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178"
+    },
+    {
+      "id": "tga-rgb",
+      "image_sha256": "663668699ed74a16c2016b2cb2420fb80bae543c822112f4484d5d12027b422f",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "TGA",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "tga-rle-alpha",
+      "image_sha256": "4160076a3d109e1a2b899fc6024bb3005fd2d5314b1303ba2f72b131f75d3c8a",
+      "reference_sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "TGA",
+        "orientation": 1,
+        "has_alpha": true
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178"
+    },
+    {
+      "id": "ico-png",
+      "image_sha256": "1b931bc52ab9aa799b01b5624cb3018f6f3f8dae09b02c50e5605f01c06731ac",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "ICO",
+        "orientation": 1,
+        "has_alpha": true
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "icns-png",
+      "image_sha256": "8885274d1f4a837583e828607639337640ff8abbcf86e14265543cc9c2db9068",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "ICNS",
+        "orientation": 1,
+        "has_alpha": true
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "ultra-hdr-gain-map",
+      "image_sha256": "5980cba304b9ef35a354f23d7890404f5b693731d297f372a57d7ceca96491d5",
+      "reference_sha256": "e7c78a035bd7bb83ff35cf844665b259b0536bb7218aea41c24a78d24dd5879f",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "failed",
+      "decoder": {
+        "name": "ultrahdr_app",
+        "version": "not reported"
+      },
+      "error": "[Errno 2] No such file or directory: 'ultrahdr_app'"
+    },
+    {
+      "id": "avif-alpha",
+      "image_sha256": "bf67d396758780b25b41e0658d7358cdd131845943af738182857e0be00074b0",
+      "reference_sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "AVIF",
+        "orientation": 1,
+        "has_alpha": true,
+        "bit_depth": 8
+      },
+      "max_error": 1,
+      "mean_error": 0.25,
+      "layout": "RGBA8",
+      "actual_sha256": "851799702db24f29bd583f4a3c3147e40d56834e29dc4ba542074f3880ca1386"
+    },
+    {
+      "id": "avif-sdr",
+      "image_sha256": "f1a74a04facce3f481df9ebd17705cfe0515d3311d42900d84cdd10805f75929",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "AVIF",
+        "orientation": 1,
+        "has_alpha": false,
+        "bit_depth": 8
+      },
+      "max_error": 1,
+      "mean_error": 0.375,
+      "layout": "RGBA8",
+      "actual_sha256": "1ef48059c3f03f6c5cb02af6d2c57856127732d9ef3158831f6747e6d942392c"
+    },
+    {
+      "id": "heif-uncompressed",
+      "image_sha256": "9d68ee7ab3f83235bc883e7199bce6d25e69d7b9a9fee74b04b05b5b50c7c1e9",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "heif-dec",
+        "version": "1.19.8"
+      },
+      "metadata": {
+        "format": "HEIF",
+        "image_count": 1,
+        "bit_depth": 8,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "jxl-lossless",
+      "image_sha256": "4929c1303243cc0756816c620d9c855f5dfd3fcaa0d336ddcb0c81fc94168b2e",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "ffmpeg",
+        "version": "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers"
+      },
+      "metadata": {
+        "format": "JPEG XL"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "psd-composite",
+      "image_sha256": "773eb6bb76948f0296d2ecbb4bbf7bb0c27382b4eacbad4950d5113062364ac8",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "magick",
+        "version": "Version: ImageMagick 7.1.2-1 Q16-HDRI x86_64 23308 https://imagemagick.org"
+      },
+      "metadata": {
+        "format": "PSD"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "psb-composite",
+      "image_sha256": "ee0715de95fc89d494c27faf58ac3374c4d47ad8c28f98296952bead31440228",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "magick",
+        "version": "Version: ImageMagick 7.1.2-1 Q16-HDRI x86_64 23308 https://imagemagick.org"
+      },
+      "metadata": {
+        "format": "PSB"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "pfm-le",
+      "image_sha256": "2a0be7b9abdc9780e229ce7014d772741181e33a71f7339f54c348a8b5326c88",
+      "reference_sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "OpenCV",
+        "version": "4.13.0"
+      },
+      "metadata": {
+        "format": "PFM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBF32LE",
+      "actual_sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db"
+    },
+    {
+      "id": "pfm-be",
+      "image_sha256": "4701badee648859e74e9d8bf3272454221c7bb83ae6858f132d897622c08ea29",
+      "reference_sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "OpenCV",
+        "version": "4.13.0"
+      },
+      "metadata": {
+        "format": "PFM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBF32LE",
+      "actual_sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db"
+    },
+    {
+      "id": "exr-float",
+      "image_sha256": "db546401c37e7a3f4f2f9ca33faad5bd20edfa059618eb058e08242bb1acd165",
+      "reference_sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "OpenCV",
+        "version": "4.13.0"
+      },
+      "metadata": {
+        "format": "OpenEXR"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBF32LE",
+      "actual_sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db"
+    },
+    {
+      "id": "radiance-rgbe",
+      "image_sha256": "e21482490b741cf01d3de71f2b6268087b2b024059aa80b923838698d3aa7a9a",
+      "reference_sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "OpenCV",
+        "version": "4.13.0"
+      },
+      "metadata": {
+        "format": "Radiance HDR"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBF32LE",
+      "actual_sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db"
+    },
+    {
+      "id": "tiff-float",
+      "image_sha256": "2fa488c0dffa8de9d1f54325c4a590f8c3487eddd1861ff8075c6426aeb02450",
+      "reference_sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "tifffile",
+        "version": "2026.5.15"
+      },
+      "metadata": {
+        "format": "TIFF",
+        "orientation": 1,
+        "bit_depth": 32,
+        "has_alpha": false,
+        "image_count": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBF32LE",
+      "actual_sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db"
+    },
+    {
+      "id": "dds-rgba",
+      "image_sha256": "541b0f45e335953e7d1bffdd6aead0ca737b100b5c209ccd251969bf53c5ecab",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "DDS"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "dds-bc1",
+      "image_sha256": "15d01579e8f7910f668d1d31499c2bfe788eb80cea4428901117672b8106cdcb",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "DDS"
+      },
+      "max_error": 7,
+      "mean_error": 2.0,
+      "layout": "RGBA8",
+      "actual_sha256": "de0e7db65d93fa5a6537a1a897dc1ca1a8bd1fa609fc48a85f00bd82768c0efa"
+    },
+    {
+      "id": "ktx-rgba",
+      "image_sha256": "f243131d212130619f0f9a7a4d0bc49ae959a22466160ce7795f26ede65890e8",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "failed",
+      "decoder": {
+        "name": "ktx",
+        "version": "not reported"
+      },
+      "error": "[Errno 2] No such file or directory: 'ktx'"
+    },
+    {
+      "id": "ktx2-rgba",
+      "image_sha256": "ee7b1da0b614eac877663608be8e3f879b771ea6efe646ec3f5ccb72d3115c03",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "failed",
+      "decoder": {
+        "name": "ktx",
+        "version": "not reported"
+      },
+      "error": "[Errno 2] No such file or directory: 'ktx'"
+    },
+    {
+      "id": "astc-ldr",
+      "image_sha256": "29a2d89aabef9f69a2b10e742a6f9ab6951b1584c3aa3ac14b08aea27676315a",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "failed",
+      "decoder": {
+        "name": "astcenc",
+        "version": "not reported"
+      },
+      "error": "[Errno 2] No such file or directory: 'astcenc'"
+    },
+    {
+      "id": "astc-hdr",
+      "image_sha256": "2ecb723b49165fc500145dd5e27281a5cf54bd4adc3edcf7395d9c1532717d17",
+      "reference_sha256": "488e19f220fbfa9ca5d11bddf5fb92e336a8f7674a427902b6b206040f34ef90",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "failed",
+      "decoder": {
+        "name": "astcenc",
+        "version": "not reported"
+      },
+      "error": "[Errno 2] No such file or directory: 'astcenc'"
+    },
+    {
+      "id": "pbm-p1",
+      "image_sha256": "2213dfac488a42db551bf1192b4d955de2370cbc9571d71fbbbc617fe1b20d07",
+      "reference_sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PBM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c"
+    },
+    {
+      "id": "pbm-p4",
+      "image_sha256": "a108ce778c360a5c67e000dc455c942525c625ef8551f185180923d1cc7b216e",
+      "reference_sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PBM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c"
+    },
+    {
+      "id": "pgm-p2",
+      "image_sha256": "5ab8dfe7a6122f40b8d75e90c5d4ba96cc13adb1eec719fc0150b58890e269c2",
+      "reference_sha256": "596605d7d540c5a9e05288809aaf271b5c546f847740717002ee6c0dee509ded",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PGM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "596605d7d540c5a9e05288809aaf271b5c546f847740717002ee6c0dee509ded"
+    },
+    {
+      "id": "pgm-p5",
+      "image_sha256": "3457bda2a1f045144c1332d182e96f494464890c54ca469f2e590a5b5268c9bc",
+      "reference_sha256": "596605d7d540c5a9e05288809aaf271b5c546f847740717002ee6c0dee509ded",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PGM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "596605d7d540c5a9e05288809aaf271b5c546f847740717002ee6c0dee509ded"
+    },
+    {
+      "id": "ppm-p3",
+      "image_sha256": "479e2ab518a2f19197f886e94f7b416155be92184404c622db491101635df7c9",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PPM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "ppm-p6",
+      "image_sha256": "33baf438165cb9790ed985bf3c24eec4541a620b818848a98fc23dd6f12f7c48",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PPM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "pam-alpha",
+      "image_sha256": "638ee71eb29a31e5aefadbcf3d81bbb6a4291e67700c4676a61362bc6d6b27f8",
+      "reference_sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "magick",
+        "version": "Version: ImageMagick 7.1.2-1 Q16-HDRI x86_64 23308 https://imagemagick.org"
+      },
+      "metadata": {
+        "format": "PAM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178"
+    },
+    {
+      "id": "pcx-rgb",
+      "image_sha256": "321243e2ccfb51defd7ad6d0288354728f9d9a7aede2b71d9b775b5f0e92f210",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PCX",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "pcx-indexed",
+      "image_sha256": "9fae737919edab91082377b12abf8bad5ee7340def928ac0d98dfe7557cd5946",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PCX",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "xbm-mono",
+      "image_sha256": "de1a5df5b350c21600c3c0b74c98ab00f05476bcc8b2233610d444f685ba3dca",
+      "reference_sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "XBM",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c"
+    },
+    {
+      "id": "xpm-indexed",
+      "image_sha256": "9a2d41c767f21f537c0d1f3d723426ff5a2a2a132482df691c859390ffdbc12b",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "XPM",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "wbmp-mono",
+      "image_sha256": "aa12511da6fb92d36dce17e2639daa51ac7521f97095848b83ee1665fed73e6a",
+      "reference_sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "magick",
+        "version": "Version: ImageMagick 7.1.2-1 Q16-HDRI x86_64 23308 https://imagemagick.org"
+      },
+      "metadata": {
+        "format": "WBMP"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c"
+    },
+    {
+      "id": "farbfeld-alpha",
+      "image_sha256": "d2bbdb2654201f6cbffe2916edbfb1b36b7cb55cceed83140552da10eab98d65",
+      "reference_sha256": "695a18df3b76e5fda8175cd17147159018da5bc7629c22be5006022d91a8e517",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "magick",
+        "version": "Version: ImageMagick 7.1.2-1 Q16-HDRI x86_64 23308 https://imagemagick.org"
+      },
+      "metadata": {
+        "format": "Farbfeld"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA16LE",
+      "actual_sha256": "695a18df3b76e5fda8175cd17147159018da5bc7629c22be5006022d91a8e517"
+    },
+    {
+      "id": "jp2-lossless",
+      "image_sha256": "bec1b6f8922b93b3a2b6f4caef10849cb7ba934180bfbc85155170ef03677fc0",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "JPEG 2000"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "j2k-lossless",
+      "image_sha256": "dbe65bb57ddb1c7abf658a6ba4ba40e7b0297c33447ce40fe45868c876662e15",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "J2K"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "svg-rectangles",
+      "image_sha256": "44d1df1a37db21a0fb8c9b0414b4354c57adfe67d705b1396b08ba4a1f8337a7",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "magick",
+        "version": "Version: ImageMagick 7.1.2-1 Q16-HDRI x86_64 23308 https://imagemagick.org"
+      },
+      "metadata": {
+        "format": "SVG"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "svgz-rectangles",
+      "image_sha256": "9d7d4620762dc2b8a424d97c4bb0457574607acfc5fcb2113537de94f01029b9",
+      "reference_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "magick",
+        "version": "Version: ImageMagick 7.1.2-1 Q16-HDRI x86_64 23308 https://imagemagick.org"
+      },
+      "metadata": {
+        "format": "SVGZ"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+    },
+    {
+      "id": "raw-synthetic-dng",
+      "image_sha256": "fa7fcbb5bd8b7807f1c46ef941bdcc36856ed2ffa27535720703a32ab143cf7d",
+      "reference_sha256": "a7b2bda9f5237dc70c90c7882000d68ce605c11951a510bd06578004a78152ca",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "LibRaw",
+        "version": "0.21.4-Release"
+      },
+      "metadata": {
+        "format": "Camera RAW"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "a7b2bda9f5237dc70c90c7882000d68ce605c11951a510bd06578004a78152ca"
+    },
+    {
+      "id": "jpeg-orientation-odd",
+      "image_sha256": "3ce3e37ebc5347bc9fbef075c200432c16e4a63a2e78d74d31441cb215fffc79",
+      "reference_sha256": "8c4f8109834f5ae6b1e86fc490e9e0b94631a78e55060ef0d865584be9d903b7",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "JPEG",
+        "orientation": 6,
+        "has_alpha": false,
+        "bit_depth": 8
+      },
+      "max_error": 3,
+      "mean_error": 0.2669683257918552,
+      "layout": "RGBA8",
+      "actual_sha256": "1a1315335e435bb80f86f18be6c3e50432b0dc8096520891bf8c10897e1a896e"
+    },
+    {
+      "id": "png-gray-odd",
+      "image_sha256": "94a1e1aeacf2c9e110c44977c2abf56784e0948449b7bf11aeda3296fa8cef38",
+      "reference_sha256": "65aa12749015fa8ca5c7f1811d3edde007f92c27f8073ccbda0a98acd6a56ede",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": false,
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "65aa12749015fa8ca5c7f1811d3edde007f92c27f8073ccbda0a98acd6a56ede"
+    },
+    {
+      "id": "png-single-pixel",
+      "image_sha256": "b037037295780071b23f197299a2dc9a189570a91a8d3de5a63486fed545c40c",
+      "reference_sha256": "fa01a868121f34b88c021e9b08e4693751e109ee64a12aba00c174e829069806",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": false,
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "fa01a868121f34b88c021e9b08e4693751e109ee64a12aba00c174e829069806"
+    },
+    {
+      "id": "webp-alpha-odd",
+      "image_sha256": "72eca649cde712a1400e5995551952dcdc012ba028a1bc54723f043a4b4679fc",
+      "reference_sha256": "9dfe0e2170c1b957cdab4b544436c774280889a37b7093cb876bbb9bb0fea0fe",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "WebP",
+        "orientation": 1,
+        "has_alpha": true
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "9dfe0e2170c1b957cdab4b544436c774280889a37b7093cb876bbb9bb0fea0fe"
+    },
+    {
+      "id": "bmp-rgb-odd",
+      "image_sha256": "a3380fedf6267e3bfd06e870220c86f2389eb53b66a6588167c36b2a034ce173",
+      "reference_sha256": "b3734f014e712dfea50775ff4e7810a1fa4a7761c728b7d676e7650e0929c9a0",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "BMP",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "b3734f014e712dfea50775ff4e7810a1fa4a7761c728b7d676e7650e0929c9a0"
+    },
+    {
+      "id": "tga-gray",
+      "image_sha256": "a0f3f4c46e3e74bd47112520387241cdd4f31a571c8a66600890968f2b146446",
+      "reference_sha256": "65aa12749015fa8ca5c7f1811d3edde007f92c27f8073ccbda0a98acd6a56ede",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "TGA",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "65aa12749015fa8ca5c7f1811d3edde007f92c27f8073ccbda0a98acd6a56ede"
+    },
+    {
+      "id": "pcx-odd",
+      "image_sha256": "119c4adcb31f3b2f216939e6803b2b9b359b7e3e881f1ce5c3f6c9cdd1a2517f",
+      "reference_sha256": "b3734f014e712dfea50775ff4e7810a1fa4a7761c728b7d676e7650e0929c9a0",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PCX",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "b3734f014e712dfea50775ff4e7810a1fa4a7761c728b7d676e7650e0929c9a0"
+    },
+    {
+      "id": "xbm-odd",
+      "image_sha256": "a1fb3003776369a2e3ebba4a689448e3db66223e4b500c3676c016307b41e7de",
+      "reference_sha256": "4222999f17031fd22fe98fa9180ba974285cffa7d9be9d2f5f68f915ebd4cc5a",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "XBM",
+        "orientation": 1,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "4222999f17031fd22fe98fa9180ba974285cffa7d9be9d2f5f68f915ebd4cc5a"
+    },
+    {
+      "id": "pbm-odd",
+      "image_sha256": "8609cc4a1d8673c12dde1b569ac4a817b0f7792a63ee339c72499fb94a0729fe",
+      "reference_sha256": "4222999f17031fd22fe98fa9180ba974285cffa7d9be9d2f5f68f915ebd4cc5a",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PBM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "4222999f17031fd22fe98fa9180ba974285cffa7d9be9d2f5f68f915ebd4cc5a"
+    },
+    {
+      "id": "pgm-16",
+      "image_sha256": "528c16f4a72a3f25fbb20297c737117bbafbb0649bff1c21f8268bbabbd3a3f0",
+      "reference_sha256": "c9b3275ebe95c54ac6be1bad6794c125fa3517589fdc9cdd3a3478e28e00af94",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "OpenCV",
+        "version": "4.13.0"
+      },
+      "metadata": {
+        "format": "PGM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA16LE",
+      "actual_sha256": "c9b3275ebe95c54ac6be1bad6794c125fa3517589fdc9cdd3a3478e28e00af94"
+    },
+    {
+      "id": "ppm-16",
+      "image_sha256": "9b87f9e2fb5db7024e2b6ef438a7e7b55284b336382b84b62a1483ad1b8c535f",
+      "reference_sha256": "b5d1668e6e9f969d2cc0f0e81f201e6e8244abd7d8559bad0de05e0d6dddf3ec",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "OpenCV",
+        "version": "4.13.0"
+      },
+      "metadata": {
+        "format": "PPM"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA16LE",
+      "actual_sha256": "b5d1668e6e9f969d2cc0f0e81f201e6e8244abd7d8559bad0de05e0d6dddf3ec"
+    },
+    {
+      "id": "png-alpha16",
+      "image_sha256": "bcc2493ee6c33366e1c846e78193b29012bdbde97486a0072b13019ba88267bc",
+      "reference_sha256": "50efe75395f0c35bd3864ecf70a2ee6fd3fa3912b35d88dc9db2c7610561dbbf",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "OpenCV",
+        "version": "4.13.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 16,
+        "has_alpha": true,
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA16LE",
+      "actual_sha256": "50efe75395f0c35bd3864ecf70a2ee6fd3fa3912b35d88dc9db2c7610561dbbf"
+    },
+    {
+      "id": "tiff-tiled16",
+      "image_sha256": "cf40464cbf7d0748bad04b899f345cf3ddfe9c8b6c3a5f008e154d32e993773f",
+      "reference_sha256": "50efe75395f0c35bd3864ecf70a2ee6fd3fa3912b35d88dc9db2c7610561dbbf",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "tifffile",
+        "version": "2026.5.15"
+      },
+      "metadata": {
+        "format": "TIFF",
+        "orientation": 1,
+        "bit_depth": 16,
+        "has_alpha": true,
+        "image_count": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA16LE",
+      "actual_sha256": "50efe75395f0c35bd3864ecf70a2ee6fd3fa3912b35d88dc9db2c7610561dbbf"
+    },
+    {
+      "id": "gif-disposal",
+      "image_sha256": "0387dc498bd7af4aa4a38e86f76f2e5475ae3d292810d7b6d9174c195dc24ceb",
+      "reference_sha256": "8796c2b25d2017dc37611f47bf75dfed6e7ab1925af6687fc910175e20317c3f",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "GIF",
+        "orientation": 1,
+        "has_alpha": false,
+        "frame_count": 3,
+        "loop_count": 2
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "8796c2b25d2017dc37611f47bf75dfed6e7ab1925af6687fc910175e20317c3f"
+    },
+    {
+      "id": "gif-disposal",
+      "image_sha256": "0387dc498bd7af4aa4a38e86f76f2e5475ae3d292810d7b6d9174c195dc24ceb",
+      "reference_sha256": "24716888acb81a35933659afe60cdb1139b106288c67376c517233680eaf31d0",
+      "image_index": 0,
+      "frame_index": 1,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "GIF",
+        "orientation": 1,
+        "has_alpha": false,
+        "frame_count": 3,
+        "loop_count": 2
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "24716888acb81a35933659afe60cdb1139b106288c67376c517233680eaf31d0"
+    },
+    {
+      "id": "gif-disposal",
+      "image_sha256": "0387dc498bd7af4aa4a38e86f76f2e5475ae3d292810d7b6d9174c195dc24ceb",
+      "reference_sha256": "8c117ef92272e9661b334794ddb6e42ad101bdfddc2ba606ba09eb0e06c397a5",
+      "image_index": 0,
+      "frame_index": 2,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "GIF",
+        "orientation": 1,
+        "has_alpha": false,
+        "frame_count": 3,
+        "loop_count": 2
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "8c117ef92272e9661b334794ddb6e42ad101bdfddc2ba606ba09eb0e06c397a5"
+    },
+    {
+      "id": "ico-multiple",
+      "image_sha256": "3296c7878ba7f3f061e312fbac5dcbc0e2738481c9993a1ca913e60e7c33a01c",
+      "reference_sha256": "d9e29fe242dec586d94fd136e283df679bd6fbad2cc15c1727cf511a909b4c70",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "ICO",
+        "orientation": 1,
+        "has_alpha": true
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9e29fe242dec586d94fd136e283df679bd6fbad2cc15c1727cf511a909b4c70"
+    },
+    {
+      "id": "ico-multiple",
+      "image_sha256": "3296c7878ba7f3f061e312fbac5dcbc0e2738481c9993a1ca913e60e7c33a01c",
+      "reference_sha256": "d708e50449787e63d01d6a425d79b6f44e15b254f07073dcbdb83348ac0b8444",
+      "image_index": 1,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "ICO",
+        "orientation": 1,
+        "has_alpha": true
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d708e50449787e63d01d6a425d79b6f44e15b254f07073dcbdb83348ac0b8444"
+    },
+    {
+      "id": "icns-multiple",
+      "image_sha256": "98dac63c7fb4e1b1e61724d4ece9bd438f84c07ebb1efe5d2935ccd79a53b680",
+      "reference_sha256": "d9e29fe242dec586d94fd136e283df679bd6fbad2cc15c1727cf511a909b4c70",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "ICNS",
+        "orientation": 1,
+        "has_alpha": true
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d9e29fe242dec586d94fd136e283df679bd6fbad2cc15c1727cf511a909b4c70"
+    },
+    {
+      "id": "icns-multiple",
+      "image_sha256": "98dac63c7fb4e1b1e61724d4ece9bd438f84c07ebb1efe5d2935ccd79a53b680",
+      "reference_sha256": "d708e50449787e63d01d6a425d79b6f44e15b254f07073dcbdb83348ac0b8444",
+      "image_index": 1,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "ICNS",
+        "orientation": 1,
+        "has_alpha": true
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d708e50449787e63d01d6a425d79b6f44e15b254f07073dcbdb83348ac0b8444"
+    },
+    {
+      "id": "exr-half",
+      "image_sha256": "b3a83f6e257c146ad068fa5b6012f5deb3087e7f45329d74cf09ad7d1e299c3a",
+      "reference_sha256": "5e19cad6d858e4eb45b0ea0d2d30941b53be60f6fef62484cc3e807f2830f127",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "OpenCV",
+        "version": "4.13.0"
+      },
+      "metadata": {
+        "format": "OpenEXR"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBF32LE",
+      "actual_sha256": "5e19cad6d858e4eb45b0ea0d2d30941b53be60f6fef62484cc3e807f2830f127"
+    },
+    {
+      "id": "ktx-float",
+      "image_sha256": "1f15cb523fc8b626b16ed0fde33e1719762e6452bd06773deb4a8d43808b9c57",
+      "reference_sha256": "727db3f052ab2ae2b36fa6828b7cc38e4d584c850bdb51d02324ec714d28481b",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "failed",
+      "decoder": {
+        "name": "ktx",
+        "version": "not reported"
+      },
+      "error": "[Errno 2] No such file or directory: 'ktx'"
+    },
+    {
+      "id": "dds-float",
+      "image_sha256": "33d32e24618863f130f8e183aba1c1234c53c46752fbd1a3f519753587f8ea7f",
+      "reference_sha256": "727db3f052ab2ae2b36fa6828b7cc38e4d584c850bdb51d02324ec714d28481b",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Python struct (RGBA16F fixture)",
+        "version": "3.13.5"
+      },
+      "metadata": {
+        "format": "DDS",
+        "bit_depth": 16,
+        "has_alpha": true
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBAF32LE",
+      "actual_sha256": "727db3f052ab2ae2b36fa6828b7cc38e4d584c850bdb51d02324ec714d28481b"
+    },
+    {
+      "id": "avif-pq",
+      "image_sha256": "e8f82f6e33a88c8075083d0aa75551f0d0cbbede7dc3c64f0129cc256a15cfcd",
+      "reference_sha256": "b6c67d9764596b7141c7a8dd6dd7977aca8609ab6ea893bfc5ab08a95daad3c2",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "ffmpeg",
+        "version": "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers"
+      },
+      "metadata": {
+        "format": "AVIF",
+        "orientation": 1,
+        "has_alpha": false,
+        "bit_depth": 10,
+        "cicp": [
+          9,
+          16,
+          9,
+          1
+        ],
+        "transfer": "PQ",
+        "dynamic_range": "HDR"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA16LE",
+      "actual_sha256": "b6c67d9764596b7141c7a8dd6dd7977aca8609ab6ea893bfc5ab08a95daad3c2"
+    },
+    {
+      "id": "avif-hlg",
+      "image_sha256": "c1dd43fb9c847ec68e503d181ea0ad264218354b6ca6eee3566efcf500b9b36a",
+      "reference_sha256": "12ffbc134e37a306e42a8d31c83053e37b5171cb58dff39fa5323f460a26334a",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "ffmpeg",
+        "version": "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers"
+      },
+      "metadata": {
+        "format": "AVIF",
+        "orientation": 1,
+        "has_alpha": false,
+        "bit_depth": 10,
+        "cicp": [
+          9,
+          18,
+          9,
+          1
+        ],
+        "transfer": "HLG",
+        "dynamic_range": "HDR"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA16LE",
+      "actual_sha256": "12ffbc134e37a306e42a8d31c83053e37b5171cb58dff39fa5323f460a26334a"
+    },
+    {
+      "id": "jxl-hdr",
+      "image_sha256": "9c4b5cadf0332c4fe8dfd435f1f70649b66a292c536c27e8ece92341ff85068f",
+      "reference_sha256": "95b289753510637c32134bda207decda359eba7af7016fdb0df84283b90150fc",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "ffmpeg",
+        "version": "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers"
+      },
+      "metadata": {
+        "format": "JPEG XL",
+        "transfer": "linear"
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBF32LE",
+      "actual_sha256": "95b289753510637c32134bda207decda359eba7af7016fdb0df84283b90150fc"
+    },
+    {
+      "id": "png-display-p3",
+      "image_sha256": "9be36868b6f825700cdaa84f954cebd1a530c6ee05636e0a04dd34391583c368",
+      "reference_sha256": "c507fe06a30dcbd4ea77d33ef86d83a9c755ea5d7ea4a6127589ac21dca78b07",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": false,
+        "orientation": 1,
+        "icc_sha256": "b92f1bdb7a8e3a47f17b1fb8b21634587738f5f5aa91614e0021d45ad00dcb99",
+        "srgb_comparison": {
+          "max_error": 0.0,
+          "mean_error": 0.0,
+          "reference_sha256": "6f6b5a40ed2a04889154bb802b127567f8e624e4c54689f90ff113a52a662785"
+        }
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "c507fe06a30dcbd4ea77d33ef86d83a9c755ea5d7ea4a6127589ac21dca78b07"
+    },
+    {
+      "id": "png-adobe-rgb",
+      "image_sha256": "342446120cdad3bc3311d4bc3fd9f087b774f429b9837ae54e4c2539f357536b",
+      "reference_sha256": "c507fe06a30dcbd4ea77d33ef86d83a9c755ea5d7ea4a6127589ac21dca78b07",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": false,
+        "orientation": 1,
+        "icc_sha256": "22d232a22a1526610999785960d602c0040e0d5db24d7d0fd80064f227bedcea",
+        "srgb_comparison": {
+          "max_error": 0.0,
+          "mean_error": 0.0,
+          "reference_sha256": "bd1fcc7e1d679bff87fdae5359799bd5a360350cda7034c69344b01da8f88a34"
+        }
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "c507fe06a30dcbd4ea77d33ef86d83a9c755ea5d7ea4a6127589ac21dca78b07"
+    },
+    {
+      "id": "png-prophoto",
+      "image_sha256": "a2d92130ad8f1707a7e868e2cd7b9496acaa77f9218f835a2082a5ff1cc52b02",
+      "reference_sha256": "c507fe06a30dcbd4ea77d33ef86d83a9c755ea5d7ea4a6127589ac21dca78b07",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": false,
+        "orientation": 1,
+        "icc_sha256": "16bd86104145262696473ad4d83d8cd28983e6b25eebf10332455008d59c29c8",
+        "srgb_comparison": {
+          "max_error": 0.0,
+          "mean_error": 0.0,
+          "reference_sha256": "14b8f5ebec8d7afcd6660adc15c6abec2f2e74531b64b2dce44c5aaec3bcdcc8"
+        }
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "c507fe06a30dcbd4ea77d33ef86d83a9c755ea5d7ea4a6127589ac21dca78b07"
+    },
+    {
+      "id": "avif-animation",
+      "image_sha256": "b68a4435d3ef2dc53738456ca3a85d1967b111ff4325526e6840a7d92abbd7b4",
+      "reference_sha256": "4823601c8b0d600b56523212309347bb78d1c9570cae12f95941362988771b1f",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "failed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "error": "[Errno 2] No such file or directory: 'avifdec'"
+    },
+    {
+      "id": "avif-animation",
+      "image_sha256": "b68a4435d3ef2dc53738456ca3a85d1967b111ff4325526e6840a7d92abbd7b4",
+      "reference_sha256": "d1c4e07cb19fda3c9f3ac8212b59c1f604eff272470a1fa3cf7561a13169ff82",
+      "image_index": 0,
+      "frame_index": 1,
+      "status": "failed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "error": "[Errno 2] No such file or directory: 'avifdec'"
+    },
+    {
+      "id": "avif-animation",
+      "image_sha256": "b68a4435d3ef2dc53738456ca3a85d1967b111ff4325526e6840a7d92abbd7b4",
+      "reference_sha256": "c6acd127f1f993e8ea040c75dcd60083fd50e468f43ade29e427ce9bb1730234",
+      "image_index": 0,
+      "frame_index": 2,
+      "status": "failed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "error": "[Errno 2] No such file or directory: 'avifdec'"
+    },
+    {
+      "id": "heif-collection",
+      "image_sha256": "f9bddd86b6bfd219ac91cdb91e7f61beeb9ce8ad1b72b5756e4f2b589658c5fd",
+      "reference_sha256": "4823601c8b0d600b56523212309347bb78d1c9570cae12f95941362988771b1f",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "heif-dec",
+        "version": "1.19.8"
+      },
+      "metadata": {
+        "format": "HEIF",
+        "image_count": 2,
+        "bit_depth": 8,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "4823601c8b0d600b56523212309347bb78d1c9570cae12f95941362988771b1f"
+    },
+    {
+      "id": "heif-collection",
+      "image_sha256": "f9bddd86b6bfd219ac91cdb91e7f61beeb9ce8ad1b72b5756e4f2b589658c5fd",
+      "reference_sha256": "d1c4e07cb19fda3c9f3ac8212b59c1f604eff272470a1fa3cf7561a13169ff82",
+      "image_index": 1,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "heif-dec",
+        "version": "1.19.8"
+      },
+      "metadata": {
+        "format": "HEIF",
+        "image_count": 2,
+        "bit_depth": 8,
+        "has_alpha": false
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "d1c4e07cb19fda3c9f3ac8212b59c1f604eff272470a1fa3cf7561a13169ff82"
+    },
+    {
+      "id": "psd-layered",
+      "image_sha256": "180f4c3f39ad2e38c9804883e5de818c099567869c7846ae3b3138edb87d679f",
+      "reference_sha256": "244f76ffacb4e09357e7d66a9bcdd7c032e55abff855058c4891123ba13573d6",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "magick",
+        "version": "Version: ImageMagick 7.1.2-1 Q16-HDRI x86_64 23308 https://imagemagick.org"
+      },
+      "metadata": {
+        "format": "PSD",
+        "layer_count": 2
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "244f76ffacb4e09357e7d66a9bcdd7c032e55abff855058c4891123ba13573d6"
+    },
+    {
+      "id": "psb-layered",
+      "image_sha256": "e4c4f16695a9e7d850171eeedd99e040af48738fd12bb3e9a86463cfe092648e",
+      "reference_sha256": "244f76ffacb4e09357e7d66a9bcdd7c032e55abff855058c4891123ba13573d6",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "magick",
+        "version": "Version: ImageMagick 7.1.2-1 Q16-HDRI x86_64 23308 https://imagemagick.org"
+      },
+      "metadata": {
+        "format": "PSB",
+        "layer_count": 2
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "244f76ffacb4e09357e7d66a9bcdd7c032e55abff855058c4891123ba13573d6"
+    },
+    {
+      "id": "dds-bc3-alpha",
+      "image_sha256": "f6e77a7a1e15f2cb38d17298f7ee73f8988977a159b4e33990e53998d551ed81",
+      "reference_sha256": "34a4e62bfdf0aecda8cf25be7ece8418f0cd00fe1df02b8bc7f77d00985ddff8",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "DDS",
+        "compression": "BC3"
+      },
+      "max_error": 7,
+      "mean_error": 2.25,
+      "layout": "RGBA8",
+      "actual_sha256": "b3253c2bbf9b11620134965acbee4c4ce2015600243edd736ddcfcdc10d8d21f"
+    },
+    {
+      "id": "ktx-mipmaps",
+      "image_sha256": "5a4e73e858e1b8fd3a2f46cdda1a53752dff453d5af1c634eeddbbc38aead6ce",
+      "reference_sha256": "34a4e62bfdf0aecda8cf25be7ece8418f0cd00fe1df02b8bc7f77d00985ddff8",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "failed",
+      "decoder": {
+        "name": "ktx",
+        "version": "not reported"
+      },
+      "error": "[Errno 2] No such file or directory: 'ktx'"
+    },
+    {
+      "id": "ktx-mipmaps",
+      "image_sha256": "5a4e73e858e1b8fd3a2f46cdda1a53752dff453d5af1c634eeddbbc38aead6ce",
+      "reference_sha256": "e42abb42ff7279f12ab340fc8e6b3ad1ecebe464baf77325aee76e425464d8c8",
+      "image_index": 1,
+      "frame_index": 0,
+      "status": "failed",
+      "decoder": {
+        "name": "ktx",
+        "version": "not reported"
+      },
+      "error": "[Errno 2] No such file or directory: 'ktx'"
+    },
+    {
+      "id": "ktx2-zlib",
+      "image_sha256": "9169bc8e385f53addddc80af1aaeb5e698b054a2fe0a3e69be99b4f4b5b29241",
+      "reference_sha256": "34a4e62bfdf0aecda8cf25be7ece8418f0cd00fe1df02b8bc7f77d00985ddff8",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "failed",
+      "decoder": {
+        "name": "ktx",
+        "version": "not reported"
+      },
+      "error": "[Errno 2] No such file or directory: 'ktx'"
+    },
+    {
+      "id": "png-interlaced",
+      "image_sha256": "97b74d77c1e2f0f507293b2e0ba2168b45207aaad16b09b80b16b3677b8f444b",
+      "reference_sha256": "c1b8d34f049c7e38e8e1fa4d7ee8d4ba4bc691cc8cd263ba611f625a42643aa1",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "interlace_method": 1,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "c1b8d34f049c7e38e8e1fa4d7ee8d4ba4bc691cc8cd263ba611f625a42643aa1"
+    },
+    {
+      "id": "pngsuite-basn0g01",
+      "image_sha256": "c23c1848002082e128f533dc3c24a49fc57329293cc1468cc9dc36339b1abcac",
+      "reference_sha256": "661985e83f94a569510ded43e65edb11f4ced1121c611209f7abe9a9c40c71a8",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 1,
+        "has_alpha": false,
+        "transfer": "linear",
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "661985e83f94a569510ded43e65edb11f4ced1121c611209f7abe9a9c40c71a8"
+    },
+    {
+      "id": "pngsuite-basn3p04",
+      "image_sha256": "96e34367290e1776aa4b5971272d6df136cf530baced82c63569b56adc021b16",
+      "reference_sha256": "a7abc212cf1a44c85df377773f3722dc118f0c4159df89fdac2dfe6911abe378",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 4,
+        "has_alpha": false,
+        "transfer": "linear",
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "a7abc212cf1a44c85df377773f3722dc118f0c4159df89fdac2dfe6911abe378"
+    },
+    {
+      "id": "pngsuite-basn6a08",
+      "image_sha256": "756a03364c02e3c9f85d6f4029eb3cef2488c081dc537d46e102bebcb9e02732",
+      "reference_sha256": "2eb6a2cb3166e9c188add371157e9f81caa18fdf34d218844ed930b53b7431d2",
+      "image_index": 0,
+      "frame_index": 0,
+      "status": "passed",
+      "decoder": {
+        "name": "Pillow",
+        "version": "12.3.0"
+      },
+      "metadata": {
+        "format": "PNG",
+        "bit_depth": 8,
+        "has_alpha": true,
+        "transfer": "linear",
+        "orientation": 1
+      },
+      "max_error": 0.0,
+      "mean_error": 0.0,
+      "layout": "RGBA8",
+      "actual_sha256": "2eb6a2cb3166e9c188add371157e9f81caa18fdf34d218844ed930b53b7431d2"
+    }
+  ]
+}

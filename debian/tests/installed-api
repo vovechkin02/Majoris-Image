@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+multiarch=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
+xvfb-run -a python3 -B tests/release/check_qualification.py \
+    --installed-prefix /usr --libdir "lib/$multiarch" --foundation-only

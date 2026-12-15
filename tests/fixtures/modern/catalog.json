@@ -1,0 +1,298 @@
+{
+  "cases": [
+    {
+      "id": "jxl-alpha16",
+      "format": "JPEG XL",
+      "variant": "16-bit straight alpha",
+      "source": "generated",
+      "generator": "FFmpeg libjxl",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 16,
+        "height_px": 8,
+        "bit_depth": 16,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jxl-alpha16-0.bin",
+            "size": 1024,
+            "sha256": "3bd8add15a7b9ccc071a4e398fe3744d2344f2ff36af11edff6eb9176229932e"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 16,
+          "height_px": 8,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/jxl-alpha16.jxl",
+        "size": 1085,
+        "sha256": "ef18c52295359f8dc606e733b24f189d9bf0e0e4e4484305f6442f5156653fdd"
+      }
+    },
+    {
+      "id": "jxl-lossy",
+      "format": "JPEG XL",
+      "variant": "lossy XYB SDR",
+      "source": "generated",
+      "generator": "FFmpeg libjxl",
+      "reference_basis": "FFmpeg decoded pixels",
+      "expected": {
+        "width_px": 16,
+        "height_px": 8,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jxl-lossy-0.bin",
+            "size": 512,
+            "sha256": "8642a1074cd324d5b564ada82d80d9993661ab5ec6bf1b23c2a69680679170df"
+          },
+          "layout": "RGBA8",
+          "width_px": 16,
+          "height_px": 8,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 2,
+          "mean_error": 0.5
+        }
+      ],
+      "image": {
+        "path": "images/jxl-lossy.jxl",
+        "size": 110,
+        "sha256": "ef325eebb3082095496cf65807a644ca1775b323bc77cd5a2ca1e37b3d336c7c"
+      }
+    },
+    {
+      "id": "jxl-pq",
+      "format": "JPEG XL",
+      "variant": "PQ 16-bit integer",
+      "source": "generated",
+      "generator": "FFmpeg libjxl",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 16,
+        "height_px": 8,
+        "bit_depth": 16,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "BT.2020",
+        "transfer": "PQ",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jxl-pq-0.bin",
+            "size": 1024,
+            "sha256": "46ebc96a9923afa3555432b0e336f648d4ee777d552d9bf725ebfecf101f9dd8"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 16,
+          "height_px": 8,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 2,
+          "mean_error": 0.5
+        }
+      ],
+      "image": {
+        "path": "images/jxl-pq.jxl",
+        "size": 140,
+        "sha256": "c159fb35a534c355143405c88c1accd758c9f5658b52cd66f9f81df754063718"
+      }
+    },
+    {
+      "id": "jxl-hlg",
+      "format": "JPEG XL",
+      "variant": "HLG 16-bit integer",
+      "source": "generated",
+      "generator": "FFmpeg libjxl",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 16,
+        "height_px": 8,
+        "bit_depth": 16,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "BT.2020",
+        "transfer": "HLG",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jxl-hlg-0.bin",
+            "size": 1024,
+            "sha256": "46ebc96a9923afa3555432b0e336f648d4ee777d552d9bf725ebfecf101f9dd8"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 16,
+          "height_px": 8,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 2,
+          "mean_error": 0.5
+        }
+      ],
+      "image": {
+        "path": "images/jxl-hlg.jxl",
+        "size": 141,
+        "sha256": "284e96dc619dbc9d940c3bfbc1e83e35213b863ee082bb6d24ef614a929a0abe"
+      }
+    },
+    {
+      "id": "heif-alpha",
+      "format": "HEIF",
+      "variant": "nonsquare uncompressed alpha",
+      "source": "generated",
+      "generator": "libheif",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 16,
+        "height_px": 8,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/heif-alpha-0.bin",
+            "size": 512,
+            "sha256": "a1ee36f4c5787d7d758ed018b3f8ab0bd0515863a91f4c48629c6437153ef9e9"
+          },
+          "layout": "RGBA8",
+          "width_px": 16,
+          "height_px": 8,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/heif-alpha.heif",
+        "size": 782,
+        "sha256": "7df9f96a888932a43fbb8879ce890202509145639f7df496e0ea5ce6947421d1"
+      }
+    },
+    {
+      "id": "exr-tiled-window",
+      "format": "OpenEXR",
+      "variant": "tiled half Y/A, negative offset and transparent padding",
+      "source": "generated",
+      "generator": "Specification-based test-only EXR",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 4,
+        "height_px": 3,
+        "bit_depth": 16,
+        "has_alpha": true,
+        "dynamic_range": "HDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/exr-tiled-window-0.bin",
+            "size": 192,
+            "sha256": "9c1bd6e7ebe59e0725ec98923e8bd5bda7c2ca884c0733a42163f0f7f22fd9cd"
+          },
+          "layout": "RGBAF32LE",
+          "width_px": 4,
+          "height_px": 3,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/exr-tiled-window.exr",
+        "size": 359,
+        "sha256": "ecbf6d4e93c49297c1424070deb8b6a14b589aa9d3bacef7fba18447bba7a64d"
+      }
+    },
+    {
+      "id": "ultra-hdr-oriented",
+      "format": "Ultra HDR JPEG",
+      "variant": "nonsquare EXIF orientation 6",
+      "source": "generated",
+      "generator": "Test-only Ultra HDR MPF",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 64,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "gain map to linear at 4x headroom",
+        "orientation": 6,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ultra-hdr-oriented-0.bin",
+            "size": 24576,
+            "sha256": "c546b48e4f83b8af65f3f8325a3cef16939a9498a5f8361003944ad5e33f3c00"
+          },
+          "layout": "RGBF32LE",
+          "width_px": 32,
+          "height_px": 64,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0.03,
+          "mean_error": 0.03
+        }
+      ],
+      "image": {
+        "path": "images/ultra-hdr-oriented.jpg",
+        "size": 2249,
+        "sha256": "aea927d53349504a875e386ad4299f8fe56e943bb87b7fcf23c584f65ecb3120"
+      }
+    }
+  ]
+}

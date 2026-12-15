@@ -1,0 +1,4569 @@
+{
+  "version": 1,
+  "formats": [
+    "JPEG",
+    "PNG",
+    "TIFF",
+    "WebP",
+    "GIF",
+    "BMP",
+    "QOI",
+    "TGA",
+    "ICO",
+    "ICNS",
+    "Ultra HDR JPEG",
+    "AVIF",
+    "HEIF",
+    "JPEG XL",
+    "OpenEXR",
+    "Radiance HDR",
+    "PFM",
+    "DDS",
+    "KTX",
+    "KTX2",
+    "ASTC",
+    "PBM",
+    "PGM",
+    "PPM",
+    "PAM",
+    "PCX",
+    "XBM",
+    "XPM",
+    "WBMP",
+    "Farbfeld",
+    "JPEG 2000",
+    "J2K",
+    "PSD",
+    "PSB",
+    "SVG",
+    "SVGZ",
+    "Camera RAW"
+  ],
+  "cases": [
+    {
+      "id": "jpeg-baseline",
+      "format": "JPEG",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/jpeg-baseline.jpg",
+        "size": 711,
+        "sha256": "41a89754c51d00236f0f92af12f7d0cf57d1306ce1fb9cd2a261d2de58287515"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jpeg-baseline-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 6,
+          "mean_error": 1.5
+        }
+      ]
+    },
+    {
+      "id": "jpeg-progressive",
+      "format": "JPEG",
+      "variant": "progressive",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/jpeg-progressive.jpg",
+        "size": 565,
+        "sha256": "79f47c5310ffd8b94d3f0aea84368cf66061e2c512fad8b1b005c74710f6ba58"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jpeg-progressive-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 6,
+          "mean_error": 1.5
+        }
+      ]
+    },
+    {
+      "id": "jpeg-grayscale",
+      "format": "JPEG",
+      "variant": "grayscale",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/jpeg-grayscale.jpg",
+        "size": 507,
+        "sha256": "e4d1e7992d6b51524cf743a30d94a3fa4f5dbf67e10d4eab662bec0dc6211271"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jpeg-grayscale-0.bin",
+            "size": 4096,
+            "sha256": "596605d7d540c5a9e05288809aaf271b5c546f847740717002ee6c0dee509ded"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 3,
+          "mean_error": 1
+        }
+      ]
+    },
+    {
+      "id": "jpeg-orientation",
+      "format": "JPEG",
+      "variant": "EXIF orientation 6 applied",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 6,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/jpeg-orientation.jpg",
+        "size": 747,
+        "sha256": "5d34cdd4d8027d8d980481879d3ec0c403711674651da23d24ecea01f01b2a21"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jpeg-orientation-0.bin",
+            "size": 4096,
+            "sha256": "90fd3e739d18a96a83304915e71d9dfd5ba3eb26ed69b1ff5e3df9e836d6d4d8"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 6,
+          "mean_error": 1.5
+        }
+      ]
+    },
+    {
+      "id": "jpeg-cmyk",
+      "format": "JPEG",
+      "variant": "CMYK",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/jpeg-cmyk.jpg",
+        "size": 448,
+        "sha256": "b5b8d8619f31aab5859afd0ea9f645be69a7ea0e286139473d4849c148aa89d8"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jpeg-cmyk-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 6,
+          "mean_error": 1.5
+        }
+      ]
+    },
+    {
+      "id": "png-rgb",
+      "format": "PNG",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/png-rgb.png",
+        "size": 122,
+        "sha256": "fa0892b57b768a618efb5a83aab9ab2877598915456741138321b342652f71e1"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-rgb-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "png-alpha",
+      "format": "PNG",
+      "variant": "alpha ramp",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/png-alpha.png",
+        "size": 137,
+        "sha256": "f8b5591a7a4055a845e65fd2c7e58d3db054e89f0254340784bf75a009e1c2aa"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-alpha-0.bin",
+            "size": 4096,
+            "sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "png-indexed",
+      "format": "PNG",
+      "variant": "indexed",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 2,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/png-indexed.png",
+        "size": 115,
+        "sha256": "6f4f99866ca72ac7c72a1fe2b966c0722f4a0f4337817cd2a21f15fe790aee4e"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-indexed-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "png-icc",
+      "format": "PNG",
+      "variant": "embedded sRGB ICC",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": [],
+        "icc_sha256": "ae65bf2f1ebe79871b56c465bba4f70e76090db10d587e1ce4498f8250cc05a9"
+      },
+      "image": {
+        "path": "images/png-icc.png",
+        "size": 507,
+        "sha256": "5103a7001e0dd10d7bb257d4849e31d944841d778c66c6202a22ba332ba55248"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-icc-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "png-sdr16",
+      "format": "PNG",
+      "variant": "16-bit SDR",
+      "source": "generated",
+      "generator": "Python PNG chunk generator",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 16,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/png-sdr16.png",
+        "size": 211,
+        "sha256": "d3a68ffda9a44c2677726e44ddc6f2c6e7a59e450ca64c8f4d4c2be28dcb377e"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-sdr16-0.bin",
+            "size": 8192,
+            "sha256": "12ffbc134e37a306e42a8d31c83053e37b5171cb58dff39fa5323f460a26334a"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "png-hlg16",
+      "format": "PNG",
+      "variant": "16-bit HDR",
+      "source": "generated",
+      "generator": "Python PNG chunk generator",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 16,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "BT.2020",
+        "transfer": "HLG",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": [],
+        "cicp": [
+          9,
+          18,
+          0,
+          1
+        ]
+      },
+      "image": {
+        "path": "images/png-hlg16.png",
+        "size": 214,
+        "sha256": "e9f9c40746c98e388c1f8814c036a47341f863934aeb606579c7de5fd2f7888b"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-hlg16-0.bin",
+            "size": 8192,
+            "sha256": "12ffbc134e37a306e42a8d31c83053e37b5171cb58dff39fa5323f460a26334a"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "png-pq16",
+      "format": "PNG",
+      "variant": "16-bit HDR",
+      "source": "generated",
+      "generator": "Python PNG chunk generator",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 16,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "BT.2020",
+        "transfer": "PQ",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": [],
+        "cicp": [
+          9,
+          16,
+          0,
+          1
+        ]
+      },
+      "image": {
+        "path": "images/png-pq16.png",
+        "size": 158,
+        "sha256": "df700c13a97f706faba4af18fa22b4f349b52db237660a12ddcc56773967c349"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-pq16-0.bin",
+            "size": 8192,
+            "sha256": "d4924b6c8d53b4ea9e81ea907c824c19078962e963d9e6eb48b7c4d508f7355e"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "apng-frames",
+      "format": "PNG",
+      "variant": "three composited frames",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 3,
+        "image_count": 1,
+        "frame_durations_ms": [
+          100,
+          200,
+          300
+        ],
+        "loop_count": 0
+      },
+      "image": {
+        "path": "images/apng-frames.png",
+        "size": 414,
+        "sha256": "8eab97b904aff836248637ae47e4f4e010928b038b6885e0f4b77babce773a8c"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/apng-frames-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/apng-frames-1.bin",
+            "size": 4096,
+            "sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 1,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/apng-frames-2.bin",
+            "size": 4096,
+            "sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 2,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "gif-frames",
+      "format": "GIF",
+      "variant": "three composited frames",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 3,
+        "image_count": 1,
+        "frame_durations_ms": [
+          100,
+          200,
+          300
+        ],
+        "loop_count": 0
+      },
+      "image": {
+        "path": "images/gif-frames.gif",
+        "size": 558,
+        "sha256": "56e1e38b6f0e6487d9961eea0ea96709bc1ed760094ad9f953dc0cd39a072a95"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/gif-frames-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/gif-frames-1.bin",
+            "size": 4096,
+            "sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 1,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/gif-frames-2.bin",
+            "size": 4096,
+            "sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 2,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "webp-frames",
+      "format": "WebP",
+      "variant": "three composited frames",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 3,
+        "image_count": 1,
+        "frame_durations_ms": [
+          100,
+          200,
+          300
+        ],
+        "loop_count": 0
+      },
+      "image": {
+        "path": "images/webp-frames.webp",
+        "size": 302,
+        "sha256": "15585ae891fe9709134871f971fb31aa00669dd5eb87a45d9d877c3b2ca1779c"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/webp-frames-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/webp-frames-1.bin",
+            "size": 4096,
+            "sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 1,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/webp-frames-2.bin",
+            "size": 4096,
+            "sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 2,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "tiff-rgb",
+      "format": "TIFF",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/tiff-rgb.tiff",
+        "size": 3212,
+        "sha256": "3b656673cfecda7fbb84438286f33aca1b2926ba2864c53c7792972452c6f569"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/tiff-rgb-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "tiff-pages",
+      "format": "TIFF",
+      "variant": "three pages",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 3,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/tiff-pages.tiff",
+        "size": 9648,
+        "sha256": "cf805b1ea8ade1ded394dd809bd550c9e141f6b56dee1ea4a0c5adb953afc67e"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/tiff-pages-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/tiff-pages-1.bin",
+            "size": 4096,
+            "sha256": "f81504ada3bbf3c0c3299f05db283e1a5cc3d0b34741308c7ee0275ba4837c35"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 1,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/tiff-pages-2.bin",
+            "size": 4096,
+            "sha256": "bca640c47cfb94d0be831b9ebdfbb8bfd2f717044dd722e8d56b5f8ef1c0fa36"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 2,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "webp-lossless",
+      "format": "WebP",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/webp-lossless.webp",
+        "size": 90,
+        "sha256": "20b65dc813bc97efc7d4ebba5a90623b56188f2eed3dd64351c73ce88a3193de"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/webp-lossless-0.bin",
+            "size": 4096,
+            "sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "webp-lossy",
+      "format": "WebP",
+      "variant": "lossy",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/webp-lossy.webp",
+        "size": 120,
+        "sha256": "867a6fe9b38e2866ce8f0a81d48179deb53772daeba49c9085a46317985ca31f"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/webp-lossy-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 128,
+          "mean_error": 6
+        }
+      ]
+    },
+    {
+      "id": "gif-static",
+      "format": "GIF",
+      "variant": "static palette",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/gif-static.gif",
+        "size": 181,
+        "sha256": "c4da98a203265541605377baf376fd28ac6d3ba3811128593b518e579c43dcb6"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/gif-static-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "bmp-rgb",
+      "format": "BMP",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/bmp-rgb.bmp",
+        "size": 3126,
+        "sha256": "18ba9972b366c3b875ee3095aa297803c16c07c33288add4215356b64619345f"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/bmp-rgb-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "bmp-indexed",
+      "format": "BMP",
+      "variant": "indexed",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/bmp-indexed.bmp",
+        "size": 1094,
+        "sha256": "7153218149ce14eaab9577cf426496139df3db6d507f12f8c9f78740dc0169ea"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/bmp-indexed-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "qoi-rgb",
+      "format": "QOI",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python QOI literal encoder",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/qoi-rgb.qoi",
+        "size": 4118,
+        "sha256": "dee3ff65c81c99fc97a18966f638659828a196dfde422671cc97205b6acd1a0f"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/qoi-rgb-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "qoi-alpha",
+      "format": "QOI",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python QOI literal encoder",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/qoi-alpha.qoi",
+        "size": 5142,
+        "sha256": "0d81e147ec232a45eb69321753d61de53396f719170e84ab413ac7bbce54207a"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/qoi-alpha-0.bin",
+            "size": 4096,
+            "sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "tga-rgb",
+      "format": "TGA",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/tga-rgb.tga",
+        "size": 3116,
+        "sha256": "663668699ed74a16c2016b2cb2420fb80bae543c822112f4484d5d12027b422f"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/tga-rgb-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "tga-rle-alpha",
+      "format": "TGA",
+      "variant": "RLE alpha",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/tga-rle-alpha.tga",
+        "size": 4172,
+        "sha256": "4160076a3d109e1a2b899fc6024bb3005fd2d5314b1303ba2f72b131f75d3c8a"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/tga-rle-alpha-0.bin",
+            "size": 4096,
+            "sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "ico-png",
+      "format": "ICO",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/ico-png.ico",
+        "size": 148,
+        "sha256": "1b931bc52ab9aa799b01b5624cb3018f6f3f8dae09b02c50e5605f01c06731ac"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ico-png-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "icns-png",
+      "format": "ICNS",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python ICNS container with Pillow PNG",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/icns-png.icns",
+        "size": 142,
+        "sha256": "8885274d1f4a837583e828607639337640ff8abbcf86e14265543cc9c2db9068"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/icns-png-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "ultra-hdr-gain-map",
+      "format": "Ultra HDR JPEG",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python XMP/MPF with Pillow JPEG",
+      "reference_basis": "analytic reconstruction; independent comparison required",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "linear sRGB (assumed)",
+        "transfer": "gain map to linear at 4x headroom",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/ultra-hdr-gain-map.jpg",
+        "size": 2196,
+        "sha256": "5980cba304b9ef35a354f23d7890404f5b693731d297f372a57d7ceca96491d5"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ultra-hdr-gain-map-0.bin",
+            "size": 12288,
+            "sha256": "e7c78a035bd7bb83ff35cf844665b259b0536bb7218aea41c24a78d24dd5879f"
+          },
+          "layout": "RGBF32LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0.03,
+          "mean_error": 0.01
+        }
+      ]
+    },
+    {
+      "id": "avif-alpha",
+      "format": "AVIF",
+      "variant": "alpha",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/avif-alpha.avif",
+        "size": 570,
+        "sha256": "bf67d396758780b25b41e0658d7358cdd131845943af738182857e0be00074b0"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/avif-alpha-0.bin",
+            "size": 4096,
+            "sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 10,
+          "mean_error": 2
+        }
+      ]
+    },
+    {
+      "id": "avif-sdr",
+      "format": "AVIF",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/avif-sdr.avif",
+        "size": 347,
+        "sha256": "f1a74a04facce3f481df9ebd17705cfe0515d3311d42900d84cdd10805f75929"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/avif-sdr-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 10,
+          "mean_error": 2
+        }
+      ]
+    },
+    {
+      "id": "heif-uncompressed",
+      "format": "HEIF",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "heif-enc",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/heif-uncompressed.heif",
+        "size": 3342,
+        "sha256": "9d68ee7ab3f83235bc883e7199bce6d25e69d7b9a9fee74b04b05b5b50c7c1e9"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/heif-uncompressed-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "jxl-lossless",
+      "format": "JPEG XL",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "ffmpeg",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/jxl-lossless.jxl",
+        "size": 52,
+        "sha256": "4929c1303243cc0756816c620d9c855f5dfd3fcaa0d336ddcb0c81fc94168b2e"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jxl-lossless-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "psd-composite",
+      "format": "PSD",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "magick",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/psd-composite.psd",
+        "size": 832,
+        "sha256": "773eb6bb76948f0296d2ecbb4bbf7bb0c27382b4eacbad4950d5113062364ac8"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/psd-composite-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "psb-composite",
+      "format": "PSB",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "magick",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/psb-composite.psb",
+        "size": 1044,
+        "sha256": "ee0715de95fc89d494c27faf58ac3374c4d47ad8c28f98296952bead31440228"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/psb-composite-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "pfm-le",
+      "format": "PFM",
+      "variant": "little endian",
+      "source": "generated",
+      "generator": "Python PFM",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 32,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "linear sRGB (assumed)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/pfm-le.pfm",
+        "size": 12302,
+        "sha256": "2a0be7b9abdc9780e229ce7014d772741181e33a71f7339f54c348a8b5326c88"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pfm-le-0.bin",
+            "size": 12288,
+            "sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db"
+          },
+          "layout": "RGBF32LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "pfm-be",
+      "format": "PFM",
+      "variant": "big endian",
+      "source": "generated",
+      "generator": "Python PFM",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 32,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "linear sRGB (assumed)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/pfm-be.pfm",
+        "size": 12301,
+        "sha256": "4701badee648859e74e9d8bf3272454221c7bb83ae6858f132d897622c08ea29"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pfm-be-0.bin",
+            "size": 12288,
+            "sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db"
+          },
+          "layout": "RGBF32LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "exr-float",
+      "format": "OpenEXR",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "FFmpeg EXR",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 32,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "linear sRGB (assumed)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/exr-float.exr",
+        "size": 13161,
+        "sha256": "db546401c37e7a3f4f2f9ca33faad5bd20edfa059618eb058e08242bb1acd165"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/exr-float-0.bin",
+            "size": 12288,
+            "sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db"
+          },
+          "layout": "RGBF32LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "radiance-rgbe",
+      "format": "Radiance HDR",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python RGBE scanlines",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "linear sRGB (assumed)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/radiance-rgbe.hdr",
+        "size": 4399,
+        "sha256": "e21482490b741cf01d3de71f2b6268087b2b024059aa80b923838698d3aa7a9a"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/radiance-rgbe-0.bin",
+            "size": 12288,
+            "sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db"
+          },
+          "layout": "RGBF32LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "tiff-float",
+      "format": "TIFF",
+      "variant": "float RGB",
+      "source": "generated",
+      "generator": "tifffile",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 32,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "linear sRGB (assumed)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/tiff-float.tiff",
+        "size": 12528,
+        "sha256": "2fa488c0dffa8de9d1f54325c4a590f8c3487eddd1861ff8075c6426aeb02450"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/tiff-float-0.bin",
+            "size": 12288,
+            "sha256": "c9c209f23aff9fc25c42d3e3c1ffa061579faf99128d6900c4260175cca818db"
+          },
+          "layout": "RGBF32LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "dds-rgba",
+      "format": "DDS",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/dds-rgba.dds",
+        "size": 4224,
+        "sha256": "541b0f45e335953e7d1bffdd6aead0ca737b100b5c209ccd251969bf53c5ecab"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/dds-rgba-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "dds-bc1",
+      "format": "DDS",
+      "variant": "BC1",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/dds-bc1.dds",
+        "size": 640,
+        "sha256": "15d01579e8f7910f668d1d31499c2bfe788eb80cea4428901117672b8106cdcb"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/dds-bc1-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 8,
+          "mean_error": 3
+        }
+      ]
+    },
+    {
+      "id": "ktx-rgba",
+      "format": "KTX",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python KTX1",
+      "reference_basis": "source-pattern; independent comparison required",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/ktx-rgba.ktx",
+        "size": 4192,
+        "sha256": "f243131d212130619f0f9a7a4d0bc49ae959a22466160ce7795f26ede65890e8"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ktx-rgba-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "ktx2-rgba",
+      "format": "KTX2",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python KTX2 DFD",
+      "reference_basis": "source-pattern; independent comparison required",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/ktx2-rgba.ktx2",
+        "size": 4292,
+        "sha256": "ee7b1da0b614eac877663608be8e3f879b771ea6efe646ec3f5ccb72d3115c03"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ktx2-rgba-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "astc-ldr",
+      "format": "ASTC",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python ASTC void extent",
+      "reference_basis": "source-pattern; independent comparison required",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/astc-ldr.astc",
+        "size": 1040,
+        "sha256": "29a2d89aabef9f69a2b10e742a6f9ab6951b1584c3aa3ac14b08aea27676315a"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/astc-ldr-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "astc-hdr",
+      "format": "ASTC",
+      "variant": "HDR constant blocks",
+      "source": "generated",
+      "generator": "Python ASTC FP16 void extent",
+      "reference_basis": "source-pattern; independent comparison required",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 16,
+        "has_alpha": true,
+        "dynamic_range": "HDR",
+        "color_space": "linear sRGB (assumed)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/astc-hdr.astc",
+        "size": 1040,
+        "sha256": "2ecb723b49165fc500145dd5e27281a5cf54bd4adc3edcf7395d9c1532717d17"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/astc-hdr-0.bin",
+            "size": 16384,
+            "sha256": "488e19f220fbfa9ca5d11bddf5fb92e336a8f7674a427902b6b206040f34ef90"
+          },
+          "layout": "RGBAF32LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "pbm-p1",
+      "format": "PBM",
+      "variant": "P1",
+      "source": "generated",
+      "generator": "Python Netpbm",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 1,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/pbm-p1.pbm",
+        "size": 2057,
+        "sha256": "2213dfac488a42db551bf1192b4d955de2370cbc9571d71fbbbc617fe1b20d07"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pbm-p1-0.bin",
+            "size": 4096,
+            "sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "pbm-p4",
+      "format": "PBM",
+      "variant": "P4",
+      "source": "generated",
+      "generator": "Python Netpbm",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 1,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/pbm-p4.pbm",
+        "size": 137,
+        "sha256": "a108ce778c360a5c67e000dc455c942525c625ef8551f185180923d1cc7b216e"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pbm-p4-0.bin",
+            "size": 4096,
+            "sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "pgm-p2",
+      "format": "PGM",
+      "variant": "P2",
+      "source": "generated",
+      "generator": "Python Netpbm",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/pgm-p2.pgm",
+        "size": 3629,
+        "sha256": "5ab8dfe7a6122f40b8d75e90c5d4ba96cc13adb1eec719fc0150b58890e269c2"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pgm-p2-0.bin",
+            "size": 4096,
+            "sha256": "596605d7d540c5a9e05288809aaf271b5c546f847740717002ee6c0dee509ded"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "pgm-p5",
+      "format": "PGM",
+      "variant": "P5",
+      "source": "generated",
+      "generator": "Python Netpbm",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/pgm-p5.pgm",
+        "size": 1037,
+        "sha256": "3457bda2a1f045144c1332d182e96f494464890c54ca469f2e590a5b5268c9bc"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pgm-p5-0.bin",
+            "size": 4096,
+            "sha256": "596605d7d540c5a9e05288809aaf271b5c546f847740717002ee6c0dee509ded"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "ppm-p3",
+      "format": "PPM",
+      "variant": "P3",
+      "source": "generated",
+      "generator": "Python Netpbm",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/ppm-p3.ppm",
+        "size": 10509,
+        "sha256": "479e2ab518a2f19197f886e94f7b416155be92184404c622db491101635df7c9"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ppm-p3-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "ppm-p6",
+      "format": "PPM",
+      "variant": "P6",
+      "source": "generated",
+      "generator": "Python Netpbm",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/ppm-p6.ppm",
+        "size": 3085,
+        "sha256": "33baf438165cb9790ed985bf3c24eec4541a620b818848a98fc23dd6f12f7c48"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ppm-p6-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "pam-alpha",
+      "format": "PAM",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python PAM",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/pam-alpha.pam",
+        "size": 4163,
+        "sha256": "638ee71eb29a31e5aefadbcf3d81bbb6a4291e67700c4676a61362bc6d6b27f8"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pam-alpha-0.bin",
+            "size": 4096,
+            "sha256": "3d0fde09abd79fdff54ed43639fc0955b6c7b225b484cd3a14c17034d017f178"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "pcx-rgb",
+      "format": "PCX",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/pcx-rgb.pcx",
+        "size": 480,
+        "sha256": "321243e2ccfb51defd7ad6d0288354728f9d9a7aede2b71d9b775b5f0e92f210"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pcx-rgb-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "pcx-indexed",
+      "format": "PCX",
+      "variant": "indexed",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/pcx-indexed.pcx",
+        "size": 1025,
+        "sha256": "9fae737919edab91082377b12abf8bad5ee7340def928ac0d98dfe7557cd5946"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pcx-indexed-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "xbm-mono",
+      "format": "XBM",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 1,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/xbm-mono.xbm",
+        "size": 718,
+        "sha256": "de1a5df5b350c21600c3c0b74c98ab00f05476bcc8b2233610d444f685ba3dca"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/xbm-mono-0.bin",
+            "size": 4096,
+            "sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "xpm-indexed",
+      "format": "XPM",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python XPM",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/xpm-indexed.xpm",
+        "size": 1263,
+        "sha256": "9a2d41c767f21f537c0d1f3d723426ff5a2a2a132482df691c859390ffdbc12b"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/xpm-indexed-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "wbmp-mono",
+      "format": "WBMP",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python WBMP",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 1,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/wbmp-mono.wbmp",
+        "size": 132,
+        "sha256": "aa12511da6fb92d36dce17e2639daa51ac7521f97095848b83ee1665fed73e6a"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/wbmp-mono-0.bin",
+            "size": 4096,
+            "sha256": "aa4e191bdfa3ab242e3b4d28f0144858db9695d60af3a3804f90868e246d097c"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "farbfeld-alpha",
+      "format": "Farbfeld",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python Farbfeld",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 16,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/farbfeld-alpha.ff",
+        "size": 8208,
+        "sha256": "d2bbdb2654201f6cbffe2916edbfb1b36b7cb55cceed83140552da10eab98d65"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/farbfeld-alpha-0.bin",
+            "size": 8192,
+            "sha256": "695a18df3b76e5fda8175cd17147159018da5bc7629c22be5006022d91a8e517"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "jp2-lossless",
+      "format": "JPEG 2000",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/jp2-lossless.jp2",
+        "size": 604,
+        "sha256": "bec1b6f8922b93b3a2b6f4caef10849cb7ba934180bfbc85155170ef03677fc0"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jp2-lossless-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "j2k-lossless",
+      "format": "J2K",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/j2k-lossless.j2k",
+        "size": 519,
+        "sha256": "dbe65bb57ddb1c7abf658a6ba4ba40e7b0297c33447ce40fe45868c876662e15"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/j2k-lossless-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "svg-rectangles",
+      "format": "SVG",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python SVG",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/svg-rectangles.svg",
+        "size": 302,
+        "sha256": "44d1df1a37db21a0fb8c9b0414b4354c57adfe67d705b1396b08ba4a1f8337a7"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/svg-rectangles-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "svgz-rectangles",
+      "format": "SVGZ",
+      "variant": "baseline",
+      "source": "generated",
+      "generator": "Python gzip",
+      "reference_basis": "source-pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/svgz-rectangles.svgz",
+        "size": 146,
+        "sha256": "9d7d4620762dc2b8a424d97c4bb0457574607acfc5fcb2113537de94f01029b9"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/svgz-rectangles-0.bin",
+            "size": 4096,
+            "sha256": "d9944bb812ea1258cfad495c83b90e601063995efddd57783179832e907e04af"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "raw-synthetic-dng",
+      "format": "Camera RAW",
+      "variant": "synthetic Bayer CFA; 12-bit white level in uint16",
+      "source": "generated",
+      "generator": "tifffile and independent LibRaw",
+      "reference_basis": "independent LibRaw bilinear, no auto-brightening",
+      "expected": {
+        "width_px": 128,
+        "height_px": 128,
+        "bit_depth": 16,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB after LibRaw development",
+        "transfer": "LibRaw output gamma",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "images/raw-synthetic-dng.dng",
+        "size": 33232,
+        "sha256": "fa7fcbb5bd8b7807f1c46ef941bdcc36856ed2ffa27535720703a32ab143cf7d"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/raw-synthetic-dng-0.bin",
+            "size": 65536,
+            "sha256": "a7b2bda9f5237dc70c90c7882000d68ce605c11951a510bd06578004a78152ca"
+          },
+          "layout": "RGBA8",
+          "width_px": 128,
+          "height_px": 128,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "jpeg-orientation-odd",
+      "format": "JPEG",
+      "variant": "17x13 EXIF orientation 6",
+      "source": "generated",
+      "generator": "Pillow JPEG",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 13,
+        "height_px": 17,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 6,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jpeg-orientation-odd-0.bin",
+            "size": 884,
+            "sha256": "8c4f8109834f5ae6b1e86fc490e9e0b94631a78e55060ef0d865584be9d903b7"
+          },
+          "layout": "RGBA8",
+          "width_px": 13,
+          "height_px": 17,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 4,
+          "mean_error": 1.5
+        }
+      ],
+      "image": {
+        "path": "images/jpeg-orientation-odd.jpg",
+        "size": 962,
+        "sha256": "3ce3e37ebc5347bc9fbef075c200432c16e4a63a2e78d74d31441cb215fffc79"
+      }
+    },
+    {
+      "id": "png-gray-odd",
+      "format": "PNG",
+      "variant": "odd geometry / row padding",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-gray-odd-0.bin",
+            "size": 884,
+            "sha256": "65aa12749015fa8ca5c7f1811d3edde007f92c27f8073ccbda0a98acd6a56ede"
+          },
+          "layout": "RGBA8",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/png-gray-odd.png",
+        "size": 103,
+        "sha256": "94a1e1aeacf2c9e110c44977c2abf56784e0948449b7bf11aeda3296fa8cef38"
+      }
+    },
+    {
+      "id": "png-single-pixel",
+      "format": "PNG",
+      "variant": "odd geometry / row padding",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 1,
+        "height_px": 1,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-single-pixel-0.bin",
+            "size": 4,
+            "sha256": "fa01a868121f34b88c021e9b08e4693751e109ee64a12aba00c174e829069806"
+          },
+          "layout": "RGBA8",
+          "width_px": 1,
+          "height_px": 1,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/png-single-pixel.png",
+        "size": 69,
+        "sha256": "b037037295780071b23f197299a2dc9a189570a91a8d3de5a63486fed545c40c"
+      }
+    },
+    {
+      "id": "webp-alpha-odd",
+      "format": "WebP",
+      "variant": "odd geometry / row padding",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/webp-alpha-odd-0.bin",
+            "size": 884,
+            "sha256": "9dfe0e2170c1b957cdab4b544436c774280889a37b7093cb876bbb9bb0fea0fe"
+          },
+          "layout": "RGBA8",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/webp-alpha-odd.webp",
+        "size": 64,
+        "sha256": "72eca649cde712a1400e5995551952dcdc012ba028a1bc54723f043a4b4679fc"
+      }
+    },
+    {
+      "id": "bmp-rgb-odd",
+      "format": "BMP",
+      "variant": "odd geometry / row padding",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/bmp-rgb-odd-0.bin",
+            "size": 884,
+            "sha256": "b3734f014e712dfea50775ff4e7810a1fa4a7761c728b7d676e7650e0929c9a0"
+          },
+          "layout": "RGBA8",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/bmp-rgb-odd.bmp",
+        "size": 730,
+        "sha256": "a3380fedf6267e3bfd06e870220c86f2389eb53b66a6588167c36b2a034ce173"
+      }
+    },
+    {
+      "id": "tga-gray",
+      "format": "TGA",
+      "variant": "odd geometry / row padding",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/tga-gray-0.bin",
+            "size": 884,
+            "sha256": "65aa12749015fa8ca5c7f1811d3edde007f92c27f8073ccbda0a98acd6a56ede"
+          },
+          "layout": "RGBA8",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/tga-gray.tga",
+        "size": 265,
+        "sha256": "a0f3f4c46e3e74bd47112520387241cdd4f31a571c8a66600890968f2b146446"
+      }
+    },
+    {
+      "id": "pcx-odd",
+      "format": "PCX",
+      "variant": "odd geometry / row padding",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pcx-odd-0.bin",
+            "size": 884,
+            "sha256": "b3734f014e712dfea50775ff4e7810a1fa4a7761c728b7d676e7650e0929c9a0"
+          },
+          "layout": "RGBA8",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/pcx-odd.pcx",
+        "size": 651,
+        "sha256": "119c4adcb31f3b2f216939e6803b2b9b359b7e3e881f1ce5c3f6c9cdd1a2517f"
+      }
+    },
+    {
+      "id": "xbm-odd",
+      "format": "XBM",
+      "variant": "odd geometry / row padding",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 1,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/xbm-odd-0.bin",
+            "size": 884,
+            "sha256": "4222999f17031fd22fe98fa9180ba974285cffa7d9be9d2f5f68f915ebd4cc5a"
+          },
+          "layout": "RGBA8",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/xbm-odd.xbm",
+        "size": 267,
+        "sha256": "a1fb3003776369a2e3ebba4a689448e3db66223e4b500c3676c016307b41e7de"
+      }
+    },
+    {
+      "id": "pbm-odd",
+      "format": "PBM",
+      "variant": "odd geometry / row padding",
+      "source": "generated",
+      "generator": "Pillow",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 1,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pbm-odd-0.bin",
+            "size": 884,
+            "sha256": "4222999f17031fd22fe98fa9180ba974285cffa7d9be9d2f5f68f915ebd4cc5a"
+          },
+          "layout": "RGBA8",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/pbm-odd.pbm",
+        "size": 48,
+        "sha256": "8609cc4a1d8673c12dde1b569ac4a817b0f7792a63ee339c72499fb94a0729fe"
+      }
+    },
+    {
+      "id": "pgm-16",
+      "format": "PGM",
+      "variant": "16-bit samples, odd dimensions",
+      "source": "generated",
+      "generator": "Python Netpbm",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 16,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pgm-16-0.bin",
+            "size": 1768,
+            "sha256": "c9b3275ebe95c54ac6be1bad6794c125fa3517589fdc9cdd3a3478e28e00af94"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/pgm-16.pgm",
+        "size": 457,
+        "sha256": "528c16f4a72a3f25fbb20297c737117bbafbb0649bff1c21f8268bbabbd3a3f0"
+      }
+    },
+    {
+      "id": "ppm-16",
+      "format": "PPM",
+      "variant": "16-bit samples, odd dimensions",
+      "source": "generated",
+      "generator": "Python Netpbm",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 16,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ppm-16-0.bin",
+            "size": 1768,
+            "sha256": "b5d1668e6e9f969d2cc0f0e81f201e6e8244abd7d8559bad0de05e0d6dddf3ec"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/ppm-16.ppm",
+        "size": 1341,
+        "sha256": "9b87f9e2fb5db7024e2b6ef438a7e7b55284b336382b84b62a1483ad1b8c535f"
+      }
+    },
+    {
+      "id": "png-alpha16",
+      "format": "PNG",
+      "variant": "16-bit RGBA",
+      "source": "generated",
+      "generator": "Python PNG",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 16,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-alpha16-0.bin",
+            "size": 1768,
+            "sha256": "50efe75395f0c35bd3864ecf70a2ee6fd3fa3912b35d88dc9db2c7610561dbbf"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/png-alpha16.png",
+        "size": 1862,
+        "sha256": "bcc2493ee6c33366e1c846e78193b29012bdbde97486a0072b13019ba88267bc"
+      }
+    },
+    {
+      "id": "tiff-tiled16",
+      "format": "TIFF",
+      "variant": "tiled deflate RGBA16",
+      "source": "generated",
+      "generator": "tifffile",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 16,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/tiff-tiled16-0.bin",
+            "size": 1768,
+            "sha256": "50efe75395f0c35bd3864ecf70a2ee6fd3fa3912b35d88dc9db2c7610561dbbf"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/tiff-tiled16.tiff",
+        "size": 2127,
+        "sha256": "cf40464cbf7d0748bad04b899f345cf3ddfe9c8b6c3a5f008e154d32e993773f"
+      }
+    },
+    {
+      "id": "gif-disposal",
+      "format": "GIF",
+      "variant": "partial frames, finite loops, disposal 1/2/3",
+      "source": "generated",
+      "generator": "Pillow GIF",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 24,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 3,
+        "image_count": 1,
+        "frame_durations_ms": [
+          80,
+          160,
+          240
+        ],
+        "loop_count": 2
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/gif-disposal-0.bin",
+            "size": 3072,
+            "sha256": "8796c2b25d2017dc37611f47bf75dfed6e7ab1925af6687fc910175e20317c3f"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 24,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/gif-disposal-1.bin",
+            "size": 3072,
+            "sha256": "24716888acb81a35933659afe60cdb1139b106288c67376c517233680eaf31d0"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 24,
+          "image_index": 0,
+          "frame_index": 1,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/gif-disposal-2.bin",
+            "size": 3072,
+            "sha256": "8c117ef92272e9661b334794ddb6e42ad101bdfddc2ba606ba09eb0e06c397a5"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 24,
+          "image_index": 0,
+          "frame_index": 2,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/gif-disposal.gif",
+        "size": 311,
+        "sha256": "0387dc498bd7af4aa4a38e86f76f2e5475ae3d292810d7b6d9174c195dc24ceb"
+      }
+    },
+    {
+      "id": "ico-multiple",
+      "format": "ICO",
+      "variant": "32px and 16px embedded PNG",
+      "source": "generated",
+      "generator": "Python ICO / Pillow PNG",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 2,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ico-multiple-0.bin",
+            "size": 4096,
+            "sha256": "d9e29fe242dec586d94fd136e283df679bd6fbad2cc15c1727cf511a909b4c70"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/ico-multiple-1.bin",
+            "size": 1024,
+            "sha256": "d708e50449787e63d01d6a425d79b6f44e15b254f07073dcbdb83348ac0b8444"
+          },
+          "layout": "RGBA8",
+          "width_px": 16,
+          "height_px": 16,
+          "image_index": 1,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/ico-multiple.ico",
+        "size": 232,
+        "sha256": "3296c7878ba7f3f061e312fbac5dcbc0e2738481c9993a1ca913e60e7c33a01c"
+      }
+    },
+    {
+      "id": "icns-multiple",
+      "format": "ICNS",
+      "variant": "32px and 16px representations",
+      "source": "generated",
+      "generator": "Python ICNS / Pillow PNG",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 2,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/icns-multiple-0.bin",
+            "size": 4096,
+            "sha256": "d9e29fe242dec586d94fd136e283df679bd6fbad2cc15c1727cf511a909b4c70"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/icns-multiple-1.bin",
+            "size": 1024,
+            "sha256": "d708e50449787e63d01d6a425d79b6f44e15b254f07073dcbdb83348ac0b8444"
+          },
+          "layout": "RGBA8",
+          "width_px": 16,
+          "height_px": 16,
+          "image_index": 1,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/icns-multiple.icns",
+        "size": 218,
+        "sha256": "98dac63c7fb4e1b1e61724d4ece9bd438f84c07ebb1efe5d2935ccd79a53b680"
+      }
+    },
+    {
+      "id": "exr-half",
+      "format": "OpenEXR",
+      "variant": "half float RGB",
+      "source": "generated",
+      "generator": "FFmpeg EXR",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 16,
+        "height_px": 8,
+        "bit_depth": 16,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "linear sRGB (assumed)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/exr-half-0.bin",
+            "size": 1536,
+            "sha256": "5e19cad6d858e4eb45b0ea0d2d30941b53be60f6fef62484cc3e807f2830f127"
+          },
+          "layout": "RGBF32LE",
+          "width_px": 16,
+          "height_px": 8,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/exr-half.exr",
+        "size": 1257,
+        "sha256": "b3a83f6e257c146ad068fa5b6012f5deb3087e7f45329d74cf09ad7d1e299c3a"
+      }
+    },
+    {
+      "id": "ktx-float",
+      "format": "KTX",
+      "variant": "RGBA16F",
+      "source": "generated",
+      "generator": "Python KTX1",
+      "reference_basis": "original source pattern; independent comparison required",
+      "expected": {
+        "width_px": 16,
+        "height_px": 8,
+        "bit_depth": 16,
+        "has_alpha": true,
+        "dynamic_range": "HDR",
+        "color_space": "linear sRGB (assumed)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ktx-float-0.bin",
+            "size": 2048,
+            "sha256": "727db3f052ab2ae2b36fa6828b7cc38e4d584c850bdb51d02324ec714d28481b"
+          },
+          "layout": "RGBAF32LE",
+          "width_px": 16,
+          "height_px": 8,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/ktx-float.ktx",
+        "size": 1120,
+        "sha256": "1f15cb523fc8b626b16ed0fde33e1719762e6452bd06773deb4a8d43808b9c57"
+      }
+    },
+    {
+      "id": "dds-float",
+      "format": "DDS",
+      "variant": "DX10 RGBA16F",
+      "source": "generated",
+      "generator": "Python DDS",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 16,
+        "height_px": 8,
+        "bit_depth": 16,
+        "has_alpha": true,
+        "dynamic_range": "HDR",
+        "color_space": "linear sRGB (assumed)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/dds-float-0.bin",
+            "size": 2048,
+            "sha256": "727db3f052ab2ae2b36fa6828b7cc38e4d584c850bdb51d02324ec714d28481b"
+          },
+          "layout": "RGBAF32LE",
+          "width_px": 16,
+          "height_px": 8,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/dds-float.dds",
+        "size": 1172,
+        "sha256": "33d32e24618863f130f8e183aba1c1234c53c46752fbd1a3f519753587f8ea7f"
+      }
+    },
+    {
+      "id": "avif-pq",
+      "format": "AVIF",
+      "variant": "10-bit PQ",
+      "source": "generated",
+      "generator": "FFmpeg libaom AV1",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 10,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "BT.2020",
+        "transfer": "PQ",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": [],
+        "cicp": [
+          9,
+          16,
+          9,
+          1
+        ]
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/avif-pq-0.bin",
+            "size": 8192,
+            "sha256": "b6c67d9764596b7141c7a8dd6dd7977aca8609ab6ea893bfc5ab08a95daad3c2"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 100,
+          "mean_error": 35
+        }
+      ],
+      "image": {
+        "path": "images/avif-pq.avif",
+        "size": 328,
+        "sha256": "e8f82f6e33a88c8075083d0aa75551f0d0cbbede7dc3c64f0129cc256a15cfcd"
+      }
+    },
+    {
+      "id": "avif-hlg",
+      "format": "AVIF",
+      "variant": "10-bit HLG",
+      "source": "generated",
+      "generator": "FFmpeg libaom AV1",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 10,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "BT.2020",
+        "transfer": "HLG",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": [],
+        "cicp": [
+          9,
+          18,
+          9,
+          1
+        ]
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/avif-hlg-0.bin",
+            "size": 8192,
+            "sha256": "12ffbc134e37a306e42a8d31c83053e37b5171cb58dff39fa5323f460a26334a"
+          },
+          "layout": "RGBA16LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 100,
+          "mean_error": 35
+        }
+      ],
+      "image": {
+        "path": "images/avif-hlg.avif",
+        "size": 374,
+        "sha256": "c1dd43fb9c847ec68e503d181ea0ad264218354b6ca6eee3566efcf500b9b36a"
+      }
+    },
+    {
+      "id": "jxl-hdr",
+      "format": "JPEG XL",
+      "variant": "linear floating-point RGB",
+      "source": "generated",
+      "generator": "FFmpeg libjxl",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 32,
+        "has_alpha": false,
+        "dynamic_range": "HDR",
+        "color_space": "linear sRGB (assumed)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/jxl-hdr-0.bin",
+            "size": 12288,
+            "sha256": "95b289753510637c32134bda207decda359eba7af7016fdb0df84283b90150fc"
+          },
+          "layout": "RGBF32LE",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0.0001,
+          "mean_error": 1e-05
+        }
+      ],
+      "image": {
+        "path": "images/jxl-hdr.jxl",
+        "size": 223,
+        "sha256": "9c4b5cadf0332c4fe8dfd435f1f70649b66a292c536c27e8ece92341ff85068f"
+      }
+    },
+    {
+      "id": "png-display-p3",
+      "format": "PNG",
+      "variant": "wide-gamut embedded ICC",
+      "source": "generated",
+      "generator": "Little CMS / Pillow",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 16,
+        "height_px": 8,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "display-p3",
+        "transfer": "embedded ICC",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": [],
+        "icc_sha256": "b92f1bdb7a8e3a47f17b1fb8b21634587738f5f5aa91614e0021d45ad00dcb99"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-display-p3-0.bin",
+            "size": 512,
+            "sha256": "c507fe06a30dcbd4ea77d33ef86d83a9c755ea5d7ea4a6127589ac21dca78b07"
+          },
+          "layout": "RGBA8",
+          "width_px": 16,
+          "height_px": 8,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0,
+          "srgb_reference": {
+            "path": "pixels/png-display-p3-srgb.bin",
+            "size": 512,
+            "sha256": "6f6b5a40ed2a04889154bb802b127567f8e624e4c54689f90ff113a52a662785"
+          }
+        }
+      ],
+      "image": {
+        "path": "images/png-display-p3.png",
+        "size": 467,
+        "sha256": "9be36868b6f825700cdaa84f954cebd1a530c6ee05636e0a04dd34391583c368"
+      }
+    },
+    {
+      "id": "png-adobe-rgb",
+      "format": "PNG",
+      "variant": "wide-gamut embedded ICC",
+      "source": "generated",
+      "generator": "Little CMS / Pillow",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 16,
+        "height_px": 8,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "adobe-rgb",
+        "transfer": "embedded ICC",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": [],
+        "icc_sha256": "22d232a22a1526610999785960d602c0040e0d5db24d7d0fd80064f227bedcea"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-adobe-rgb-0.bin",
+            "size": 512,
+            "sha256": "c507fe06a30dcbd4ea77d33ef86d83a9c755ea5d7ea4a6127589ac21dca78b07"
+          },
+          "layout": "RGBA8",
+          "width_px": 16,
+          "height_px": 8,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0,
+          "srgb_reference": {
+            "path": "pixels/png-adobe-rgb-srgb.bin",
+            "size": 512,
+            "sha256": "bd1fcc7e1d679bff87fdae5359799bd5a360350cda7034c69344b01da8f88a34"
+          }
+        }
+      ],
+      "image": {
+        "path": "images/png-adobe-rgb.png",
+        "size": 456,
+        "sha256": "342446120cdad3bc3311d4bc3fd9f087b774f429b9837ae54e4c2539f357536b"
+      }
+    },
+    {
+      "id": "png-prophoto",
+      "format": "PNG",
+      "variant": "wide-gamut embedded ICC",
+      "source": "generated",
+      "generator": "Little CMS / Pillow",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 16,
+        "height_px": 8,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "prophoto",
+        "transfer": "embedded ICC",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": [],
+        "icc_sha256": "16bd86104145262696473ad4d83d8cd28983e6b25eebf10332455008d59c29c8"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-prophoto-0.bin",
+            "size": 512,
+            "sha256": "c507fe06a30dcbd4ea77d33ef86d83a9c755ea5d7ea4a6127589ac21dca78b07"
+          },
+          "layout": "RGBA8",
+          "width_px": 16,
+          "height_px": 8,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0,
+          "srgb_reference": {
+            "path": "pixels/png-prophoto-srgb.bin",
+            "size": 512,
+            "sha256": "14b8f5ebec8d7afcd6660adc15c6abec2f2e74531b64b2dce44c5aaec3bcdcc8"
+          }
+        }
+      ],
+      "image": {
+        "path": "images/png-prophoto.png",
+        "size": 442,
+        "sha256": "a2d92130ad8f1707a7e868e2cd7b9496acaa77f9218f835a2082a5ff1cc52b02"
+      }
+    },
+    {
+      "id": "avif-animation",
+      "format": "AVIF",
+      "variant": "three timed AVIF frames",
+      "source": "generated",
+      "generator": "Pillow AVIF",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 24,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 3,
+        "image_count": 1,
+        "frame_durations_ms": [
+          100,
+          200,
+          300
+        ],
+        "loop_count": 0
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/avif-animation-0.bin",
+            "size": 3072,
+            "sha256": "4823601c8b0d600b56523212309347bb78d1c9570cae12f95941362988771b1f"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 24,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 3,
+          "mean_error": 1
+        },
+        {
+          "artifact": {
+            "path": "pixels/avif-animation-1.bin",
+            "size": 3072,
+            "sha256": "d1c4e07cb19fda3c9f3ac8212b59c1f604eff272470a1fa3cf7561a13169ff82"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 24,
+          "image_index": 0,
+          "frame_index": 1,
+          "max_error": 3,
+          "mean_error": 1
+        },
+        {
+          "artifact": {
+            "path": "pixels/avif-animation-2.bin",
+            "size": 3072,
+            "sha256": "c6acd127f1f993e8ea040c75dcd60083fd50e468f43ade29e427ce9bb1730234"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 24,
+          "image_index": 0,
+          "frame_index": 2,
+          "max_error": 3,
+          "mean_error": 1
+        }
+      ],
+      "image": {
+        "path": "images/avif-animation.avif",
+        "size": 1121,
+        "sha256": "b68a4435d3ef2dc53738456ca3a85d1967b111ff4325526e6840a7d92abbd7b4"
+      }
+    },
+    {
+      "id": "heif-collection",
+      "format": "HEIF",
+      "variant": "two independent uncompressed image items",
+      "source": "generated",
+      "generator": "libheif",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 24,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 2,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/heif-collection-0.bin",
+            "size": 3072,
+            "sha256": "4823601c8b0d600b56523212309347bb78d1c9570cae12f95941362988771b1f"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 24,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        },
+        {
+          "artifact": {
+            "path": "pixels/heif-collection-1.bin",
+            "size": 3072,
+            "sha256": "d1c4e07cb19fda3c9f3ac8212b59c1f604eff272470a1fa3cf7561a13169ff82"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 24,
+          "image_index": 1,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/heif-collection.heic",
+        "size": 4924,
+        "sha256": "f9bddd86b6bfd219ac91cdb91e7f61beeb9ce8ad1b72b5756e4f2b589658c5fd"
+      }
+    },
+    {
+      "id": "psd-layered",
+      "format": "PSD",
+      "variant": "composite with two stored layers",
+      "source": "generated",
+      "generator": "ImageMagick",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 24,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/psd-layered-0.bin",
+            "size": 3072,
+            "sha256": "244f76ffacb4e09357e7d66a9bcdd7c032e55abff855058c4891123ba13573d6"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 24,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/psd-layered.psd",
+        "size": 926,
+        "sha256": "180f4c3f39ad2e38c9804883e5de818c099567869c7846ae3b3138edb87d679f"
+      }
+    },
+    {
+      "id": "psb-layered",
+      "format": "PSB",
+      "variant": "composite with two stored layers",
+      "source": "generated",
+      "generator": "ImageMagick",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 24,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/psb-layered-0.bin",
+            "size": 3072,
+            "sha256": "244f76ffacb4e09357e7d66a9bcdd7c032e55abff855058c4891123ba13573d6"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 24,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/psb-layered.psb",
+        "size": 1158,
+        "sha256": "e4c4f16695a9e7d850171eeedd99e040af48738fd12bb3e9a86463cfe092648e"
+      }
+    },
+    {
+      "id": "dds-bc3-alpha",
+      "format": "DDS",
+      "variant": "BC3 alpha compression",
+      "source": "generated",
+      "generator": "Pillow DDS",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/dds-bc3-alpha-0.bin",
+            "size": 4096,
+            "sha256": "34a4e62bfdf0aecda8cf25be7ece8418f0cd00fe1df02b8bc7f77d00985ddff8"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 8,
+          "mean_error": 3
+        }
+      ],
+      "image": {
+        "path": "images/dds-bc3-alpha.dds",
+        "size": 1152,
+        "sha256": "f6e77a7a1e15f2cb38d17298f7ee73f8988977a159b4e33990e53998d551ed81"
+      }
+    },
+    {
+      "id": "ktx-mipmaps",
+      "format": "KTX",
+      "variant": "two selectable mip levels",
+      "source": "generated",
+      "generator": "Python KTX1",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 2,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ktx-mipmaps-0.bin",
+            "size": 4096,
+            "sha256": "34a4e62bfdf0aecda8cf25be7ece8418f0cd00fe1df02b8bc7f77d00985ddff8"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0,
+          "texture_selection": {
+            "level": 0
+          }
+        },
+        {
+          "artifact": {
+            "path": "pixels/ktx-mipmaps-1.bin",
+            "size": 1024,
+            "sha256": "e42abb42ff7279f12ab340fc8e6b3ad1ecebe464baf77325aee76e425464d8c8"
+          },
+          "layout": "RGBA8",
+          "width_px": 16,
+          "height_px": 16,
+          "image_index": 1,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0,
+          "texture_selection": {
+            "level": 1
+          }
+        }
+      ],
+      "image": {
+        "path": "images/ktx-mipmaps.ktx",
+        "size": 5220,
+        "sha256": "5a4e73e858e1b8fd3a2f46cdda1a53752dff453d5af1c634eeddbbc38aead6ce"
+      }
+    },
+    {
+      "id": "ktx2-zlib",
+      "format": "KTX2",
+      "variant": "RGBA8 zlib supercompression",
+      "source": "generated",
+      "generator": "Python KTX2",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/ktx2-zlib-0.bin",
+            "size": 4096,
+            "sha256": "34a4e62bfdf0aecda8cf25be7ece8418f0cd00fe1df02b8bc7f77d00985ddff8"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/ktx2-zlib.ktx2",
+        "size": 229,
+        "sha256": "9169bc8e385f53addddc80af1aaeb5e698b054a2fe0a3e69be99b4f4b5b29241"
+      }
+    },
+    {
+      "id": "png-interlaced",
+      "format": "PNG",
+      "variant": "Adam7 interlaced odd geometry",
+      "source": "generated",
+      "generator": "ImageMagick",
+      "reference_basis": "original source pattern",
+      "expected": {
+        "width_px": 17,
+        "height_px": 13,
+        "bit_depth": 8,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "sRGB (assumed unless tagged)",
+        "transfer": "sRGB",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/png-interlaced-0.bin",
+            "size": 884,
+            "sha256": "c1b8d34f049c7e38e8e1fa4d7ee8d4ba4bc691cc8cd263ba611f625a42643aa1"
+          },
+          "layout": "RGBA8",
+          "width_px": 17,
+          "height_px": 13,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ],
+      "image": {
+        "path": "images/png-interlaced.png",
+        "size": 360,
+        "sha256": "97b74d77c1e2f0f507293b2e0ba2168b45207aaad16b09b80b16b3677b8f444b"
+      }
+    },
+    {
+      "id": "pngsuite-basn0g01",
+      "format": "PNG",
+      "variant": "1-bit grayscale",
+      "source": "external",
+      "provenance": {
+        "url": "https://raw.githubusercontent.com/golang/go/go1.23.2/src/image/png/testdata/pngsuite/basn0g01.png",
+        "revision": "Go go1.23.2, bundled PngSuite from libpng 1.6.26",
+        "license": "PngSuite permissive notice (README.original)",
+        "attribution": "Willem van Schaik, 1999; distributed with Go",
+        "license_url": "https://github.com/golang/go/blob/go1.23.2/src/image/png/testdata/pngsuite/README.original",
+        "review_note": "Original PngSuite file from installed Go 1.23.2; redistribution notice bundled. Pixel oracle decoded using Go image/png (straight NRGBA8)."
+      },
+      "reference_basis": "Go 1.23.2 image/png independent NRGBA8 decoding",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 1,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "linear sRGB (assumed primaries)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "external/pngsuite/basn0g01.png",
+        "size": 164,
+        "sha256": "c23c1848002082e128f533dc3c24a49fc57329293cc1468cc9dc36339b1abcac"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pngsuite-basn0g01-0.bin",
+            "size": 4096,
+            "sha256": "661985e83f94a569510ded43e65edb11f4ced1121c611209f7abe9a9c40c71a8"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "pngsuite-basn3p04",
+      "format": "PNG",
+      "variant": "4-bit indexed",
+      "source": "external",
+      "provenance": {
+        "url": "https://raw.githubusercontent.com/golang/go/go1.23.2/src/image/png/testdata/pngsuite/basn3p04.png",
+        "revision": "Go go1.23.2, bundled PngSuite from libpng 1.6.26",
+        "license": "PngSuite permissive notice (README.original)",
+        "attribution": "Willem van Schaik, 1999; distributed with Go",
+        "license_url": "https://github.com/golang/go/blob/go1.23.2/src/image/png/testdata/pngsuite/README.original",
+        "review_note": "Original PngSuite file from installed Go 1.23.2; redistribution notice bundled. Pixel oracle decoded using Go image/png (straight NRGBA8)."
+      },
+      "reference_basis": "Go 1.23.2 image/png independent NRGBA8 decoding",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 4,
+        "has_alpha": false,
+        "dynamic_range": "SDR",
+        "color_space": "linear sRGB (assumed primaries)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "external/pngsuite/basn3p04.png",
+        "size": 216,
+        "sha256": "96e34367290e1776aa4b5971272d6df136cf530baced82c63569b56adc021b16"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pngsuite-basn3p04-0.bin",
+            "size": 4096,
+            "sha256": "a7abc212cf1a44c85df377773f3722dc118f0c4159df89fdac2dfe6911abe378"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    },
+    {
+      "id": "pngsuite-basn6a08",
+      "format": "PNG",
+      "variant": "8-bit RGBA",
+      "source": "external",
+      "provenance": {
+        "url": "https://raw.githubusercontent.com/golang/go/go1.23.2/src/image/png/testdata/pngsuite/basn6a08.png",
+        "revision": "Go go1.23.2, bundled PngSuite from libpng 1.6.26",
+        "license": "PngSuite permissive notice (README.original)",
+        "attribution": "Willem van Schaik, 1999; distributed with Go",
+        "license_url": "https://github.com/golang/go/blob/go1.23.2/src/image/png/testdata/pngsuite/README.original",
+        "review_note": "Original PngSuite file from installed Go 1.23.2; redistribution notice bundled. Pixel oracle decoded using Go image/png (straight NRGBA8)."
+      },
+      "reference_basis": "Go 1.23.2 image/png independent NRGBA8 decoding",
+      "expected": {
+        "width_px": 32,
+        "height_px": 32,
+        "bit_depth": 8,
+        "has_alpha": true,
+        "dynamic_range": "SDR",
+        "color_space": "linear sRGB (assumed primaries)",
+        "transfer": "linear",
+        "orientation": 1,
+        "frame_count": 1,
+        "image_count": 1,
+        "frame_durations_ms": []
+      },
+      "image": {
+        "path": "external/pngsuite/basn6a08.png",
+        "size": 184,
+        "sha256": "756a03364c02e3c9f85d6f4029eb3cef2488c081dc537d46e102bebcb9e02732"
+      },
+      "references": [
+        {
+          "artifact": {
+            "path": "pixels/pngsuite-basn6a08-0.bin",
+            "size": 4096,
+            "sha256": "2eb6a2cb3166e9c188add371157e9f81caa18fdf34d218844ed930b53b7431d2"
+          },
+          "layout": "RGBA8",
+          "width_px": 32,
+          "height_px": 32,
+          "image_index": 0,
+          "frame_index": 0,
+          "max_error": 0,
+          "mean_error": 0
+        }
+      ]
+    }
+  ],
+  "missing_baselines": {},
+  "pending_requirements": {
+    "external-reference-assets": "Three licensed PngSuite references bundled; twelve pinned RAW files require explicit acquisition and import",
+    "target-generated-variants": "Generate HEVC HEIF SDR/PQ/HLG and collection, KTX2 float, JXL animation and odd ASTC with --full",
+    "native-independent-validation": "Run fresh independent validation with KTX, ASTC, Ultra HDR and AVIF repetition reference tools"
+  }
+}

@@ -7,7 +7,7 @@ insert_final_newline = true
 trim_trailing_whitespace = true
 indent_style = space
 
-[*.{c,h,cpp,hpp,vala,vapi}]
+[*.{c,h,cpp,hpp,cc,hh,vala,vapi}]
 indent_size = 4
 max_line_length = 100
 
@@ -15,12 +15,11 @@ max_line_length = 100
 indent_size = 4
 max_line_length = 88
 
-[{meson.build,meson.options}]
+[meson.build]
 indent_size = 2
-max_line_length = 100
 
-[debian/rules]
-indent_style = tab
+[meson.options]
+indent_size = 2
 
 [*.md]
 trim_trailing_whitespace = false

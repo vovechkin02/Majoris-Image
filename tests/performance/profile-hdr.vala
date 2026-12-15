@@ -101,6 +101,8 @@ private void exercise (string path, int side, int cycles, string scenario) throw
     var window = new Gtk.Window ();
     window.set_default_size (640, 480);
     var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+    // Each view needs a viewport even when its sibling becomes ready first.
+    box.homogeneous = true;
     window.child = box;
     ImageView[] views = new ImageView[scenario == "concurrent" ? 2 : 1];
     for (int i = 0; i < views.length; i++) {

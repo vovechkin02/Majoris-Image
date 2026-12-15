@@ -290,6 +290,9 @@ namespace Majoris.Image {
                 throw new ImageError.RESOURCE_LIMIT ("Cannot allocate decoder pixel payload");
             }
             try {
+#if IMAGEVIEW_MEMORY_PROFILE
+                memory_profile_stage ("response-allocated", payload_size);
+#endif
                 unowned uint8[] payload = (uint8[]) memory;
                 payload.length = (int) payload_size;
                 for (int offset = 0; offset < payload.length;) {
@@ -312,6 +315,9 @@ namespace Majoris.Image {
                 yield process.wait_async (request);
                 request.set_error_if_cancelled ();
                 check_status (process);
+#if IMAGEVIEW_MEMORY_PROFILE
+                memory_profile_stage ("response-ready", payload_size);
+#endif
                 var pixels = take_payload (memory, (size_t) payload_size);
                 memory = null;
                 return new DecodedImage (pixels, info, storage_depth, primaries, transfer, peak_nits);

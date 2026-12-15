@@ -41,6 +41,7 @@ REQUIRED_TESTS = (
     "ImageView viewing interactions",
     "ImageView sandbox failure is closed",
     "ImageView validates isolated worker response",
+    "HDR memory evidence regression",
 )
 
 

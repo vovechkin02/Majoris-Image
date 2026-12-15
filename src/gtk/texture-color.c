@@ -1,5 +1,8 @@
 #include "texture-color.h"
 #include "tone-map.h"
+#ifdef IMAGEVIEW_MEMORY_PROFILE
+#include "memory-profile.h"
+#endif
 
 /** Builds a GDK texture with its actual decoded RGB color state and immutable bytes. */
 GdkTexture *
@@ -141,6 +144,9 @@ create_sdr_fallback(GdkTexture *texture, const FallbackSource *source,
     gsize count = (gsize)width * height * 4;
     guint16 *samples = NULL;
     double peak = 1.0;
+#ifdef IMAGEVIEW_MEMORY_PROFILE
+    image_memory_profile_stage("fallback-start", g_bytes_get_size(source->bytes));
+#endif
     for (int pass = 0; pass < 2; pass++) {
         if (g_cancellable_is_cancelled(cancellable)) {
             g_free(samples);
@@ -151,6 +157,9 @@ create_sdr_fallback(GdkTexture *texture, const FallbackSource *source,
             if (!samples) {
                 return NULL;
             }
+#ifdef IMAGEVIEW_MEMORY_PROFILE
+            image_memory_profile_stage("fallback-allocated", count * sizeof(guint16));
+#endif
         }
         for (int y = 0; y < height; y += strip_rows) {
             if (g_cancellable_is_cancelled(cancellable)) {
@@ -174,6 +183,12 @@ create_sdr_fallback(GdkTexture *texture, const FallbackSource *source,
                         samples + (gsize)y * width * 4, fallback_cancelled, cancellable);
                 }
             }
+#ifdef IMAGEVIEW_MEMORY_PROFILE
+            if (success && y == 0) {
+                image_memory_profile_stage(pass == 0 ? "fallback-measure-strip" :
+                    "fallback-map-strip", g_bytes_get_size(linear));
+            }
+#endif
             g_clear_pointer(&linear, g_bytes_unref);
             if (!success) {
                 g_free(samples);
@@ -185,6 +200,10 @@ create_sdr_fallback(GdkTexture *texture, const FallbackSource *source,
             }
 #endif
         }
+#ifdef IMAGEVIEW_MEMORY_PROFILE
+        image_memory_profile_stage(pass == 0 ? "fallback-measured" : "fallback-mapped",
+            pass == 0 ? 0 : count * sizeof(guint16));
+#endif
     }
     if (g_cancellable_is_cancelled(cancellable)) {
         g_free(samples);
@@ -194,6 +213,9 @@ create_sdr_fallback(GdkTexture *texture, const FallbackSource *source,
     GdkTexture *result = gdk_memory_texture_new(width, height, GDK_MEMORY_R16G16B16A16,
         bytes, (gsize)width * 8);
     g_bytes_unref(bytes);
+#ifdef IMAGEVIEW_MEMORY_PROFILE
+    image_memory_profile_stage("fallback-ready", count * sizeof(guint16));
+#endif
     return result;
 }
 

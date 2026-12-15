@@ -1,0 +1,132 @@
+diff --git a/src/core/image-loader.vala b/src/core/image-loader.vala
+--- a/src/core/image-loader.vala
++++ b/src/core/image-loader.vala
+@@ -290,6 +290,9 @@
+                 throw new ImageError.RESOURCE_LIMIT ("Cannot allocate decoder pixel payload");
+             }
+             try {
++#if IMAGEVIEW_MEMORY_PROFILE
++                memory_profile_stage ("response-allocated", payload_size);
++#endif
+                 unowned uint8[] payload = (uint8[]) memory;
+                 payload.length = (int) payload_size;
+                 for (int offset = 0; offset < payload.length;) {
+@@ -312,6 +315,9 @@
+                 yield process.wait_async (request);
+                 request.set_error_if_cancelled ();
+                 check_status (process);
++#if IMAGEVIEW_MEMORY_PROFILE
++                memory_profile_stage ("response-ready", payload_size);
++#endif
+                 var pixels = take_payload (memory, (size_t) payload_size);
+                 memory = null;
+                 return new DecodedImage (pixels, info, storage_depth, primaries, transfer, peak_nits);
+diff --git a/src/gtk/image-view.vala b/src/gtk/image-view.vala
+--- a/src/gtk/image-view.vala
++++ b/src/gtk/image-view.vala
+@@ -743,6 +743,9 @@
+                 if (bytes == null) {
+                     throw new ImageError.INVALID_DATA ("No image input supplied");
+                 }
++#if IMAGEVIEW_MEMORY_PROFILE
++                memory_profile_stage ("encoded-ready", bytes.get_size ());
++#endif
+                 var result = yield prepare_image_async (bytes, request);
+                 request.set_error_if_cancelled ();
+                 if (active_request != request || disposed) {
+@@ -817,6 +820,9 @@
+                     throw new ImageError.INVALID_DATA ("Invalid vector refresh response");
+                 }
+                 var image_texture = create_texture (result);
++#if IMAGEVIEW_MEMORY_PROFILE
++                memory_profile_stage ("native-ready", result.pixels.get_size ());
++#endif
+                 Gdk.Texture? sdr = null;
+                 if (result.info.is_hdr) {
+                     size_t stride = (size_t) result.info.width * (result.storage_depth / 8 * 4);
+diff --git a/src/gtk/texture-color.c b/src/gtk/texture-color.c
+--- a/src/gtk/texture-color.c
++++ b/src/gtk/texture-color.c
+@@ -1,5 +1,8 @@
+ #include "texture-color.h"
+ #include "tone-map.h"
++#ifdef IMAGEVIEW_MEMORY_PROFILE
++#include "memory-profile.h"
++#endif
+ 
+ /** Builds a GDK texture with its actual decoded RGB color state and immutable bytes. */
+ GdkTexture *
+@@ -141,6 +144,9 @@
+     gsize count = (gsize)width * height * 4;
+     guint16 *samples = NULL;
+     double peak = 1.0;
++#ifdef IMAGEVIEW_MEMORY_PROFILE
++    image_memory_profile_stage("fallback-start", g_bytes_get_size(source->bytes));
++#endif
+     for (int pass = 0; pass < 2; pass++) {
+         if (g_cancellable_is_cancelled(cancellable)) {
+             g_free(samples);
+@@ -151,6 +157,9 @@
+             if (!samples) {
+                 return NULL;
+             }
++#ifdef IMAGEVIEW_MEMORY_PROFILE
++            image_memory_profile_stage("fallback-allocated", count * sizeof(guint16));
++#endif
+         }
+         for (int y = 0; y < height; y += strip_rows) {
+             if (g_cancellable_is_cancelled(cancellable)) {
+@@ -174,6 +183,12 @@
+                         samples + (gsize)y * width * 4, fallback_cancelled, cancellable);
+                 }
+             }
++#ifdef IMAGEVIEW_MEMORY_PROFILE
++            if (success && y == 0) {
++                image_memory_profile_stage(pass == 0 ? "fallback-measure-strip" :
++                    "fallback-map-strip", g_bytes_get_size(linear));
++            }
++#endif
+             g_clear_pointer(&linear, g_bytes_unref);
+             if (!success) {
+                 g_free(samples);
+@@ -185,6 +200,10 @@
+             }
+ #endif
+         }
++#ifdef IMAGEVIEW_MEMORY_PROFILE
++        image_memory_profile_stage(pass == 0 ? "fallback-measured" : "fallback-mapped",
++            pass == 0 ? 0 : count * sizeof(guint16));
++#endif
+     }
+     if (g_cancellable_is_cancelled(cancellable)) {
+         g_free(samples);
+@@ -194,6 +213,9 @@
+     GdkTexture *result = gdk_memory_texture_new(width, height, GDK_MEMORY_R16G16B16A16,
+         bytes, (gsize)width * 8);
+     g_bytes_unref(bytes);
++#ifdef IMAGEVIEW_MEMORY_PROFILE
++    image_memory_profile_stage("fallback-ready", count * sizeof(guint16));
++#endif
+     return result;
+ }
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -133,3 +133,5 @@
+ test('Worker resource and performance qualification', python,
+   args: isolated_runner + [python.full_path()] + files('unit/test_resource_worker.py') +
+     [decode_worker, fixture_root], suite: 'unit', timeout: 75)
++
++subdir('performance')
+diff --git a/tests/release/check_qualification.py b/tests/release/check_qualification.py
+--- a/tests/release/check_qualification.py
++++ b/tests/release/check_qualification.py
+@@ -41,6 +41,7 @@
+     "ImageView viewing interactions",
+     "ImageView sandbox failure is closed",
+     "ImageView validates isolated worker response",
++    "HDR memory evidence regression",
+ )
+ 
+ 

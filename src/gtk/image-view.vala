@@ -743,6 +743,9 @@ namespace Majoris.Image {
                 if (bytes == null) {
                     throw new ImageError.INVALID_DATA ("No image input supplied");
                 }
+#if IMAGEVIEW_MEMORY_PROFILE
+                memory_profile_stage ("encoded-ready", bytes.get_size ());
+#endif
                 var result = yield prepare_image_async (bytes, request);
                 request.set_error_if_cancelled ();
                 if (active_request != request || disposed) {
@@ -817,6 +820,9 @@ namespace Majoris.Image {
                     throw new ImageError.INVALID_DATA ("Invalid vector refresh response");
                 }
                 var image_texture = create_texture (result);
+#if IMAGEVIEW_MEMORY_PROFILE
+                memory_profile_stage ("native-ready", result.pixels.get_size ());
+#endif
                 Gdk.Texture? sdr = null;
                 if (result.info.is_hdr) {
                     size_t stride = (size_t) result.info.width * (result.storage_depth / 8 * 4);

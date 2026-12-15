@@ -133,3 +133,5 @@ test('Indexed images and animation fidelity', python,
 test('Worker resource and performance qualification', python,
   args: isolated_runner + [python.full_path()] + files('unit/test_resource_worker.py') +
     [decode_worker, fixture_root], suite: 'unit', timeout: 75)
+
+subdir('performance')

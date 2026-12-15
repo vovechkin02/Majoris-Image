@@ -480,6 +480,10 @@ private async void verify_raster (Gtk.Window window, ImageView view, string root
 private extern Bytes download_color_texture (Gdk.Texture texture, Gdk.MemoryFormat format,
     uint primaries, uint transfer, out size_t stride);
 
+/** Checks exact fallback pixels against the former per-strip GDK conversion path. */
+[CCode (cname = "test_color_texture_fallbacks", cheader_filename = "test-color-texture.h")]
+private extern void verify_fallback_conversions ();
+
 /** Checks HDR source metadata, native texture precision, color state and stored pixels. */
 private async void verify_modern (Gtk.Window window, ImageView view, string root,
     string identity, string extension, ImageFormat format, int width, int height,
@@ -870,6 +874,10 @@ private async void verify_precision (Gtk.Window window, ImageView view, string r
 
 /** Exercises the installed or build-tree API, including real sandboxed loading. */
 private async void verify_loading (string root, string mode) throws Error {
+    if (mode == "fallback-conversions") {
+        verify_fallback_conversions ();
+        return;
+    }
     var window = new Gtk.Window ();
     window.title = "ImageView loading and rendering test";
     window.set_default_size (640, 480);
@@ -940,6 +948,8 @@ private async void verify_loading (string root, string mode) throws Error {
         yield verify_modern_formats (window, view, root);
         stdout.printf ("Checking modern regressions\n");
         yield verify_modern_regressions (window, view, root);
+        stdout.printf ("Checking exact HDR fallback conversion\n");
+        verify_fallback_conversions ();
         stdout.printf ("Checking source colors\n");
         yield verify_color_sources (view, root);
         stdout.printf ("Checking palette TIFF precision\n");

@@ -1,5 +1,6 @@
 #include "texture-color.h"
 #include "tone-map.h"
+#include <stdint.h>
 #ifdef IMAGEVIEW_MEMORY_PROFILE
 #include "memory-profile.h"
 #endif
@@ -58,33 +59,24 @@ free_fallback_source(gpointer data)
     g_free(source);
 }
 
-/** Converts only a strip of the original immutable memory texture into linear sRGB. */
-static GBytes *
-download_strip(GdkTexture *texture, const FallbackSource *source, int y, int rows,
-    gsize *stride)
+/** Converts a source strip into the preparation's reusable, tightly packed linear buffer. */
+static gboolean
+download_strip(GdkMemoryTextureBuilder *builder, GdkTextureDownloader *downloader,
+    const FallbackSource *source, int y, int rows, float *scratch, gsize stride)
 {
     GBytes *slice = g_bytes_new_from_bytes(source->bytes, (gsize)y * source->stride,
         (gsize)rows * source->stride);
-    GdkMemoryTextureBuilder *builder = gdk_memory_texture_builder_new();
-    gdk_memory_texture_builder_set_width(builder, gdk_texture_get_width(texture));
     gdk_memory_texture_builder_set_height(builder, rows);
-    gdk_memory_texture_builder_set_format(builder, gdk_texture_get_format(texture));
-    gdk_memory_texture_builder_set_stride(builder, source->stride);
     gdk_memory_texture_builder_set_bytes(builder, slice);
-    gdk_memory_texture_builder_set_color_state(builder, gdk_texture_get_color_state(texture));
-    GdkTexture *strip = gdk_memory_texture_builder_build(builder);
-    g_object_unref(builder);
     g_bytes_unref(slice);
+    GdkTexture *strip = gdk_memory_texture_builder_build(builder);
     if (!strip) {
-        return NULL;
+        return FALSE;
     }
-    GdkTextureDownloader *downloader = gdk_texture_downloader_new(strip);
-    gdk_texture_downloader_set_format(downloader, GDK_MEMORY_R32G32B32A32_FLOAT);
-    gdk_texture_downloader_set_color_state(downloader, gdk_color_state_get_srgb_linear());
-    GBytes *linear = gdk_texture_downloader_download_bytes(downloader, stride);
-    gdk_texture_downloader_free(downloader);
+    gdk_texture_downloader_set_texture(downloader, strip);
     g_object_unref(strip);
-    return linear;
+    gdk_texture_downloader_download_into(downloader, (guchar *)scratch, stride);
+    return TRUE;
 }
 
 #ifdef IMAGEVIEW_TEST
@@ -100,7 +92,7 @@ image_test_hold_fallback_strips(gboolean hold)
     g_atomic_int_set(&hold_fallback_strips, hold);
 }
 
-/** Observes workers that have completed an actual conversion strip. */
+/** Observes workers that have completed an actual mapped strip. */
 int
 image_test_held_fallback_strips(void)
 {
@@ -139,23 +131,49 @@ create_sdr_fallback(GdkTexture *texture, const FallbackSource *source,
         g_bytes_get_size(source->bytes) != source->stride * (gsize)height) {
         return NULL;
     }
-    // The explicit linear sample buffer is at most 1 MiB (excluding GDK padding).
-    int strip_rows = MAX(1, (1024 * 1024) / (width * 16));
+    // Straight float RGBA in exactly linear sRGB needs no conversion or scratch.
+    // The source stride and size above also guarantee every row is float-aligned
+    // when its first byte is aligned. Other layouts retain GDK conversion.
+    const guint8 *source_pixels = g_bytes_get_data(source->bytes, NULL);
+    gboolean direct = format == GDK_MEMORY_R32G32B32A32_FLOAT &&
+        (uintptr_t)source_pixels % _Alignof(float) == 0 &&
+        gdk_color_state_equal(gdk_texture_get_color_state(texture),
+            gdk_color_state_get_srgb_linear());
+    gsize stride = (gsize)width * 4 * sizeof(float);
+    int strip_rows = MIN(height, MAX(1, (int)((1024 * 1024) / stride)));
     gsize count = (gsize)width * height * 4;
+    GdkMemoryTextureBuilder *builder = NULL;
+    GdkTextureDownloader *downloader = NULL;
+    float *scratch = NULL;
     guint16 *samples = NULL;
+    GdkTexture *result = NULL;
     double peak = 1.0;
 #ifdef IMAGEVIEW_MEMORY_PROFILE
     image_memory_profile_stage("fallback-start", g_bytes_get_size(source->bytes));
 #endif
+    if (!direct) {
+        // At most 1 MiB per admitted preparation, reused across both passes.
+        scratch = g_try_malloc(stride * (gsize)strip_rows);
+        if (!scratch) {
+            goto cleanup;
+        }
+        builder = gdk_memory_texture_builder_new();
+        gdk_memory_texture_builder_set_width(builder, width);
+        gdk_memory_texture_builder_set_format(builder, format);
+        gdk_memory_texture_builder_set_stride(builder, source->stride);
+        gdk_memory_texture_builder_set_color_state(builder, gdk_texture_get_color_state(texture));
+        downloader = gdk_texture_downloader_new(texture);
+        gdk_texture_downloader_set_format(downloader, GDK_MEMORY_R32G32B32A32_FLOAT);
+        gdk_texture_downloader_set_color_state(downloader, gdk_color_state_get_srgb_linear());
+    }
     for (int pass = 0; pass < 2; pass++) {
         if (g_cancellable_is_cancelled(cancellable)) {
-            g_free(samples);
-            return NULL;
+            goto cleanup;
         }
         if (pass == 1) {
             samples = g_try_new(guint16, count);
             if (!samples) {
-                return NULL;
+                goto cleanup;
             }
 #ifdef IMAGEVIEW_MEMORY_PROFILE
             image_memory_profile_stage("fallback-allocated", count * sizeof(guint16));
@@ -163,36 +181,38 @@ create_sdr_fallback(GdkTexture *texture, const FallbackSource *source,
         }
         for (int y = 0; y < height; y += strip_rows) {
             if (g_cancellable_is_cancelled(cancellable)) {
-                g_free(samples);
-                return NULL;
+                goto cleanup;
             }
             int rows = MIN(strip_rows, height - y);
-            gsize stride = 0;
-            GBytes *linear = download_strip(texture, source, y, rows, &stride);
-            gboolean success = linear && stride % sizeof(float) == 0 &&
-                stride >= (gsize)width * 16 &&
-                stride <= g_bytes_get_size(linear) / (gsize)rows;
-            if (success) {
-                const float *pixels = g_bytes_get_data(linear, NULL);
-                if (pass == 0) {
-                    success = image_tone_map_measure(pixels, stride / sizeof(float),
-                        width, rows, &peak, fallback_cancelled, cancellable);
-                } else {
-                    success = image_tone_map_apply(pixels, stride / sizeof(float),
-                        width, rows, peak, source->peak_nits / 203.0,
-                        samples + (gsize)y * width * 4, fallback_cancelled, cancellable);
+            const float *pixels;
+            if (direct) {
+                pixels = (const float *)(source_pixels + (gsize)y * source->stride);
+            } else {
+                // A single converted strip remains valid for the second pass.
+                if ((pass == 0 || height > strip_rows) &&
+                    !download_strip(builder, downloader, source, y, rows, scratch, stride)) {
+                    goto cleanup;
                 }
+                pixels = scratch;
+            }
+            gboolean success;
+            if (pass == 0) {
+                success = image_tone_map_measure(pixels, stride / sizeof(float),
+                    width, rows, &peak, fallback_cancelled, cancellable);
+            } else {
+                success = image_tone_map_apply(pixels, stride / sizeof(float),
+                    width, rows, peak, source->peak_nits / 203.0,
+                    samples + (gsize)y * width * 4, fallback_cancelled, cancellable);
             }
 #ifdef IMAGEVIEW_MEMORY_PROFILE
             if (success && y == 0) {
+                // Logical linear strip bytes, including borrowed source rows.
                 image_memory_profile_stage(pass == 0 ? "fallback-measure-strip" :
-                    "fallback-map-strip", g_bytes_get_size(linear));
+                    "fallback-map-strip", stride * (gsize)rows);
             }
 #endif
-            g_clear_pointer(&linear, g_bytes_unref);
             if (!success) {
-                g_free(samples);
-                return NULL;
+                goto cleanup;
             }
 #ifdef IMAGEVIEW_TEST
             if (pass == 1 && y == 0) {
@@ -206,15 +226,23 @@ create_sdr_fallback(GdkTexture *texture, const FallbackSource *source,
 #endif
     }
     if (g_cancellable_is_cancelled(cancellable)) {
-        g_free(samples);
-        return NULL;
+        goto cleanup;
     }
-    GBytes *bytes = g_bytes_new_take(samples, count * sizeof(guint16));
-    GdkTexture *result = gdk_memory_texture_new(width, height, GDK_MEMORY_R16G16B16A16,
+    // The output texture owns the complete mapped buffer, not the scratch.
+    GBytes *bytes = g_bytes_new_take(g_steal_pointer(&samples), count * sizeof(guint16));
+    result = gdk_memory_texture_new(width, height, GDK_MEMORY_R16G16B16A16,
         bytes, (gsize)width * 8);
     g_bytes_unref(bytes);
+
+cleanup:
+    g_clear_pointer(&downloader, gdk_texture_downloader_free);
+    g_clear_object(&builder);
+    g_free(scratch);
+    g_free(samples);
 #ifdef IMAGEVIEW_MEMORY_PROFILE
-    image_memory_profile_stage("fallback-ready", count * sizeof(guint16));
+    if (result) {
+        image_memory_profile_stage("fallback-ready", count * sizeof(guint16));
+    }
 #endif
     return result;
 }

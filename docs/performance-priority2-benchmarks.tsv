@@ -1,0 +1,63 @@
+experiment	compiler_optimisation	implementation	workload	trial	measure_ms	apply_ms	visible_peak_hex	output_fnv1a64	process_peak_rss_kib
+separate-process	-O0	baseline	sdr	1	284.015	2070.163	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O0	baseline	sdr	2	373.215	2138.655	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O0	baseline	sdr	3	359.003	2255.715	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O0	baseline	hdr	1	391.364	3397.441	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O0	baseline	hdr	2	271.031	3211.490	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O0	baseline	hdr	3	278.317	3030.306	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O0	baseline	wide	1	277.969	3022.990	0x1p+3	b693f935be42ee91	393984
+separate-process	-O0	baseline	wide	2	274.703	3016.633	0x1p+3	b693f935be42ee91	393984
+separate-process	-O0	baseline	wide	3	290.798	3127.973	0x1p+3	b693f935be42ee91	393984
+separate-process	-O0	candidate	sdr	1	225.068	1598.009	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O0	candidate	sdr	2	199.834	1695.395	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O0	candidate	sdr	3	184.530	1632.640	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O0	candidate	hdr	1	163.463	2522.312	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O0	candidate	hdr	2	156.503	2510.599	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O0	candidate	hdr	3	160.197	2848.751	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O0	candidate	wide	1	176.760	2649.635	0x1p+3	b693f935be42ee91	393984
+separate-process	-O0	candidate	wide	2	162.538	2557.377	0x1p+3	b693f935be42ee91	393984
+separate-process	-O0	candidate	wide	3	160.068	2664.407	0x1p+3	b693f935be42ee91	393984
+separate-process	-O2	baseline	sdr	1	218.139	1290.979	0x1p+0	aaf4d61d4138556d	394112
+separate-process	-O2	baseline	sdr	2	205.426	1320.109	0x1p+0	aaf4d61d4138556d	394112
+separate-process	-O2	baseline	sdr	3	213.253	1282.571	0x1p+0	aaf4d61d4138556d	394112
+separate-process	-O2	baseline	hdr	1	220.189	2084.277	0x1p+3	ab6039db1aa8d745	394112
+separate-process	-O2	baseline	hdr	2	207.510	2289.381	0x1p+3	ab6039db1aa8d745	394112
+separate-process	-O2	baseline	hdr	3	211.788	2091.935	0x1p+3	ab6039db1aa8d745	394112
+separate-process	-O2	baseline	wide	1	208.604	2083.844	0x1p+3	b693f935be42ee91	394112
+separate-process	-O2	baseline	wide	2	208.238	2127.155	0x1p+3	b693f935be42ee91	394112
+separate-process	-O2	baseline	wide	3	223.862	2116.672	0x1p+3	b693f935be42ee91	394112
+separate-process	-O2	candidate	sdr	1	87.779	1192.904	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O2	candidate	sdr	2	79.431	1327.584	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O2	candidate	sdr	3	220.494	1342.062	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O2	candidate	hdr	1	99.400	1980.068	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O2	candidate	hdr	2	70.171	2025.066	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O2	candidate	hdr	3	71.524	1883.494	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O2	candidate	wide	1	72.919	1860.155	0x1p+3	b693f935be42ee91	393984
+separate-process	-O2	candidate	wide	2	75.926	1899.714	0x1p+3	b693f935be42ee91	393984
+separate-process	-O2	candidate	wide	3	74.916	1836.347	0x1p+3	b693f935be42ee91	393984
+separate-process	-O3	baseline	sdr	1	212.860	1293.737	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O3	baseline	sdr	2	165.753	1432.796	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O3	baseline	sdr	3	188.088	1279.132	0x1p+0	aaf4d61d4138556d	393984
+separate-process	-O3	baseline	hdr	1	178.547	2102.568	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O3	baseline	hdr	2	177.951	2199.335	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O3	baseline	hdr	3	175.099	2470.519	0x1p+3	ab6039db1aa8d745	393984
+separate-process	-O3	baseline	wide	1	170.347	2112.198	0x1p+3	b693f935be42ee91	393984
+separate-process	-O3	baseline	wide	2	172.141	2102.487	0x1p+3	b693f935be42ee91	393984
+separate-process	-O3	baseline	wide	3	170.276	2119.947	0x1p+3	b693f935be42ee91	393984
+separate-process	-O3	candidate	sdr	1	76.511	1161.583	0x1p+0	aaf4d61d4138556d	393856
+separate-process	-O3	candidate	sdr	2	73.291	1565.586	0x1p+0	aaf4d61d4138556d	393856
+separate-process	-O3	candidate	sdr	3	89.418	1303.861	0x1p+0	aaf4d61d4138556d	393856
+separate-process	-O3	candidate	hdr	1	90.769	2541.975	0x1p+3	ab6039db1aa8d745	393856
+separate-process	-O3	candidate	hdr	2	126.660	2940.616	0x1p+3	ab6039db1aa8d745	393856
+separate-process	-O3	candidate	hdr	3	70.354	1876.648	0x1p+3	ab6039db1aa8d745	393856
+separate-process	-O3	candidate	wide	1	65.166	2395.208	0x1p+3	b693f935be42ee91	393856
+separate-process	-O3	candidate	wide	2	68.703	1820.200	0x1p+3	b693f935be42ee91	393856
+separate-process	-O3	candidate	wide	3	71.524	1887.780	0x1p+3	b693f935be42ee91	393856
+alternating-byte-compare	-O3	baseline	hdr	1	162.058	2173.807	0x1p+3	ab6039db1aa8d745	
+alternating-byte-compare	-O3	candidate	hdr	1	69.916	1849.496	0x1p+3	ab6039db1aa8d745	
+alternating-byte-compare	-O3	baseline	hdr	2	176.467	3060.171	0x1p+3	ab6039db1aa8d745	
+alternating-byte-compare	-O3	candidate	hdr	2	162.481	2078.905	0x1p+3	ab6039db1aa8d745	
+alternating-byte-compare	-O3	baseline	hdr	3	344.657	2290.259	0x1p+3	ab6039db1aa8d745	
+alternating-byte-compare	-O3	candidate	hdr	3	71.455	1983.653	0x1p+3	ab6039db1aa8d745	
+alternating-byte-compare	-O3	baseline	hdr	4	201.331	2365.335	0x1p+3	ab6039db1aa8d745	
+alternating-byte-compare	-O3	candidate	hdr	4	138.836	2113.911	0x1p+3	ab6039db1aa8d745	

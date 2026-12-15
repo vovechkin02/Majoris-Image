@@ -5,7 +5,12 @@
 static uint16_t
 encode_srgb(double value)
 {
-    value = fmax(0.0, fmin(value, 1.0));
+    if (value <= 0) {
+        return 0;
+    }
+    if (value >= 1) {
+        return UINT16_MAX;
+    }
     double encoded = value <= 0.0031308 ? 12.92 * value : 1.055 * pow(value, 1.0 / 2.4) - 0.055;
     return (uint16_t)lround(encoded * 65535.0);
 }
@@ -36,7 +41,16 @@ image_tone_map_measure(const float *pixels, size_t stride, uint32_t width,
                 return 0;
             }
             if (pixel[3] > 0) {
-                peak = fmax(peak, fmax(pixel[0], fmax(pixel[1], pixel[2])));
+                // All samples are finite and the running peak is at least one.
+                if (pixel[0] > peak) {
+                    peak = pixel[0];
+                }
+                if (pixel[1] > peak) {
+                    peak = pixel[1];
+                }
+                if (pixel[2] > peak) {
+                    peak = pixel[2];
+                }
             }
         }
     }
@@ -57,8 +71,9 @@ image_tone_map_apply(const float *pixels, size_t stride, uint32_t width,
     // A mastering hint may widen the shoulder but must not dim an image whose
     // actual visible pixels fit in SDR. Reference white is 203 cd/m² for PQ/HLG.
     double knee = 0.75;
-    double mapped_peak = fmax(peak, peak_hint);
+    double mapped_peak = peak > peak_hint ? peak : peak_hint;
     double normalizer = mapped_peak > 1 ? -expm1(-(mapped_peak - knee) / (1 - knee)) : 1;
+    int compress_highlights = peak > 1;
     for (uint32_t y = 0; y < height; y++) {
         if (cancelled && cancelled(data)) {
             return 0;
@@ -67,23 +82,38 @@ image_tone_map_apply(const float *pixels, size_t stride, uint32_t width,
         for (uint32_t x = 0; x < width; x++) {
             const float *pixel = row + (size_t)x * 4;
             uint16_t *target = output + ((size_t)y * width + x) * 4;
-            double maximum = fmax(pixel[0], fmax(pixel[1], pixel[2]));
             double scale = 1;
-            if (peak > 1 && maximum > knee) {
-                double mapped = knee + (1 - knee) * -expm1(-(maximum - knee) / (1 - knee)) / normalizer;
-                scale = fmin(1.0, mapped) / maximum;
+            if (compress_highlights) {
+                double maximum = pixel[0] > pixel[1] ? pixel[0] : pixel[1];
+                maximum = maximum > pixel[2] ? maximum : pixel[2];
+                if (maximum > knee) {
+                    double mapped = knee + (1 - knee) *
+                        -expm1(-(maximum - knee) / (1 - knee)) / normalizer;
+                    scale = (mapped < 1.0 ? mapped : 1.0) / maximum;
+                }
             }
             // Bring out-of-gamut colors toward equal-luminance neutral before encoding.
             // In-gamut SDR colors are unchanged; saturated HDR colors avoid channel clipping.
             double rgb[3] = {pixel[0] * scale, pixel[1] * scale, pixel[2] * scale};
-            double neutral = fmax(0.0, fmin(1.0, 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]));
+            double neutral = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+            neutral = neutral < 0 ? 0 : neutral > 1 ? 1 : neutral;
             double chroma = 1.0;
-            for (unsigned int c = 0; c < 3; c++) {
-                double difference = rgb[c] - neutral;
-                if (rgb[c] < 0 && difference < 0) {
-                    chroma = fmin(chroma, -neutral / difference);
-                } else if (rgb[c] > 1 && difference > 0) {
-                    chroma = fmin(chroma, (1 - neutral) / difference);
+            // Only out-of-gamut channels constrain chroma. Keep the original
+            // neutral-relative reconstruction even for in-gamut pixels.
+            if (rgb[0] < 0 || rgb[0] > 1 || rgb[1] < 0 || rgb[1] > 1 ||
+                rgb[2] < 0 || rgb[2] > 1) {
+                for (unsigned int c = 0; c < 3; c++) {
+                    double limit;
+                    if (rgb[c] < 0) {
+                        limit = -neutral / (rgb[c] - neutral);
+                    } else if (rgb[c] > 1) {
+                        limit = (1 - neutral) / (rgb[c] - neutral);
+                    } else {
+                        continue;
+                    }
+                    if (limit < chroma) {
+                        chroma = limit;
+                    }
                 }
             }
             for (unsigned int c = 0; c < 3; c++) {

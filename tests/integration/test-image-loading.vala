@@ -8,6 +8,102 @@ private Bytes fixture_bytes (string root, string name) throws Error {
     return new Bytes.take ((owned) data);
 }
 
+/** Supplies deterministic bytes without seek or size metadata. */
+private class TransportInput : InputStream {
+    /** Bytes still available to the reader. */
+    private size_t remaining;
+    /** Maximum bytes supplied by one read. */
+    private size_t maximum_read;
+    /** Whether the end of the stream raises a read error. */
+    private bool fail_at_end;
+
+    /** Limits each read independently of the caller's buffer size. */
+    public TransportInput (size_t length, size_t maximum_read, bool fail_at_end = false) {
+        this.remaining = length;
+        this.maximum_read = maximum_read;
+        this.fail_at_end = fail_at_end;
+    }
+
+    /** Returns short reads or a deliberate error once all bytes are consumed. */
+    public override ssize_t read (uint8[] buffer, Cancellable? cancellable = null) throws IOError {
+        if (cancellable != null) {
+            cancellable.set_error_if_cancelled ();
+        }
+        if (remaining == 0 && fail_at_end) {
+            throw new IOError.FAILED ("Transport test read failure");
+        }
+        size_t length = size_t.min (remaining, size_t.min (maximum_read, buffer.length));
+        Memory.set (buffer, 0x6d, length);
+        remaining -= length;
+        return (ssize_t) length;
+    }
+
+    /** Allows the caller to close this synthetic stream. */
+    public override bool close (Cancellable? cancellable = null) throws IOError {
+        return true;
+    }
+}
+
+/** Verifies bounded stream accumulation across chunk boundaries and EOF. */
+private async void verify_input_transport () throws Error {
+    var source = new uint8[131073];
+    for (int index = 0; index < source.length; index++) {
+        source[index] = (uint8) (index % 251);
+    }
+    foreach (int length in new int[] {0, 1, 65535, 65536, 65537, 131073}) {
+        var expected = new Bytes (source[0:length]);
+        var stream = new MemoryInputStream.from_bytes (expected);
+        var actual = yield ImageLoader.read_limited (stream, (size_t) length, new Cancellable ());
+        assert (actual.compare (expected) == 0 && !stream.is_closed ());
+        if (length > 0) {
+            var oversized = new MemoryInputStream.from_bytes (expected);
+            try {
+                yield ImageLoader.read_limited (oversized, (size_t) (length - 1),
+                    new Cancellable ());
+                assert_not_reached ();
+            } catch (ImageError.RESOURCE_LIMIT error) {
+                assert (!oversized.is_closed ());
+            }
+        }
+    }
+    var short_stream = new TransportInput (65537, 197);
+    var short_result = yield ImageLoader.read_limited (short_stream, 65537, new Cancellable ());
+    var expected_short = new uint8[65537];
+    Memory.set (expected_short, 0x6d, expected_short.length);
+    assert (short_result.compare (new Bytes.take ((owned) expected_short)) == 0 &&
+            !short_stream.is_closed ());
+
+    foreach (int delta in new int[] {-1, 0, 1}) {
+        size_t length = (size_t) ((int) ImageLoader.MAX_INPUT + delta);
+        var stream = new TransportInput (length, 65536);
+        try {
+            var actual = yield ImageLoader.read_limited (stream, ImageLoader.MAX_INPUT, new Cancellable ());
+            assert (delta <= 0 && actual.get_size () == length);
+            unowned uint8[]? data = actual.get_data ();
+            assert (data != null && data[0] == 0x6d && data[(int) length - 1] == 0x6d);
+        } catch (ImageError.RESOURCE_LIMIT error) {
+            assert (delta == 1);
+        }
+        assert (!stream.is_closed ());
+    }
+    var failed = new TransportInput (129, 17, true);
+    try {
+        yield ImageLoader.read_limited (failed, 65536, new Cancellable ());
+        assert_not_reached ();
+    } catch (IOError.FAILED error) {
+        assert (!failed.is_closed ());
+    }
+    var cancelled = new TransportInput (1, 1);
+    var request = new Cancellable ();
+    request.cancel ();
+    try {
+        yield ImageLoader.read_limited (cancelled, 1, request);
+        assert_not_reached ();
+    } catch (IOError.CANCELLED error) {
+        assert (!cancelled.is_closed ());
+    }
+}
+
 /** Drives the GTK main context until an allocated, mapped view exists. */
 private void wait_for_mapping (ImageView view) {
     int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
@@ -196,8 +292,13 @@ private async void verify_pending_stream (Gtk.Window window, ImageView view,
 }
 
 /** Creates a private malformed-worker selector after the recognized PNG signature. */
-private Bytes response_case (uint8 selector) {
+private Bytes response_case (uint8 selector, bool stall_input = false) {
     uint8[] bytes = {137, 80, 78, 71, 13, 10, 26, 10, selector};
+    if (stall_input) {
+        var input = new uint8[2 * 1024 * 1024];
+        Memory.copy (input, bytes, bytes.length);
+        return new Bytes.take ((owned) input);
+    }
     return new Bytes (bytes);
 }
 
@@ -375,6 +476,14 @@ private async void verify_invalid_responses (ImageView view) throws Error {
         }
         assert (view.load_state == LoadState.FAILED && view.info == null);
     }
+    foreach (uint8 selector in new uint8[] {46, 47}) {
+        try {
+            yield view.load_bytes_async (response_case (selector));
+            assert_not_reached ();
+        } catch (ImageError.DECODER_FAILED error) {
+            assert (view.load_state == LoadState.FAILED && view.info == null);
+        }
+    }
     // A valid payload crossing the chunk boundary must still reach READY.
     yield view.load_bytes_async (response_case (42));
     assert (view.info != null && view.info.width == 257 && view.info.height == 256 &&
@@ -396,23 +505,27 @@ private async void verify_invalid_responses (ImageView view) throws Error {
     Memory.copy (&last, &pixels[255 * (int) stride + 256 * 8], 2);
     assert (first > 62000 && first < 64000 && last == 65535);
     view.select_destination_for_test (-1);
-    // Exercise cancellation both before the header and during a partial payload.
-    uint8[] stalled = {8, 43};
+    // Cancel during input transmission, before the header and during a partial payload.
+    uint8[] stalled = {45, 8, 43};
     foreach (uint8 selector in stalled) {
         var caller = new Cancellable ();
         var trigger = new TimeoutSource (250);
+        int64 cancelled_at = 0;
         trigger.set_callback (() => {
             assert (view.load_state == LoadState.LOADING);
+            cancelled_at = get_monotonic_time ();
             caller.cancel ();
             return Source.REMOVE;
         });
         trigger.attach (MainContext.ref_thread_default ());
         try {
             try {
-                yield view.load_bytes_async (response_case (selector), caller);
+                yield view.load_bytes_async (response_case (selector, selector == 45), caller);
                 assert_not_reached ();
             } catch (IOError.CANCELLED error) {
-                assert (view.load_state == LoadState.EMPTY && view.info == null);
+                assert (cancelled_at > 0 && view.load_state == LoadState.EMPTY && view.info == null);
+                stdout.printf ("Transport cancellation %u: %" + int64.FORMAT + " us\n",
+                    selector, get_monotonic_time () - cancelled_at);
             }
         } finally {
             trigger.destroy ();
@@ -930,6 +1043,7 @@ private async void verify_loading (string root, string mode) throws Error {
         assert (view.info.height == 32 && view.info.bit_depth == 8);
         assert (!view.info.has_alpha && !view.info.is_hdr);
         verify_snapshot (window, view, root, "png-rgb");
+        yield verify_input_transport ();
         var stream = new MemoryInputStream.from_bytes (alpha);
         yield view.load_stream_async (stream);
         assert (!stream.is_closed () && view.info.has_alpha);

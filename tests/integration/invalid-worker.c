@@ -1,5 +1,6 @@
 #include <fcntl.h>
 #include <ifaddrs.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -179,8 +180,15 @@ main(void)
         return 1;
     }
     unsigned char input[9];
-    if (fread(input, 1, sizeof input, stdin) != sizeof input ||
-        fgetc(stdin) != EOF || ferror(stdin)) {
+    if (fread(input, 1, sizeof input, stdin) != sizeof input) {
+        return 1;
+    }
+    if (input[8] == 45) {
+        // Leave a large request blocked on the parent's write.
+        sleep(60);
+        return 1;
+    }
+    if (fgetc(stdin) != EOF || ferror(stdin)) {
         return 1;
     }
     int success = 0;
@@ -362,6 +370,11 @@ main(void)
             // Sixteen conversion strips with the ordinary 1 MiB scratch target.
             success = write_chunked_float(1024, 1024, 0);
             break;
+        case 46:
+            return 1;
+        case 47:
+            raise(SIGKILL);
+            return 1;
     }
     return success && fflush(stdout) == 0 ? 0 : 1;
 }

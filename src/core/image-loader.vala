@@ -53,19 +53,16 @@ namespace Majoris.Image {
         internal static async Bytes read_limited (InputStream stream, size_t limit,
                                                  Cancellable request) throws Error {
             var buffer = new ByteArray ();
+            var chunk = new uint8[65536];
             while (true) {
-                var chunk = yield stream.read_bytes_async (65536, Priority.DEFAULT, request);
-                if (chunk.get_size () == 0) {
+                var received = yield stream.read_async (chunk, Priority.DEFAULT, request);
+                if (received == 0) {
                     break;
                 }
-                if (chunk.get_size () > limit - buffer.len) {
+                if ((size_t) received > limit - buffer.len) {
                     throw new ImageError.RESOURCE_LIMIT ("Image byte limit exceeded");
                 }
-                unowned uint8[]? data = chunk.get_data ();
-                if (data == null) {
-                    throw new ImageError.INVALID_DATA ("Input stream returned no bytes");
-                }
-                buffer.append (data);
+                buffer.append (chunk[0:(int) received]);
             }
             return ByteArray.free_to_bytes ((owned) buffer);
         }
@@ -79,6 +76,10 @@ namespace Majoris.Image {
         /** Transfers a fallibly allocated GLib buffer into immutable byte ownership. */
         [CCode (cname = "g_bytes_new_take", cheader_filename = "glib.h")]
         private static extern Bytes take_payload (void* data, size_t size);
+
+        /** Makes the parent end of a subprocess pipe safe for cancellable GIO writes. */
+        [CCode (cname = "g_unix_set_fd_nonblocking", cheader_filename = "glib-unix.h")]
+        private static extern bool set_fd_nonblocking (int fd, bool nonblocking) throws Error;
 
         /** Validates the header before allocating an exact, bounded pixel response. */
         private static async DecodedImage read_response_async (Subprocess process, bool indexed,
@@ -308,8 +309,8 @@ namespace Majoris.Image {
                     request.set_error_if_cancelled ();
                     offset += length;
                 }
-                var extra = yield stream.read_bytes_async (1, Priority.DEFAULT, request);
-                if (extra.get_size () != 0) {
+                // The validated header is no longer needed; reuse its first byte.
+                if ((yield stream.read_async (data[0:1], Priority.DEFAULT, request)) != 0) {
                     throw new ImageError.INVALID_DATA ("Unexpected trailing decoder data");
                 }
                 yield process.wait_async (request);
@@ -432,6 +433,13 @@ namespace Majoris.Image {
             });
             try {
                 var output = process.get_stdin_pipe ();
+                // The Unix pipe can be writable for only part of this request.
+                // Keep the main context free to dispatch cancellation if it fills.
+                int fd = -1;
+                output.get ("fd", out fd);
+                if (fd < 0 || !set_fd_nonblocking (fd, true)) {
+                    throw new ImageError.DECODER_FAILED ("Cannot configure decoder input pipe");
+                }
                 size_t written;
                 yield output.write_all_async (input_data, Priority.DEFAULT, request,
                                               out written);

@@ -371,6 +371,38 @@ jpeg_fail(j_common_ptr context)
     longjmp(error->jump, 1);
 }
 
+/** Reads CMYK/YCCK into RGBA or the device samples required by the embedded ICC profile. */
+static int
+read_jpeg_cmyk(struct jpeg_decompress_struct *jpeg, Image *image, int has_icc)
+{
+    JSAMPARRAY rows = (*jpeg->mem->alloc_sarray)((j_common_ptr)jpeg, JPOOL_IMAGE,
+        jpeg->output_width * 4, 1);
+    size_t stride = (size_t)image->width * 4;
+    while (jpeg->output_scanline < jpeg->output_height) {
+        unsigned char *row = image->pixels + (size_t)jpeg->output_scanline * stride;
+        if (jpeg_read_scanlines(jpeg, rows, 1) != 1) {
+            return STATUS_INVALID;
+        }
+        int adobe = jpeg->saw_Adobe_marker;
+        if (has_icc) {
+            for (size_t index = 0; index < stride; index++) {
+                row[index] = adobe ? 255 - rows[0][index] : rows[0][index];
+            }
+        } else {
+            for (size_t index = 0; index < stride; index += 4) {
+                const unsigned char *source = rows[0] + index;
+                unsigned char *pixel = row + index;
+                for (int channel = 0; channel < 3; channel++) {
+                    pixel[channel] = adobe ? (source[channel] * source[3] + 127) / 255 :
+                        ((255 - source[channel]) * (255 - source[3]) + 127) / 255;
+                }
+                pixel[3] = 255;
+            }
+        }
+    }
+    return 0;
+}
+
 /** Decodes sequential/progressive JPEG, grayscale, CMYK and EXIF orientation. */
 static int
 decode_jpeg(const unsigned char *data, size_t size, Image *image)
@@ -414,31 +446,23 @@ decode_jpeg(const unsigned char *data, size_t size, Image *image)
     if (status == 0) {
         int cmyk = jpeg->jpeg_color_space == JCS_CMYK || jpeg->jpeg_color_space == JCS_YCCK;
         int gray = jpeg->jpeg_color_space == JCS_GRAYSCALE;
-        jpeg->out_color_space = cmyk ? JCS_CMYK : JCS_RGB;
+        // The alpha extension guarantees opaque alpha, unlike RGBX.
+        jpeg->out_color_space = cmyk ? JCS_CMYK : JCS_EXT_RGBA;
         jpeg_start_decompress(jpeg);
-        status = allocate_image(image, jpeg->output_width, jpeg->output_height, 8, 8, 0);
+        if (jpeg->output_components != 4) {
+            status = STATUS_INVALID;
+        } else {
+            status = allocate_image(image, jpeg->output_width, jpeg->output_height, 8, 8, 0);
+        }
         if (status == 0) {
-            JSAMPARRAY rows = (*jpeg->mem->alloc_sarray)((j_common_ptr)jpeg, JPOOL_IMAGE,
-                jpeg->output_width * jpeg->output_components, 1);
-            while (jpeg->output_scanline < jpeg->output_height) {
-                uint32_t y = jpeg->output_scanline;
-                if (jpeg_read_scanlines(jpeg, rows, 1) != 1) {
-                    status = STATUS_INVALID;
-                    break;
-                }
-                for (uint32_t x = 0; x < image->width; x++) {
-                    const unsigned char *source = rows[0] + x * jpeg->output_components;
-                    unsigned char *pixel = image->pixels + ((size_t)y * image->width + x) * 4;
-                    for (int channel = 0; channel < 3; channel++) {
-                        pixel[channel] = !cmyk ? source[channel] : jpeg->saw_Adobe_marker ?
-                            (source[channel] * source[3] + 127) / 255 :
-                            ((255 - source[channel]) * (255 - source[3]) + 127) / 255;
-                    }
-                    pixel[3] = 255;
-                    if (has_icc && cmyk) {
-                        for (int channel = 0; channel < 4; channel++) {
-                            pixel[channel] = jpeg->saw_Adobe_marker ? 255 - source[channel] : source[channel];
-                        }
+            if (cmyk) {
+                status = read_jpeg_cmyk(jpeg, image, has_icc);
+            } else {
+                while (jpeg->output_scanline < jpeg->output_height) {
+                    JSAMPROW row = image->pixels + (size_t)jpeg->output_scanline * image->width * 4;
+                    if (jpeg_read_scanlines(jpeg, &row, 1) != 1) {
+                        status = STATUS_INVALID;
+                        break;
                     }
                 }
             }

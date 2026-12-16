@@ -209,6 +209,19 @@ def verify_fidelity_variants(worker: Path, root: Path) -> None:
     print("PASS invalid TGA alpha declaration")
 
 
+def verify_jpeg_scanlines(worker: Path, root: Path, cases: dict) -> None:
+    """Require opaque JPEG output and reject incomplete or concatenated streams."""
+    for identity in ("jpeg-baseline", "jpeg-progressive", "jpeg-grayscale",
+                     "jpeg-cmyk", "jpeg-orientation", "jpeg-orientation-odd"):
+        data = (root / cases[identity]["image"]["path"]).read_bytes()
+        pixels = invoke(worker, data, 0)[36:]
+        if any(alpha != 255 for alpha in pixels[3::4]):
+            raise ValueError(f"Nonopaque JPEG output: {identity}")
+        invoke(worker, data[:-2], 3)
+        invoke(worker, data + b"\xff\xd8", 2)
+        print(f"PASS JPEG scanline contract {identity}")
+
+
 def verify_rejections(worker: Path, root: Path, cases: dict) -> None:
     """Check default sequence decoding, broken containers and oversized inputs."""
     for identity in sorted(SEQUENCES):
@@ -250,6 +263,7 @@ def main() -> int:
     verify_bmp_variants(worker)
     verify_other_variants(worker)
     verify_fidelity_variants(worker, root)
+    verify_jpeg_scanlines(worker, root, cases)
     verify_rejections(worker, root, cases)
     return 0
 

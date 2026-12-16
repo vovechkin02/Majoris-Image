@@ -40,7 +40,7 @@ find_program('/usr/bin/bwrap', required: true)
 find_program('/usr/bin/prlimit', required: true)
 decode_worker = executable(
   'majoris-image-decode',
-  ['decode-worker.c', 'linear-readers.c', 'modern-readers.c',
+  ['decode-worker.c', 'orientation.c', 'linear-readers.c', 'modern-readers.c',
    'jxl-reader.c', 'ultra-hdr-reader.c', 'exr-reader.cpp', 'color-profile.c', 'apple-gain-map.c',
    'heif-gain-color.c', 'legacy-readers.c', 'icon-readers.c',
    'texture-readers.c', 'texture-codecs.cpp', 'jp2-reader.c',

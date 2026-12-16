@@ -55,6 +55,12 @@ loading_test = executable(
   vala_args: ['--define=IMAGEVIEW_TEST'],
   c_args: ['-DIMAGEVIEW_TEST'],
 )
+orientation_test = executable('test-orientation', 'unit/test-orientation.c',
+  '../src/worker/orientation.c',
+  include_directories: include_directories('../src/worker'),
+  link_args: ['-Wl,--wrap=malloc'])
+test('EXIF orientation pixel fidelity', python,
+  args: isolated_runner + [orientation_test], suite: 'unit', timeout: 75)
 test('Standard raster decoder pixels and rejection', python,
   args: isolated_runner + [python.full_path()] + files('unit/test_decode_worker.py') +
     [decode_worker, fixture_root], suite: 'unit', timeout: 75)

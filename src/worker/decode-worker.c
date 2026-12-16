@@ -115,68 +115,6 @@ allocate_image(Image *image, uint32_t width, uint32_t height, uint32_t depth,
     return image->pixels == NULL ? STATUS_LIMIT : 0;
 }
 
-/** Applies the eight standard EXIF/TIFF orientations to complete pixel tuples. */
-int
-orient_image(Image *image, unsigned int orientation)
-{
-    if (orientation < 1 || orientation > 8) {
-        return STATUS_INVALID;
-    }
-    if (orientation == 1) {
-        return 0;
-    }
-    uint32_t width = image->width;
-    uint32_t height = image->height;
-    uint32_t new_width = orientation >= 5 ? height : width;
-    uint32_t new_height = orientation >= 5 ? width : height;
-    size_t tuple = image->storage_depth / 8 * 4;
-    unsigned char *pixels = malloc((size_t)width * height * tuple);
-    if (pixels == NULL) {
-        return STATUS_LIMIT;
-    }
-    for (uint32_t y = 0; y < height; y++) {
-        for (uint32_t x = 0; x < width; x++) {
-            uint32_t dx = x;
-            uint32_t dy = y;
-            switch (orientation) {
-                case 2:
-                    dx = width - 1 - x;
-                    break;
-                case 3:
-                    dx = width - 1 - x;
-                    dy = height - 1 - y;
-                    break;
-                case 4:
-                    dy = height - 1 - y;
-                    break;
-                case 5:
-                    dx = y;
-                    dy = x;
-                    break;
-                case 6:
-                    dx = height - 1 - y;
-                    dy = x;
-                    break;
-                case 7:
-                    dx = height - 1 - y;
-                    dy = width - 1 - x;
-                    break;
-                case 8:
-                    dx = y;
-                    dy = width - 1 - x;
-                    break;
-            }
-            memcpy(pixels + ((size_t)dy * new_width + dx) * tuple,
-                   image->pixels + ((size_t)y * width + x) * tuple, tuple);
-        }
-    }
-    free(image->pixels);
-    image->pixels = pixels;
-    image->width = new_width;
-    image->height = new_height;
-    return 0;
-}
-
 /** Extracts orientation from the first bounded TIFF IFD in an EXIF block. */
 unsigned int
 exif_orientation(const unsigned char *data, size_t size)

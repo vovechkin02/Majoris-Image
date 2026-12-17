@@ -171,7 +171,7 @@ def legacy_heif(generator: Path, mode: str) -> bytes:
     return source.replace(alpha_type, apple_type.ljust(len(alpha_type), b'\0'))
 
 
-def verify_apple_gainmap(worker: Path, generator: Path) -> None:
+def verify_apple_gainmap(worker: Path, generator: Path, consumer: Path | None) -> None:
     """Exercise legacy HEIF decoding with a synthetic tagged auxiliary and corrupt metadata."""
     source = legacy_heif(generator, '--apple')
     result = invoke(worker, source, 0, raw=True)
@@ -183,6 +183,12 @@ def verify_apple_gainmap(worker: Path, generator: Path) -> None:
         gain = encoded / 4.5 if encoded < 0.081 else ((encoded + 0.099) / 1.099)**(1 / 0.45)
         assert abs(sample - (1 if index % 4 == 3 else base * (1 + 7 * gain))) < 0.015
     print('PASS legacy Apple HEIF gain map with varying samples')
+    if consumer is not None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / 'apple.heif'
+            fixture.write_bytes(source)
+            subprocess.run([consumer, fixture, 'apple-gain-map'], check=True)
+        print('PASS legacy Apple HEIF gain map through isolated ImageView')
     oriented = invoke(worker, legacy_heif(generator, '--apple-oriented'), 0, raw=True)
     assert struct.unpack('<9I', oriented[:36]) == (2, 4, 0, 10, 8, 32, 1, 1, 8)
     original = struct.unpack('=32f', result[60:])
@@ -361,6 +367,8 @@ def verify_gain_contract(worker: Path, generator: Path, srgb: bytes, pq: bytes) 
 def verify_ordinary_hdr_icc(worker: Path, generator: Path, srgb: bytes,
                             pq: bytes) -> None:
     """Ordinary ICC images must retain HDR and reject incompatible encodings."""
+    from PIL import Image
+
     srgb_to_2020 = ((.627404, .329283, .043313), (.069097, .919540, .011362),
                     (.016391, .088013, .895595))
     linear = tuple(pq_linear(sample) for sample in (192, 128, 64))
@@ -383,6 +391,21 @@ def verify_ordinary_hdr_icc(worker: Path, generator: Path, srgb: bytes,
                    for v in (192, 128, 64))
     luma = sum(a * b for a, b in zip(linear, (.2126, .7152, .0722), strict=True))
     hlg_expected = multiply_rgb(srgb_to_2020, tuple(v * luma ** .2 * 1000 / 203 for v in linear))
+    for profile, expected in ((pq, pq_expected), (hlg, hlg_expected)):
+        payloads = []
+        for width in (85, 86):
+            pixels = Image.new('RGBA', (width, 1), (192, 128, 64, 0))
+            pixels.putpixel((1, 0), (192, 128, 64, 127))
+            encoded = io.BytesIO()
+            pixels.save(encoded, format='PNG', icc_profile=profile)
+            result = invoke(worker, encoded.getvalue(), 0, raw=True)
+            assert struct.unpack('<9I', result[:36]) == (width, 1, 1, 0, 8, 32, 1, 9, 8)
+            payloads.append(result[60:])
+            for offset, alpha in ((0, 0.0), (16, 127 / 255)):
+                assert all(abs(value - oracle) < .003 for value, oracle in zip(
+                    struct.unpack_from('=4f', payloads[-1], offset), (*expected, alpha), strict=True))
+        assert payloads[0] == payloads[1][:len(payloads[0])]
+    print('PASS exact 85/86-pixel PQ and HLG ICC transfer with transparent RGB')
     for mode, profile, expected in (('--icc-base', pq, pq_expected),
             ('--icc-base-pq', pq, pq_expected), ('--icc-base-hlg', hlg, hlg_expected)):
         encoded = subprocess.run([str(generator), mode], input=profile,
@@ -693,7 +716,8 @@ def main() -> None:
     print('PASS AVIF gain map preserves HDR headroom')
     if len(sys.argv) >= 4:
         generator = Path(sys.argv[3]).resolve()
-        verify_apple_gainmap(worker, generator)
+        consumer = Path(sys.argv[6]).resolve() if len(sys.argv) == 7 else None
+        verify_apple_gainmap(worker, generator, consumer)
         p3 = embedded_profile((root / cases['png-display-p3']['image']['path']).read_bytes())
         verify_icc_readers(worker, p3, generator)
         adobe = embedded_profile((root / cases['png-adobe-rgb']['image']['path']).read_bytes())
@@ -701,7 +725,7 @@ def main() -> None:
         verify_native_heif_gainmaps(worker, generator, profile, p3, adobe)
     if len(sys.argv) >= 5:
         verify_native_gain16(worker, Path(sys.argv[4]).resolve())
-    if len(sys.argv) == 6:
+    if len(sys.argv) in (6, 7):
         verify_target_color(worker, root, cases['png-adobe-rgb'])
         verify_iso_gainmaps(worker, Path(sys.argv[5]).resolve())
     elif len(sys.argv) not in (3, 4, 5):

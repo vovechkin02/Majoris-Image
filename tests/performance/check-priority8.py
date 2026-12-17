@@ -51,10 +51,14 @@ int main(void) {
                 else ((float*)a.pixels)[i]=v/65535.0f;
             }
             memcpy(b.pixels,a.pixels,bytes);
+            uintptr_t candidate_storage = (uintptr_t)b.pixels;
             unsigned primaries=(unsigned[]){1,9,12}[p];
             int x=mode?apple_old(&a,map,11,7,7,p*3.25):named_old(&a,transfers[t],primaries);
             int y=mode?apple_new(&b,map,11,7,7,p*3.25):named_new(&b,transfers[t],primaries);
             assert(x==0&&y==0); assert(!memcmp(a.pixels,b.pixels,n*4));
+            if (depth == 32) {
+                assert((uintptr_t)b.pixels == candidate_storage);
+            }
             unsigned char *ap=a.pixels,*bp=b.pixels; a.pixels=b.pixels=NULL;
             assert(!memcmp(&a,&b,sizeof a)); free(ap);free(bp); cases++;total+=n*4;
         }

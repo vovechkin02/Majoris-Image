@@ -1,0 +1,67 @@
+configuration	group	result	return_code	seconds
+debug	majoris-image:unit / ImageView type registration	OK	0	0.054635047912597656
+debug	majoris-image:unit / Documentation checker regression	OK	0	0.0889441967010498
+debug	majoris-image:unit / EXIF orientation pixel fidelity	OK	0	0.09514284133911133
+debug	majoris-image:integration / ImageView construction and GtkBuilder	OK	0	0.11041378974914551
+debug	majoris-image:unit / SDR fallback numerical fidelity	OK	0	0.16418099403381348
+debug	majoris-image:unit / Source declaration documentation	OK	0	0.41109561920166016
+debug	majoris-image:unit / HDR memory evidence regression	OK	0	0.3572580814361572
+debug	majoris-image:unit / Foundation qualification regression	OK	0	1.2113924026489258
+debug	majoris-image:unit / SVG raster resolution and limits	OK	0	1.4136645793914795
+debug	majoris-image:integration / ImageView sandbox failure is closed	OK	0	1.8107776641845703
+debug	majoris-image:unit / HDR and modern decoder pixels and rejection	OK	0	2.533231735229492
+debug	majoris-image:unit / Fixture catalog integrity and oracle regression	OK	0	3.188261032104492
+debug	majoris-image:unit / Legacy bitmap decoder pixels and rejection	OK	0	4.772171974182129
+debug	majoris-image:unit / Standard raster decoder pixels and rejection	OK	0	5.704993724822998
+debug	majoris-image:unit / Additional still-image decoder pixels and rejection	OK	0	6.048027038574219
+debug	majoris-image:integration / ImageView isolated loading and rendering	OK	0	6.178164005279541
+debug	majoris-image:unit / Source color and gain map fidelity	OK	0	7.186189651489258
+debug	majoris-image:unit / Indexed images and animation fidelity	OK	0	7.303972959518433
+debug	majoris-image:integration / ImageView viewing interactions	OK	0	7.768731117248535
+debug	majoris-image:unit / Texture and icon decoder pixels and rejection	OK	0	8.756108283996582
+debug	majoris-image:unit / Worker resource and performance qualification	OK	0	11.275071620941162
+debug	majoris-image:integration / ImageView validates isolated worker response	OK	0	24.549930810928345
+release	majoris-image:unit / ImageView type registration	OK	0	0.05929422378540039
+release	majoris-image:unit / EXIF orientation pixel fidelity	OK	0	0.06233334541320801
+release	majoris-image:unit / Documentation checker regression	OK	0	0.08643794059753418
+release	majoris-image:integration / ImageView construction and GtkBuilder	OK	0	0.1075747013092041
+release	majoris-image:unit / SDR fallback numerical fidelity	OK	0	0.11516904830932617
+release	majoris-image:unit / Source declaration documentation	OK	0	0.4053072929382324
+release	majoris-image:unit / HDR memory evidence regression	OK	0	0.45163869857788086
+release	majoris-image:unit / Foundation qualification regression	OK	0	1.444728136062622
+release	majoris-image:unit / SVG raster resolution and limits	OK	0	1.671945571899414
+release	majoris-image:integration / ImageView sandbox failure is closed	OK	0	2.0710599422454834
+release	majoris-image:unit / HDR and modern decoder pixels and rejection	OK	0	3.116793394088745
+release	majoris-image:unit / Fixture catalog integrity and oracle regression	OK	0	3.646310329437256
+release	majoris-image:unit / Legacy bitmap decoder pixels and rejection	OK	0	5.833762884140015
+release	majoris-image:unit / Standard raster decoder pixels and rejection	OK	0	6.74531888961792
+release	majoris-image:unit / Additional still-image decoder pixels and rejection	OK	0	7.165761709213257
+release	majoris-image:integration / ImageView isolated loading and rendering	OK	0	7.572732210159302
+release	majoris-image:integration / ImageView viewing interactions	OK	0	8.370790004730225
+release	majoris-image:unit / Source color and gain map fidelity	OK	0	8.710261344909668
+release	majoris-image:unit / Indexed images and animation fidelity	OK	0	8.680359125137329
+release	majoris-image:unit / Texture and icon decoder pixels and rejection	OK	0	10.030837059020996
+release	majoris-image:unit / Worker resource and performance qualification	OK	0	13.15362000465393
+release	majoris-image:integration / ImageView validates isolated worker response	OK	0	25.281468868255615
+strict	majoris-image:unit / ImageView type registration	OK	0	0.08623409271240234
+strict	majoris-image:unit / Documentation checker regression	OK	0	0.1182858943939209
+strict	majoris-image:unit / EXIF orientation pixel fidelity	OK	0	0.11685442924499512
+strict	majoris-image:integration / ImageView construction and GtkBuilder	OK	0	0.16155099868774414
+strict	majoris-image:unit / SDR fallback numerical fidelity	OK	0	0.23633599281311035
+strict	majoris-image:unit / Source declaration documentation	OK	0	0.5438828468322754
+strict	majoris-image:unit / HDR memory evidence regression	OK	0	0.43996667861938477
+strict	majoris-image:unit / SVG raster resolution and limits	OK	0	2.1415178775787354
+strict	majoris-image:unit / Foundation qualification regression	OK	0	2.3714468479156494
+strict	majoris-image:integration / ImageView sandbox failure is closed	OK	0	3.084263324737549
+strict	majoris-image:unit / HDR and modern decoder pixels and rejection	OK	0	3.6013007164001465
+strict	majoris-image:unit / Fixture catalog integrity and oracle regression	OK	0	5.40845513343811
+strict	majoris-image:unit / Legacy bitmap decoder pixels and rejection	OK	0	8.198013544082642
+strict	majoris-image:unit / Standard raster decoder pixels and rejection	OK	0	9.653310775756836
+strict	majoris-image:unit / Additional still-image decoder pixels and rejection	OK	0	10.431922197341919
+strict	majoris-image:integration / ImageView viewing interactions	OK	0	10.412936925888062
+strict	majoris-image:unit / Indexed images and animation fidelity	OK	0	12.701981544494629
+strict	majoris-image:unit / Source color and gain map fidelity	OK	0	13.153444766998291
+strict	majoris-image:integration / ImageView isolated loading and rendering	OK	0	13.526257991790771
+strict	majoris-image:unit / Texture and icon decoder pixels and rejection	OK	0	15.727756023406982
+strict	majoris-image:unit / Worker resource and performance qualification	OK	0	18.406081438064575
+strict	majoris-image:integration / ImageView validates isolated worker response	OK	0	27.462599515914917

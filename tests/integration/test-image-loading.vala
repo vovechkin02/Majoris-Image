@@ -998,6 +998,16 @@ private async void verify_loading (string root, string mode) throws Error {
     window.child = view;
     window.present ();
     try {
+        if (mode == "apple-gain-map") {
+            uint8[] encoded;
+            FileUtils.get_data (root, out encoded);
+            yield view.load_bytes_async (new Bytes.take ((owned) encoded));
+            assert (view.load_state == LoadState.READY && view.info != null);
+            assert (view.info.format == ImageFormat.HEIF && view.info.is_hdr &&
+                view.info.width == 4 && view.info.height == 2 && view.info.bit_depth == 8 &&
+                !view.info.has_alpha);
+            return;
+        }
         if (mode == "hevc") {
             yield verify_hevc_formats (window, view, root);
             return;

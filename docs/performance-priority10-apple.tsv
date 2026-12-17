@@ -1,0 +1,41 @@
+variant	case	context	exit_status	output_bytes	response_sha256	diagnostic
+baseline	apple	direct	0	204	caca928bbe57b421be2db591c986dd095626e97bc8bbf0b6f5f81d4ddba9cc35	-
+baseline	apple	isolated	3	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	-
+baseline	apple-medium	direct	0	16777292	8c5563787af7cdcced531660bcd0656317d48cc1359b33bc36a7879e5f8f525b	-
+baseline	apple-medium	isolated	3	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	-
+baseline	apple-oriented	direct	0	204	61a1c0ad98fce1a08cc1ecca85a47fadec0f651c3f488c5e76bda0bc4c7d2144	-
+baseline	apple-oriented	isolated	3	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	-
+baseline	iso-hevc	direct	0	16460	5b6b48abb68353c0afa350a3d53fa13ff69d133cb2171b2325896b86b3708cad	-
+baseline	iso-hevc	isolated	0	16460	5b6b48abb68353c0afa350a3d53fa13ff69d133cb2171b2325896b86b3708cad	-
+baseline	avif-medium-custom	direct	0	16777292	4ad970bcb692405554c21ad3564173fd01317d5275889f4d22d9ec85122c0783	-
+baseline	avif-medium-custom	isolated	0	16777292	4ad970bcb692405554c21ad3564173fd01317d5275889f4d22d9ec85122c0783	-
+diagnostic	apple	direct	0	204	caca928bbe57b421be2db591c986dd095626e97bc8bbf0b6f5f81d4ddba9cc35	Apple auxiliary decode, options version 10, threads 0 | Apple auxiliary result 0/0: Success
+diagnostic	apple	isolated	3	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	Apple auxiliary decode, options version 10, threads 0 | Apple auxiliary result 7/0: Decoder plugin generated an error: Unspecified: Success
+diagnostic	apple-medium	direct	0	16777292	8c5563787af7cdcced531660bcd0656317d48cc1359b33bc36a7879e5f8f525b	Apple auxiliary decode, options version 10, threads 0 | Apple auxiliary result 0/0: Success
+diagnostic	apple-medium	isolated	3	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	Apple auxiliary decode, options version 10, threads 0 | Apple auxiliary result 7/0: Decoder plugin generated an error: Unspecified: Success
+diagnostic	apple-oriented	direct	0	204	61a1c0ad98fce1a08cc1ecca85a47fadec0f651c3f488c5e76bda0bc4c7d2144	Apple auxiliary decode, options version 10, threads 0 | Apple auxiliary result 0/0: Success
+diagnostic	apple-oriented	isolated	3	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	Apple auxiliary decode, options version 10, threads 0 | Apple auxiliary result 7/0: Decoder plugin generated an error: Unspecified: Success
+diagnostic	iso-hevc	direct	0	16460	5b6b48abb68353c0afa350a3d53fa13ff69d133cb2171b2325896b86b3708cad	-
+diagnostic	iso-hevc	isolated	0	16460	5b6b48abb68353c0afa350a3d53fa13ff69d133cb2171b2325896b86b3708cad	-
+diagnostic	avif-medium-custom	direct	0	16777292	4ad970bcb692405554c21ad3564173fd01317d5275889f4d22d9ec85122c0783	-
+diagnostic	avif-medium-custom	isolated	0	16777292	4ad970bcb692405554c21ad3564173fd01317d5275889f4d22d9ec85122c0783	-
+candidate	apple	direct	0	204	caca928bbe57b421be2db591c986dd095626e97bc8bbf0b6f5f81d4ddba9cc35	-
+candidate	apple	isolated	0	204	caca928bbe57b421be2db591c986dd095626e97bc8bbf0b6f5f81d4ddba9cc35	-
+candidate	apple-medium	direct	0	16777292	8c5563787af7cdcced531660bcd0656317d48cc1359b33bc36a7879e5f8f525b	-
+candidate	apple-medium	isolated	0	16777292	8c5563787af7cdcced531660bcd0656317d48cc1359b33bc36a7879e5f8f525b	-
+candidate	apple-oriented	direct	0	204	61a1c0ad98fce1a08cc1ecca85a47fadec0f651c3f488c5e76bda0bc4c7d2144	-
+candidate	apple-oriented	isolated	0	204	61a1c0ad98fce1a08cc1ecca85a47fadec0f651c3f488c5e76bda0bc4c7d2144	-
+candidate	iso-hevc	direct	0	16460	5b6b48abb68353c0afa350a3d53fa13ff69d133cb2171b2325896b86b3708cad	-
+candidate	iso-hevc	isolated	0	16460	5b6b48abb68353c0afa350a3d53fa13ff69d133cb2171b2325896b86b3708cad	-
+candidate	avif-medium-custom	direct	0	16777292	4ad970bcb692405554c21ad3564173fd01317d5275889f4d22d9ec85122c0783	-
+candidate	avif-medium-custom	isolated	0	16777292	4ad970bcb692405554c21ad3564173fd01317d5275889f4d22d9ec85122c0783	-
+packaged	apple	direct	0	204	caca928bbe57b421be2db591c986dd095626e97bc8bbf0b6f5f81d4ddba9cc35	-
+packaged	apple	isolated	0	204	caca928bbe57b421be2db591c986dd095626e97bc8bbf0b6f5f81d4ddba9cc35	-
+packaged	apple-medium	direct	0	16777292	8c5563787af7cdcced531660bcd0656317d48cc1359b33bc36a7879e5f8f525b	-
+packaged	apple-medium	isolated	0	16777292	8c5563787af7cdcced531660bcd0656317d48cc1359b33bc36a7879e5f8f525b	-
+packaged	apple-oriented	direct	0	204	61a1c0ad98fce1a08cc1ecca85a47fadec0f651c3f488c5e76bda0bc4c7d2144	-
+packaged	apple-oriented	isolated	0	204	61a1c0ad98fce1a08cc1ecca85a47fadec0f651c3f488c5e76bda0bc4c7d2144	-
+packaged	iso-hevc	direct	0	16460	5b6b48abb68353c0afa350a3d53fa13ff69d133cb2171b2325896b86b3708cad	-
+packaged	iso-hevc	isolated	0	16460	5b6b48abb68353c0afa350a3d53fa13ff69d133cb2171b2325896b86b3708cad	-
+packaged	avif-medium-custom	direct	0	16777292	4ad970bcb692405554c21ad3564173fd01317d5275889f4d22d9ec85122c0783	-
+packaged	avif-medium-custom	isolated	0	16777292	4ad970bcb692405554c21ad3564173fd01317d5275889f4d22d9ec85122c0783	-

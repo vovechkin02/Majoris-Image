@@ -235,6 +235,44 @@ private async void verify_raster_view (Gtk.Window window, Gtk.Widget sidebar,
             view.fit_mode && view.rotation == 0 && view.zoom == 1);
 }
 
+/** Asserts the child-requested size through the host's GTK layout manager. */
+private void assert_host_natural_size (Gtk.Box host, int width, int height) {
+    var layout = host.get_layout_manager ();
+    assert (layout != null);
+    int minimum, natural, minimum_baseline, natural_baseline;
+    layout.measure (host, Gtk.Orientation.HORIZONTAL, -1, out minimum, out natural,
+                    out minimum_baseline, out natural_baseline);
+    assert (minimum == 0 && natural == width);
+    layout.measure (host, Gtk.Orientation.VERTICAL, -1, out minimum, out natural,
+                    out minimum_baseline, out natural_baseline);
+    assert (minimum == 0 && natural == height);
+}
+
+/** Checks cached host measurements across turns, clear and differently sized indexed entries. */
+private async void verify_host_measurement (Gtk.Box host, ImageView view,
+                                            string fixture_root) throws Error {
+    yield view.load_bytes_async (quadrant_image ());
+    assert_host_natural_size (host, 80, 40);
+    view.rotate (1);
+    assert_host_natural_size (host, 40, 80);
+    view.rotate (2);
+    assert_host_natural_size (host, 40, 80);
+    view.clear ();
+    assert_host_natural_size (host, 0, 0);
+
+    var file = File.new_for_path (Path.build_filename (fixture_root, "images", "ico-multiple.ico"));
+    yield view.load_async (file);
+    assert (view.info.image_index == 0 && view.info.image_count == 2);
+    assert_host_natural_size (host, 32, 32);
+    yield view.select_image_async (1);
+    assert (view.info.image_index == 1);
+    assert_host_natural_size (host, 16, 16);
+    yield view.select_image_async (0);
+    assert_host_natural_size (host, 32, 32);
+    view.clear ();
+    assert_host_natural_size (host, 0, 0);
+}
+
 /** Checks changing zoom bounds with a tiny image whose fit exceeds normal limits. */
 private async void verify_zoom_bounds (Gtk.Widget sidebar, ImageView view) throws Error {
     var tiny = new Bytes ("P3\n4 1\n255\n255 0 0 255 0 0 255 0 0 255 0 0\n".data);
@@ -565,6 +603,7 @@ private async void verify_interactions (string fixture_root) throws Error {
         wait_for_mapping (view);
         stdout.printf ("Checking raster interactions\n");
         yield verify_raster_view (window, sidebar, view);
+        yield verify_host_measurement (host, view, fixture_root);
         stdout.printf ("Checking zoom bounds\n");
         yield verify_zoom_bounds (sidebar, view);
         stdout.printf ("Checking vector refresh\n");

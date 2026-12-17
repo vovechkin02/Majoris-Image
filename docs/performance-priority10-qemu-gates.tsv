@@ -1,0 +1,5 @@
+scope	gate	result	catalog_presentations	first_unpassed_case
+established-qemu	installed-api	PASS	0	-
+default-tcg	installed-strict	FAIL	126	raw-sony-a7iii-arw
+max-cpu-tcg	installed-strict	FAIL	126	raw-sony-a7iii-arw
+focused-qemu	diagnose-raw	PASS	0	-

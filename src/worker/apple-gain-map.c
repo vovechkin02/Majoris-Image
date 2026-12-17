@@ -276,6 +276,12 @@ decode_apple_gain(const struct heif_image_handle *base, const struct heif_image_
     }
     options->ignore_transformations = 1;
     options->strict_decoding = 1;
+#if LIBHEIF_HAVE_VERSION(1, 21, 0)
+    // Match primary HEIF decoding under the worker's single-process limit.
+    if (options->version >= 8) {
+        options->num_codec_threads = 1;
+    }
+#endif
     int status = STATUS_INVALID;
     if (heif_decode_image(gain, &decoded, heif_colorspace_monochrome,
                           heif_chroma_monochrome, options).code == heif_error_Ok) {

@@ -122,7 +122,8 @@ heif_gainmap_generator = executable('make-heif-gainmap', 'support/make_heif_gain
 test('Source color and gain map fidelity', python,
   args: isolated_runner + [python.full_path()] + files('unit/test_color_worker.py') +
     [decode_worker, fixture_root, avif_gainmap_generator, heif_gainmap16_generator,
-     heif_gainmap_generator],
+     heif_gainmap_generator, loading_test],
+  env: ['MAJORIS_IMAGE_TEST_WORKER=' + decode_worker.full_path()],
   suite: 'unit', timeout: 180)
 tone_test = executable('test-tone-map', 'unit/test-tone-map.c', '../src/gtk/tone-map.c',
   include_directories: include_directories('../src/gtk'), dependencies: math_dep)

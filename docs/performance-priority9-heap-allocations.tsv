@@ -1,0 +1,5 @@
+case	variant	allocation_calls	peak_heap	peak_rss_including_tracer	heaptrack_live_at_exit	dominant_live_module	dominant_live_bytes
+pq-max	baseline	2208737	963.15M	1.10G	540.91M	/lib/x86_64-linux-gnu/libgallium-25.0.7-2+deb13u1.so	538.29M
+pq-max	candidate	2211935	963.16M	1.10G	540.92M	/lib/x86_64-linux-gnu/libgallium-25.0.7-2+deb13u1.so	538.29M
+pq-max-native	baseline	2318633	1.41G	1.55G	989.94M	/lib/x86_64-linux-gnu/libgallium-25.0.7-2+deb13u1.so	987.31M
+pq-max-native	candidate	2317373	1.41G	1.55G	989.94M	/lib/x86_64-linux-gnu/libgallium-25.0.7-2+deb13u1.so	987.31M

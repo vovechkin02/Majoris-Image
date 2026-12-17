@@ -143,10 +143,14 @@ namespace Majoris.Image {
                 !(Math.fabs (dx) <= double.MAX && Math.fabs (dy) <= double.MAX)) {
                 return;
             }
+            double previous_x = pan_x;
+            double previous_y = pan_y;
             pan_x += dx;
             pan_y += dy;
             clamp_pan ();
-            queue_draw ();
+            if (pan_x != previous_x || pan_y != previous_y) {
+                queue_draw ();
+            }
         }
 
         /** Rotates the presentation by clockwise quarter turns, leaving source metadata intact. */
@@ -155,11 +159,15 @@ namespace Majoris.Image {
                 return;
             }
             freeze_notify ();
+            int previous_width = oriented_width ();
+            int previous_height = oriented_height ();
             rotation = (rotation + 360 + (quarter_turns % 4) * 90) % 360;
             pan_x = 0;
             pan_y = 0;
             update_geometry ();
-            queue_resize ();
+            if (oriented_width () != previous_width || oriented_height () != previous_height) {
+                queue_resize ();
+            }
             thaw_notify ();
         }
 
@@ -619,7 +627,11 @@ namespace Majoris.Image {
                 texture = result.texture;
                 sdr_texture = result.fallback;
                 info = result.info;
-                queue_resize ();
+                // Frame content changes do not invalidate an unchanged natural size.
+                if (previous_info.width != result.info.width ||
+                    previous_info.height != result.info.height) {
+                    queue_resize ();
+                }
                 update_geometry ();
                 thaw_notify ();
                 schedule_animation ();

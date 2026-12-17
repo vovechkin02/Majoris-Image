@@ -447,6 +447,13 @@ private async void verify_sequence_view (ImageView view, string fixture_root) th
     yield view.select_image_async (2);
     assert (view.info.image_index == 2 && view.rotation == 90 && view.zoom == 2 &&
             view.source_texture_for_test () != first && view.load_state == LoadState.READY);
+    int minimum, natural, minimum_baseline, natural_baseline;
+    view.measure (Gtk.Orientation.HORIZONTAL, -1, out minimum, out natural,
+                  out minimum_baseline, out natural_baseline);
+    assert (minimum == 0 && natural == view.info.height);
+    view.measure (Gtk.Orientation.VERTICAL, -1, out minimum, out natural,
+                  out minimum_baseline, out natural_baseline);
+    assert (minimum == 0 && natural == view.info.width);
     var selected = view.source_texture_for_test ();
     try {
         yield view.select_image_async (3);

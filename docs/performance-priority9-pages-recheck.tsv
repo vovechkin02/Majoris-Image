@@ -1,0 +1,21 @@
+case	backend	renderer	pair	order	variant	phase	elapsed_us	main_thread_cpu_us	operations	frames	resize_requests	redraw_requests	measure_calls	allocate_calls	snapshots	snapshot_us	native_texture_us	vector_raster_requests
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	1	1	baseline	load	72522	39732	1	2	2	4	4	2	2	8	16	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	1	1	baseline	indexed	678443	138964	12	12	12	24	24	12	12	24	110	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	1	2	candidate	load	68363	37402	1	2	2	4	4	2	2	7	16	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	1	2	candidate	indexed	684303	145582	12	12	12	24	24	12	12	23	108	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	2	1	candidate	load	66448	36239	1	3	2	4	4	2	2	7	9	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	2	1	candidate	indexed	673729	136583	12	12	12	24	24	12	12	22	101	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	2	2	baseline	load	65633	36259	1	2	2	4	4	2	2	8	19	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	2	2	baseline	indexed	681431	141253	12	12	12	24	24	12	12	25	106	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	3	1	baseline	load	65171	36442	1	2	2	4	4	2	2	7	18	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	3	1	baseline	indexed	682217	141060	12	12	12	24	24	12	12	20	104	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	3	2	candidate	load	66882	34891	1	2	2	4	4	2	2	7	13	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	3	2	candidate	indexed	685166	144922	12	12	12	24	24	12	12	22	97	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	4	1	candidate	load	63593	35615	1	2	2	4	4	2	2	6	15	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	4	1	candidate	indexed	685357	141924	12	12	12	24	24	12	12	24	101	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	4	2	baseline	load	66283	35723	1	2	2	4	4	2	2	6	16	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	4	2	baseline	indexed	670708	134240	12	12	12	24	24	12	12	23	97	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	5	1	baseline	load	64142	35638	1	2	2	4	4	2	2	6	15	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	5	1	baseline	indexed	673460	136587	12	12	12	24	24	12	12	25	106	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	5	2	candidate	load	65907	35849	1	3	2	4	4	2	2	5	9	0
+pages	wayland	GskGLRenderer (GdkWaylandDisplay, scale 1, 640x441)	5	2	candidate	indexed	677799	141490	12	12	12	24	24	12	12	22	101	0

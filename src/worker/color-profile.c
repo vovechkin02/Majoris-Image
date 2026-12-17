@@ -374,13 +374,32 @@ prepare_gain_linear(Image *base, unsigned int primaries, unsigned int transfer,
         source = gain_linear_profile(primaries, icc, icc_size);
         if (source) {
             size_t count = (size_t)base->width * base->height * 4;
-            float *linear = malloc(count * sizeof *linear);
+            float *linear = base->storage_depth == 32 ? (float *)base->pixels :
+                malloc(count * sizeof *linear);
             if (!linear) {
                 status = STATUS_LIMIT;
             } else {
-                for (size_t index = 0; index < count; index++) {
-                    float sample = sample_at(base, index);
-                    linear[index] = index % 4 == 3 ? sample : (float)gain_linear_sample(sample, transfer);
+                if (transfer == 8 && (base->storage_depth == 8 || base->storage_depth == 16)) {
+                    for (size_t index = 0; index < count; index++) {
+                        linear[index] = sample_at(base, index);
+                    }
+                } else if (base->storage_depth == 8 && count / 4 > 256 / 3) {
+                    // Evaluate the exact transfer once per possible encoded sample.
+                    float table[256];
+                    for (unsigned int index = 0; index < 256; index++) {
+                        table[index] = (float)gain_linear_sample(index / 255.0f, transfer);
+                    }
+                    for (size_t index = 0; index < count; index += 4) {
+                        for (unsigned int channel = 0; channel < 3; channel++) {
+                            linear[index + channel] = table[base->pixels[index + channel]];
+                        }
+                        linear[index + 3] = sample_at(base, index + 3);
+                    }
+                } else {
+                    for (size_t index = 0; index < count; index++) {
+                        float sample = sample_at(base, index);
+                        linear[index] = index % 4 == 3 ? sample : (float)gain_linear_sample(sample, transfer);
+                    }
                 }
                 if (transfer == 18) {
                     // BT.2100 reference display: 1000 nits, system gamma 1.2,
@@ -396,8 +415,10 @@ prepare_gain_linear(Image *base, unsigned int primaries, unsigned int transfer,
                         }
                     }
                 }
-                free(base->pixels);
-                base->pixels = (unsigned char *)linear;
+                if ((unsigned char *)linear != base->pixels) {
+                    free(base->pixels);
+                    base->pixels = (unsigned char *)linear;
+                }
                 base->storage_depth = 32;
             }
         }

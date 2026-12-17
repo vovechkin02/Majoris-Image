@@ -1,0 +1,5 @@
+case	variant	whole_process_calls	direct_worker_calls	largest_direct_bytes	peak_rss_kib	in_place
+named	baseline	155	1	268435456	530400	0
+named	candidate	154	0	0	268316	1
+apple	baseline	84	1	268435456	530076	0
+apple	candidate	83	0	0	267872	1

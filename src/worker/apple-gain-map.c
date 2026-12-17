@@ -186,27 +186,39 @@ apply_apple_gain(Image *image, const uint8_t *map, size_t stride, uint32_t width
         return STATUS_INVALID;
     }
     size_t count = (size_t)image->width * image->height;
-    float *pixels = malloc(count * 4 * sizeof *pixels);
+    float *pixels = image->storage_depth == 32 ? (float *)image->pixels :
+        malloc(count * 4 * sizeof *pixels);
     if (!pixels) {
         return STATUS_LIMIT;
     }
     double headroom = exp2(stops);
+    double table[256];
+    int use_table = image->storage_depth == 8 && count > 256 / 3;
+    if (use_table) {
+        for (unsigned int index = 0; index < 256; index++) {
+            table[index] = linear_sample(index / 255.0, image->transfer);
+        }
+    }
     for (uint32_t y = 0; y < image->height; y++) {
         for (uint32_t x = 0; x < image->width; x++) {
             double gain = sample_gain(map, stride, width, height,
                 (x + 0.5) * width / image->width - 0.5, (y + 0.5) * height / image->height - 0.5);
             size_t index = ((size_t)y * image->width + x) * 4;
+            double scale = 1 + (headroom - 1) * gain;
             for (unsigned int c = 0; c < 4; c++) {
                 double sample = image->storage_depth == 32 ? ((float *)image->pixels)[index + c] :
                     image->storage_depth == 16 ? ((uint16_t *)image->pixels)[index + c] / 65535.0 :
                     image->pixels[index + c] / 255.0;
                 pixels[index + c] = (float)(c == 3 ? sample :
-                    linear_sample(sample, image->transfer) * (1 + (headroom - 1) * gain));
+                    (use_table ? table[image->pixels[index + c]] :
+                     linear_sample(sample, image->transfer)) * scale);
             }
         }
     }
-    free(image->pixels);
-    image->pixels = (unsigned char *)pixels;
+    if ((unsigned char *)pixels != image->pixels) {
+        free(image->pixels);
+        image->pixels = (unsigned char *)pixels;
+    }
     image->storage_depth = 32;
     image->transfer = 8;
     image->hdr = stops > 0;

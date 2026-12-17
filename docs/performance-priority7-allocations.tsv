@@ -1,0 +1,7 @@
+case	index	variant	whole_process_allocations	scanline_calls	scanline_requested_bytes	restore_growth_calls	retained_capacity_bytes	saved_bytes	restored_bytes	peak_rss_kib
+many	4095	baseline	14783	4096	4127	1	4096	16769024	16769024	86576
+many	4095	candidate	10683	1	32	1	4	16376	16376	86572
+restore-64	11	baseline	1167	12	4800	1	67108864	671088640	671088640	217276
+restore-64	11	candidate	1165	1	4096	1	16384	163840	163840	151660
+full	3	baseline	1138	4	16384	1	67108864	201326592	201326592	217040
+full	3	candidate	1137	1	4096	1	67108864	201326592	201326592	217172

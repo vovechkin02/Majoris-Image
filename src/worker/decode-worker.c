@@ -1082,6 +1082,8 @@ decode_gif(const unsigned char *data, size_t size, Image *image)
     int transparent = -1, disposal = 0, previous_disposal = 0, previous_alpha = 0;
     GifImageDesc previous = {0};
     uint8_t *saved = NULL;
+    size_t saved_capacity = 0;
+    GifPixelType *row = NULL;
     size_t bytes = (size_t)gif->SWidth * gif->SHeight * 4;
     GifRecordType record = UNDEFINED_RECORD_TYPE;
     while (!status && record != TERMINATE_RECORD_TYPE) {
@@ -1140,29 +1142,52 @@ decode_gif(const unsigned char *data, size_t size, Image *image)
                 if (status) {
                     break;
                 }
+                row = malloc(gif->SWidth);
+                if (!row) {
+                    status = STATUS_LIMIT;
+                    break;
+                }
                 GifImageDesc canvas = {.Width = gif->SWidth, .Height = gif->SHeight};
                 gif_background(image, gif, &canvas, transparent >= 0);
             } else if (count <= target) {
                 if (previous_disposal == 2) {
                     gif_background(image, gif, &previous, previous_alpha);
                 } else if (previous_disposal == 3 && saved) {
-                    memcpy(image->pixels, saved, bytes);
+                    size_t stride = (size_t)previous.Width * 4;
+                    if (previous.Width == gif->SWidth) {
+                        memcpy(image->pixels + (size_t)previous.Top * stride,
+                            saved, stride * previous.Height);
+                    } else {
+                        for (int y = 0; y < previous.Height; y++) {
+                            size_t offset = ((size_t)(previous.Top + y) * image->width +
+                                previous.Left) * 4;
+                            memcpy(image->pixels + offset, saved + (size_t)y * stride, stride);
+                        }
+                    }
                 }
             }
             if (count < target && disposal == 3) {
-                if (!saved) {
-                    saved = malloc(bytes);
+                // Only the rectangle modified by this frame needs to be restored.
+                size_t stride = (size_t)frame->Width * 4;
+                size_t required = stride * frame->Height;
+                if (required > saved_capacity) {
+                    uint8_t *replacement = realloc(saved, required);
+                    if (!replacement) {
+                        status = STATUS_LIMIT;
+                        break;
+                    }
+                    saved = replacement;
+                    saved_capacity = required;
                 }
-                if (!saved) {
-                    status = STATUS_LIMIT;
-                    break;
+                if (frame->Width == gif->SWidth) {
+                    memcpy(saved, image->pixels + (size_t)frame->Top * stride, required);
+                } else {
+                    for (int y = 0; y < frame->Height; y++) {
+                        size_t offset = ((size_t)(frame->Top + y) * image->width +
+                            frame->Left) * 4;
+                        memcpy(saved + (size_t)y * stride, image->pixels + offset, stride);
+                    }
                 }
-                memcpy(saved, image->pixels, bytes);
-            }
-            GifPixelType *row = malloc(frame->Width);
-            if (!row) {
-                status = STATUS_LIMIT;
-                break;
             }
             const int starts[] = {0, 4, 2, 1};
             const int steps[] = {8, 8, 4, 2};
@@ -1181,13 +1206,9 @@ decode_gif(const unsigned char *data, size_t size, Image *image)
                     }
                 }
             }
-            free(row);
             if (count == target) {
                 image->duration = delay ? delay : 1;
                 image->alpha = transparent >= 0 && count == 0;
-                for (size_t i = 3; i < bytes; i += 4) {
-                    image->alpha |= image->pixels[i] != 255;
-                }
             }
             previous = *frame;
             previous_disposal = disposal;
@@ -1208,8 +1229,12 @@ decode_gif(const unsigned char *data, size_t size, Image *image)
             image->plays = plays;
         } else {
             image->duration = 0;
+            for (size_t i = 3; i < bytes; i += 4) {
+                image->alpha |= image->pixels[i] != 255;
+            }
         }
     }
+    free(row);
     free(saved);
     DGifCloseFile(gif, &error);
     return status;

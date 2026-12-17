@@ -209,6 +209,36 @@ def verify_fidelity_variants(worker: Path, root: Path) -> None:
     print("PASS invalid TGA alpha declaration")
 
 
+def verify_gif_restore_rectangles(worker: Path) -> None:
+    """Verify successive restore-to-previous rectangles of different sizes."""
+    red = bytes((255, 0, 0, 255))
+    green = bytes((0, 255, 0, 255))
+    blue = bytes((0, 0, 255, 255))
+    data = bytearray(b"GIF89a" + struct.pack("<HHBBB", 4, 3, 0x81, 0, 0))
+    data.extend(bytes.fromhex("ff000000ff000000ff000000"))
+    frames = [(0, 0, 4, 3, 0, 1), (1, 1, 1, 1, 1, 3),
+              (0, 0, 3, 2, 2, 3), (3, 2, 1, 1, 1, 1)]
+    for x, y, width, height, color, disposal in frames:
+        data.extend(b"\x21\xf9\x04" + bytes((disposal << 2, 2, 0, 0, 0)))
+        data.extend(b"\x2c" + struct.pack("<HHHHB", x, y, width, height, 0))
+        # Clear before every literal keeps the LZW code width at three bits.
+        codes = [code for _ in range(width * height) for code in (4, color)] + [5]
+        packed = sum(code << (3 * index) for index, code in enumerate(codes))
+        payload = packed.to_bytes((len(codes) * 3 + 7) // 8, "little")
+        data.extend(bytes((2, len(payload))) + payload + b"\0")
+    data.extend(b"\x3b")
+    expected = [red * 12, red * 5 + green + red * 6,
+                (blue * 3 + red) * 2 + red * 4, red * 11 + green]
+    for index, pixels in enumerate(expected):
+        result = subprocess.run([str(worker), "--image-index", str(index)],
+                                input=data, capture_output=True, timeout=10)
+        if (result.returncode != 0 or len(result.stdout) != 76 + len(pixels) or
+                result.stdout[76:] != pixels or
+                struct.unpack_from("<4I", result.stdout, 60) != (4, index, 20, 1)):
+            raise ValueError(f"GIF restore rectangle mismatch: {index}")
+    print("PASS GIF restore rectangles and indexed metadata")
+
+
 def verify_jpeg_scanlines(worker: Path, root: Path, cases: dict) -> None:
     """Require opaque JPEG output and reject incomplete or concatenated streams."""
     for identity in ("jpeg-baseline", "jpeg-progressive", "jpeg-grayscale",
@@ -262,6 +292,7 @@ def main() -> int:
     verify_pixels(worker, root, cases)
     verify_bmp_variants(worker)
     verify_other_variants(worker)
+    verify_gif_restore_rectangles(worker)
     verify_fidelity_variants(worker, root)
     verify_jpeg_scanlines(worker, root, cases)
     verify_rejections(worker, root, cases)

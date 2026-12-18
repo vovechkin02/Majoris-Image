@@ -46,7 +46,7 @@ read-only state and source metadata, clearing, and centered aspect-fit rendering
 Priority 10 adds fit and actual-size viewing, bounded magnification, pointer-anchored
 wheel/pinch zoom (smooth scroll normalized by GTK unit), clamped panning, focused
 keyboard shortcuts and view-only
-quarter-turn rotation. Host applications own all toolbar/menu controls. Raster
+quarter-turn rotation and horizontal/vertical presentation flipping. Host applications own all toolbar/menu controls. Raster
 textures remain immutable; SVG/SVGZ refresh their raster at bounded device sampling
 density through the same sandbox, keeping intrinsic dimensions and the last good
 presentation until a current refresh succeeds.

@@ -43,7 +43,13 @@ verify_load(MajorisImageImageView *view)
     g_assert_cmpint(majoris_image_image_info_get_image_count(info), ==, 1);
     majoris_image_image_view_rotate(view, 1);
     g_assert_cmpint(majoris_image_image_view_get_rotation(view), ==, 90);
+    majoris_image_image_view_flip_horizontal(view);
+    g_assert_true(majoris_image_image_view_get_flipped_horizontal(view));
+    majoris_image_image_view_flip_vertical(view);
+    g_assert_true(majoris_image_image_view_get_flipped_vertical(view));
     majoris_image_image_view_clear(view);
+    g_assert_false(majoris_image_image_view_get_flipped_horizontal(view));
+    g_assert_false(majoris_image_image_view_get_flipped_vertical(view));
     g_assert_null(majoris_image_image_view_get_info(view));
 }
 

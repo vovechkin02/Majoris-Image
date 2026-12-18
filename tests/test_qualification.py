@@ -230,7 +230,7 @@ class InstalledContractTests(unittest.TestCase):
         for name in ("load_async", "load_finish", "load_stream_async", "load_stream_finish",
                      "load_bytes_async", "load_bytes_finish", "select_image_async",
                      "select_image_finish", "clear", "fit_to_view", "zoom_to", "pan_by",
-                     "rotate", "play", "pause"):
+                     "rotate", "play", "pause", "flip_horizontal", "flip_vertical"):
             ET.SubElement(self.view, f"{{{CORE}}}method", {"name": name,
                 f"{{{NAMESPACES['c']}}}identifier": "majoris_image_image_view_" + name})
         for name in ("ImageFormat", "LoadState", "ImageError"):
@@ -371,8 +371,9 @@ class InstalledContractTests(unittest.TestCase):
             "get_type", "new", "load_async", "load_finish", "load_stream_async",
             "load_stream_finish", "load_bytes_async", "load_bytes_finish",
             "select_image_async", "select_image_finish", "clear", "fit_to_view", "zoom_to",
-            "pan_by", "rotate", "play", "pause", "get_load_state", "get_info", "get_fit_mode",
-            "get_zoom", "get_rotation", "get_playing", "construct")}
+            "pan_by", "rotate", "play", "pause", "flip_horizontal", "flip_vertical", "get_load_state", "get_info", "get_fit_mode",
+            "get_zoom", "get_rotation", "get_playing", "get_flipped_horizontal",
+            "get_flipped_vertical", "construct")}
         exports.update("majoris_image_image_info_get_" + name for name in (
             "type", "format", "width", "height", "bit_depth", "has_alpha", "is_hdr",
             "image_count", "image_index", "frame_duration_ms", "play_count", "is_animated"))

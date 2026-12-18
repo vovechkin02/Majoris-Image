@@ -10,7 +10,7 @@ NAMESPACES = {'': CORE, 'c': 'http://www.gtk.org/introspection/c/1.0',
 # All current public properties are read-only. Keep the explicit contract small
 # and fail if a new property is introduced instead of silently changing it.
 READ_ONLY = {
-    'ImageView': {'load-state', 'info', 'fit-mode', 'zoom', 'rotation', 'playing'},
+    'ImageView': {'load-state', 'info', 'fit-mode', 'zoom', 'rotation', 'playing', 'flipped-horizontal', 'flipped-vertical'},
     'ImageInfo': {'format', 'width', 'height', 'bit-depth', 'has-alpha', 'is-hdr',
                   'image-count', 'image-index', 'frame-duration-ms', 'play-count',
                   'is-animated'},

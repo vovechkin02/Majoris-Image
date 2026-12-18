@@ -19,7 +19,11 @@
         majoris_image_image_view_clear;
         majoris_image_image_view_construct;
         majoris_image_image_view_fit_to_view;
+        majoris_image_image_view_flip_horizontal;
+        majoris_image_image_view_flip_vertical;
         majoris_image_image_view_get_fit_mode;
+        majoris_image_image_view_get_flipped_horizontal;
+        majoris_image_image_view_get_flipped_vertical;
         majoris_image_image_view_get_info;
         majoris_image_image_view_get_load_state;
         majoris_image_image_view_get_playing;

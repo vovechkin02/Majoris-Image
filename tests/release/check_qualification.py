@@ -108,7 +108,7 @@ VIEW_OPERATIONS = {
     "load_async", "load_finish", "load_stream_async", "load_stream_finish",
     "load_bytes_async", "load_bytes_finish", "select_image_async",
     "select_image_finish", "clear", "fit_to_view", "zoom_to", "pan_by",
-    "rotate", "play", "pause",
+    "rotate", "play", "pause", "flip_horizontal", "flip_vertical",
 }
 CLASS_PREFIXES = {
     "ImageView": "majoris_image_image_view_",

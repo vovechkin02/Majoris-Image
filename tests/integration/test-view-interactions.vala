@@ -273,6 +273,42 @@ private async void verify_host_measurement (Gtk.Box host, ImageView view,
     assert_host_natural_size (host, 0, 0);
 }
 
+/** Checks rendered quadrant colors after reflections and clockwise rotation. */
+private async void verify_flips (Gtk.Window window, ImageView view) throws Error {
+    view.clear ();
+    view.flip_horizontal ();
+    view.flip_vertical ();
+    assert (!view.flipped_horizontal && !view.flipped_vertical);
+    yield view.load_bytes_async (quadrant_image ());
+    var source = view.source_texture_for_test ();
+    var metadata = view.info;
+    view.fit_to_view ();
+    double fitted = view.zoom;
+    int x = (int) (view.get_width () / 2.0 - 20 * fitted);
+    int y = (int) (view.get_height () / 2.0 - 10 * fitted);
+    verify_pixel (window, view, x, y, 255, 0, 0);
+    view.flip_horizontal ();
+    verify_pixel (window, view, x, y, 0, 255, 0);
+    view.flip_vertical ();
+    verify_pixel (window, view, x, y, 255, 255, 0);
+    view.flip_horizontal ();
+    verify_pixel (window, view, x, y, 0, 0, 255);
+    assert (!view.flipped_horizontal && view.flipped_vertical && view.zoom == fitted);
+    view.rotate (1);
+    assert (view.flipped_horizontal && !view.flipped_vertical && view.rotation == 90);
+    x = (int) (view.get_width () / 2.0 - 10 * view.zoom);
+    y = (int) (view.get_height () / 2.0 - 20 * view.zoom);
+    verify_pixel (window, view, x, y, 255, 0, 0);
+    view.flip_horizontal ();
+    verify_pixel (window, view, x, y, 0, 0, 255);
+    view.zoom_to (view.zoom * 2);
+    view.pan_by (10, -10);
+    view.flip_vertical ();
+    assert (view.source_texture_for_test () == source && view.info == metadata);
+    view.clear ();
+    assert (!view.flipped_horizontal && !view.flipped_vertical);
+}
+
 /** Checks changing zoom bounds with a tiny image whose fit exceeds normal limits. */
 private async void verify_zoom_bounds (Gtk.Widget sidebar, ImageView view) throws Error {
     var tiny = new Bytes ("P3\n4 1\n255\n255 0 0 255 0 0 255 0 0 255 0 0\n".data);
@@ -386,8 +422,10 @@ private async void verify_vector_view (Gtk.Box host, ImageView view, string fixt
     int scale = view.get_scale_factor ();
     wait_for_vector (view, 96 * scale, 96 * scale);
     assert (view.info == metadata && view.load_state == LoadState.READY);
+    view.flip_horizontal ();
+    assert (!view.vector_pending_for_test ());
     view.rotate (1);
-    assert (view.rotation == 90 && view.zoom == 3);
+    assert (view.rotation == 90 && view.zoom == 3 && view.flipped_vertical);
     view.zoom_to (4);
     var detached_request = wait_for_vector_request (view);
     host.remove (view);
@@ -437,6 +475,8 @@ private async void verify_hdr_view (ImageView view, string fixture_root) throws 
     view.rotate (1);
     view.zoom_to (view.zoom * 2);
     view.pan_by (20, -20);
+    view.flip_horizontal ();
+    view.flip_vertical ();
     view.select_destination_for_test (0);
     var sdr = new Gtk.Snapshot ();
     view.snapshot (sdr);
@@ -481,8 +521,10 @@ private async void verify_sequence_view (ImageView view, string fixture_root) th
     assert (view.info.image_count == 3 && !view.info.is_animated && !view.playing);
     view.zoom_to (2);
     view.rotate (1);
+    view.flip_horizontal ();
     var first = view.source_texture_for_test ();
     yield view.select_image_async (2);
+    assert (view.flipped_horizontal && !view.flipped_vertical);
     assert (view.info.image_index == 2 && view.rotation == 90 && view.zoom == 2 &&
             view.source_texture_for_test () != first && view.load_state == LoadState.READY);
     int minimum, natural, minimum_baseline, natural_baseline;
@@ -603,6 +645,7 @@ private async void verify_interactions (string fixture_root) throws Error {
         wait_for_mapping (view);
         stdout.printf ("Checking raster interactions\n");
         yield verify_raster_view (window, sidebar, view);
+        yield verify_flips (window, view);
         yield verify_host_measurement (host, view, fixture_root);
         stdout.printf ("Checking zoom bounds\n");
         yield verify_zoom_bounds (sidebar, view);

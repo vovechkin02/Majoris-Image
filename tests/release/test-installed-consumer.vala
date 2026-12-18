@@ -55,6 +55,9 @@ private async void verify_loading (ImageView view, string root) throws Error {
     view.pan_by (4, 4);
     view.rotate (1);
     assert (!view.fit_mode && view.zoom == 2 && view.rotation == 90);
+    view.flip_horizontal ();
+    view.flip_vertical ();
+    assert (view.flipped_horizontal && view.flipped_vertical);
     view.fit_to_view ();
     assert (view.fit_mode);
     try {

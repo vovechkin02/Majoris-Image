@@ -40,6 +40,10 @@ namespace Majoris.Image {
         public double zoom { get; private set; default = 1.0; }
         /** Clockwise view-only rotation in degrees: 0, 90, 180 or 270. */
         public int rotation { get; private set; default = 0; }
+        /** True when the rotated presentation is reflected across its vertical centerline. */
+        public bool flipped_horizontal { get; private set; default = false; }
+        /** True when the rotated presentation is reflected across its horizontal centerline. */
+        public bool flipped_vertical { get; private set; default = false; }
 
         /** Horizontal image-center displacement in widget logical pixels. */
         private double pan_x;
@@ -162,6 +166,11 @@ namespace Majoris.Image {
             int previous_width = oriented_width ();
             int previous_height = oriented_height ();
             rotation = (rotation + 360 + (quarter_turns % 4) * 90) % 360;
+            if (quarter_turns % 2 != 0) {
+                bool previous_horizontal = flipped_horizontal;
+                flipped_horizontal = flipped_vertical;
+                flipped_vertical = previous_horizontal;
+            }
             pan_x = 0;
             pan_y = 0;
             update_geometry ();
@@ -169,6 +178,24 @@ namespace Majoris.Image {
                 queue_resize ();
             }
             thaw_notify ();
+        }
+
+        /** Mirrors the current presentation left to right without changing source pixels. */
+        public void flip_horizontal () {
+            if (info == null || disposed) {
+                return;
+            }
+            flipped_horizontal = !flipped_horizontal;
+            queue_draw ();
+        }
+
+        /** Mirrors the current presentation top to bottom without changing source pixels. */
+        public void flip_vertical () {
+            if (info == null || disposed) {
+                return;
+            }
+            flipped_vertical = !flipped_vertical;
+            queue_draw ();
         }
 
         /** Width of the oriented presentation before magnification. */
@@ -699,6 +726,8 @@ namespace Majoris.Image {
             playing = image_info != null && image_info.is_animated;
             fit_mode = true;
             rotation = 0;
+            flipped_horizontal = false;
+            flipped_vertical = false;
             pan_x = 0;
             pan_y = 0;
             texture = image_texture;
@@ -990,6 +1019,8 @@ namespace Majoris.Image {
                 fit_mode = true;
                 zoom = 1;
                 rotation = 0;
+                flipped_horizontal = false;
+                flipped_vertical = false;
                 pan_x = 0;
                 pan_y = 0;
                 thaw_notify ();
@@ -1035,7 +1066,7 @@ namespace Majoris.Image {
                 bounds.init (0, 0, get_width (), get_height ());
                 snapshot.push_clip (bounds);
             }
-            if (rotation == 0) {
+            if (rotation == 0 && !flipped_horizontal && !flipped_vertical) {
                 bounds.init (center_x - width / 2, center_y - height / 2, width, height);
                 snapshot.append_texture (displayed, bounds);
             } else {
@@ -1043,6 +1074,10 @@ namespace Majoris.Image {
                 Graphene.Point center = Graphene.Point ();
                 center.init (center_x, center_y);
                 snapshot.translate (center);
+                if (flipped_horizontal || flipped_vertical) {
+                    snapshot.scale (flipped_horizontal ? -1.0f : 1.0f,
+                                    flipped_vertical ? -1.0f : 1.0f);
+                }
                 snapshot.rotate ((float) rotation);
                 bounds.init (-width / 2, -height / 2, width, height);
                 snapshot.append_texture (displayed, bounds);

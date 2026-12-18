@@ -104,6 +104,15 @@ transforms; Priority 11 adds indexed viewing and timed playback.
 | `zoom_to (double magnification)` | Select absolute zoom around the viewport center; exits fit. Use `1.0` for actual size. |
 | `pan_by (double dx, double dy)` | Move the presentation in logical pixels; only overflowing axes move. |
 | `rotate (int quarter_turns)` | Rotate by signed clockwise quarter turns; retain fit/manual zoom mode and recenter. |
+| `flipped_horizontal`, `flipped_vertical` | Read-only reflection flags relative to the rotated presentation axes. |
+| `flip_horizontal ()` | Mirror the current presentation left to right about its image center. |
+| `flip_vertical ()` | Mirror the current presentation top to bottom about its image center. |
+
+Flips retain zoom, pan, natural dimensions, metadata and source textures. Rotation
+rotates the entire reflected presentation; odd quarter turns exchange the two
+reflection flags. Fit, indexed selection, playback, vector refresh and reparenting
+retain reflections. New loads, clear, failure and disposal reset both flags.
+Hosts own flip controls; no additional keyboard shortcuts are reserved.
 
 These methods are main-context operations and no-ops without a ready image.
 Invalid/nonfinite zoom and pan inputs are ignored. Manual magnification clamps

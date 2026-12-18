@@ -49,7 +49,7 @@ def main():
     view = builder.get_object('view')
     assert isinstance(view, MajorisImage.ImageView)
     assert GObject.type_name(view.__gtype__) == 'MajorisImageImageView'
-    for name in ('load-state', 'info', 'fit-mode', 'zoom', 'rotation', 'playing'):
+    for name in ('load-state', 'info', 'fit-mode', 'zoom', 'rotation', 'playing', 'flipped-horizontal', 'flipped-vertical'):
         prop = view.find_property(name)
         assert prop is not None and prop.flags & GObject.ParamFlags.READABLE
         assert not prop.flags & GObject.ParamFlags.WRITABLE
@@ -70,6 +70,9 @@ def main():
     assert view.props.info.props.image_index == 2
     view.rotate(1)
     assert view.props.rotation == 90
+    view.flip_horizontal()
+    view.flip_vertical()
+    assert view.props.flipped_horizontal and view.props.flipped_vertical
     cancel = Gio.Cancellable.new()
     cancel.cancel()
     try:

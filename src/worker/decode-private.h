@@ -11,6 +11,8 @@
 #define MAX_ENCODED_BYTES (32U * 1024U * 1024U)
 #define MAX_PIXELS (16U * 1024U * 1024U)
 #define MAX_INPUT_BYTES (64U * 1024U * 1024U)
+#define MAX_LARGE_RASTER_PIXELS (32U * 1024U * 1024U)
+#define MAX_SDR8_PIXELS (64U * 1024U * 1024U)
 #define MAX_RAW_PIXELS (32U * 1024U * 1024U)
 #define MAX_DIMENSION 8192U
 #define MAX_IMAGES 4096U
@@ -153,6 +155,8 @@ IMAGE_LINKAGE int select_image(Image *image, uint32_t count, uint32_t default_in
 IMAGE_LINKAGE int decode_apng(const uint8_t *data, size_t size, Image *image);
 /** Checks the shared geometry and pixel count limits. */
 IMAGE_LINKAGE int check_dimensions(uint32_t width, uint32_t height);
+/** Checks integer still geometry, with the larger allowance explicitly enabled by the reader. */
+IMAGE_LINKAGE int check_raster_dimensions(uint32_t width, uint32_t height, int allow_large);
 /** Checks camera sensor and developed geometry against the separate RAW budget. */
 IMAGE_LINKAGE int check_raw_dimensions(uint32_t width, uint32_t height);
 /** Allocates bounded RGBA storage with separate source and storage precision. */
@@ -166,6 +170,8 @@ IMAGE_LINKAGE unsigned int exif_orientation(const unsigned char *data, size_t si
 IMAGE_LINKAGE float half_to_float(uint16_t value);
 /** Selects supported RGB color metadata without dropping a declared transfer. */
 IMAGE_LINKAGE int set_color(Image *image, unsigned int primaries, unsigned int transfer);
+/** Recognizes reference ICC v2 and equivalent v4 sRGB matrix-shaper encodings without transforming integer samples. */
+IMAGE_LINKAGE int icc_is_srgb(const void *data, size_t size);
 /** Converts embedded ICC samples to extended linear sRGB or HDR BT.2020. */
 IMAGE_LINKAGE int apply_icc(Image *image, const void *data, size_t size, unsigned int channels);
 /** Identifies named or custom ICC RGB axes for gain-map reconstruction (zero for custom). */

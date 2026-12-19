@@ -18,17 +18,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
 from run_isolated import isolated_environment  # noqa: E402
 
 PIPELINE = (
-    "encoded-ready", "response-allocated", "response-ready", "native-ready",
+    "input-admitted", "encoded-ready", "response-allocated", "response-ready",
+    "input-released", "native-ready",
     "fallback-start", "fallback-measure-strip", "fallback-measured",
     "fallback-allocated", "fallback-map-strip", "fallback-mapped",
-    "fallback-ready", "ready",
+    "fallback-ready", "preparation-released", "ready",
 )
 FIELDS = (
     "monotonic_us", "thread_id", "payload_bytes", "rss_kib", "hwm_kib",
     "pss_kib", "anonymous_kib", "private_clean_kib", "private_dirty_kib",
     "glibc_arena_used_bytes", "glibc_mapped_bytes",
 )
-SCENARIOS = ("repeat", "replace", "concurrent")
+SCENARIOS = ("repeat", "replace", "concurrent", "queued")
 
 
 def generate_fixture(path: Path, side: int) -> str:
@@ -91,7 +92,8 @@ def verify_cycle(samples: list[dict], views: int, side: int, encoded: int) -> di
         raise ValueError("Incomplete or duplicate HDR preparation stages")
     native = side * side * 16
     fallback = side * side * 8
-    sizes = {"encoded-ready": encoded, "response-allocated": native,
+    sizes = {"input-admitted": 0, "input-released": 0, "encoded-ready": encoded,
+             "response-allocated": native, "preparation-released": 0,
              "response-ready": native, "native-ready": native,
              "fallback-start": native, "fallback-allocated": fallback,
              "fallback-mapped": fallback, "fallback-ready": fallback,
@@ -100,6 +102,8 @@ def verify_cycle(samples: list[dict], views: int, side: int, encoded: int) -> di
     seen: Counter = Counter()
     load_overlap = 0
     fallback_overlap = 0
+    input_overlap = 0
+    preparation_overlap = 0
     for sample in samples:
         stage = sample["stage"]
         amount = sample["payload_bytes"]
@@ -111,10 +115,22 @@ def verify_cycle(samples: list[dict], views: int, side: int, encoded: int) -> di
         index = PIPELINE.index(stage)
         if index and seen[stage] > seen[PIPELINE[index - 1]]:
             raise ValueError(f"Out-of-order preparation stage: {stage}")
+        input_overlap = max(input_overlap,
+                            seen["input-admitted"] - seen["input-released"])
+        if input_overlap > 2:
+            raise ValueError("More than two admitted encoded inputs")
         load_overlap = max(load_overlap, seen["encoded-ready"] - seen["ready"])
         fallback_overlap = max(fallback_overlap,
                                seen["fallback-start"] - seen["fallback-ready"])
+        if fallback_overlap > 2:
+            raise ValueError("More than two overlapping HDR fallbacks")
+        preparation_overlap = max(preparation_overlap,
+                                  seen["input-admitted"] - seen["preparation-released"])
+        if preparation_overlap > 2:
+            raise ValueError("More than two admitted preparations")
     return {"peak_overlapping_loads": load_overlap,
+            "peak_overlapping_preparations": preparation_overlap,
+            "peak_overlapping_inputs": input_overlap,
             "peak_overlapping_fallbacks": fallback_overlap}
 
 
@@ -122,7 +138,7 @@ def summarize(output: str, scenario: str, cycles: int, side: int,
               encoded: int) -> dict:
     """Require all cycle boundaries and report retention without leak heuristics."""
     renderer, samples = parse_measurements(output)
-    views = 2 if scenario == "concurrent" else 1
+    views = 4 if scenario == "queued" else 2 if scenario == "concurrent" else 1
     position = 0
 
     def take(stage: str) -> dict:
@@ -224,12 +240,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cycles", type=int, default=5)
     parser.add_argument("--single-side", type=int, default=4096)
     parser.add_argument("--concurrent-side", type=int, default=2048)
+    parser.add_argument("--queued-side", type=int, default=1024)
     parser.add_argument("--profiler", choices=("none", "heaptrack", "massif"),
                         default="none")
     args = parser.parse_args(argv)
     if not 1 <= args.cycles <= 20:
         parser.error("--cycles must be in 1..20")
-    for side, limit in ((args.single_side, 4096), (args.concurrent_side, 2048)):
+    for side, limit in ((args.single_side, 4096), (args.concurrent_side, 2048),
+                        (args.queued_side, 1024)):
         if not 128 <= side <= limit or side % 128:
             parser.error(f"Image side must be a multiple of 128 in 128..{limit}")
     build = args.build_dir.resolve()
@@ -259,7 +277,8 @@ def main(argv: list[str] | None = None) -> int:
             if source.is_file():
                 shutil.copyfile(source, evidence / name)
         for scenario in scenarios:
-            side = (args.concurrent_side if scenario == "concurrent"
+            side = (args.queued_side if scenario == "queued" else
+                    args.concurrent_side if scenario == "concurrent"
                     else args.single_side)
             report = run_scenario(executable, worker, evidence, scenario, side,
                                   args.cycles, args.profiler)

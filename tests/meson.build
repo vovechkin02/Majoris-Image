@@ -51,7 +51,7 @@ loading_test = executable(
   'integration/test-color-texture.c',
   image_sources,
   dependencies: image_deps + [math_dep, wayland_dep],
-  include_directories: include_directories('../src/gtk', 'integration'),
+  include_directories: include_directories('../src/gtk', '../src/core', 'integration'),
   vala_args: ['--define=IMAGEVIEW_TEST'],
   c_args: ['-DIMAGEVIEW_TEST'],
 )
@@ -61,6 +61,19 @@ orientation_test = executable('test-orientation', 'unit/test-orientation.c',
   link_args: ['-Wl,--wrap=malloc'])
 test('EXIF orientation pixel fidelity', python,
   args: isolated_runner + [orientation_test], suite: 'unit', timeout: 75)
+encoded_input_test = executable('test-encoded-input', 'unit/test-encoded-input.c',
+  '../src/worker/encoded-input.c',
+  include_directories: include_directories('../src/worker'),
+  link_args: ['-Wl,--wrap=malloc', '-Wl,--wrap=realloc', '-Wl,--wrap=free'])
+test('Bounded encoded input allocation', python,
+  args: isolated_runner + [encoded_input_test], suite: 'unit', timeout: 75)
+input_memory_test = executable('test-input-memory', 'unit/test-input-memory.c',
+  '../src/core/input-memory.c',
+  include_directories: include_directories('../src/core'),
+  dependencies: glib_dep,
+  c_args: ['-DIMAGEVIEW_TEST'])
+test('Host encoded input allocation and ownership', python,
+  args: isolated_runner + [input_memory_test], suite: 'unit', timeout: 75)
 test('Standard raster decoder pixels and rejection', python,
   args: isolated_runner + [python.full_path()] + files('unit/test_decode_worker.py') +
     [decode_worker, fixture_root], suite: 'unit', timeout: 75)
@@ -84,12 +97,25 @@ test('ImageView isolated loading and rendering', python,
   env: ['MAJORIS_IMAGE_TEST_WORKER=' + decode_worker.full_path()],
   depends: decode_worker,
   suite: 'integration', timeout: 75)
+test('ImageView maximum raster sandbox rendering', python,
+  args: isolated_runner + [loading_test, fixture_root, 'maximum-raster'],
+  env: ['MAJORIS_IMAGE_TEST_WORKER=' + decode_worker.full_path()],
+  depends: decode_worker,
+  suite: 'integration', timeout: 75, is_parallel: false)
+test('ImageView large HDR sandbox rendering', python,
+  args: isolated_runner + [loading_test, fixture_root, 'large-hdr'],
+  env: ['MAJORIS_IMAGE_TEST_WORKER=' + decode_worker.full_path()],
+  depends: decode_worker, suite: 'integration', timeout: 120, is_parallel: false)
+test('ImageView large HLG sandbox rendering', python,
+  args: isolated_runner + [loading_test, fixture_root, 'large-hlg'],
+  env: ['MAJORIS_IMAGE_TEST_WORKER=' + decode_worker.full_path()],
+  depends: decode_worker, suite: 'integration', timeout: 120, is_parallel: false)
 interaction_test = executable(
   'test-view-interactions',
   'integration/test-view-interactions.vala',
   image_sources,
   dependencies: image_deps + [math_dep, wayland_dep],
-  include_directories: include_directories('../src/gtk'),
+  include_directories: include_directories('../src/gtk', '../src/core'),
   vala_args: ['--define=IMAGEVIEW_TEST'],
   c_args: ['-DIMAGEVIEW_TEST'],
 )
@@ -139,6 +165,6 @@ test('Indexed images and animation fidelity', python,
   suite: 'unit', timeout: 180)
 test('Worker resource and performance qualification', python,
   args: isolated_runner + [python.full_path()] + files('unit/test_resource_worker.py') +
-    [decode_worker, fixture_root], suite: 'unit', timeout: 75)
+    [decode_worker, fixture_root], suite: 'unit', timeout: 180, is_parallel: false)
 
 subdir('performance')

@@ -81,9 +81,12 @@ Associated TIFF and premultiplied TGA alpha are normalized to straight alpha.
 The widget fits and centers the image, preserves source alpha and has zero
 minimum size with natural size based on the decoded image. Supported ICC sources
 use extended linear RGB internally. Qualified HDR ICC sources use linear BT.2020.
-At most two transient decode/fallback preparations run concurrently per
-process. Waiting is cancellable and counts toward the existing request deadline;
-this private resource policy does not restrict the number of ready widgets.
+At most two transient input/decode/fallback preparations run concurrently per
+process. File opening and stream consumption occur only after admission.
+Waiting is cancellable and counts toward the existing request deadline; a
+request canceled while waiting leaves a caller-owned stream unread. This
+private resource policy does not restrict the number of ready widgets or
+memory retained by callers.
 
 HDR uses a cached SDR fallback unless Wayland preferred surface feedback
 reports PQ, HLG or extended-linear encoding with positive target headroom.

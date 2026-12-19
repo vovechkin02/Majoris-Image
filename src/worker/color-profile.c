@@ -45,6 +45,11 @@ linear_rgb_profile(unsigned int color_primaries)
 static int
 convert_profile_to(Image *image, cmsHPROFILE source, unsigned int channels, cmsHPROFILE destination)
 {
+    // An integer reader may admit more pixels than a float conversion can carry.
+    int geometry_status = check_dimensions(image->width, image->height);
+    if (geometry_status) {
+        return geometry_status;
+    }
     cmsColorSpaceSignature space = cmsGetColorSpace(source);
     if ((channels == 1 && space != cmsSigGrayData) ||
         (channels == 3 && space != cmsSigRgbData) ||
@@ -360,6 +365,10 @@ prepare_gain_linear(Image *base, unsigned int primaries, unsigned int transfer,
                     const void *icc, size_t icc_size, unsigned int application,
                     const void *application_icc, size_t application_size)
 {
+    int geometry_status = check_dimensions(base->width, base->height);
+    if (geometry_status) {
+        return geometry_status;
+    }
     cmsHPROFILE destination = gain_linear_profile(application, application_icc, application_size);
     if (!destination) {
         return STATUS_UNSUPPORTED;
@@ -519,6 +528,83 @@ resolve_gain_encoding(const void *icc, size_t size, unsigned int *primaries, uns
     }
     cmsCloseProfile(profile);
     return status;
+}
+
+/** Recognizes reference ICC v2 and equivalent v4 sRGB matrix-shaper encodings without changing sample precision. */
+int
+icc_is_srgb(const void *data, size_t size)
+{
+    if (!data || size < 128 || size > MAX_ICC_BYTES) {
+        return 0;
+    }
+    cmsHPROFILE profile = cmsOpenProfileFromMem(data, (cmsUInt32Number)size);
+    if (!profile) {
+        return 0;
+    }
+    cmsHPROFILE reference = cmsCreate_sRGBProfile();
+    // Compare v2 only against the actual v2 serialization of the reference;
+    // v4 uses the reference parametric curves. Never compare names or fit curves.
+    cmsUInt32Number version = cmsGetEncodedICCversion(profile);
+    int v2 = version >= 0x02100000U && version <= 0x02400000U;
+    int v4 = version >= 0x04000000U && version <= 0x04400000U;
+    unsigned char serialized[16384];
+    if (reference && v2) {
+        // Little CMS writes a sampled curve when serializing the v2 profile.
+        // Reopen that serialized encoding rather than comparing its in-memory
+        // parametric representation or accepting a v4 profile with a v2 header.
+        cmsSetProfileVersion(reference, 2.1);
+        cmsUInt32Number length = sizeof serialized;
+        int saved = cmsSaveProfileToMem(reference, serialized, &length);
+        cmsCloseProfile(reference);
+        reference = saved && length <= sizeof serialized ?
+            cmsOpenProfileFromMem(serialized, length) : NULL;
+    }
+    int matches = reference && (v2 || v4) && !(version & 0xffffU) && cmsGetColorSpace(profile) == cmsSigRgbData &&
+        cmsGetPCS(profile) == cmsGetPCS(reference) &&
+        cmsGetDeviceClass(profile) == cmsGetDeviceClass(reference) &&
+        (cmsGetEncodedICCversion(reference) >> 24) == (v2 ? 2U : 4U) &&
+        cmsIsMatrixShaper(profile) &&
+        !cmsIsCLUT(profile, INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_INPUT);
+    // Reject extra tags (including CICP, LUTs and alternative transforms).
+    // Compare serialized color tags, not profile names or approximate primaries.
+    if (matches) {
+        for (cmsInt32Number index = 0; index < cmsGetTagCount(profile); index++) {
+            cmsTagSignature tag = cmsGetTagSignature(profile, index);
+            // Manufacturer and model descriptions are informational only.
+            if (!cmsIsTag(reference, tag) && tag != cmsSigDeviceMfgDescTag &&
+                tag != cmsSigDeviceModelDescTag) {
+                matches = 0;
+                break;
+            }
+        }
+    }
+    if (matches) {
+        for (cmsInt32Number index = 0; index < cmsGetTagCount(reference); index++) {
+            cmsTagSignature tag = cmsGetTagSignature(reference, index);
+            if (tag == cmsSigProfileDescriptionTag || tag == cmsSigCopyrightTag ||
+                (tag == cmsSigChromaticityTag && !cmsIsTag(profile, tag))) {
+                // Chromaticity is optional; the actual PCS matrix and TRCs
+                // below remain mandatory. If supplied, it must also match.
+                continue;
+            }
+            // The canonical v2 sampled curve is 8204 bytes; no unbounded tag allocation.
+            unsigned char actual[8204], expected[8204];
+            cmsUInt32Number length = cmsReadRawTag(reference, tag, NULL, 0);
+            if (!length || length > sizeof expected ||
+                cmsReadRawTag(profile, tag, NULL, 0) != length ||
+                cmsReadRawTag(reference, tag, expected, sizeof expected) != length ||
+                cmsReadRawTag(profile, tag, actual, sizeof actual) != length ||
+                memcmp(actual, expected, length)) {
+                matches = 0;
+                break;
+            }
+        }
+    }
+    if (reference) {
+        cmsCloseProfile(reference);
+    }
+    cmsCloseProfile(profile);
+    return matches;
 }
 
 /** Opens a bounded embedded ICC profile and applies its device-to-PCS transform. */

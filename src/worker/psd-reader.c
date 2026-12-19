@@ -294,7 +294,7 @@ decode_psd(const uint8_t *data, size_t size, Image *image)
         return STATUS_INVALID;
     }
     image->format = version == 1 ? FORMAT_PSD : FORMAT_PSB;
-    int status = check_dimensions(width, height);
+    int status = check_raster_dimensions(width, height, depth != 32);
     if (status) {
         return status;
     }
@@ -316,6 +316,15 @@ decode_psd(const uint8_t *data, size_t size, Image *image)
     status = psd_resources(resources, resource_size, &icc, &icc_size, &transparent, &merged);
     if (status || !merged) {
         return status ? status : STATUS_UNSUPPORTED;
+    }
+    // Only exact sRGB RGB composites can retain integer storage above the float limit.
+    if (icc && mode == 3 && depth != 32 && (uint64_t)width * height > MAX_PIXELS &&
+        icc_is_srgb(icc, icc_size)) {
+        icc = NULL;
+    }
+    status = check_raster_dimensions(width, height, depth != 32 && !icc);
+    if (status) {
+        return status;
     }
     int alpha = 0;
     status = psd_merged_alpha(layers, layer_size, version, depth, &alpha);

@@ -5,6 +5,7 @@ import json
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,8 @@ REQUIRED_TESTS = (
     "Foundation qualification regression",
     "Fixture catalog integrity and oracle regression",
     "EXIF orientation pixel fidelity",
+    "Bounded encoded input allocation",
+    "Host encoded input allocation and ownership",
     "Standard raster decoder pixels and rejection",
     "HDR and modern decoder pixels and rejection",
     "Legacy bitmap decoder pixels and rejection",
@@ -36,6 +39,9 @@ REQUIRED_TESTS = (
     "Source color and gain map fidelity",
     "SDR fallback numerical fidelity",
     "ImageView isolated loading and rendering",
+    "ImageView maximum raster sandbox rendering",
+    "ImageView large HDR sandbox rendering",
+    "ImageView large HLG sandbox rendering",
     "SVG raster resolution and limits",
     "Indexed images and animation fidelity",
     "Worker resource and performance qualification",
@@ -75,6 +81,9 @@ def verify_results(registration: list[dict], results: list[dict]) -> None:
         if not suites:
             suites = ["integration" if name in {"ImageView construction and GtkBuilder",
                 "ImageView isolated loading and rendering",
+                "ImageView maximum raster sandbox rendering",
+                "ImageView large HDR sandbox rendering",
+                "ImageView large HLG sandbox rendering",
                 "ImageView viewing interactions",
                 "ImageView sandbox failure is closed",
                 "ImageView validates isolated worker response"}
@@ -98,6 +107,17 @@ def verify_results(registration: list[dict], results: list[dict]) -> None:
         observed.add(name)
         if entry.get("result") != "OK" or entry.get("returncode") != 0:
             raise ValueError(f"Non-passing test: {entry}")
+        if name == "ImageView maximum raster sandbox rendering":
+            verify_measurements(entry.get("stdout", ""), (
+                ("Maximum raster load and render", "us"),
+                ("Maximum raster consumer peak RSS", "kB"),
+            ))
+        if name in ("ImageView large HDR sandbox rendering", "ImageView large HLG sandbox rendering"):
+            transfer = "pq" if name == "ImageView large HDR sandbox rendering" else "hlg"
+            verify_measurements(entry.get("stdout", ""), (
+                (f"Large HDR {transfer} load and render", "us"),
+                (f"Large HDR {transfer} consumer peak RSS", "kB"),
+            ))
     if observed != registered.keys():
         raise ValueError(
             f"Registered results missing: {sorted(registered.keys() - observed)}")
@@ -284,13 +304,56 @@ def verify_installed_catalog(executable: Path, catalog: Path, work: Path, env: d
     print(f"PASS: {len(rows)} installed corpus presentations")
 
 
+def verify_measurements(output: str, expected: tuple[tuple[str, str], ...]) -> None:
+    """Require exactly one positive observation for each requested label and unit."""
+    if not isinstance(output, str):
+        raise ValueError("Missing measurement output")
+    for label, unit in expected:
+        values = re.findall(rf"(?m)^{re.escape(label)}: (.*)$", output)
+        if len(values) != 1 or not re.fullmatch(rf"[1-9][0-9]* {re.escape(unit)}", values[0]):
+            raise ValueError(f"Missing or invalid measurement: {label}")
+
+
 def verify_concurrent_hdr_measurements(output: str) -> None:
     """Require the actual positive elapsed time and consumer RSS observations."""
-    for label, unit in (("Peak concurrent HDR consumer RSS", "kB"),
-                        ("Concurrent HDR elapsed", "us")):
-        values = re.findall(rf"(?m)^{label}: (.*)$", output)
-        if len(values) != 1 or not re.fullmatch(rf"[1-9][0-9]* {unit}", values[0]):
-            raise ValueError(f"Missing or invalid measurement: {label}")
+    verify_measurements(output, (("Peak concurrent HDR consumer RSS", "kB"),
+                                 ("Concurrent HDR elapsed", "us")))
+
+
+def verify_installed_raster_measurements(output: str, identity: str) -> None:
+    """Require a rendered pixel and one positive installed raster time and peak RSS observation."""
+    verify_measurements(output, (("Peak consumer RSS", "kB"),))
+    elapsed = re.findall(rf"(?m)^Elapsed {re.escape(identity)} 0: (.*)$", output)
+    if (len(elapsed) != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+ ms", elapsed[0])
+            or not re.search(r"[1-9]", elapsed[0])):
+        raise ValueError(f"Missing or invalid installed elapsed time: {identity}")
+    label = "Maximum HDR" if identity == "maximum-hdr" else "Maximum SDR"
+    if re.findall(rf"(?m)^{label} rendered pixel: (.*)$", output) != ["PASS"]:
+        raise ValueError(f"Installed pixel verification missing: {identity}")
+
+
+def measure_sdr_preparation(executable: Path, work: Path, env: dict) -> None:
+    """Render a complete 256 MiB integer raster using the installed public API."""
+    side = 8192
+    runs, remainder = divmod(side * side - 1, 62)
+    source = b"qoif" + struct.pack(">II", side, side) + bytes((3, 0, 254, 255, 0, 0))
+    source += bytes((253,)) * runs
+    if remainder:
+        source += bytes((191 + remainder,))
+    source += bytes(7) + b"\1"
+    path = work / "maximum-sdr.qoi"
+    path.write_bytes(source)
+    row = "\t".join(map(str, ("maximum-sdr", path, 0, 1, 6, side, side, 8, 0, 0, 0, 1)))
+    plan = work / "maximum-sdr.tsv"
+    plan.write_text(row + "\n", encoding="utf-8")
+    output = run([str(executable), str(plan), "catalog"], env, work,
+                 log=work / "maximum-sdr.log")
+    verify_catalog_results([row], output)
+    verify_installed_raster_measurements(output, "maximum-sdr")
+    with (work / "maximum-sdr.log").open("a", encoding="utf-8") as report:
+        report.write(f"Encoded SHA-256: {digest(source)}\n")
+        report.write(f"Encoded bytes: {len(source)}\n")
+    print(output)
 
 
 def measure_hdr_preparation(executable: Path, work: Path, env: dict) -> None:
@@ -300,7 +363,7 @@ def measure_hdr_preparation(executable: Path, work: Path, env: dict) -> None:
 
     path = work / "maximum-hdr.tiff"
     tile = np.empty((128, 128, 3), dtype=np.float32)
-    tile[:, :, 0] = np.linspace(0.125, 4.0, 128, dtype=np.float32)
+    tile[:, :, 0] = 4.0
     tile[:, :, 1] = 0.5
     tile[:, :, 2] = 0.25
     tifffile.imwrite(path, data=(tile for _ in range(1024)), shape=(4096, 4096, 3),
@@ -315,8 +378,7 @@ def measure_hdr_preparation(executable: Path, work: Path, env: dict) -> None:
     output = run([str(executable), str(plan), "catalog"], env, work,
                  log=work / "maximum-hdr.log")
     verify_catalog_results([row], output)
-    if not re.search(r"(?m)^Peak consumer RSS: [1-9][0-9]* kB$", output):
-        raise ValueError("Maximum HDR consumer peak RSS was not measured")
+    verify_installed_raster_measurements(output, "maximum-hdr")
     with (work / "maximum-hdr.log").open("a", encoding="utf-8") as report:
         report.write(f"Encoded SHA-256: {digest(path.read_bytes())}\n")
         report.write(f"Encoded bytes: {path.stat().st_size}\n")
@@ -408,6 +470,7 @@ def verify_install(prefix: Path, source: Path, work: Path, env: dict[str, str],
         print("PASS: installed ImageView HEVC SDR/PQ/HLG loading")
         verify_installed_catalog(work / "consumer-vala", strict_catalog, work, env)
         measure_hdr_preparation(work / "consumer-vala", work, env)
+        measure_sdr_preparation(work / "consumer-vala", work, env)
 
 
 def qualify(source: Path, work: Path, env: dict[str, str], catalog: Path,
@@ -508,7 +571,7 @@ def main() -> int:
             destination = args.evidence_dir.resolve()
             destination.mkdir(parents=True, exist_ok=False)
             reports = list(work.glob("*.log")) + [work / name for name in (
-                "fixture-validation.json", "installed-catalog.tsv", "maximum-hdr.tsv",
+                "fixture-validation.json", "installed-catalog.tsv", "maximum-hdr.tsv", "maximum-sdr.tsv",
                 "build/meson-logs/testlog.json", "build/meson-logs/testlog.txt")]
             for report in reports:
                 if report.is_file():

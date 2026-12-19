@@ -44,6 +44,49 @@ private class TransportInput : InputStream {
     }
 }
 
+/** Denies initial or growth allocation only in the non-installed test build. */
+[CCode (cname = "image_test_input_allow_allocations", cheader_filename = "input-memory.h")]
+private extern void allow_input_allocations (int attempts);
+
+/** Observes actual encoded backing allocations, including GBytes ownership. */
+[CCode (cname = "image_test_input_live_allocations", cheader_filename = "input-memory.h")]
+private extern int live_input_allocations ();
+
+/** Tests host allocation failure, release and slot reuse through the real loading path. */
+private async void verify_input_allocation_failures (ImageView view) throws Error {
+    assert (live_input_allocations () == 0);
+    foreach (int allowance in new int[] {0, 1}) {
+        var stream = new TransportInput (65537, 65536);
+        allow_input_allocations (allowance);
+        try {
+            try {
+                yield view.load_stream_async (stream);
+                assert_not_reached ();
+            } catch (ImageError.RESOURCE_LIMIT error) {
+                assert (view.load_state == LoadState.FAILED && view.info == null);
+                assert (!stream.is_closed () && live_input_allocations () == 0);
+                assert (ImageView.active_preparations_for_test () == 0);
+            }
+        } finally {
+            allow_input_allocations (-1);
+        }
+    }
+    var source = new TransportInput (65537, 173);
+    Bytes? encoded = yield ImageLoader.read_limited (source, 65537, new Cancellable ());
+    assert (encoded != null && encoded.get_size () == 65537);
+    assert (live_input_allocations () == 1);
+    encoded = null;
+    assert (live_input_allocations () == 0 && !source.is_closed ());
+    var failed = new TransportInput (65537, 65536, true);
+    try {
+        yield ImageLoader.read_limited (failed, 65537, new Cancellable ());
+        assert_not_reached ();
+    } catch (IOError.FAILED error) {
+        assert (live_input_allocations () == 0 && !failed.is_closed ());
+    }
+    view.clear ();
+}
+
 /** Verifies bounded stream accumulation across chunk boundaries and EOF. */
 private async void verify_input_transport () throws Error {
     var source = new uint8[131073];
@@ -344,12 +387,14 @@ private async void verify_preparation_limit () throws Error {
         return Source.REMOVE;
     });
     trigger.attach (MainContext.ref_thread_default ());
+    var queued_stream = new MemoryInputStream.from_bytes (response_case (42));
     try {
         try {
-            yield queued.load_bytes_async (response_case (42), queued_token);
+            yield queued.load_stream_async (queued_stream, queued_token);
             assert_not_reached ();
         } catch (IOError.CANCELLED error) {
             assert (queued.load_state == LoadState.EMPTY && queued.info == null);
+            assert (queued_stream.tell () == 0 && !queued_stream.is_closed ());
             assert (ImageView.active_preparations_for_test () == 2);
         }
     } finally {
@@ -364,8 +409,107 @@ private async void verify_preparation_limit () throws Error {
     }
     assert (completed == 2 && ImageView.active_preparations_for_test () == 0);
     assert (first.load_state == LoadState.EMPTY && second.load_state == LoadState.EMPTY);
-    yield queued.load_bytes_async (response_case (42));
+    yield queued.load_stream_async (queued_stream);
     assert (queued.load_state == LoadState.READY && ImageView.active_preparations_for_test () == 0);
+    assert (!queued_stream.is_closed ());
+    queued.clear ();
+}
+
+/** Two stalled GIO reads hold admission; cancellation releases one slot for a queued load. */
+private async void verify_slow_stream_admission () throws Error {
+    var first = new ImageView ();
+    var second = new ImageView ();
+    var queued = new ImageView ();
+    var first_token = new Cancellable ();
+    var second_token = new Cancellable ();
+    var first_sleeper = new Subprocess.newv ({"/usr/bin/sleep", "60"},
+        SubprocessFlags.STDOUT_PIPE);
+    Subprocess? second_sleeper = null;
+    int completed = 0;
+    bool queued_ready = false;
+    var queued_token = new Cancellable ();
+    var queued_stream = new MemoryInputStream.from_bytes (response_case (42));
+    try {
+        second_sleeper = new Subprocess.newv ({"/usr/bin/sleep", "60"},
+            SubprocessFlags.STDOUT_PIPE);
+        var first_stream = first_sleeper.get_stdout_pipe ();
+        var second_stream = second_sleeper.get_stdout_pipe ();
+        first.load_stream_async.begin (first_stream, first_token, (obj, result) => {
+            try {
+                first.load_stream_async.end (result);
+                assert_not_reached ();
+            } catch (IOError.CANCELLED error) {
+                assert (!first_stream.is_closed ());
+                completed++;
+            } catch (Error error) {
+                assert_not_reached ();
+            }
+        });
+        second.load_stream_async.begin (second_stream, second_token, (obj, result) => {
+            try {
+                second.load_stream_async.end (result);
+                assert_not_reached ();
+            } catch (IOError.CANCELLED error) {
+                assert (!second_stream.is_closed ());
+                completed++;
+            } catch (Error error) {
+                assert_not_reached ();
+            }
+        });
+        int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+        while (live_input_allocations () != 2 && get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        assert (live_input_allocations () == 2 &&
+                ImageView.active_preparations_for_test () == 2);
+        queued.load_stream_async.begin (queued_stream, queued_token, (obj, result) => {
+            try {
+                queued.load_stream_async.end (result);
+                queued_ready = true;
+            } catch (Error error) {
+                assert_not_reached ();
+            }
+        });
+        deadline = get_monotonic_time () + 100 * TimeSpan.MILLISECOND;
+        while (get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            assert (queued_stream.tell () == 0 && !queued_ready);
+            Thread.usleep (1000);
+        }
+        first_token.cancel ();
+        deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+        while ((!queued_ready || completed != 1) && get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        assert (queued_ready && completed == 1 && queued.load_state == LoadState.READY);
+        assert (second.load_state == LoadState.LOADING && live_input_allocations () == 1 &&
+                ImageView.active_preparations_for_test () == 1 && !queued_stream.is_closed ());
+    } finally {
+        first_token.cancel ();
+        second_token.cancel ();
+        queued_token.cancel ();
+        first_sleeper.force_exit ();
+        if (second_sleeper != null) {
+            second_sleeper.force_exit ();
+        }
+        try {
+            first_sleeper.wait (null);
+            if (second_sleeper != null) {
+                second_sleeper.wait (null);
+            }
+        } catch (Error error) {
+            assert_not_reached ();
+        }
+    }
+    int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+    while (completed != 2 && get_monotonic_time () < deadline) {
+        MainContext.default ().iteration (false);
+        Thread.usleep (1000);
+    }
+    assert (completed == 2 && live_input_allocations () == 0 &&
+            ImageView.active_preparations_for_test () == 0);
     queued.clear ();
 }
 
@@ -389,11 +533,13 @@ private void verify_hdr_preparation_limit () {
     bool second_ready = false;
     bool queued_ready = false;
     assert (ImageView.active_preparations_for_test () == 0 && held_fallback_strips () == 0);
+    assert (live_input_allocations () == 0);
     hold_fallback_strips (true);
     try {
-        first.load_bytes_async.begin (response_case (44), first_token, (obj, result) => {
+        var first_stream = new MemoryInputStream.from_bytes (response_case (44));
+        first.load_stream_async.begin (first_stream, first_token, (obj, result) => {
             try {
-                first.load_bytes_async.end (result);
+                first.load_stream_async.end (result);
                 assert_not_reached ();
             } catch (IOError.CANCELLED error) {
                 first_cancelled = true;
@@ -401,9 +547,10 @@ private void verify_hdr_preparation_limit () {
                 assert_not_reached ();
             }
         });
-        second.load_bytes_async.begin (response_case (44), second_token, (obj, result) => {
+        var second_stream = new MemoryInputStream.from_bytes (response_case (44));
+        second.load_stream_async.begin (second_stream, second_token, (obj, result) => {
             try {
-                second.load_bytes_async.end (result);
+                second.load_stream_async.end (result);
                 second_ready = true;
             } catch (Error error) {
                 assert_not_reached ();
@@ -415,10 +562,14 @@ private void verify_hdr_preparation_limit () {
             Thread.usleep (1000);
         }
         assert (held_fallback_strips () == 2 && ImageView.active_preparations_for_test () == 2);
+        // The backing GBytes destructor must run while both actual HDR conversions
+        // are still held, not merely after their load callbacks return.
+        assert (live_input_allocations () == 0);
         assert (first.load_state == LoadState.LOADING && second.load_state == LoadState.LOADING);
-        queued.load_bytes_async.begin (response_case (44), queued_token, (obj, result) => {
+        var queued_stream = new MemoryInputStream.from_bytes (response_case (44));
+        queued.load_stream_async.begin (queued_stream, queued_token, (obj, result) => {
             try {
-                queued.load_bytes_async.end (result);
+                queued.load_stream_async.end (result);
                 queued_ready = true;
             } catch (Error error) {
                 assert_not_reached ();
@@ -443,6 +594,9 @@ private void verify_hdr_preparation_limit () {
         }
         assert (first_cancelled && first.load_state == LoadState.EMPTY && first.info == null);
         assert (held_fallback_strips () == 2 && ImageView.active_preparations_for_test () == 2);
+        // The backing GBytes destructor must run while both actual HDR conversions
+        // are still held, not merely after their load callbacks return.
+        assert (live_input_allocations () == 0);
         assert (!second_ready && !queued_ready);
     } finally {
         hold_fallback_strips (false);
@@ -458,6 +612,7 @@ private void verify_hdr_preparation_limit () {
             second.info.width == 1024 && second.info.height == 1024);
     assert (queued.load_state == LoadState.READY && queued.info.is_hdr &&
             queued.info.width == 1024 && queued.info.height == 1024);
+    assert (live_input_allocations () == 0);
     second.clear ();
     queued.clear ();
 }
@@ -484,6 +639,37 @@ private async void verify_invalid_responses (ImageView view) throws Error {
             assert (view.load_state == LoadState.FAILED && view.info == null);
         }
     }
+    yield view.load_bytes_async (response_case (48));
+    assert (view.info != null && view.info.width == 4097 && view.info.height == 4096 &&
+            !view.info.is_hdr && view.load_state == LoadState.READY);
+    view.flip_horizontal ();
+    view.rotate (1);
+    assert (view.flipped_vertical && view.rotation == 90);
+    view.clear ();
+    try {
+        yield view.load_bytes_async (response_case (49));
+        assert_not_reached ();
+    } catch (ImageError.INVALID_DATA error) {
+        assert (view.load_state == LoadState.FAILED && view.info == null);
+    }
+    foreach (uint8 selector in new uint8[] {50, 51, 52, 53, 57}) {
+        yield view.load_bytes_async (response_case (selector));
+        assert (view.info != null && view.info.width == 4097 && view.info.height == 4096 &&
+                !view.info.is_hdr && view.load_state == LoadState.READY);
+        view.clear ();
+    }
+    foreach (uint8 selector in new uint8[] {54, 55, 58, 59}) {
+        try {
+            yield view.load_bytes_async (response_case (selector));
+            assert_not_reached ();
+        } catch (ImageError.INVALID_DATA error) {
+            assert (view.load_state == LoadState.FAILED && view.info == null);
+        }
+    }
+    yield view.load_bytes_async (response_case (56));
+    assert (view.info != null && view.info.width == 8192 && view.info.height == 4097 &&
+            !view.info.is_hdr && view.load_state == LoadState.READY);
+    view.clear ();
     // A valid payload crossing the chunk boundary must still reach READY.
     yield view.load_bytes_async (response_case (42));
     assert (view.info != null && view.info.width == 257 && view.info.height == 256 &&
@@ -532,6 +718,7 @@ private async void verify_invalid_responses (ImageView view) throws Error {
         }
     }
     yield verify_preparation_limit ();
+    yield verify_slow_stream_admission ();
     verify_hdr_preparation_limit ();
     int64 started = get_monotonic_time ();
     try {
@@ -577,6 +764,60 @@ private async void verify_supersession (ImageView view, Bytes rgb, Bytes? replac
     }
 }
 
+/** Exercises the exact RGBA8 byte ceiling through the real sandbox and mapped renderer. */
+private async void verify_maximum_raster (Gtk.Window window, ImageView view) throws Error {
+    int count = 8192 * 8192 - 1;
+    int runs = count / 62;
+    int remainder = count % 62;
+    uint8[] encoded = new uint8[14 + 4 + runs + (remainder == 0 ? 0 : 1) + 8];
+    uint8[] prefix = {0x71, 0x6f, 0x69, 0x66, 0, 0, 32, 0, 0, 0, 32, 0, 3, 0,
+                      0xfe, 255, 0, 0};
+    Memory.copy (encoded, prefix, prefix.length);
+    for (int index = 0; index < runs; index++) {
+        encoded[18 + index] = 253;
+    }
+    if (remainder != 0) {
+        encoded[18 + runs] = (uint8) (191 + remainder);
+    }
+    encoded[encoded.length - 1] = 1;
+    int64 started = get_monotonic_time ();
+    yield view.load_bytes_async (new Bytes.take ((owned) encoded));
+    assert (view.load_state == LoadState.READY && view.info != null);
+    assert (view.info.format == ImageFormat.QOI && view.info.width == 8192 &&
+            view.info.height == 8192 && view.info.bit_depth == 8 && !view.info.is_hdr);
+    var node = snapshot_view (view);
+    assert (node != null);
+    var renderer = window.get_renderer ();
+    assert (renderer != null);
+    Graphene.Rect viewport = Graphene.Rect ();
+    viewport.init (0, 0, view.get_width (), view.get_height ());
+    var rendered = renderer.render_texture (node, viewport);
+    var downloader = new Gdk.TextureDownloader (rendered);
+    downloader.set_format (Gdk.MemoryFormat.R8G8B8A8);
+    size_t stride;
+    var pixels = downloader.download_bytes (out stride);
+    unowned uint8[]? data = pixels.get_data ();
+    assert (data != null);
+    size_t center = (size_t) (rendered.get_height () / 2) * stride +
+        (size_t) (rendered.get_width () / 2) * 4;
+    assert (data.length > center + 3);
+    assert (data[center] >= 250 && data[center + 1] <= 5 &&
+            data[center + 2] <= 5 && data[center + 3] == 255);
+    int64 elapsed = get_monotonic_time () - started;
+    assert (elapsed > 0);
+    stdout.printf ("Maximum raster load and render: %" + int64.FORMAT + " us\n", elapsed);
+    string status;
+    FileUtils.get_contents ("/proc/self/status", out status);
+    foreach (string line in status.split ("\n")) {
+        if (line.has_prefix ("VmHWM:")) {
+            stdout.printf ("Maximum raster consumer peak RSS: %s\n", line.substring (6).strip ());
+            view.clear ();
+            return;
+        }
+    }
+    throw new IOError.FAILED ("Maximum raster consumer peak RSS unavailable");
+}
+
 /** Loads one frozen raster variant through the public isolated API and renders it. */
 private async void verify_raster (Gtk.Window window, ImageView view, string root,
                                   string identity, string extension, ImageFormat format,
@@ -592,6 +833,136 @@ private async void verify_raster (Gtk.Window window, ImageView view, string root
 [CCode (cname = "test_color_texture_download", cheader_filename = "test-color-texture.h")]
 private extern Bytes download_color_texture (Gdk.Texture texture, Gdk.MemoryFormat format,
     uint primaries, uint transfer, out size_t stride);
+
+/** Exercises large integer HDR through the actual sandbox, native texture and SDR renderer. */
+private async void verify_large_hdr (Gtk.Window window, ImageView view, string root,
+                                      uint transfer) throws Error {
+    string name = transfer == 16 ? "pq" : "hlg";
+    {
+        // Measure only the production load, fallback and synchronized viewport render.
+        view.select_destination_for_test (0);
+        var file = File.new_for_path (Path.build_filename (root, "large", name + "16.png"));
+        int64 started = get_monotonic_time ();
+        yield view.load_async (file);
+        assert (view.load_state == LoadState.READY && view.info != null &&
+                view.info.format == ImageFormat.PNG && view.info.width == 6000 &&
+                view.info.height == 4000 && view.info.bit_depth == 16 && view.info.is_hdr &&
+                !view.info.has_alpha);
+        var source = view.source_texture_for_test ();
+        assert (source != null);
+        var node = snapshot_view (view);
+        assert (node != null && node.get_node_type () == Gsk.RenderNodeType.TEXTURE_NODE);
+        var fallback = ((Gsk.TextureNode) node).get_texture ();
+        assert (fallback != source && fallback.get_width () == 6000 &&
+                fallback.get_height () == 4000 && fallback.get_format () == Gdk.MemoryFormat.R16G16B16A16);
+        var renderer = window.get_renderer ();
+        assert (renderer != null);
+        Graphene.Rect bounds = Graphene.Rect ();
+        bounds.init (0, 0, view.get_width (), view.get_height ());
+        var rendered = renderer.render_texture (node, bounds);
+        var downloader = new Gdk.TextureDownloader (rendered);
+        downloader.set_format (Gdk.MemoryFormat.R8G8B8A8);
+        size_t stride;
+        var bytes = downloader.download_bytes (out stride);
+        int64 elapsed = get_monotonic_time () - started;
+        assert (elapsed > 0);
+        stdout.printf ("Large HDR %s load and render: %" + int64.FORMAT + " us\n", name, elapsed);
+        string status;
+        FileUtils.get_contents ("/proc/self/status", out status);
+        bool measured = false;
+        foreach (string line in status.split ("\n")) {
+            if (line.has_prefix ("VmHWM:")) {
+                stdout.printf ("Large HDR %s consumer peak RSS: %s\n", name, line.substring (6).strip ());
+                measured = true;
+                break;
+            }
+        }
+        assert (measured);
+        // Validation may download the full source texture. Keep it outside the
+        // measured interval and do not carry its high-water mark into the other test.
+        unowned uint8[]? pixels = bytes.get_data ();
+        assert (pixels != null);
+        uint8 previous = 0;
+        for (int index = 1; index <= 3; index++) {
+            size_t offset = (size_t) (rendered.get_height () * index / 4) * stride +
+                (size_t) (rendered.get_width () / 2) * 4;
+            assert (pixels.length > offset + 3 && pixels[offset + 3] == 255);
+            assert ((int) pixels[offset] - (int) pixels[offset + 1] <= 3 &&
+                    (int) pixels[offset + 1] - (int) pixels[offset] <= 3 &&
+                    (int) pixels[offset] - (int) pixels[offset + 2] <= 3 &&
+                    (int) pixels[offset + 2] - (int) pixels[offset] <= 3);
+            if (index == 1) {
+                assert (pixels[offset] <= 5);
+            } else if (index == 2) {
+                assert (pixels[offset] > previous + 5 && pixels[offset] < 250);
+            } else {
+                assert (pixels[offset] >= 250 && pixels[offset] > previous);
+            }
+            previous = pixels[offset];
+        }
+        {
+            size_t source_stride;
+            var source_bytes = download_color_texture (source, Gdk.MemoryFormat.R16G16B16A16,
+                9, transfer, out source_stride);
+            unowned uint8[]? source_pixels = source_bytes.get_data ();
+            assert (source_pixels != null && source_pixels.length >= source_stride * 3999 + 6000 * 8);
+            uint16[] expected = {0, 32768, 65535};
+            for (int index = 0; index < 3; index++) {
+                size_t offset = (size_t) (index == 0 ? 0 : index == 1 ? 2000 : 3999) * source_stride;
+                for (int channel = 0; channel < 4; channel++) {
+                    uint16 sample = 0;
+                    Memory.copy (&sample, &source_pixels[offset + channel * 2], 2);
+                    assert (sample == (channel == 3 ? 65535 : expected[index]));
+                }
+            }
+        }
+        view.select_destination_for_test (1);
+        var direct = new Gtk.Snapshot ();
+        view.snapshot (direct);
+        node = direct.to_node ();
+        assert (node != null && node.get_node_type () == Gsk.RenderNodeType.TEXTURE_NODE &&
+                ((Gsk.TextureNode) node).get_texture () == source);
+        view.select_destination_for_test (-1);
+    }
+    view.clear ();
+    assert (ImageView.active_preparations_for_test () == 0);
+    if (transfer != 16) {
+        return;
+    }
+    var request = new Cancellable ();
+    var cancel_file = File.new_for_path (Path.build_filename (root, "large", "pq16.png"));
+    bool cancelled = false;
+    hold_fallback_strips (true);
+    try {
+        view.load_async.begin (cancel_file, request, (obj, result) => {
+            try {
+                view.load_async.end (result);
+                assert_not_reached ();
+            } catch (IOError.CANCELLED error) {
+                cancelled = true;
+            } catch (Error error) {
+                assert_not_reached ();
+            }
+        });
+        int64 deadline = get_monotonic_time () + 20 * TimeSpan.SECOND;
+        while (held_fallback_strips () != 1 && get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        assert (held_fallback_strips () == 1 && view.load_state == LoadState.LOADING);
+        request.cancel ();
+        deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+        while (!cancelled && get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        assert (cancelled && held_fallback_strips () == 0 &&
+                ImageView.active_preparations_for_test () == 0 &&
+                view.load_state == LoadState.EMPTY && view.info == null);
+    } finally {
+        hold_fallback_strips (false);
+    }
+}
 
 /** Checks exact fallback pixels against the former per-strip GDK conversion path. */
 [CCode (cname = "test_color_texture_fallbacks", cheader_filename = "test-color-texture.h")]
@@ -998,6 +1369,14 @@ private async void verify_loading (string root, string mode) throws Error {
     window.child = view;
     window.present ();
     try {
+        if (mode == "maximum-raster") {
+            yield verify_maximum_raster (window, view);
+            return;
+        }
+        if (mode == "large-hdr" || mode == "large-hlg") {
+            yield verify_large_hdr (window, view, root, mode == "large-hdr" ? (uint) 16 : (uint) 18);
+            return;
+        }
         if (mode == "apple-gain-map") {
             uint8[] encoded;
             FileUtils.get_data (root, out encoded);
@@ -1046,6 +1425,7 @@ private async void verify_loading (string root, string mode) throws Error {
             yield verify_invalid_responses (view);
             return;
         }
+        yield verify_input_allocation_failures (view);
         var file = File.new_for_path (Path.build_filename (root, "images", "png-rgb.png"));
         yield view.load_async (file);
         assert (view.load_state == LoadState.READY && view.info != null);

@@ -5,7 +5,7 @@ executable(
   'memory-profile.c',
   image_sources,
   dependencies: image_deps + [math_dep, wayland_dep],
-  include_directories: include_directories('../../src/gtk', '.'),
+  include_directories: include_directories('../../src/gtk', '../../src/core', '.'),
   vala_args: ['--define=IMAGEVIEW_TEST', '--define=IMAGEVIEW_MEMORY_PROFILE'],
   c_args: ['-DIMAGEVIEW_TEST', '-DIMAGEVIEW_MEMORY_PROFILE'],
   build_by_default: false,

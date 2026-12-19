@@ -57,14 +57,21 @@ jp2_skip(OPJ_OFF_T length, void *user)
 
 /** Validates component extents and precision before decoding or accessing samples. */
 static int
-jp2_layout(const opj_image_t *source, uint32_t *width, uint32_t *height, uint32_t *depth)
+jp2_layout(const opj_image_t *source, uint32_t *width, uint32_t *height, uint32_t *depth,
+           int *profile_conversion)
 {
     if (!source || source->x1 <= source->x0 || source->y1 <= source->y0) {
         return STATUS_INVALID;
     }
     *width = source->x1 - source->x0;
     *height = source->y1 - source->y0;
-    int status = check_dimensions(*width, *height);
+    *profile_conversion = source->icc_profile_len != 0;
+    if (*profile_conversion && (uint64_t)*width * *height > MAX_PIXELS &&
+        source->color_space != OPJ_CLRSPC_CMYK &&
+        icc_is_srgb(source->icc_profile_buf, source->icc_profile_len)) {
+        *profile_conversion = 0;
+    }
+    int status = check_raster_dimensions(*width, *height, !*profile_conversion);
     if (status) {
         return status;
     }
@@ -120,7 +127,8 @@ static int
 jp2_pixels(const opj_image_t *source, Image *image)
 {
     uint32_t width, height, depth;
-    int status = jp2_layout(source, &width, &height, &depth);
+    int profile_conversion;
+    int status = jp2_layout(source, &width, &height, &depth, &profile_conversion);
     if (status) {
         return status;
     }
@@ -201,7 +209,7 @@ jp2_pixels(const opj_image_t *source, Image *image)
             }
         }
     }
-    if (source->icc_profile_len) {
+    if (profile_conversion) {
         return apply_icc(image, source->icc_profile_buf, source->icc_profile_len,
                          cmyk ? 4 : gray ? 1 : 3);
     }
@@ -233,7 +241,8 @@ decode_jp2(const uint8_t *data, size_t size, Image *image, int codestream, int i
         goto done;
     }
     uint32_t width, height, depth;
-    status = jp2_layout(source, &width, &height, &depth);
+    int profile_conversion;
+    status = jp2_layout(source, &width, &height, &depth, &profile_conversion);
     if (status) {
         goto done;
     }

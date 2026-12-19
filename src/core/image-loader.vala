@@ -38,6 +38,10 @@ namespace Majoris.Image {
         private const size_t MAX_ORDINARY_INPUT = 32 * 1024 * 1024;
         /** RAW uses sixteen-bit storage, so the existing response byte cap still applies. */
         private const uint64 MAX_RAW_PIXELS = 32 * 1024 * 1024;
+        /** Larger integer SDR still raster allowance; the byte ceiling is unchanged. */
+        private const uint64 MAX_LARGE_RASTER_PIXELS = 32 * 1024 * 1024;
+        /** Full 256 MiB RGBA8 allowance for simple SDR still readers only. */
+        private const uint64 MAX_SDR8_PIXELS = 64 * 1024 * 1024;
         /** Read the exact validated payload in cancellable, pixel-aligned chunks. */
         private const int RESPONSE_CHUNK_SIZE = 1024 * 1024;
         /** Maximum decoded pixel count. */
@@ -52,20 +56,76 @@ namespace Majoris.Image {
         /** Reads a bounded stream without relying on file size or seeking. Does not close it. */
         internal static async Bytes read_limited (InputStream stream, size_t limit,
                                                  Cancellable request) throws Error {
-            var buffer = new ByteArray ();
-            var chunk = new uint8[65536];
-            while (true) {
-                var received = yield stream.read_async (chunk, Priority.DEFAULT, request);
-                if (received == 0) {
-                    break;
-                }
-                if ((size_t) received > limit - buffer.len) {
-                    throw new ImageError.RESOURCE_LIMIT ("Image byte limit exceeded");
-                }
-                buffer.append (chunk[0:(int) received]);
+            request.set_error_if_cancelled ();
+            if (limit > MAX_INPUT) {
+                throw new ImageError.RESOURCE_LIMIT ("Image byte limit exceeded");
             }
-            return ByteArray.free_to_bytes ((owned) buffer);
+            size_t capacity = size_t.min (65536, limit);
+            size_t used = 0;
+            uint8* memory = null;
+            // A one-byte EOF probe avoids growing at exact capacity or consuming
+            // more than one excess byte at the limit.
+            var probe = new uint8[1];
+            try {
+                if (capacity != 0) {
+                    memory = (uint8*) resize_input (null, capacity);
+                    if (memory == null) {
+                        throw new ImageError.RESOURCE_LIMIT ("Cannot allocate encoded image");
+                    }
+                }
+                while (true) {
+                    request.set_error_if_cancelled ();
+                    if (used < capacity) {
+                        unowned uint8[] buffer = (uint8[]) memory;
+                        buffer.length = (int) capacity;
+                        // Preserve bounded, cancellable I/O even for a large allocation.
+                        int end = (int) size_t.min (capacity, used + 65536);
+                        var received = yield stream.read_async (buffer[(int) used:end],
+                            Priority.DEFAULT, request);
+                        request.set_error_if_cancelled ();
+                        if (received == 0) {
+                            break;
+                        }
+                        used += (size_t) received;
+                    } else {
+                        var received = yield stream.read_async (probe, Priority.DEFAULT, request);
+                        request.set_error_if_cancelled ();
+                        if (received == 0) {
+                            break;
+                        }
+                        if (used == limit) {
+                            throw new ImageError.RESOURCE_LIMIT ("Image byte limit exceeded");
+                        }
+                        size_t next_capacity = size_t.min (limit, capacity * 2);
+                        uint8* grown = (uint8*) resize_input (memory, next_capacity);
+                        if (grown == null) {
+                            throw new ImageError.RESOURCE_LIMIT ("Cannot grow encoded image");
+                        }
+                        memory = grown;
+                        capacity = next_capacity;
+                        memory[(int) used] = probe[0];
+                        used++;
+                    }
+                }
+                var encoded = take_input (memory, used);
+                memory = null;
+                return encoded;
+            } finally {
+                free_input (memory);
+            }
         }
+
+        /** Resizes encoded storage fallibly; a failed growth leaves the old pointer valid. */
+        [CCode (cname = "image_input_resize", cheader_filename = "input-memory.h")]
+        private static extern void* resize_input (void* memory, size_t size);
+
+        /** Releases partial encoded storage on read error, cancellation or allocation failure. */
+        [CCode (cname = "image_input_free", cheader_filename = "input-memory.h")]
+        private static extern void free_input (void* memory);
+
+        /** Transfers acquired storage to immutable bytes without copying. */
+        [CCode (cname = "image_input_take", cheader_filename = "input-memory.h")]
+        private static extern Bytes take_input (void* memory, size_t size);
 
         /** Reads one little-endian field from a previously length-checked response. */
         private static uint32 read_le32 (uint8[] data, int offset) {
@@ -264,8 +324,29 @@ namespace Majoris.Image {
             }
             uint64 count = (uint64) width * height;
             bool raw = format == (uint32) ImageFormat.RAW;
+            var large_raster = (format == (uint32) ImageFormat.JPEG ||
+                format == (uint32) ImageFormat.PNG || format == (uint32) ImageFormat.WEBP ||
+                format == (uint32) ImageFormat.QOI || format == (uint32) ImageFormat.GIF ||
+                format == (uint32) ImageFormat.TIFF ||
+                format == (uint32) ImageFormat.AVIF || format == (uint32) ImageFormat.HEIF ||
+                format == (uint32) ImageFormat.JXL || format == (uint32) ImageFormat.BMP ||
+                format == (uint32) ImageFormat.TGA || format == (uint32) ImageFormat.JP2 ||
+                format == (uint32) ImageFormat.J2K || format == (uint32) ImageFormat.PSD ||
+                format == (uint32) ImageFormat.PSB || format == (uint32) ImageFormat.PCX ||
+                format == (uint32) ImageFormat.XBM || format == (uint32) ImageFormat.XPM ||
+                format == (uint32) ImageFormat.WBMP || format == (uint32) ImageFormat.PBM ||
+                format == (uint32) ImageFormat.PGM ||
+                format == (uint32) ImageFormat.PAM || format == (uint32) ImageFormat.DDS ||
+                format == (uint32) ImageFormat.KTX || format == (uint32) ImageFormat.KTX2 ||
+                format == (uint32) ImageFormat.ASTC) &&
+                (storage_depth == 8 || storage_depth == 16) && presentation_count == 1;
+            var full_sdr8 = large_raster && storage_depth == 8 && hdr == 0 &&
+                (format == (uint32) ImageFormat.JPEG || format == (uint32) ImageFormat.PNG ||
+                 format == (uint32) ImageFormat.QOI);
+            uint64 pixel_limit = raw ? MAX_RAW_PIXELS : full_sdr8 ? MAX_SDR8_PIXELS :
+                large_raster ? MAX_LARGE_RASTER_PIXELS : MAX_PIXELS;
             if (width == 0 || height == 0 || width > MAX_DIMENSION ||
-                height > MAX_DIMENSION || count > (raw ? MAX_RAW_PIXELS : MAX_PIXELS) ||
+                height > MAX_DIMENSION || count > pixel_limit ||
                 alpha > 1 || format > (uint32) ImageFormat.RAW || !legal_color || !legal_layout ||
                 (input_size > MAX_ORDINARY_INPUT && !raw)) {
                 throw new ImageError.INVALID_DATA ("Invalid decoder response dimensions");
@@ -413,13 +494,17 @@ namespace Majoris.Image {
         }
 
         /** Decodes bounded input off the GTK thread and reaps the worker on every exit path. */
-        internal static async DecodedImage decode_async (Bytes input,
+        internal static async DecodedImage decode_async (owned Bytes? input,
                                                          Cancellable request,
                                                          int render_width = 0,
                                                          int render_height = 0,
                                                          int image_index = -1) throws Error {
             request.set_error_if_cancelled ();
-            if (input.get_size () > MAX_INPUT) {
+            if (input == null) {
+                throw new ImageError.INVALID_DATA ("No encoded image supplied");
+            }
+            size_t input_size = input.get_size ();
+            if (input_size > MAX_INPUT) {
                 throw new ImageError.RESOURCE_LIMIT ("Encoded image exceeds the byte limit");
             }
             unowned uint8[]? input_data = input.get_data ();
@@ -443,12 +528,14 @@ namespace Majoris.Image {
                 size_t written;
                 yield output.write_all_async (input_data, Priority.DEFAULT, request,
                                               out written);
-                if (written != input.get_size ()) {
+                if (written != input_size) {
                     throw new ImageError.DECODER_FAILED ("Incomplete decoder input");
                 }
+                input_data = null;
+                input = null;
                 yield output.close_async (Priority.DEFAULT, request);
                 return yield read_response_async (process, indexed, image_index,
-                                                  input.get_size (), request);
+                                                  input_size, request);
             } catch (Error error) {
                 process.force_exit ();
                 yield process.wait_async (null);

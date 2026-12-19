@@ -126,7 +126,8 @@ create_sdr_fallback(GdkTexture *texture, const FallbackSource *source,
     gsize pixel_size = format == GDK_MEMORY_R32G32B32A32_FLOAT ? 16 :
         format == GDK_MEMORY_R16G16B16A16 ? 8 : format == GDK_MEMORY_R8G8B8A8 ? 4 : 0;
     if (g_cancellable_is_cancelled(cancellable) || width <= 0 || height <= 0 ||
-        width > 8192 || height > 8192 || (guint64)width * height > 16777216 ||
+        width > 8192 || height > 8192 ||
+        (guint64)width * height > (pixel_size == 16 ? 16777216U : 33554432U) ||
         !pixel_size || source->stride != (gsize)width * pixel_size ||
         g_bytes_get_size(source->bytes) != source->stride * (gsize)height) {
         return NULL;

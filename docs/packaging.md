@@ -61,8 +61,11 @@ The standard Debian architecture-specific library directory is selected by
 `dh_auto_configure`; no multiarch co-installation claim is made. The decoder
 has a single absolute path, and the runtime and development package versions
 are coupled. `dh_shlibdeps` calculates ELF runtime dependencies and
-`dh_girepository` calculates typelib and GIR XML dependencies. The development
-package consumes `${gir:Depends}` and `${gir:Provides}`, including the standard
+`dh_girepository` calculates typelib and GIR XML dependencies. The introspection
+package explicitly depends on the GTK and GLib typelibs because Debian 13's
+dependency generator does not emit these imported namespace dependencies for
+the generated MajorisImage typelib. The development package consumes
+`${gir:Depends}` and `${gir:Provides}`, including the standard
 GIR development package identity. Actual substitutions must be verified in the
 binary-package build. The packages are Linux-only.
 

@@ -128,7 +128,9 @@ static int
 packed_mono(LegacyInput *input, Image *image, uint32_t width, uint32_t height,
             size_t stride, int low_bit_first, int one_is_white)
 {
-    int status = check_dimensions(width, height);
+    int status = check_raster_dimensions(width, height,
+        image->format == FORMAT_XBM || image->format == FORMAT_WBMP ||
+        (image->format == FORMAT_PBM && image->count == 1));
     if (status != 0) {
         return status;
     }
@@ -318,7 +320,8 @@ pnm_frame(LegacyInput *stream, Image *image)
         *stream = input;
         return status;
     }
-    status = check_dimensions(width, height);
+    status = check_raster_dimensions(width, height,
+        image->count == 1 && image->format != FORMAT_PPM);
     if (status != 0) {
         return status;
     }
@@ -376,8 +379,15 @@ decode_pnm(const uint8_t *data, size_t size, Image *image)
         if (count == MAX_IMAGES) {
             return STATUS_LIMIT;
         }
-        Image frame = {.requested = image->requested, .plays = 1};
+        // Only the first raster is a candidate for a larger single-image stream.
+        Image frame = {.requested = image->requested, .count = count ? 2 : 1, .plays = 1};
         int status = pnm_frame(&input, &frame);
+        if (!status) {
+            pnm_space(&input);
+            if (input.size && (uint64_t)frame.width * frame.height > MAX_PIXELS) {
+                status = STATUS_LIMIT;
+            }
+        }
         if (!status && count == target) {
             *image = frame;
         } else {
@@ -387,7 +397,6 @@ decode_pnm(const uint8_t *data, size_t size, Image *image)
             return status;
         }
         count++;
-        pnm_space(&input);
     }
     return select_image(image, count, 0);
 }
@@ -436,7 +445,7 @@ decode_wbmp(const uint8_t *data, size_t size, Image *image)
     if (!wbmp_number(&input, &width) || !wbmp_number(&input, &height)) {
         return STATUS_INVALID;
     }
-    int status = check_dimensions(width, height);
+    int status = check_raster_dimensions(width, height, 1);
     if (status != 0) {
         return status;
     }
@@ -526,7 +535,7 @@ decode_pcx(const uint8_t *data, size_t size, Image *image)
         return STATUS_INVALID;
     }
     uint32_t width = xmax - xmin + 1, height = ymax - ymin + 1;
-    int status = check_dimensions(width, height);
+    int status = check_raster_dimensions(width, height, 1);
     if (status != 0) {
         return status;
     }
@@ -536,7 +545,11 @@ decode_pcx(const uint8_t *data, size_t size, Image *image)
     }
     // Do not let gratuitous per-row padding create an unbounded expansion.
     size_t row_size = (size_t)stride * planes;
-    if ((uint64_t)row_size * height > (uint64_t)MAX_PIXELS * 4) {
+    uint64_t row_limit = (uint64_t)width * height * 4;
+    if (row_limit < (uint64_t)MAX_PIXELS * 4) {
+        row_limit = (uint64_t)MAX_PIXELS * 4;
+    }
+    if ((uint64_t)row_size * height > row_limit) {
         return STATUS_LIMIT;
     }
     const uint8_t *palette = data + 16;
@@ -780,7 +793,7 @@ decode_xbm(const uint8_t *data, size_t size, Image *image)
     if (!declaration || fields != 3) {
         return STATUS_INVALID;
     }
-    int status = check_dimensions(width, height);
+    int status = check_raster_dimensions(width, height, 1);
     if (status != 0) {
         return status;
     }
@@ -1128,7 +1141,7 @@ decode_xpm(const uint8_t *data, size_t size, Image *image)
     if (fields.size && !extensions) {
         return STATUS_UNSUPPORTED;
     }
-    int status = check_dimensions(width, height);
+    int status = check_raster_dimensions(width, height, 1);
     if (status != 0) {
         return status;
     }

@@ -259,6 +259,18 @@ avif_gain_map(Image *image, const avifImage *source, int alpha)
     return status == 0 ? avif_geometry(image, source) : status;
 }
 
+/** Allows exact reference SDR ICC samples to retain their integer representation. */
+static int
+avif_large_still(const avifDecoder *decoder)
+{
+    const avifImage *source = decoder->image;
+    return decoder->imageCount == 1 && !source->gainMap &&
+        (!source->icc.size || ((uint64_t)source->width * source->height > MAX_PIXELS &&
+            source->transferCharacteristics != 16 &&
+            source->transferCharacteristics != 18 &&
+            icc_is_srgb(source->icc.data, source->icc.size)));
+}
+
 /** Decodes AVIF at its native color precision and retains its CICP RGB state. */
 int
 decode_avif(const unsigned char *data, size_t size, Image *image)
@@ -268,7 +280,7 @@ decode_avif(const unsigned char *data, size_t size, Image *image)
         return STATUS_LIMIT;
     }
     decoder->maxThreads = 1;
-    decoder->imageSizeLimit = MAX_PIXELS;
+    decoder->imageSizeLimit = MAX_LARGE_RASTER_PIXELS;
     decoder->imageDimensionLimit = MAX_DIMENSION;
     decoder->ignoreExif = AVIF_TRUE;
     decoder->ignoreXMP = AVIF_TRUE;
@@ -284,9 +296,21 @@ decode_avif(const unsigned char *data, size_t size, Image *image)
     if (status) {
         goto done;
     }
-    status = check_dimensions(source->width, source->height);
+    int large = avif_large_still(decoder);
+    status = check_raster_dimensions(source->width, source->height, large);
     if (status != 0) {
         goto done;
+    }
+    // Auxiliary gain planes and sequences retain the original codec limit.
+    if (!large) {
+        decoder->imageSizeLimit = MAX_PIXELS;
+    }
+    if (source->gainMap && source->gainMap->image &&
+        source->gainMap->image->width && source->gainMap->image->height) {
+        status = check_dimensions(source->gainMap->image->width, source->gainMap->image->height);
+        if (status != 0) {
+            goto done;
+        }
     }
     if (source->depth != 8 && source->depth != 10 && source->depth != 12) {
         status = STATUS_UNSUPPORTED;
@@ -294,6 +318,11 @@ decode_avif(const unsigned char *data, size_t size, Image *image)
     }
     if (avifDecoderNthImage(decoder, image->selected) != AVIF_RESULT_OK) {
         status = STATUS_INVALID;
+        goto done;
+    }
+    large = avif_large_still(decoder);
+    status = check_raster_dimensions(source->width, source->height, large);
+    if (status != 0) {
         goto done;
     }
     if (decoder->imageCount > 1) {
@@ -312,8 +341,10 @@ decode_avif(const unsigned char *data, size_t size, Image *image)
         status = avif_gain_map(image, source, decoder->alphaPresent != 0);
         goto done;
     }
-    if (!source->icc.size) {
-        status = set_color(image, source->colorPrimaries, source->transferCharacteristics);
+    int direct_icc = source->icc.size && large && (uint64_t)source->width * source->height > MAX_PIXELS;
+    if (direct_icc || !source->icc.size) {
+        status = direct_icc ? set_color(image, 1, 13) :
+            set_color(image, source->colorPrimaries, source->transferCharacteristics);
         if (status != 0) {
             goto done;
         }
@@ -338,7 +369,7 @@ decode_avif(const unsigned char *data, size_t size, Image *image)
         status = STATUS_INVALID;
         goto done;
     }
-    if (source->icc.size) {
+    if (source->icc.size && !direct_icc) {
         status = apply_icc(image, source->icc.data, source->icc.size,
             source->yuvFormat == AVIF_PIXEL_FORMAT_YUV400 ? 1 : 3);
     }
@@ -886,6 +917,7 @@ decode_heif(const unsigned char *data, size_t size, Image *image)
     struct heif_image *decoded = NULL;
     struct heif_color_profile_nclx *profile = NULL;
     struct heif_decoding_options *options = NULL;
+    unsigned char *icc = NULL;
     int status = STATUS_INVALID;
     heif_context_set_maximum_image_size_limit(context, MAX_DIMENSION);
     // libheif interprets a positive value as a tile thread pool size.
@@ -943,12 +975,43 @@ decode_heif(const unsigned char *data, size_t size, Image *image)
         status = STATUS_LIMIT;
         goto done;
     }
-    status = check_dimensions(heif_image_handle_get_width(handle), heif_image_handle_get_height(handle));
+    if (icc_size) {
+        icc = malloc(icc_size);
+        if (!icc) {
+            status = STATUS_LIMIT;
+            goto done;
+        }
+        if (heif_image_handle_get_raw_color_profile(handle, icc).code != heif_error_Ok) {
+            status = STATUS_INVALID;
+            goto done;
+        }
+    }
+    int direct_icc = icc_size && count == 1 && !gain &&
+        ((uint64_t)heif_image_handle_get_width(handle) * heif_image_handle_get_height(handle) > MAX_PIXELS ||
+         (uint64_t)heif_image_handle_get_ispe_width(handle) * heif_image_handle_get_ispe_height(handle) > MAX_PIXELS) &&
+        icc_is_srgb(icc, icc_size);
+    int large = count == 1 && (!icc_size || direct_icc) && !gain;
+    status = check_raster_dimensions(heif_image_handle_get_width(handle),
+        heif_image_handle_get_height(handle), large);
     if (status != 0) {
         goto done;
     }
-    status = check_dimensions(heif_image_handle_get_ispe_width(handle), heif_image_handle_get_ispe_height(handle));
+    status = check_raster_dimensions(heif_image_handle_get_ispe_width(handle),
+        heif_image_handle_get_ispe_height(handle), large);
     if (status != 0) {
+        goto done;
+    }
+    // The encoded item takes precedence over default tags attached to decoded RGB.
+    // Reject a conflicting reference profile before allocating codec output.
+    struct heif_error profile_error = heif_image_handle_get_nclx_color_profile(handle, &profile);
+    if (profile_error.code != heif_error_Ok &&
+        profile_error.code != heif_error_Color_profile_does_not_exist) {
+        status = STATUS_INVALID;
+        goto done;
+    }
+    if (direct_icc && profile &&
+        (profile->transfer_characteristics == 16 || profile->transfer_characteristics == 18)) {
+        status = STATUS_UNSUPPORTED;
         goto done;
     }
     int depth = heif_image_handle_get_luma_bits_per_pixel(handle);
@@ -971,18 +1034,22 @@ decode_heif(const unsigned char *data, size_t size, Image *image)
         status = STATUS_INVALID;
         goto done;
     }
-    // The encoded item takes precedence over default tags attached to decoded RGB.
-    struct heif_error profile_error = heif_image_handle_get_nclx_color_profile(handle, &profile);
     if (profile_error.code == heif_error_Color_profile_does_not_exist) {
         profile_error = heif_image_get_nclx_color_profile(decoded, &profile);
+        if (profile_error.code != heif_error_Ok &&
+            profile_error.code != heif_error_Color_profile_does_not_exist) {
+            status = STATUS_INVALID;
+            goto done;
+        }
+        if (direct_icc && profile &&
+            (profile->transfer_characteristics == 16 || profile->transfer_characteristics == 18)) {
+            status = STATUS_UNSUPPORTED;
+            goto done;
+        }
     }
-    if (profile_error.code != heif_error_Ok &&
-        profile_error.code != heif_error_Color_profile_does_not_exist) {
-        status = STATUS_INVALID;
-        goto done;
-    }
-    if (!icc_size) {
-        status = set_color(image, profile ? profile->color_primaries : 1,
+    if (direct_icc || !icc_size) {
+        status = direct_icc ? set_color(image, 1, 13) :
+            set_color(image, profile ? profile->color_primaries : 1,
                           profile ? profile->transfer_characteristics : 13);
         if (status != 0) {
             goto done;
@@ -990,6 +1057,11 @@ decode_heif(const unsigned char *data, size_t size, Image *image)
     } else {
         image->primaries = profile ? profile->color_primaries : 2;
         image->transfer = profile ? profile->transfer_characteristics : 2;
+    }
+    status = check_raster_dimensions(heif_image_get_width(decoded, heif_channel_interleaved),
+        heif_image_get_height(decoded, heif_channel_interleaved), large);
+    if (status != 0) {
+        goto done;
     }
     status = heif_unpack(decoded, image, depth, alpha, storage, storage);
     if (status != 0) {
@@ -1005,18 +1077,8 @@ decode_heif(const unsigned char *data, size_t size, Image *image)
         image->mastering_max = mastering.max_display_mastering_luminance;
         image->mastering_min = mastering.min_display_mastering_luminance;
     }
-    if (status == 0 && icc_size) {
-        unsigned char *icc = malloc(icc_size);
-        if (!icc) {
-            status = STATUS_LIMIT;
-        } else {
-            if (heif_image_handle_get_raw_color_profile(handle, icc).code != heif_error_Ok) {
-                status = STATUS_INVALID;
-            } else {
-                status = apply_icc(image, icc, icc_size, 3);
-            }
-            free(icc);
-        }
+    if (status == 0 && icc_size && !direct_icc) {
+        status = apply_icc(image, icc, icc_size, 3);
     }
     if (status == 0 && gain) {
         status = decode_apple_gain(handle, gain, image);
@@ -1025,6 +1087,7 @@ decode_heif(const unsigned char *data, size_t size, Image *image)
         }
     }
 done:
+    free(icc);
     if (gain) {
         heif_image_handle_release(gain);
     }

@@ -165,7 +165,7 @@ extern "C" int
 decode_astc_surface(const uint8_t *data, size_t size, uint32_t width, uint32_t height,
                     unsigned int block_x, unsigned int block_y, int profile, Image *image)
 {
-    int status = check_dimensions(width, height);
+    int status = check_raster_dimensions(width, height, image->count == 1 && profile != 2);
     if (status) {
         return status;
     }
@@ -197,6 +197,9 @@ decode_astc_surface(const uint8_t *data, size_t size, uint32_t width, uint32_t h
         bool block_hdr = info.is_hdr_block || (info.is_constant_block && (data[offset + 1] & 2));
         if (block_hdr && (profile == 0 || profile == 1)) {
             return STATUS_INVALID;
+        }
+        if (block_hdr && (uint64_t)width * height > MAX_PIXELS) {
+            return STATUS_LIMIT;
         }
         hdr = hdr || block_hdr;
     }
@@ -263,7 +266,7 @@ decode_basis_ktx2(const uint8_t *data, size_t size, uint32_t level, uint32_t sli
         (raw->numFaces != 1 && raw->numFaces != 6)) {
         return STATUS_UNSUPPORTED;
     }
-    int status = check_dimensions(raw->baseWidth, raw->baseHeight);
+    int status = check_raster_dimensions(raw->baseWidth, raw->baseHeight, image->count == 1);
     if (status) {
         return status;
     }

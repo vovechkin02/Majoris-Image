@@ -300,7 +300,7 @@ native resource test alone is not isolation evidence.
 | Encoded bytes per request | 32 MiB ordinary; 64 MiB recognized RAW only |
 | SVGZ inflated content | 32 MiB (unchanged) |
 | Image dimension | 8192 pixels per side |
-| Pixel count | 16,777,216 ordinary; 33,554,432 RAW sensor/developed |
+| Pixel count | 16,777,216 ordinary; 33,554,432 RAW and eligible integer stills; 67,108,864 simple RGBA8 SDR JPEG/PNG/QOI |
 | Decoded response | At most 76-byte header plus 256 MiB pixels |
 | Presentations per collection | 4096 |
 | Worker virtual address space | 768 MiB |
@@ -312,20 +312,71 @@ native resource test alone is not isolation evidence.
 The absolute encoded ceiling permits an isolated LibRaw recognition attempt for
 inputs above the ordinary limit; other content remains rejected. The larger RAW
 pixel allowance uses only RGBA16, so it does not expand the host payload bound.
+Viewing Priority 2 permits up to 64 Mi-pixels for simple RGBA8 SDR still JPEG,
+PNG and QOI; PNG with custom chromaticities or HDR retains the appropriate
+smaller limit. Up to 32 Mi-pixels are permitted for other qualified integer
+stills: TIFF, WebP, GIF, AVIF, HEIF, JPEG XL, BMP, TGA, JP2/J2K, PSD/PSB stored
+composites, PBM/PGM/PAM single-image streams, PCX, XBM, XPM, WBMP, and
+single-surface DDS/KTX/KTX2/ASTC. The encoded byte ceiling still prevents
+some uncompressed layouts from reaching the decoded ceiling. PPM cannot
+exceed the ordinary pixel allowance within the encoded-byte ceiling.
+Large JPEG, PNG, WebP, BMP, RGB TIFF, JPEG 2000, RGB PSD/PSB, AVIF,
+HEIF and eligible JPEG XL stills with reference ICC v2 or equivalent v4
+Little CMS sRGB matrix-shaper encodings retain integer storage. The native reader verifies the required profile color-transform
+tags byte for byte against the actual Little CMS sRGB reference before
+allocating the larger response. Known v4 minor revisions through 4.4,
+informational descriptions, tag ordering and omission of the optional
+chromaticity tag do not require float conversion; if that tag is present
+it must match. ICC v2.1 through 2.4 require exact color tags from the
+serialized Little CMS v2 reference, including its sampled curves; merely
+changing the version header does not qualify. Unknown color tags, LUTs,
+nonmatching transforms and other profile versions retain the ordinary
+conversion policy. AVIF and HEIF do not take the direct ICC path for
+conflicting PQ/HLG color metadata or gain maps. JPEG XL compares its
+actual decoded data profile, not the original profile. Other profiles,
+calibrated color conversion, gain maps,
+floating-point HDR and collections retain the ordinary limit. The PCX row
+expansion guard permits only the larger of the ordinary row budget and the
+actual RGBA8 payload, rather than allowing arbitrary padded rows. JPEG XL animations retain the ordinary limit,
+including one-frame animated streams. Each reader checks its own geometry and
+representation; the worker independently checks the final response, and the
+host independently checks format, presentation count, geometry, storage and
+payload size. The 8192 side limit, encoded byte limit, 256 MiB response limit,
+worker address-space and CPU limits remain unchanged. No implicit downsampling
+is used: metadata and actual-size viewing retain full decoded dimensions.
+The HDR
+integer fallback allows at most 32 Mi-pixels (256 MiB RGBA16 output); float
+fallback retains 16 Mi-pixels. A large
+progressive or interlaced image may still exceed the worker resource budget.
 The standalone resource test uses controlled fixtures under the same AS/CPU
 limits, without pretending to reproduce bubblewrap. Production loads always
 use the sandbox. Full-library virtual memory consumption, actual camera files,
 aggregate memory across multiple widgets and full sandbox/runtime verification
-require target measurements. The two admitted preparation pipelines cover the
-worker lifetime, response allocation, GDK texture construction and asynchronous
-SDR fallback. Initial loads, indexed selections and vector refreshes use the
-same path. A canceled pipeline retains its slot until cleanup completes;
+require target measurements. The worker reads into a fallibly allocated 64 KiB
+buffer that grows geometrically only on additional input, up to the existing
+64 MiB ceiling. An exact-capacity input does not trigger growth. An oversized
+input is rejected after probing one extra byte, and no partial buffer is passed
+to a codec. The two admitted preparation pipelines now cover file opening and
+stream acquisition, worker lifetime, response allocation, GDK texture
+construction and asynchronous SDR fallback. Initial loads, indexed selections
+and vector refreshes use the same path. The host reader acquires encoded storage using fallible growth up to
+the per-request ceiling, reads directly into bounded slices, uses a one-byte
+EOF/limit probe at capacity, and transfers the same allocation into immutable
+GBytes. Bulk input allocation failure reports RESOURCE_LIMIT to the caller;
+small GLib object and async bookkeeping allocations retain GLib's ordinary
+policy. A canceled pipeline retains its slot until cleanup completes;
 waiting requests check their existing cancellation/deadline with a short
 25 ms asynchronous wait. There is no separate worker service or queue. The
 limit is a process-local transient preparation policy, not an aggregate memory
-cap: ready textures, encoded inputs, and a prepared animation frame waiting
-for presentation remain owned by their respective widgets. Fair scheduling
-and end-to-end memory measurements remain target qualification requirements.
+cap: ready textures, caller-owned buffers, vector/collection source bytes, and
+a prepared animation frame waiting for presentation can remain resident.
+The decoder releases its input reference when the pipe write completes.
+Library-acquired still-image bytes are released before native texture and
+SDR fallback preparation. Test-only backing-storage destruction counters
+verify ownership rather than inferring release from a null local reference.
+Caller-owned streams are never closed; library-opened file streams begin
+asynchronous closure as soon as acquisition completes. Fair scheduling and
+end-to-end memory measurements remain target qualification requirements.
 
 
 ## Design decisions

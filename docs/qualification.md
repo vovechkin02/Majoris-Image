@@ -1,3 +1,69 @@
+# Current candidate — Viewing Priority 2 qualification closure
+
+The Viewing Priority 1 and 2 candidate passed automated native qualification
+on Debian 13.5 under WSL2 with Xvfb. The implementation history is recorded in
+[Viewing Priority 1](viewing-priority1.md) and [Viewing Priority 2](viewing-priority2.md).
+Version 0.1.39 was retained.
+
+| Check | Current candidate result |
+| --- | --- |
+| Clean debugoptimized compilation | Passed with GCC 14.2, Vala 0.56.18, Meson 1.7.0, GTK 4.18.6, GLib 2.84.4 and Python 3.13.5. |
+| Declaration documentation | 1,249/1,249 documented. |
+| Independent regressions | 56/56 core Python tests and 8/8 memory evidence tests passed. Frozen catalog verified all 100 cases and 37/37 format families. |
+| Mandatory native suite | 27 passed, zero failures, skips, unexpected passes or timeouts on the final runs. |
+| Foundation qualification | Passed fresh compilation, temporary installation, C, Vala and PyGObject consumers, GIR, typelib, exact exports and SONAME. |
+| Strict qualification | Passed 119 fixture cases, 138 independent numerical comparisons, 138 installed presentations, maximum-size viewport pixel checks, concurrent HDR preparation and all twelve external RAW fixtures. |
+| Debian binary packages | Build dependencies and binary construction passed. All 27 tests passed during the final package build. Runtime, development and introspection package contents, dependency metadata and SONAME were inspected. |
+
+The native tests exercised host and worker allocation/ownership, queued stream
+cancellation, early encoded-storage release, exact 256 MiB response limits,
+large integer and HDR raster fidelity, reference ICC recognition, and early
+HEIF conflicting ICC/PQ/HLG rejection. The original assertions and resource
+limits were preserved.
+
+### Current rendering observations
+
+| Xvfb workload | Elapsed time (ms) | Consumer peak RSS (kB) |
+| --- | ---: | ---: |
+| Native maximum SDR raster | 2,344.203 | 1,383,580 |
+| Native large PQ PNG | 3,575.053 | 1,249,896 |
+| Native large HLG PNG | 3,203.781 | 1,249,516 |
+| Installed maximum SDR raster | 1,298.7 | 1,310,184 |
+| Installed maximum HDR raster | 2,515.7 | 1,001,676 |
+| Concurrent HDR preparation and slot reuse | 969.985 | 212,888 |
+
+These observations are from the successful strict run. Consumer RSS is the
+process high-water mark. Physical HDR output, manual viewing interactions on
+target hardware, GPU memory and matched baseline performance remain unverified.
+
+### Corrections and environmental findings
+
+- Vala 0.56 rejected the throwing subprocess waits inside the new regression's
+  `finally` block. The waits now handle errors explicitly, preserving process
+  termination, cancellation and all assertions.
+- The generated Debian introspection package omitted its GTK and GLib typelib
+  dependencies. The package now declares both explicitly and the rebuilt
+  metadata confirms their presence.
+- The required KTX 4.4.2, libultrahdr 2.0.2, libheif 1.23.6 plugins, pinned
+  bcdec and detex headers, and Bubblewrap isolation were verified. The strict
+  corpus was retrieved through Git LFS. The validator used the documented
+  isolated Python environment and upstream Ultra HDR 2.0.2 JPEG reference CLI.
+- An initial strict run timed out in fixture infrastructure on the Windows
+  mounted filesystem. A clean Linux-filesystem copy passed the same gate with
+  the original test limits. Debian recipe modes were restored from Git on a
+  temporary Linux copy after Windows file modes caused an installation error.
+- Compilation still emits Vala-generated C warnings, a nested GIR namespace
+  warning and unused test-hook warnings across the separate test executables.
+  The ABI and consumer checks passed. No compiler warning flags were changed.
+
+The local evidence is in `build-qualification/foundation-evidence/`,
+`build-qualification/strict-evidence-retry/` and
+`build-qualification/package-evidence/`. The qualification corrections did not
+expand viewing functionality, change the public API, or introduce new runtime
+abstractions.
+
+---
+
 # Production qualification — 0.1.39
 
 The complete C, C++, and Vala build and the strict release gate passed on

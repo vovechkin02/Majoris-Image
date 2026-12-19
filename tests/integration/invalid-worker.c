@@ -200,7 +200,7 @@ main(void)
             success = write_header(8193, 1, 0, 0, 8, 8, 76);
             break;
         case 2:
-            success = write_header(8192, 8192, 0, 0, 8, 8, 76);
+            success = write_header(8192, 8192, 0, 0, 16, 16, 76);
             break;
         case 3:
             success = write_header(1, 1, 2, 0, 8, 8, 76);
@@ -375,6 +375,54 @@ main(void)
         case 47:
             raise(SIGKILL);
             return 1;
+        case 48:
+        case 50:
+        case 51:
+        case 52:
+        case 53:
+        case 56:
+        case 57: {
+            // Large integer still responses above the ordinary pixel limit.
+            uint32_t format = input[8] == 48 ? 0 :
+                input[8] == 50 ? 2 : input[8] == 51 ? 9 : input[8] == 52 ? 10 :
+                input[8] == 53 ? 11 : input[8] == 56 ? 0 : 32;
+            uint32_t width = input[8] == 56 ? 8192 : 4097;
+            uint32_t height = input[8] == 56 ? 4097 : 4096;
+            const unsigned char block[65536] = {0};
+            size_t remaining = (size_t)width * height * 4;
+            success = write_header(width, height, 1, format, 8, 8, 76);
+            while (success && remaining) {
+                size_t length = remaining < sizeof block ? remaining : sizeof block;
+                success = fwrite(block, 1, length, stdout) == length;
+                remaining -= length;
+            }
+            break;
+        }
+        case 54:
+            // A large floating-point TIFF must still be rejected.
+            success = write_color_header(4097, 4096, 0, 2, 32, 32, 1, 1, 8, 76);
+            break;
+        case 55: {
+            // A large TIFF page is not a single-presentation still.
+            const unsigned char header[76] = {
+                [0] = 1, [1] = 16, [5] = 16, [12] = 2, [16] = 8, [20] = 8,
+                [28] = 1, [32] = 13, [60] = 2, [72] = 1
+            };
+            success = fwrite(header, 1, sizeof header, stdout) == sizeof header;
+            break;
+        }
+        case 58:
+            // Integer HDR stills must retain the 32 Mi-pixel fallback bound.
+            success = write_color_header(8192, 4097, 0, 0, 8, 8, 1, 9, 16, 76);
+            break;
+        case 59:
+            // PPM cannot exceed the ordinary limit within the encoded byte budget.
+            success = write_color_header(4097, 4096, 0, 17, 8, 8, 0, 1, 13, 76);
+            break;
+        case 49:
+            // A large float PNG remains outside the host's payload policy.
+            success = write_color_header(4097, 4096, 0, 0, 8, 32, 0, 1, 8, 76);
+            break;
     }
     return success && fflush(stdout) == 0 ? 0 : 1;
 }

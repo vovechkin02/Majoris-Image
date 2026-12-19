@@ -47,7 +47,7 @@ private void verify_presentation (ImageView view) throws Error {
     }
 }
 
-/** Starts all requested loads before pumping the context, including two-widget overlap. */
+/** Starts all requested loads before pumping the context, including queued concurrent loads. */
 private void load_views (ImageView[] views, File file, int side) throws Error {
     int pending = views.length;
     bool failed = false;
@@ -96,7 +96,7 @@ private void clear_views (ImageView[] views) throws Error {
     }
 }
 
-/** Runs repeated clear, replacement or two-view loads in one mapped consumer process. */
+/** Runs repeated clear, replacement or concurrent loads in one mapped consumer process. */
 private void exercise (string path, int side, int cycles, string scenario) throws Error {
     var window = new Gtk.Window ();
     window.set_default_size (640, 480);
@@ -104,7 +104,7 @@ private void exercise (string path, int side, int cycles, string scenario) throw
     // Each view needs a viewport even when its sibling becomes ready first.
     box.homogeneous = true;
     window.child = box;
-    ImageView[] views = new ImageView[scenario == "concurrent" ? 2 : 1];
+    ImageView[] views = new ImageView[scenario == "queued" ? 4 : scenario == "concurrent" ? 2 : 1];
     for (int i = 0; i < views.length; i++) {
         views[i] = new ImageView ();
         views[i].hexpand = true;
@@ -166,11 +166,13 @@ int main (string[] args) {
     if (args.length != 5 || !int.try_parse (args[2], out side) ||
         !int.try_parse (args[3], out cycles) || side < 128 || side > 4096 ||
         side % 128 != 0 || cycles < 1 || cycles > 20 ||
-        (args[4] != "repeat" && args[4] != "replace" && args[4] != "concurrent") ||
+        (args[4] != "repeat" && args[4] != "replace" && args[4] != "concurrent" &&
+         args[4] != "queued") ||
         (args[4] == "concurrent" && side > 2048) ||
+        (args[4] == "queued" && side > 1024) ||
         Environment.get_variable ("MAJORIS_IMAGE_TEST_WORKER") == null ||
         !Gtk.init_check ()) {
-        stderr.printf ("Usage: profile-hdr-memory TIFF SIDE CYCLES repeat|replace|concurrent\n");
+        stderr.printf ("Usage: profile-hdr-memory TIFF SIDE CYCLES repeat|replace|concurrent|queued\n");
         return 1;
     }
     try {

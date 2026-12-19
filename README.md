@@ -16,7 +16,7 @@ the full requested format inventory.
 | Public namespace | `Majoris.Image` (provisional 0.x API) |
 | Shared library | `libmajoris-image.so.0` (planned ABI 0) |
 | License | Pending project-owner selection; see [LICENSE](LICENSE) |
-| Status | Debian 13 foundation and strict qualification passed, including all twelve real-camera fixtures. Physical display and input qualification remain pending. |
+| Status | Viewing Priorities 1 and 2 passed Debian 13 foundation and strict qualification, including all 27 mandatory tests and twelve real-camera fixtures. Debian binary packages built successfully. Physical display and input qualification remain pending. |
 
 ## Contents
 
@@ -93,16 +93,33 @@ are available. RAW uses a fixed 16-bit SDR development policy and the existing
 resource limits. Priority 12 allows recognized RAW inputs through 64 MiB and
 32 Mi-pixels without increasing the 256 MiB decoded-payload cap. Synthetic
 24 and 30.72 megapixel DNGs pass the measured native resource tests; larger
-files and actual camera models remain subject to qualification. Priority 11 adds indexed viewing of APNG, GIF, WebP, AVIF and JPEG XL
+files and actual camera models remain subject to qualification. Viewing Priority 2
+allows simple 8-bit SDR JPEG, PNG and QOI images up to 64 Mi-pixels and
+other eligible integer stills up to 32 Mi-pixels at full resolution, including
+PSD/PSB composites, JPEG 2000, legacy rasters and single-surface textures.
+The 8192-pixel side, 256 MiB response and other resource ceilings are unchanged.
+Larger JPEG, PNG, WebP, BMP, RGB TIFF, JPEG 2000, RGB PSD/PSB, AVIF,
+HEIF and eligible JPEG XL stills with reference ICC v2 or equivalent v4
+Little CMS sRGB matrix-shaper encodings can retain their integer samples.
+The required color-transform tags must match exactly; modern codec HDR
+and gain-map paths retain their original policy.
+Other ICC/calibrated conversions, gain maps, floating-point HDR and
+multi-presentation sources retain the ordinary policy. Priority 11 adds indexed viewing of APNG, GIF, WebP, AVIF and JPEG XL
 animations, TIFF pages, HEIF items, ICO/ICNS representations, Netpbm streams
 and DDS/KTX/KTX2 subresources. Playback prepares at most one next frame shortly
 before its presentation deadline, never presents it early, and suspends while
 unmapped. Priority 12 also skips irrelevant APNG canvas history at independent
 SOURCE frames. HDR fallback conversion uses bounded strips and a single
-image-wide highlight peak. At most two decode/fallback preparations run at
-once per process; waiting requests retain their existing cancellation and
-deadline behavior. This is a transient-work limit, not a limit on resident
-images across widgets. APNG OVER uses linear light, including HDR and
+image-wide highlight peak. At most two input/decode/fallback preparations run at
+once per process; queued file and stream requests do not acquire encoded data
+until admitted. Host encoded storage grows fallibly, reads directly into its
+bounded allocation, and transfers ownership without copying. Newly acquired
+still-image bytes are released before texture and fallback preparation. The isolated worker grows its input allocation from
+64 KiB to at most 64 MiB rather than reserving the full ceiling for every image.
+Waiting requests retain their existing cancellation and deadline behavior.
+This is a transient-work limit, not a limit on caller-owned bytes or resident
+images across widgets. See [Viewing Priority 1](docs/viewing-priority1.md) for
+the implementation and qualification status. APNG OVER uses linear light, including HDR and
 profiled frames; canceled wraps do not consume a playback repetition. Timed HEIF tracks are unsupported by the pinned
 libheif item API. No editing, export or thumbnail API exists.
 
@@ -145,8 +162,8 @@ libheif item API. No editing, export or thumbnail API exists.
 | SVG / SVGZ | Static librsvg rendering, transparent output, intrinsic viewport/viewBox, bounded gzip, embedded resources |
 | Camera RAW | LibRaw 0.21+ sensor development and oriented 16-bit SDR RGB. Twelve pinned camera files and the synthetic DNG passed qualification. |
 
-The locally available native reader subset is numerically tested. The complete
-codec build and end-to-end GTK execution are unverified. See [format requirements](docs/formats.md) for the complete required
+The complete codec build and end-to-end GTK execution passed native and strict
+qualification on Debian 13. See [format requirements](docs/formats.md) for the complete required
 catalog and [architecture](docs/architecture.md) for explicit representation limits.
 Unsupported color and container representations remain rejected; timed HEIF
 tracks are not decoded. No silent loss of precision or presentation-relevant

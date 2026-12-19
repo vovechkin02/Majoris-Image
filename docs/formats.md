@@ -98,6 +98,14 @@ not full 3D inspection or editing. Animated image sequences are in scope, but
 embedded video is not. Maintain a qualified variant/fixture inventory as reader
 implementations are added.
 
+Viewing Priority 2 admits qualified full-resolution integer stills under
+the existing byte and side limits. Reference ICC v2 and equivalent v4 sRGB
+matrix-shaper encodings can retain their integer samples for JPEG, PNG, WebP,
+BMP, RGB TIFF, JP2, RGB PSD/PSB, AVIF, HEIF and eligible JPEG XL.
+Other profiles retain their bounded float conversion.
+See [architecture](architecture.md) for the exact admission policy and
+[Viewing Priority 2](viewing-priority2.md) for current qualification evidence.
+
 The [fixture catalog](../tests/fixtures/catalog.json) records original baseline
 inputs for all 37 listed families. This is not production decoder coverage.
 The frozen RAW corpus includes a synthetic DNG; twelve real-camera assets are

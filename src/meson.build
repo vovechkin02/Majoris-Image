@@ -6,7 +6,7 @@ image_lib = shared_library(
   'majoris-image',
   image_sources,
   dependencies: image_deps + [math_dep, wayland_dep],
-  include_directories: include_directories('.', 'gtk'),
+  include_directories: include_directories('.', 'gtk', 'core'),
   vala_header: 'majoris-image.h',
   vala_vapi: 'majoris-image.vapi',
   vala_gir: 'MajorisImage-0.1.gir',

@@ -14,6 +14,7 @@
 #include <zlib.h>
 
 #include "decode-private.h"
+#include "encoded-input.h"
 
 /** Cursor over immutable, bounded encoded input. */
 typedef struct Input {
@@ -82,18 +83,71 @@ select_image(Image *image, uint32_t count, uint32_t default_index)
     return count && image->selected < count ? 0 : STATUS_INVALID;
 }
 
+/** Validates nonzero dimensions against the common side limit and a selected pixel budget. */
+static int
+check_pixel_limit(uint32_t width, uint32_t height, uint64_t limit)
+{
+    if (!width || !height) {
+        return STATUS_INVALID;
+    }
+    return width > MAX_DIMENSION || height > MAX_DIMENSION ||
+        (uint64_t)width * height > limit ? STATUS_LIMIT : 0;
+}
+
 /** Checks geometry before allocating any decoded pixel storage. */
 int
 check_dimensions(uint32_t width, uint32_t height)
 {
-    if (width == 0 || height == 0) {
+    return check_pixel_limit(width, height, MAX_PIXELS);
+}
+
+/** Allows larger integer still rasters without expanding the response byte budget. */
+int
+check_raster_dimensions(uint32_t width, uint32_t height, int allow_large)
+{
+    return check_pixel_limit(width, height, allow_large ? MAX_LARGE_RASTER_PIXELS : MAX_PIXELS);
+}
+
+/** Allows a complete RGBA8 SDR raster to use the existing response byte budget. */
+static int
+check_sdr8_dimensions(uint32_t width, uint32_t height)
+{
+    return check_pixel_limit(width, height, MAX_SDR8_PIXELS);
+}
+
+/** Checks the final pixel representation against the shared host and worker limits. */
+static int
+check_image_layout(const Image *image, uint32_t width, uint32_t height, uint32_t storage_depth)
+{
+    if (storage_depth != 8 && storage_depth != 16 && storage_depth != 32) {
         return STATUS_INVALID;
     }
-    if (width > MAX_DIMENSION || height > MAX_DIMENSION ||
-        (uint64_t)width * height > MAX_PIXELS) {
+    int large = image->count == 1 && storage_depth != 32 &&
+        (image->format == FORMAT_JPEG || image->format == FORMAT_PNG ||
+         image->format == FORMAT_WEBP || image->format == FORMAT_QOI ||
+         image->format == FORMAT_GIF ||
+         image->format == FORMAT_TIFF || image->format == FORMAT_AVIF ||
+         image->format == FORMAT_HEIF || image->format == FORMAT_JXL ||
+         image->format == FORMAT_BMP || image->format == FORMAT_TGA ||
+         image->format == FORMAT_JP2 || image->format == FORMAT_J2K ||
+         image->format == FORMAT_PSD || image->format == FORMAT_PSB ||
+         image->format == FORMAT_PCX || image->format == FORMAT_XBM ||
+         image->format == FORMAT_XPM || image->format == FORMAT_WBMP ||
+         image->format == FORMAT_PBM || image->format == FORMAT_PGM ||
+         image->format == FORMAT_PAM ||
+         image->format == FORMAT_DDS || image->format == FORMAT_KTX ||
+         image->format == FORMAT_KTX2 || image->format == FORMAT_ASTC);
+    // Only simple byte-oriented readers may use the full RGBA8 payload ceiling.
+    int full_sdr8 = large && storage_depth == 8 && !image->hdr &&
+        (image->format == FORMAT_JPEG || image->format == FORMAT_PNG ||
+         image->format == FORMAT_QOI);
+    int status = image->format == FORMAT_RAW ? check_raw_dimensions(width, height) :
+        full_sdr8 ? check_sdr8_dimensions(width, height) :
+        check_raster_dimensions(width, height, large);
+    if (status == 0 && (uint64_t)width * height * (storage_depth / 2) > MAX_PIXELS * 16ULL) {
         return STATUS_LIMIT;
     }
-    return 0;
+    return status;
 }
 
 /** Allocates precisely one validated image, retaining source sample depth. */
@@ -101,8 +155,7 @@ int
 allocate_image(Image *image, uint32_t width, uint32_t height, uint32_t depth,
                uint32_t storage_depth, uint32_t alpha)
 {
-    int status = image->format == FORMAT_RAW ? check_raw_dimensions(width, height) :
-        check_dimensions(width, height);
+    int status = check_image_layout(image, width, height, storage_depth);
     if (status != 0) {
         return status;
     }
@@ -274,7 +327,12 @@ decode_png(const unsigned char *data, size_t size, Image *image)
     }
     volatile unsigned int applied_orientation = orientation;
     volatile int applied_icc = icc;
-    status = check_dimensions(read_be32(data + 16), read_be32(data + 20));
+    // ICC and custom chromaticities can expand to float.
+    int large = image->format == FORMAT_PNG && image->count == 1 && xy[0] == 0 &&
+        (!icc || !image->transfer);
+    status = large && !image->hdr && data[24] <= 8 ?
+        check_sdr8_dimensions(read_be32(data + 16), read_be32(data + 20)) :
+        check_raster_dimensions(read_be32(data + 16), read_be32(data + 20), large);
     if (status != 0) {
         return status;
     }
@@ -302,6 +360,22 @@ decode_png(const unsigned char *data, size_t size, Image *image)
     int depth = png_get_bit_depth(png, info);
     int color = png_get_color_type(png, info);
     int alpha = (color & PNG_COLOR_MASK_ALPHA) != 0 || png_get_valid(png, info, PNG_INFO_tRNS);
+    if (applied_icc && (uint64_t)width * height > MAX_PIXELS) {
+        png_charp name = NULL;
+        int compression = 0;
+        png_bytep profile = NULL;
+        png_uint_32 length = 0;
+        if (!png_get_iCCP(png, info, &name, &compression, &profile, &length)) {
+            png_destroy_read_struct(&png, &info, NULL);
+            return STATUS_INVALID;
+        }
+        if (!icc_is_srgb(profile, length)) {
+            png_destroy_read_struct(&png, &info, NULL);
+            return STATUS_LIMIT;
+        }
+        // The integer samples already have the exact destination encoding.
+        applied_icc = 0;
+    }
     status = allocate_image(image, width, height, depth, depth == 16 ? 16 : 8, alpha != 0);
     if (status == 0) {
         if (color == PNG_COLOR_TYPE_PALETTE) {
@@ -424,7 +498,7 @@ decode_jpeg(const unsigned char *data, size_t size, Image *image)
     jpeg_save_markers(jpeg, JPEG_APP0 + 1, 65535);
     jpeg_save_markers(jpeg, JPEG_APP0 + 2, 65535);
     jpeg_read_header(jpeg, TRUE);
-    int status = check_dimensions(jpeg->image_width, jpeg->image_height);
+    int status = check_sdr8_dimensions(jpeg->image_width, jpeg->image_height);
     unsigned int orientation = 1;
     int has_icc = 0;
     for (jpeg_saved_marker_ptr marker = jpeg->marker_list; marker; marker = marker->next) {
@@ -439,6 +513,19 @@ decode_jpeg(const unsigned char *data, size_t size, Image *image)
                 has_icc = 1;
             }
         }
+    }
+    if (status == 0 && has_icc && (uint64_t)jpeg->image_width * jpeg->image_height > MAX_PIXELS) {
+        JOCTET *profile = NULL;
+        unsigned int length = 0;
+        if (!jpeg_read_icc_profile(jpeg, &profile, &length)) {
+            status = STATUS_INVALID;
+        } else if (jpeg->jpeg_color_space == JCS_CMYK || jpeg->jpeg_color_space == JCS_YCCK ||
+                   !icc_is_srgb(profile, length)) {
+            status = STATUS_LIMIT;
+        } else {
+            has_icc = 0;
+        }
+        free(profile);
     }
     if (jpeg->data_precision != 8) {
         status = STATUS_UNSUPPORTED;
@@ -512,6 +599,7 @@ decode_webp(const unsigned char *data, size_t size, Image *image)
     }
     unsigned int orientation = 1;
     uint32_t flags = WebPDemuxGetI(demux, WEBP_FF_FORMAT_FLAGS);
+    int profile_conversion = (flags & ICCP_FLAG) != 0;
     WebPChunkIterator chunk;
     if (WebPDemuxGetChunk(demux, "EXIF", 1, &chunk)) {
         const unsigned char *exif = chunk.chunk.bytes;
@@ -524,6 +612,23 @@ decode_webp(const unsigned char *data, size_t size, Image *image)
         WebPDemuxReleaseChunkIterator(&chunk);
     }
     int status = select_image(image, WebPDemuxGetI(demux, WEBP_FF_FRAME_COUNT), 0);
+    if (!status && profile_conversion && !features.has_animation &&
+        !(flags & ANIMATION_FLAG) && image->count == 1 &&
+        (uint64_t)features.width * features.height > MAX_PIXELS) {
+        if (!WebPDemuxGetChunk(demux, "ICCP", 1, &chunk)) {
+            status = STATUS_INVALID;
+        } else {
+            if (icc_is_srgb(chunk.chunk.bytes, chunk.chunk.size)) {
+                profile_conversion = 0;
+            }
+            WebPDemuxReleaseChunkIterator(&chunk);
+        }
+    }
+    if (!status) {
+        status = check_raster_dimensions(features.width, features.height,
+            !features.has_animation && !(flags & ANIMATION_FLAG) && !profile_conversion &&
+            image->count == 1);
+    }
     if (!status) {
         status = allocate_image(image, features.width, features.height, 8, 8,
                                 features.has_alpha);
@@ -562,7 +667,7 @@ decode_webp(const unsigned char *data, size_t size, Image *image)
             (size_t)image->width * image->height * 4, image->width * 4) == NULL) {
         status = STATUS_INVALID;
     }
-    if (status == 0 && (flags & ICCP_FLAG)) {
+    if (status == 0 && profile_conversion) {
         if (!WebPDemuxGetChunk(demux, "ICCP", 1, &chunk)) {
             status = STATUS_INVALID;
         } else {
@@ -844,6 +949,17 @@ decode_tiff(const unsigned char *data, size_t size, Image *image)
             goto done;
         }
     }
+    if (profile && pages == 1 && photometric == PHOTOMETRIC_RGB &&
+        sample_format == SAMPLEFORMAT_UINT && (uint64_t)width * height > MAX_PIXELS &&
+        icc_is_srgb(profile, profile_length)) {
+        profile = NULL;
+    }
+    status = check_raster_dimensions(width, height,
+        pages == 1 && !profile && !calibrated && sample_format == SAMPLEFORMAT_UINT);
+    if (status != 0) {
+        goto done;
+    }
+    status = STATUS_UNSUPPORTED;
     if (photometric == PHOTOMETRIC_YCBCR && depth == 8 && samples == 3 &&
         extra_count == 0 && sample_format == SAMPLEFORMAT_UINT) {
         status = allocate_image(image, width, height, 8, 8, 0);
@@ -1075,9 +1191,9 @@ decode_gif(const unsigned char *data, size_t size, Image *image)
     if (gif == NULL) {
         return STATUS_INVALID;
     }
-    int status = check_dimensions(gif->SWidth, gif->SHeight);
     uint32_t count = 0;
     uint32_t target = image->requested == DEFAULT_IMAGE ? 0 : image->requested;
+    int status = check_raster_dimensions(gif->SWidth, gif->SHeight, target == 0);
     uint32_t delay = 0, plays = 1;
     int transparent = -1, disposal = 0, previous_disposal = 0, previous_alpha = 0;
     GifImageDesc previous = {0};
@@ -1121,7 +1237,8 @@ decode_gif(const unsigned char *data, size_t size, Image *image)
                 }
             }
         } else if (record == IMAGE_DESC_RECORD_TYPE) {
-            if (count == MAX_IMAGES) {
+            if (count == MAX_IMAGES || (count &&
+                (uint64_t)gif->SWidth * gif->SHeight > MAX_PIXELS)) {
                 status = STATUS_LIMIT;
                 break;
             }
@@ -1570,7 +1687,14 @@ decode_bmp(const unsigned char *data, size_t size, Image *image)
         return STATUS_UNSUPPORTED;
     }
     uint32_t storage_depth = depth > 8 ? 16 : 8;
-    int status = allocate_image(image, width, height, depth, storage_depth, masks[3] != 0);
+    if (icc && (uint64_t)width * height > MAX_PIXELS && icc_is_srgb(icc, icc_size)) {
+        icc = NULL;
+    }
+    int status = check_raster_dimensions(width, height, !icc && color_space != 0);
+    if (status != 0) {
+        return status;
+    }
+    status = allocate_image(image, width, height, depth, storage_depth, masks[3] != 0);
     if (status != 0) {
         return status;
     }
@@ -2129,65 +2253,60 @@ main(int argc, char **argv)
             return dimension_status;
         }
     }
-    unsigned char *input = malloc(MAX_INPUT_BYTES + 1U);
-    if (input == NULL) {
-        return STATUS_LIMIT;
+    uint8_t *input = NULL;
+    size_t size = 0;
+    int status = read_encoded_input(stdin, &input, &size);
+    if (status) {
+        return status;
     }
-    size_t size = fread(input, 1, MAX_INPUT_BYTES + 1U, stdin);
     Image image = {.requested = requested, .count = 1, .plays = 1};
-    int status;
-    if (ferror(stdin)) {
-        status = STATUS_INVALID;
-    } else if (size > MAX_INPUT_BYTES) {
-        status = STATUS_LIMIT;
+    // The larger input allowance is reserved for recognized camera negatives.
+    if (size > MAX_ENCODED_BYTES) {
+        status = render_width ? STATUS_LIMIT : decode_raw(input, size, &image);
+        if (status == STATUS_UNSUPPORTED && image.format != FORMAT_RAW) {
+            status = STATUS_LIMIT;
+        }
     } else {
-        // The larger input allowance is reserved for recognized camera negatives.
-        if (size > MAX_ENCODED_BYTES) {
-            status = render_width ? STATUS_LIMIT : decode_raw(input, size, &image);
-            if (status == STATUS_UNSUPPORTED && image.format != FORMAT_RAW) {
-                status = STATUS_LIMIT;
-            }
-        } else {
-            status = decode(input, size, &image, render_width, render_height);
-        }
-        free(input);
-        input = NULL;
-        if (!status && render_width && image.format != FORMAT_SVG && image.format != FORMAT_SVGZ) {
-            status = STATUS_UNSUPPORTED;
-        }
-        if (!status && image.count == 1) {
-            image.duration = 0;
-            image.plays = 1;
-        }
-        if (!status && ((requested != DEFAULT_IMAGE && requested != image.selected) ||
-            !image.count || image.count > MAX_IMAGES || image.selected >= image.count ||
-            image.duration > MAX_FRAME_MS || (!image.duration && image.plays != 1))) {
-            status = STATUS_INVALID;
-        }
-        if (status == 0) {
-            status = normalize_transfer(&image);
-        }
-        if (status == 0 && image.storage_depth == 32) {
-            const float *samples = (const float *)image.pixels;
-            for (size_t index = 0; index < (size_t)image.width * image.height * 4; index++) {
-                if (!isfinite(samples[index]) ||
-                    (index % 4 == 3 && (samples[index] < 0 || samples[index] > 1))) {
-                    status = STATUS_INVALID;
-                    break;
-                }
+        status = decode(input, size, &image, render_width, render_height);
+    }
+    free(input);
+    if (!status && render_width && image.format != FORMAT_SVG && image.format != FORMAT_SVGZ) {
+        status = STATUS_UNSUPPORTED;
+    }
+    if (!status && image.count == 1) {
+        image.duration = 0;
+        image.plays = 1;
+    }
+    if (!status && ((requested != DEFAULT_IMAGE && requested != image.selected) ||
+        !image.count || image.count > MAX_IMAGES || image.selected >= image.count ||
+        image.duration > MAX_FRAME_MS || (!image.duration && image.plays != 1))) {
+        status = STATUS_INVALID;
+    }
+    if (status == 0) {
+        status = check_image_layout(&image, image.width, image.height, image.storage_depth);
+    }
+    if (status == 0) {
+        status = normalize_transfer(&image);
+    }
+    if (status == 0 && image.storage_depth == 32) {
+        const float *samples = (const float *)image.pixels;
+        for (size_t index = 0; index < (size_t)image.width * image.height * 4; index++) {
+            if (!isfinite(samples[index]) ||
+                (index % 4 == 3 && (samples[index] < 0 || samples[index] > 1))) {
+                status = STATUS_INVALID;
+                break;
             }
         }
-        if (status == 0 && (image.mastering_max > 100000000U ||
-                image.mastering_min > image.mastering_max || image.max_cll > 100000000U ||
-                image.max_fall > 100000000U || (image.max_cll && image.max_fall > image.max_cll) ||
-                image.intensity_target > 100000000U || image.gain_headroom > 16000U)) {
-            status = STATUS_INVALID;
-        }
-        if (status == 0) {
-            status = write_image(&image, indexed);
-        }
+    }
+    if (status == 0 && (image.mastering_max > 100000000U ||
+            image.mastering_min > image.mastering_max || image.max_cll > 100000000U ||
+            image.max_fall > 100000000U || (image.max_cll && image.max_fall > image.max_cll) ||
+            image.intensity_target > 100000000U || image.gain_headroom > 16000U)) {
+        status = STATUS_INVALID;
+    }
+    if (status == 0) {
+        status = write_image(&image, indexed);
     }
     free(image.pixels);
-    free(input);
     return status;
 }

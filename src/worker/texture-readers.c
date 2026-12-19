@@ -157,22 +157,34 @@ texture_block_bytes(uint32_t format)
 static int
 surface_size(const Surface *surface, size_t *size)
 {
-    int status = check_dimensions(surface->width, surface->height);
+    int status = check_raster_dimensions(surface->width, surface->height, 1);
     if (status) {
         return status;
     }
     if (surface->format >= 131 && surface->format <= 156) {
+        if (surface->format == 143 || surface->format == 144) {
+            status = check_dimensions(surface->width, surface->height);
+            if (status) {
+                return status;
+            }
+        }
         *size = (size_t)((surface->width + 3) / 4) * ((surface->height + 3) / 4) *
             texture_block_bytes(surface->format);
         return 0;
     }
     unsigned int channels = 0, bytes = 0;
-    int floating, bgra;
+    int floating = 0, bgra;
     if (surface->packed_bytes) {
         channels = surface->packed_bytes;
         bytes = 1;
     } else if (surface_layout(surface->format, &channels, &bytes, &floating, &bgra)) {
         return STATUS_UNSUPPORTED;
+    }
+    if (floating) {
+        status = check_dimensions(surface->width, surface->height);
+        if (status) {
+            return status;
+        }
     }
     size_t row = (size_t)surface->width * channels * bytes;
     size_t pitch = surface->pitch ? surface->pitch : row;
@@ -661,8 +673,13 @@ decode_dds(const uint8_t *data, size_t size, Image *image)
     if ((flags & 8) && !(surface.format >= 131 && surface.format <= 146)) {
         surface.pitch = word32(data + 20, 1);
     }
+    int status = check_raster_dimensions(surface.width, surface.height,
+        levels == 1 && layers == 1 && faces == 1 && depth == 1);
+    if (status) {
+        return status;
+    }
     size_t first_size;
-    int status = surface_size(&surface, &first_size);
+    status = surface_size(&surface, &first_size);
     if (status || first_size > size - offset) {
         return status ? status : STATUS_INVALID;
     }
@@ -860,13 +877,19 @@ astc_dimensions(uint32_t format, unsigned int *x, unsigned int *y, int *profile)
 static int
 ktx_level_size(Surface *surface, int version, size_t *length)
 {
-    int status = check_dimensions(surface->width, surface->height);
+    int status = check_raster_dimensions(surface->width, surface->height, 1);
     if (status) {
         return status;
     }
     unsigned int x, y;
     int profile;
     if (astc_dimensions(surface->format, &x, &y, &profile)) {
+        if (profile == 2) {
+            status = check_dimensions(surface->width, surface->height);
+            if (status) {
+                return status;
+            }
+        }
         *length = (size_t)((surface->width + x - 1) / x) * ((surface->height + y - 1) / y) * 16;
         return 0;
     }
@@ -1064,7 +1087,12 @@ decode_ktx(const uint8_t *data, size_t size, Image *image)
     }
     unsigned int orientation;
     char swizzle[4];
-    int status = ktx_orientation(data + 64, metadata, little, 1, &orientation, swizzle);
+    int status = check_raster_dimensions(surface.width, surface.height,
+        levels <= 1 && layers == 1 && faces == 1 && depth == 1);
+    if (status) {
+        return status;
+    }
+    status = ktx_orientation(data + 64, metadata, little, 1, &orientation, swizzle);
     if (status) {
         return status;
     }
@@ -1318,16 +1346,17 @@ decode_ktx2(const uint8_t *data, size_t size, Image *image)
     depth = depth ? depth : 1;
     layers = layers ? layers : 1;
     surface.height = surface.height ? surface.height : 1;
-    int status = check_dimensions(surface.width, surface.height);
-    if (status) {
-        return status;
-    }
     uint32_t levels = word32(data + 40, 1), scheme = word32(data + 44, 1);
     if (!levels) {
         levels = 1;
     }
     if (levels > 14 || size < 80 + levels * 24) {
         return STATUS_INVALID;
+    }
+    int status = check_raster_dimensions(surface.width, surface.height,
+        levels == 1 && layers == 1 && faces == 1 && depth == 1);
+    if (status) {
+        return status;
     }
     uint32_t dfd = word32(data + 48, 1), dfd_size = word32(data + 52, 1);
     uint32_t kv = word32(data + 56, 1), kv_size = word32(data + 60, 1);

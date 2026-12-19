@@ -13,7 +13,7 @@ jxl_color(JxlDecoder *decoder, Image *image)
     JxlColorEncoding encoding;
     if (JxlDecoderGetColorAsEncodedProfile(decoder, JXL_COLOR_PROFILE_TARGET_DATA,
                                           &encoding) != JXL_DEC_SUCCESS) {
-        // ICC-only output requires the color-management milestone.
+        // ICC-only output requires the embedded profile path.
         return STATUS_UNSUPPORTED;
     }
     if (encoding.white_point != JXL_WHITE_POINT_D65 ||
@@ -48,6 +48,8 @@ decode_jxl(const unsigned char *data, size_t size, Image *image)
     }
     int status = STATUS_INVALID;
     uint8_t *scratch = NULL;
+    unsigned char *profile = NULL;
+    size_t profile_length = 0;
     if (JxlDecoderSubscribeEvents(decoder, JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING |
                                  JXL_DEC_FRAME | JXL_DEC_FULL_IMAGE) != JXL_DEC_SUCCESS ||
         JxlDecoderSetUnpremultiplyAlpha(decoder, JXL_TRUE) != JXL_DEC_SUCCESS ||
@@ -79,7 +81,9 @@ decode_jxl(const unsigned char *data, size_t size, Image *image)
                 status = STATUS_UNSUPPORTED;
                 break;
             }
-            status = check_dimensions(info.xsize, info.ysize);
+            status = check_raster_dimensions(info.xsize, info.ysize,
+                !info.have_animation && !info.exponent_bits_per_sample &&
+                !info.alpha_exponent_bits && info.bits_per_sample <= 16 && info.alpha_bits <= 16);
             if (status != 0) {
                 break;
             }
@@ -88,6 +92,34 @@ decode_jxl(const unsigned char *data, size_t size, Image *image)
             status = jxl_color(decoder, image);
             if (status != 0) {
                 use_icc = 1;
+            }
+            if (use_icc) {
+                if (JxlDecoderGetICCProfileSize(decoder, JXL_COLOR_PROFILE_TARGET_DATA,
+                        &profile_length) != JXL_DEC_SUCCESS || !profile_length ||
+                    profile_length > MAX_ICC_BYTES) {
+                    status = STATUS_INVALID;
+                    break;
+                }
+                profile = malloc(profile_length);
+                if (!profile) {
+                    status = STATUS_LIMIT;
+                    break;
+                }
+                if (JxlDecoderGetColorAsICCProfile(decoder, JXL_COLOR_PROFILE_TARGET_DATA,
+                        profile, profile_length) != JXL_DEC_SUCCESS) {
+                    status = STATUS_INVALID;
+                    break;
+                }
+                if ((uint64_t)info.xsize * info.ysize > MAX_PIXELS &&
+                    icc_is_srgb(profile, profile_length)) {
+                    status = set_color(image, 1, 13);
+                    use_icc = 0;
+                } else {
+                    status = check_dimensions(info.xsize, info.ysize);
+                }
+                if (status != 0) {
+                    break;
+                }
             }
             if (image->transfer == 8 && info.exponent_bits_per_sample) {
                 image->hdr = 1;
@@ -153,21 +185,7 @@ decode_jxl(const unsigned char *data, size_t size, Image *image)
                 image->plays = info.animation.num_loops;
             }
             if (status == 0 && use_icc) {
-                size_t length = 0;
-                if (JxlDecoderGetICCProfileSize(decoder, JXL_COLOR_PROFILE_TARGET_DATA,
-                        &length) != JXL_DEC_SUCCESS || !length || length > MAX_ICC_BYTES) {
-                    status = STATUS_INVALID;
-                } else {
-                    unsigned char *profile = malloc(length);
-                    if (!profile) {
-                        status = STATUS_LIMIT;
-                    } else {
-                        status = JxlDecoderGetColorAsICCProfile(decoder, JXL_COLOR_PROFILE_TARGET_DATA,
-                            profile, length) == JXL_DEC_SUCCESS ?
-                            apply_icc(image, profile, length, info.num_color_channels) : STATUS_INVALID;
-                        free(profile);
-                    }
-                }
+                status = apply_icc(image, profile, profile_length, info.num_color_channels);
             }
             break;
         } else {
@@ -175,6 +193,7 @@ decode_jxl(const unsigned char *data, size_t size, Image *image)
         }
     }
 done:
+    free(profile);
     free(scratch);
     JxlDecoderDestroy(decoder);
     return status;

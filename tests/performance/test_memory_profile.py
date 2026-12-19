@@ -21,10 +21,14 @@ def evidence(scenario: str, cycles: int = 2, encoded: int = ENCODED) -> str:
              "fallback-map-strip": NATIVE, "fallback-allocated": FALLBACK,
              "fallback-mapped": FALLBACK, "fallback-ready": FALLBACK}
     stages = ["mapped"]
-    views = 2 if scenario == "concurrent" else 1
+    views = 4 if scenario == "queued" else 2 if scenario == "concurrent" else 1
     for _ in range(cycles):
         stages += ["cycle-start"]
-        stages += [stage for stage in PIPELINE for _ in range(views)]
+        # The four-view workload admits the inputs in two bounded batches.
+        if scenario == "queued":
+            stages += [stage for _ in range(2) for stage in PIPELINE for _ in range(2)]
+        else:
+            stages += [stage for stage in PIPELINE for _ in range(views)]
         stages += ["painted"]
         if scenario != "replace":
             stages += ["cleared"]
@@ -41,13 +45,17 @@ class ProfileTests(unittest.TestCase):
 
     def test_scenarios(self) -> None:
         """Accept the three distinct scenarios and preserve retention observations."""
-        for scenario in ("repeat", "replace", "concurrent"):
+        for scenario in ("repeat", "replace", "concurrent", "queued"):
             with self.subTest(scenario=scenario):
                 result = summarize(evidence(scenario), scenario, 2, SIDE, ENCODED)
                 self.assertEqual(len(result["cycles"]), 2)
                 self.assertEqual(result["peak_hwm_kib"], 200)
                 self.assertEqual(result["cycles"][0]["peak_overlapping_loads"],
-                                 2 if scenario == "concurrent" else 1)
+                                 2 if scenario in ("concurrent", "queued") else 1)
+                self.assertEqual(result["cycles"][0]["peak_overlapping_preparations"],
+                                 2 if scenario in ("concurrent", "queued") else 1)
+                self.assertEqual(result["cycles"][0]["peak_overlapping_inputs"],
+                                 2 if scenario in ("concurrent", "queued") else 1)
                 self.assertEqual(result["cycles"][0]["cleared"] is None,
                                  scenario == "replace")
                 self.assertGreater(result["cycles"][0]["elapsed_us"], 0)
@@ -120,6 +128,37 @@ class ProfileTests(unittest.TestCase):
                 run_scenario(child, worker, root, "replace", SIDE, 1, "none")
             self.assertIn("synthetic failure", (root / "replace.log").read_text())
             self.assertFalse((root / "replace.json").exists())
+
+    def test_queued_input_admission(self) -> None:
+        """Reject excessive input overlap even if all four loads eventually finish."""
+        lines = evidence("queued", cycles=1).splitlines()
+        indices = [index for index, line in enumerate(lines)
+                   if line.startswith("MEMORY\tinput-admitted\t")]
+        third = lines.pop(indices[2])
+        lines.insert(indices[1] + 1, third)
+        # Preserve monotonic timestamps so the actual admission check is exercised.
+        for index, line in enumerate(lines[1:], 1):
+            fields = line.split("\t")
+            fields[2] = str(index)
+            lines[index] = "\t".join(fields)
+        with self.assertRaisesRegex(ValueError, "More than two"):
+            summarize("\n".join(lines), "queued", 1, SIDE, ENCODED)
+
+    def test_queued_preparation_overlap(self) -> None:
+        """Reject a third preparation even after two inputs have been released."""
+        original = evidence("queued", cycles=1).splitlines()
+        indices = [index for index, line in enumerate(original)
+                   if line.startswith("MEMORY\tinput-admitted\t")]
+        third = original.pop(indices[2])
+        release = next(index for index, line in enumerate(original)
+                       if line.startswith("MEMORY\tpreparation-released\t"))
+        original.insert(release, third)
+        for index, line in enumerate(original[1:], 1):
+            fields = line.split("\t")
+            fields[2] = str(index)
+            original[index] = "\t".join(fields)
+        with self.assertRaisesRegex(ValueError, "More than two admitted preparations"):
+            summarize("\n".join(original), "queued", 1, SIDE, ENCODED)
 
     def test_fixture(self) -> None:
         """Generate actual float pixels, preserving HDR and rejecting invalid size."""

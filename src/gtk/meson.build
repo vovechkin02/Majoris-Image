@@ -15,5 +15,13 @@ worker_path_source = configure_file(
   output: 'worker-path.vala',
   configuration: worker_config,
 )
-image_sources = files('../core/image-info.vala', '../core/image-loader.vala', 'image-view.vala', 'texture-color.c', 'tone-map.c', 'output-feedback.c')
+image_sources = files(
+  '../core/image-info.vala',
+  '../core/image-loader.vala',
+  '../core/input-memory.c',
+  'image-view.vala',
+  'texture-color.c',
+  'tone-map.c',
+  'output-feedback.c',
+)
 image_sources += [worker_path_source, color_header, color_code]

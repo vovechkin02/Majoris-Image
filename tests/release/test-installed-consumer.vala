@@ -8,7 +8,7 @@ private Bytes fixture_bytes (string root, string name) throws Error {
 }
 
 /** Checks the mapped widget through GTK's public paintable interface. */
-private void verify_presentation (ImageView view, Gtk.Window? window = null) {
+private void verify_presentation (ImageView view, Gtk.Window? window = null, string identity = "") {
     assert (view.load_state == LoadState.READY && view.info != null);
     var paintable = new Gtk.WidgetPaintable (view);
     int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
@@ -26,6 +26,31 @@ private void verify_presentation (ImageView view, Gtk.Window? window = null) {
                 var rendered = renderer.render_texture (node, bounds);
                 assert (rendered.get_width () == view.get_width () &&
                         rendered.get_height () == view.get_height ());
+                if (identity == "maximum-sdr" || identity == "maximum-hdr") {
+                    var downloader = new Gdk.TextureDownloader (rendered);
+                    downloader.set_format (Gdk.MemoryFormat.R8G8B8A8);
+                    size_t stride;
+                    var bytes = downloader.download_bytes (out stride);
+                    unowned uint8[]? pixels = bytes.get_data ();
+                    size_t center = (size_t) (rendered.get_height () / 2) * stride +
+                        (size_t) (rendered.get_width () / 2) * 4;
+                    assert (pixels != null && pixels.length > center + 3);
+                    assert (pixels[center + 3] == 255);
+                    if (identity == "maximum-sdr") {
+                        assert (pixels[center] >= 250 && pixels[center + 1] <= 5 &&
+                                pixels[center + 2] <= 5);
+                        stdout.printf ("Maximum SDR rendered pixel: PASS\n");
+                    } else {
+                        // The float fixture is uniformly red-dominant with positive
+                        // green and blue; allow destination-specific tone mapping.
+                        int red = pixels[center];
+                        int green = pixels[center + 1];
+                        int blue = pixels[center + 2];
+                        assert (red >= 180 && red > green + 20 &&
+                                green > blue + 8 && blue >= 10);
+                        stdout.printf ("Maximum HDR rendered pixel: PASS\n");
+                    }
+                }
             }
             return;
         }
@@ -164,7 +189,7 @@ private async void verify_catalog (Gtk.Window window, ImageView view, string pat
             Thread.usleep (1000);
         }
         assert (clock.get_frame_counter () != frame);
-        verify_presentation (view, window);
+        verify_presentation (view, window, fields[0]);
         stdout.printf ("PASS catalog %s %d\n", fields[0], index);
         stdout.printf ("Elapsed %s %d: %.1f ms\n", fields[0], index,
                        (get_monotonic_time () - started) / 1000.0);

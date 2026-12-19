@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "release"))
 from check_qualification import (  # noqa: E402
     ALLOWED_EXPORTS, REQUIRED_TESTS, NATIVE_FORMATS, catalog_plan, require_frozen_corpus, require_pinned_sources,
-    verify_catalog_results, verify_concurrent_hdr_measurements, verify_exports, verify_gir,
+    measure_sdr_preparation, verify_installed_raster_measurements, verify_catalog_results, verify_concurrent_hdr_measurements, verify_exports, verify_gir,
     verify_results,
 )
 from prepare_gir import CORE, NAMESPACES, READ_ONLY, prepare  # noqa: E402
@@ -28,6 +28,15 @@ class QualificationTests(unittest.TestCase):
         self.results = [
             dict(name=name, result="OK", returncode=0) for name in REQUIRED_TESTS
         ]
+        maximum = next(entry for entry in self.results
+                       if entry["name"] == "ImageView maximum raster sandbox rendering")
+        maximum["stdout"] = ("Maximum raster load and render: 120000 us\n"
+                             "Maximum raster consumer peak RSS: 512 kB\n")
+        for name, transfer in (("ImageView large HDR sandbox rendering", "pq"),
+                               ("ImageView large HLG sandbox rendering", "hlg")):
+            hdr = next(entry for entry in self.results if entry["name"] == name)
+            hdr["stdout"] = (f"Large HDR {transfer} load and render: 120000 us\n"
+                             f"Large HDR {transfer} consumer peak RSS: 512 kB\n")
 
     def test_complete(self) -> None:
         """Accept only an exact complete passing inventory."""
@@ -63,6 +72,39 @@ class QualificationTests(unittest.TestCase):
             verify_results(self.registration, self.results)
         self.results[-1]["name"] = "majoris-image:extended / Additional test"
         verify_results(self.registration, self.results)
+
+    def test_maximum_raster_required(self) -> None:
+        """Reject omitted maximum-raster qualification and invalid resource observations."""
+        name = "ImageView maximum raster sandbox rendering"
+        registrations = [entry for entry in self.registration if entry["name"] != name]
+        results = [entry for entry in self.results if entry["name"] != name]
+        with self.assertRaisesRegex(ValueError, "Mandatory registrations missing"):
+            verify_results(registrations, results)
+        maximum = next(entry for entry in self.results if entry["name"] == name)
+        maximum["name"] = f"majoris-image:integration / {name}"
+        verify_results(self.registration, self.results)
+        output = maximum["stdout"]
+        for invalid in ("", None, output.splitlines()[0],
+                        output.replace("120000 us", "0 us"),
+                        output.replace("512 kB", "-1 kB"), output + output):
+            with self.subTest(output=invalid), self.assertRaises(ValueError):
+                maximum["stdout"] = invalid
+                verify_results(self.registration, self.results)
+
+    def test_large_hdr_required(self) -> None:
+        """Reject missing PQ/HLG observations and invalid HDR measurement evidence."""
+        for name, transfer in (("ImageView large HDR sandbox rendering", "pq"),
+                               ("ImageView large HLG sandbox rendering", "hlg")):
+            hdr = next(entry for entry in self.results if entry["name"] == name)
+            output = hdr["stdout"]
+            for invalid in ("", output.replace("120000 us", "0 us"),
+                            output.replace(f"Large HDR {transfer}", "Unexpected"),
+                            output.replace("512 kB", "0 kB"), output + output):
+                with self.subTest(name=name, output=invalid), self.assertRaises(ValueError):
+                    hdr["stdout"] = invalid
+                    verify_results(self.registration, self.results)
+            hdr["stdout"] = output
+            verify_results(self.registration, self.results)
 
     def test_nonpassing(self) -> None:
         """Reject skipped, failed, timed-out or inconsistent test records."""
@@ -116,6 +158,44 @@ class CorpusQualificationTests(unittest.TestCase):
                         output.replace("512 kB", "-1 kB"), output + output):
             with self.subTest(output=invalid), self.assertRaises(ValueError):
                 verify_concurrent_hdr_measurements(invalid)
+
+    def test_installed_maximum_sdr_measurement(self) -> None:
+        """Require an installed maximum raster presentation and valid timing and RSS evidence."""
+        output = ("Maximum SDR rendered pixel: PASS\nPASS catalog maximum-sdr 0\n"
+                  "Elapsed maximum-sdr 0: 120.1 ms\nPeak consumer RSS: 512 kB\n")
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            for invalid in ('', output.replace("120.1 ms", "0.0 ms"),
+                            output.replace("Maximum SDR rendered pixel: PASS\n", ""),
+                            output.replace("Maximum SDR rendered pixel: PASS", "Maximum SDR rendered pixel: FAIL"),
+                            output.replace("512 kB", "0 kB"), output + output):
+                with self.subTest(output=invalid), patch("check_qualification.run", return_value=invalid):
+                    with self.assertRaises(ValueError):
+                        measure_sdr_preparation(work / "consumer-vala", work, {})
+            with patch("check_qualification.run", return_value=output) as consumer:
+                measure_sdr_preparation(work / "consumer-vala", work, {})
+                consumer.assert_called_once()
+            plan = (work / "maximum-sdr.tsv").read_text().strip().split("\t")
+            self.assertEqual(plan[2:], ["0", "1", "6", "8192", "8192", "8", "0", "0", "0", "1"])
+            encoded = (work / "maximum-sdr.qoi").read_bytes()
+            self.assertEqual(encoded[:14], b"qoif" + bytes((0, 0, 32, 0, 0, 0, 32, 0, 3, 0)))
+            self.assertLess(len(encoded), 32 * 1024 * 1024)
+
+    def test_installed_maximum_hdr_measurement(self) -> None:
+        """Reject missing rendered pixels and invalid installed HDR observations."""
+        output = ("Maximum HDR rendered pixel: PASS\n"
+                  "Elapsed maximum-hdr 0: 120.1 ms\nPeak consumer RSS: 512 kB\n")
+        verify_installed_raster_measurements(output, "maximum-hdr")
+        for invalid in ("", output.replace("120.1 ms", "0.0 ms"),
+                        output.replace("120.1 ms", "120.1 us"),
+                        output.replace("maximum-hdr", "maximum-sdr"),
+                        output.replace("512 kB", "0 kB"), output + output,
+                        output + "Elapsed maximum-hdr 0: invalid ms\n",
+                        output.replace("Maximum HDR rendered pixel: PASS\n", ""),
+                        output.replace("Maximum HDR rendered pixel: PASS", "Maximum HDR rendered pixel: FAIL"),
+                        output + "Maximum HDR rendered pixel: PASS\n"):
+            with self.subTest(output=invalid), self.assertRaises(ValueError):
+                verify_installed_raster_measurements(invalid, "maximum-hdr")
 
     def test_frozen_corpus_contract(self) -> None:
         """Require all frozen cases and preserve their original reference tolerances."""

@@ -34,7 +34,8 @@ Description: reusable GTK4 image viewing control
 Package: gir1.2-majorisimage-0.1
 Architecture: linux-any
 Section: introspection
-Depends: ${misc:Depends}, ${gir:Depends}, libmajoris-image-0 (= ${binary:Version})
+Depends: ${misc:Depends}, ${gir:Depends}, libmajoris-image-0 (= ${binary:Version}),
+ gir1.2-gtk-4.0 (>= 4.18), gir1.2-glib-2.0 (>= 2.82)
 Description: GObject introspection typelib for Majoris Image
  Runtime introspection metadata for the Majoris Image GTK4 viewing control.
 

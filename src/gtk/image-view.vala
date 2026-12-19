@@ -12,7 +12,7 @@ namespace Majoris.Image {
         /** Prepare at most one next frame shortly before its display deadline. */
         private const uint ANIMATION_LEAD_MS = 100;
 
-        /** Limit simultaneous decoder and fallback preparation pipelines in this process. */
+        /** Limit simultaneous input, decode and fallback preparations in this process. */
         private const int MAX_PREPARATIONS = 2;
         /** Count of admitted pipelines, including canceled ones until cleanup completes. */
         private static int active_preparations = 0;
@@ -770,33 +770,17 @@ namespace Majoris.Image {
                 return Source.REMOVE;
             });
             deadline.attach (MainContext.ref_thread_default ());
-            FileInputStream? owned_stream = null;
             publish (LoadState.LOADING, null, null);
             try {
                 request.set_error_if_cancelled ();
-                if (file != null) {
-                    owned_stream = yield file.read_async (Priority.DEFAULT, request);
-                    stream = owned_stream;
-                }
-                if (stream != null) {
-                    bytes = yield ImageLoader.read_limited (stream, ImageLoader.MAX_INPUT, request);
-                }
-                if (bytes == null) {
-                    throw new ImageError.INVALID_DATA ("No image input supplied");
-                }
-#if IMAGEVIEW_MEMORY_PROFILE
-                memory_profile_stage ("encoded-ready", bytes.get_size ());
-#endif
-                var result = yield prepare_image_async (bytes, request);
+                var result = yield prepare_image_async (bytes, request, 0, 0, -1, file, stream);
                 request.set_error_if_cancelled ();
                 if (active_request != request || disposed) {
                     throw new IOError.CANCELLED ("Image request superseded");
                 }
                 active_request = null;
-                bool vector = result.info.format == ImageFormat.SVG ||
-                    result.info.format == ImageFormat.SVGZ;
                 publish (LoadState.READY, result.info, result.texture, result.fallback,
-                         vector || result.info.image_count > 1 ? bytes : null);
+                         result.encoded_source);
             } catch (Error error) {
                 // Freeze the cause before publishing state (notifications may reenter).
                 int reason = AtomicInt.get (ref cancellation_reason);
@@ -819,9 +803,6 @@ namespace Majoris.Image {
                 if (caller != null && handler != 0) {
                     caller.disconnect (handler);
                 }
-                if (owned_stream != null) {
-                    owned_stream.close_async.begin (Priority.DEFAULT, null);
-                }
             }
         }
 
@@ -833,12 +814,14 @@ namespace Majoris.Image {
             public Gdk.Texture texture;
             /** Tone-mapped texture for an SDR destination, when needed. */
             public Gdk.Texture? fallback;
+            /** Encoded input retained only for initial vector or collection presentations. */
+            public Bytes? encoded_source;
         }
 
-        /** Shares admission, decoding and fallback preparation across all presentation paths. */
-        private static async PreparedImage prepare_image_async (Bytes source, Cancellable request,
-            int render_width = 0,
-            int render_height = 0, int image_index = -1) throws Error {
+        /** Shares admission, input acquisition, decoding and fallback across presentation paths. */
+        private static async PreparedImage prepare_image_async (Bytes? source, Cancellable request,
+            int render_width = 0, int render_height = 0, int image_index = -1,
+            File? file = null, InputStream? stream = null) throws Error {
             // Take ownership in the same coroutine that releases the slot.
             // A cancellable async handoff can discard a successful admission.
             while (true) {
@@ -852,8 +835,55 @@ namespace Majoris.Image {
                     request);
             }
             try {
-                var result = yield ImageLoader.decode_async (source, request, render_width,
+                // Acquire only after admission so queued file/stream requests cannot
+                // accumulate their own full encoded buffers.
+#if IMAGEVIEW_MEMORY_PROFILE
+                if (render_width == 0 && image_index == -1) {
+                    memory_profile_stage ("input-admitted", 0);
+                }
+#endif
+                Bytes? encoded = source;
+                FileInputStream? owned_stream = null;
+                try {
+                    request.set_error_if_cancelled ();
+                    if (file != null) {
+                        owned_stream = yield file.read_async (Priority.DEFAULT, request);
+                        stream = owned_stream;
+                    }
+                    if (stream != null) {
+                        encoded = yield ImageLoader.read_limited (stream, ImageLoader.MAX_INPUT,
+                            request);
+                    }
+                } finally {
+                    if (owned_stream != null) {
+                        owned_stream.close_async.begin (Priority.DEFAULT, null);
+                    }
+                }
+                if (encoded == null) {
+                    throw new ImageError.INVALID_DATA ("No image input supplied");
+                }
+#if IMAGEVIEW_MEMORY_PROFILE
+                if (render_width == 0 && image_index == -1) {
+                    memory_profile_stage ("encoded-ready", encoded.get_size ());
+                }
+#endif
+                var result = yield ImageLoader.decode_async (encoded, request, render_width,
                     render_height, image_index);
+                // A still raster no longer needs its acquired encoded bytes during
+                // potentially large texture and fallback allocations.
+                Bytes? retained_source = null;
+                if (render_width == 0 && image_index == -1 &&
+                    (result.info.format == ImageFormat.SVG ||
+                     result.info.format == ImageFormat.SVGZ || result.info.image_count > 1)) {
+                    retained_source = encoded;
+                }
+                encoded = null;
+#if IMAGEVIEW_MEMORY_PROFILE
+                if (render_width == 0 && image_index == -1) {
+                    memory_profile_stage ("input-released",
+                        retained_source != null ? retained_source.get_size () : 0);
+                }
+#endif
                 request.set_error_if_cancelled ();
                 if (render_width > 0 && (result.info.is_hdr ||
                     (result.info.format != ImageFormat.SVG && result.info.format != ImageFormat.SVGZ) ||
@@ -876,8 +906,13 @@ namespace Majoris.Image {
                     }
                 }
                 request.set_error_if_cancelled ();
-                return {result.info, image_texture, sdr};
+                return {result.info, image_texture, sdr, retained_source};
             } finally {
+#if IMAGEVIEW_MEMORY_PROFILE
+                if (render_width == 0 && image_index == -1) {
+                    memory_profile_stage ("preparation-released", 0);
+                }
+#endif
                 AtomicInt.add (ref active_preparations, -1);
             }
         }

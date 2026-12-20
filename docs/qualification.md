@@ -1,11 +1,52 @@
-# Current candidate — Viewing Priority 2 qualification closure
+# Viewing Priority 3 qualification closure
+
+Viewing Priority 3 passed native compilation, numerical regressions,
+foundation and strict release qualification on Debian 13.5. The complete
+matched renderer performance investigation is recorded in
+[Viewing Priority 3](viewing-priority3.md). Version 0.1.39 was retained.
+
+| Current candidate check | Observed result |
+| --- | --- |
+| Build and declaration documentation | Clean debugoptimized build, including the non-installed profiler. 1,255/1,255 declarations documented. |
+| Independent regressions | 56 core and 12 profiler tests passed, 100 frozen cases and 37/37 format families verified. |
+| Mandatory native suite | 27 passed, zero failures, skips, unexpected passes or timeouts. |
+| Foundation qualification | Fresh compilation, installed C/Vala/PyGObject consumers, GIR/typelib, exact exports and SONAME passed. |
+| Strict qualification | 119 cases, 138 independent pixel comparisons, 138 installed presentations, maximum-size viewport checks, concurrent HDR preparation, twelve camera RAW files and extended codec/sequence checks passed. |
+| Matched performance | 40 Xvfb scenario reports and eight actual WSLg Wayland reports passed. PQ/HLG preparation improved approximately 11–13%, with comparable peak process memory. |
+| Renderer attribution | Paint-only heaptrack trace attributes the dominant additional SDR allocations to the Mesa Gallium/GTK rendering path. No further production allocation change was indicated. |
+| Native Wayland | SDR and HDR fallback viewport verification and viewing interactions passed. No color-management protocol was advertised. Physical HDR scanout remains unverified. |
+| Debian packages | `dpkg-checkbuilddeps` and binary construction passed, including all 27 tests. Runtime, development and introspection contents and dependency metadata verified. The profiler was absent from the packages. |
+
+The profiler corrected a demonstrated kernel VmHWM accounting fluctuation,
+retaining raw observations and deriving the cumulative observed maximum for
+stage deltas. The added regression brought the profiler suite to 12 tests.
+Vala-generated C, nested GIR namespace and unused test-hook warnings remain
+visible. No handwritten production C warnings were introduced.
+
+### Strict qualification measurements
+
+| Workload | Elapsed time (ms) | Consumer peak RSS (kB) |
+| --- | ---: | ---: |
+| Native maximum SDR raster | 1383.896 | 1330104 |
+| Native large PQ PNG | 1712.905 | 1196416 |
+| Native large HLG PNG | 1571.760 | 1197092 |
+| Installed maximum SDR raster | 1250.9 | 1281064 |
+| Installed maximum HDR raster | 1634.3 | 975036 |
+| Concurrent HDR preparation and slot reuse | 821.218 | 159064 |
+
+These are fresh-process Xvfb release-gate observations. The matched baseline
+comparison uses the dedicated profiler and its identical probes on both
+revisions. Local qualification and performance evidence is preserved under
+`build-priority3/`.
+
+# Viewing Priority 2 qualification closure (preceding revision)
 
 The Viewing Priority 1 and 2 candidate passed automated native qualification
 on Debian 13.5 under WSL2 with Xvfb. The implementation history is recorded in
 [Viewing Priority 1](viewing-priority1.md) and [Viewing Priority 2](viewing-priority2.md).
 Version 0.1.39 was retained.
 
-| Check | Current candidate result |
+| Check | Preceding candidate result |
 | --- | --- |
 | Clean debugoptimized compilation | Passed with GCC 14.2, Vala 0.56.18, Meson 1.7.0, GTK 4.18.6, GLib 2.84.4 and Python 3.13.5. |
 | Declaration documentation | 1,249/1,249 documented. |
@@ -21,7 +62,7 @@ large integer and HDR raster fidelity, reference ICC recognition, and early
 HEIF conflicting ICC/PQ/HLG rejection. The original assertions and resource
 limits were preserved.
 
-### Current rendering observations
+### Preceding rendering observations
 
 | Xvfb workload | Elapsed time (ms) | Consumer peak RSS (kB) |
 | --- | ---: | ---: |

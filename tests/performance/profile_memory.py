@@ -1,4 +1,4 @@
-"""Measure HDR stages, repeated loads and retained ImageView memory on Linux."""
+"""Measure large-raster stages, repeated loads and retained ImageView memory on Linux."""
 
 import argparse
 from collections import Counter
@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,48 @@ FIELDS = (
     "glibc_arena_used_bytes", "glibc_mapped_bytes",
 )
 SCENARIOS = ("repeat", "replace", "concurrent", "queued")
+WORKLOADS = ("float", "sdr", "pq", "hlg")
+HDR_PNG_SHA256 = {
+    "pq": "82c9030ec644fee2d78336653fff41ec40fe6e5ce7fa25e9a622bf0c67395d5e",
+    "hlg": "6fc30f3a08de453bd6612279cb4adea7f9cd8dcc1b0c70a63bbaa03589aae59e",
+}
+
+
+def workload_layout(workload: str, side: int) -> tuple[int, int, int]:
+    """Return source dimensions and bytes per pixel for the existing large workloads."""
+    if workload == "float":
+        return side, side, 16
+    if workload == "sdr":
+        return 8192, 8192, 4
+    if workload in ("pq", "hlg"):
+        return 6000, 4000, 8
+    raise ValueError("Unknown profile workload")
+
+
+def workload_fixture(evidence: Path, workload: str, side: int) -> Path:
+    """Reuse the qualified PNG assets and generate the exact maximum red QOI."""
+    if workload == "float":
+        path = evidence / f"hdr-{side}.tiff"
+        if not path.exists():
+            generate_fixture(path, side)
+    elif workload == "sdr":
+        path = evidence / "maximum-sdr.qoi"
+        if not path.exists():
+            runs, remainder = divmod(8192 * 8192 - 1, 62)
+            source = b"qoif" + struct.pack(">II", 8192, 8192) + bytes((3, 0, 254, 255, 0, 0))
+            source += bytes((253,)) * runs
+            if remainder:
+                source += bytes((191 + remainder,))
+            path.write_bytes(source + bytes(7) + b"\1")
+    elif workload in ("pq", "hlg"):
+        path = evidence / f"{workload}16.png"
+        if not path.exists():
+            shutil.copyfile(Path(__file__).resolve().parents[1] / "fixtures" / "large" / path.name, path)
+        if file_sha256(path) != HDR_PNG_SHA256[workload]:
+            raise ValueError(f"Incorrect pinned {workload} profiling fixture")
+    else:
+        raise ValueError("Unknown profile workload")
+    return path
 
 
 def generate_fixture(path: Path, side: int) -> str:
@@ -79,26 +122,35 @@ def parse_measurements(output: str) -> tuple[str, list[dict]]:
         sample = {"stage": parts[1], **dict(zip(FIELDS, values))}
         if samples and sample["monotonic_us"] < samples[-1]["monotonic_us"]:
             raise ValueError("Nonmonotonic memory evidence")
+        # Preserve the kernel reading, which can decrease when RSS accounting
+        # catches up. Stage deltas use the maximum observed through this sample.
+        sample["kernel_hwm_kib"] = sample["hwm_kib"]
+        if samples:
+            sample["hwm_kib"] = max(sample["hwm_kib"], samples[-1]["hwm_kib"])
         samples.append(sample)
     if len(renderers) != 1 or not renderers[0] or not samples:
         raise ValueError("Missing or duplicate renderer or memory evidence")
     return renderers[0], samples
 
 
-def verify_cycle(samples: list[dict], views: int, side: int, encoded: int) -> dict:
+def verify_cycle(samples: list[dict], views: int, side: int, encoded: int,
+                 workload: str = "float") -> dict:
     """Validate load stages and known buffer sizes; count observed overlap."""
+    pipeline = PIPELINE if workload != "sdr" else tuple(
+        stage for stage in PIPELINE if not stage.startswith("fallback-"))
     if Counter(sample["stage"] for sample in samples) != Counter(
-            {stage: views for stage in PIPELINE}):
-        raise ValueError("Incomplete or duplicate HDR preparation stages")
-    native = side * side * 16
-    fallback = side * side * 8
+            {stage: views for stage in pipeline}):
+        raise ValueError("Incomplete or duplicate raster preparation stages")
+    width, height, pixel_bytes = workload_layout(workload, side)
+    native = width * height * pixel_bytes
+    fallback = width * height * 8
     sizes = {"input-admitted": 0, "input-released": 0, "encoded-ready": encoded,
              "response-allocated": native, "preparation-released": 0,
              "response-ready": native, "native-ready": native,
              "fallback-start": native, "fallback-allocated": fallback,
              "fallback-mapped": fallback, "fallback-ready": fallback,
              "fallback-measured": 0, "ready": 0}
-    rows = min(side, max(1, (1024 * 1024) // (side * 16)))
+    rows = min(height, max(1, (1024 * 1024) // (width * 16)))
     seen: Counter = Counter()
     load_overlap = 0
     fallback_overlap = 0
@@ -109,11 +161,11 @@ def verify_cycle(samples: list[dict], views: int, side: int, encoded: int) -> di
         amount = sample["payload_bytes"]
         if stage in sizes and amount != sizes[stage]:
             raise ValueError(f"Unexpected {stage} payload size")
-        if stage.endswith("-strip") and amount < side * rows * 16:
+        if stage.endswith("-strip") and amount != width * rows * 16:
             raise ValueError(f"Incomplete {stage} buffer")
         seen[stage] += 1
-        index = PIPELINE.index(stage)
-        if index and seen[stage] > seen[PIPELINE[index - 1]]:
+        index = pipeline.index(stage)
+        if index and seen[stage] > seen[pipeline[index - 1]]:
             raise ValueError(f"Out-of-order preparation stage: {stage}")
         input_overlap = max(input_overlap,
                             seen["input-admitted"] - seen["input-released"])
@@ -135,7 +187,7 @@ def verify_cycle(samples: list[dict], views: int, side: int, encoded: int) -> di
 
 
 def summarize(output: str, scenario: str, cycles: int, side: int,
-              encoded: int) -> dict:
+              encoded: int, workload: str = "float", paint_only: bool = False) -> dict:
     """Require all cycle boundaries and report retention without leak heuristics."""
     renderer, samples = parse_measurements(output)
     views = 4 if scenario == "queued" else 2 if scenario == "concurrent" else 1
@@ -156,18 +208,33 @@ def summarize(output: str, scenario: str, cycles: int, side: int,
     observations = []
     for cycle in range(cycles):
         start = take("cycle-start")
-        end = position + len(PIPELINE) * views
-        overlap = verify_cycle(samples[position:end], views, side, encoded)
+        stage_count = len(PIPELINE) if workload != "sdr" else sum(
+            not stage.startswith("fallback-") for stage in PIPELINE)
+        end = position + stage_count * views
+        overlap = verify_cycle(samples[position:end], views, side, encoded, workload)
+        ready = samples[end - 1]
         position = end
         painted = take("painted")
+        readback = None if paint_only else take("readback")
         cleared = take("cleared") if scenario != "replace" else None
         settled = take("cycle-end")
         elapsed = painted["monotonic_us"] - start["monotonic_us"]
-        if elapsed <= 0:
-            raise ValueError("Missing positive cycle duration")
-        observations.append({"cycle": cycle + 1, "start": start, "painted": painted,
+        if elapsed <= 0 or (readback is not None and
+                            readback["monotonic_us"] <= painted["monotonic_us"]):
+            raise ValueError("Missing positive cycle or readback duration")
+        observations.append({"cycle": cycle + 1, "start": start, "ready": ready,
+                             "painted": painted, "readback": readback,
                              "cleared": cleared, "settled": settled,
-                             "elapsed_us": elapsed, **overlap})
+                             "elapsed_us": elapsed,
+                             "ready_elapsed_us": ready["monotonic_us"] - start["monotonic_us"],
+                             "paint_hwm_delta_kib": painted["hwm_kib"] - ready["hwm_kib"],
+                             "readback_elapsed_us": (readback["monotonic_us"] - start["monotonic_us"]
+                                                     if readback is not None else None),
+                             "readback_duration_us": (readback["monotonic_us"] - painted["monotonic_us"]
+                                                      if readback is not None else None),
+                             "readback_hwm_delta_kib": (readback["hwm_kib"] - painted["hwm_kib"]
+                                                        if readback is not None else None),
+                             **overlap})
     final = take("final-cleared")
     destroyed = take("destroyed")
     if position != len(samples):
@@ -175,7 +242,10 @@ def summarize(output: str, scenario: str, cycles: int, side: int,
     if scenario == "concurrent" and not any(
             cycle["peak_overlapping_loads"] == 2 for cycle in observations):
         raise ValueError("Concurrent scenario did not observe overlapping load work")
+    width, height, pixel_bytes = workload_layout(workload, side)
     return {"renderer": renderer, "scenario": scenario, "side": side,
+            "workload": workload, "paint_only": paint_only, "width": width, "height": height,
+            "source_pixel_bytes": width * height * pixel_bytes,
             "cycles": observations, "mapped": baseline, "final_cleared": final,
             "destroyed": destroyed, "peak_sampled_rss_kib": max(
                 sample["rss_kib"] for sample in samples), "peak_hwm_kib": max(
@@ -183,12 +253,14 @@ def summarize(output: str, scenario: str, cycles: int, side: int,
 
 
 def run_scenario(executable: Path, worker: Path, evidence: Path, scenario: str,
-                 side: int, cycles: int, profiler: str) -> dict:
+                 side: int, cycles: int, profiler: str, workload: str = "float",
+                 paint_only: bool = False) -> dict:
     """Run one fresh consumer; retain the log even when the native test fails."""
-    fixture = evidence / f"hdr-{side}.tiff"
-    digest = (file_sha256(fixture) if fixture.exists()
-              else generate_fixture(fixture, side))
-    command = [str(executable), str(fixture), str(side), str(cycles), scenario]
+    fixture = workload_fixture(evidence, workload, side)
+    digest = file_sha256(fixture)
+    command = [str(executable), str(fixture), str(side), str(cycles), scenario, workload]
+    if paint_only:
+        command.append("paint-only")
     if profiler == "heaptrack":
         command = ["heaptrack", "-o", str(evidence / f"{scenario}.heaptrack"), *command]
     elif profiler == "massif":
@@ -214,7 +286,7 @@ def run_scenario(executable: Path, worker: Path, evidence: Path, scenario: str,
     if returncode:
         raise ValueError(f"{scenario} failed ({returncode}); see {log}")
     report = summarize(log.read_text(encoding="utf-8"), scenario, cycles, side,
-                       fixture.stat().st_size)
+                       fixture.stat().st_size, workload, paint_only)
     profiler_files = []
     if profiler != "none":
         pattern = (f"{scenario}.heaptrack*" if profiler == "heaptrack"
@@ -237,6 +309,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--build-dir", type=Path, default=Path("build"))
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--scenario", choices=(*SCENARIOS, "all"), default="all")
+    parser.add_argument("--workload", choices=WORKLOADS, default="float")
+    parser.add_argument("--paint-only", action="store_true",
+                        help="Measure ordinary mapped painting without offscreen readback")
     parser.add_argument("--cycles", type=int, default=5)
     parser.add_argument("--single-side", type=int, default=4096)
     parser.add_argument("--concurrent-side", type=int, default=2048)
@@ -244,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profiler", choices=("none", "heaptrack", "massif"),
                         default="none")
     args = parser.parse_args(argv)
+    if args.workload != "float" and args.scenario not in ("repeat", "replace"):
+        parser.error("Maximum SDR and large PQ/HLG workloads require repeat or replace")
     if not 1 <= args.cycles <= 20:
         parser.error("--cycles must be in 1..20")
     for side, limit in ((args.single_side, 4096), (args.concurrent_side, 2048),
@@ -281,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.concurrent_side if scenario == "concurrent"
                     else args.single_side)
             report = run_scenario(executable, worker, evidence, scenario, side,
-                                  args.cycles, args.profiler)
+                                  args.cycles, args.profiler, args.workload, args.paint_only)
             print(f"PASS {scenario}: {report['peak_hwm_kib']} KiB consumer peak RSS")
         return 0
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:

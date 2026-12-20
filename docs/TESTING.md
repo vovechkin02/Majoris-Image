@@ -261,6 +261,17 @@ Generated fixtures with independent comparison provide the other baseline
 oracles. Reader-specific external and advanced variants are added alongside their
 readers, without weakening the complete 37-family viewing requirement.
 
+## Viewing Priority 3 performance investigation
+
+Use the existing opt-in memory profiler as described in
+[Viewing Priority 3](viewing-priority3.md). The large integer raster workloads
+record preparation, frame-clock paint, viewport readback and teardown.
+Use the explicit paint-only diagnostic for matched measurements without
+offscreen readback. The JSON retains raw `kernel_hwm_kib` readings and uses
+the cumulative observed maximum for stage deltas because kernel RSS accounting
+can produce a decreasing observation. These measurements supplement mandatory
+rendering qualification.
+
 ## GTK and HDR qualification
 
 Every required format must eventually pass the production decoder and GTK

@@ -37,18 +37,73 @@ private void wait_for_paint (ImageView view) throws Error {
     }
 }
 
-/** Verifies the painted view has a real GTK render node without retaining a texture copy. */
-private void verify_presentation (ImageView view) throws Error {
+/** Synchronizes a viewport render without downloading the full source texture. */
+private void verify_readback (Gtk.Window window, ImageView view, string workload) throws Error {
     var snapshot = new Gtk.Snapshot ();
     view.snapshot (snapshot);
     var node = snapshot.to_node ();
-    if (node == null) {
-        throw new IOError.FAILED ("Profile view returned no rendered presentation");
+    var renderer = window.get_renderer ();
+    if (node == null || renderer == null) {
+        throw new IOError.FAILED ("Profile viewport unavailable");
+    }
+    Graphene.Rect bounds = Graphene.Rect ();
+    bounds.init (0, 0, view.get_width (), view.get_height ());
+    var rendered = renderer.render_texture (node, bounds);
+    var downloader = new Gdk.TextureDownloader (rendered);
+    downloader.set_format (Gdk.MemoryFormat.R8G8B8A8);
+    size_t stride;
+    var bytes = downloader.download_bytes (out stride);
+    unowned uint8[]? pixels = bytes.get_data ();
+    int width = rendered.get_width ();
+    int height = rendered.get_height ();
+    size_t center = (size_t) (height / 2) * stride + (size_t) (width / 2) * 4;
+    if (rendered.get_width () != view.get_width () ||
+        rendered.get_height () != view.get_height () ||
+        pixels == null || pixels.length <= center + 3 || pixels[center + 3] != 255) {
+        throw new IOError.FAILED ("Profile viewport readback is invalid");
+    }
+    if (workload == "sdr") {
+        if (pixels[center] < 250 || pixels[center + 1] > 5 || pixels[center + 2] > 5) {
+            throw new IOError.FAILED ("Profile SDR viewport is not red");
+        }
+    } else if (workload == "float") {
+        // The tiled red ramp has constant positive green and lower blue.
+        if (pixels[center + 2] < 5 || (int) pixels[center + 1] <= (int) pixels[center + 2] + 4) {
+            throw new IOError.FAILED ("Profile float viewport has invalid color");
+        }
+    } else {
+        // Sample the three bands inside the fitted image, not its letterbox.
+        // The ordinary SDR fallback must distinguish all three; native HDR
+        // downloaded to an 8-bit viewport may clip highlights.
+        bool native_hdr = node.get_node_type () == Gsk.RenderNodeType.TEXTURE_NODE &&
+            ((Gsk.TextureNode) node).get_texture () == view.source_texture_for_test ();
+        int previous = 0;
+        for (int index = 1; index <= 3; index++) {
+            int y = (int) (height / 2.0 + (index - 2) * 0.25 * 4000 * view.zoom);
+            if (y < 0 || y >= height) {
+                throw new IOError.FAILED ("Profile HDR band is outside viewport");
+            }
+            size_t offset = (size_t) y * stride + (size_t) (width / 2) * 4;
+            if (pixels.length <= offset + 3 || pixels[offset + 3] != 255) {
+                throw new IOError.FAILED ("Profile HDR band is missing");
+            }
+            int red = pixels[offset];
+            int green = pixels[offset + 1];
+            int blue = pixels[offset + 2];
+            if (red - green > 3 || green - red > 3 || red - blue > 3 || blue - red > 3 ||
+                (index == 1 && red > 5) ||
+                (index == 2 && (red <= previous + 5 || (!native_hdr && red >= 250))) ||
+                (index == 3 && (native_hdr ? red < previous : red < 250 || red <= previous))) {
+                throw new IOError.FAILED ("Profile HDR viewport has invalid band progression");
+            }
+            previous = red;
+        }
     }
 }
 
 /** Starts all requested loads before pumping the context, including queued concurrent loads. */
-private void load_views (ImageView[] views, File file, int side) throws Error {
+private void load_views (ImageView[] views, File file, int width, int height,
+                         string workload) throws Error {
     int pending = views.length;
     bool failed = false;
     foreach (var view in views) {
@@ -58,14 +113,18 @@ private void load_views (ImageView[] views, File file, int side) throws Error {
                 loaded.load_async.end (result);
                 var info = loaded.info;
                 if (loaded.load_state != LoadState.READY || info == null ||
-                    info.width != side || info.height != side || info.bit_depth != 32 ||
-                    !info.is_hdr || info.format != ImageFormat.TIFF) {
-                    throw new IOError.FAILED ("Incorrect HDR profile image metadata");
+                    info.width != width || info.height != height ||
+                    info.bit_depth != (workload == "sdr" ? 8 : workload == "float" ? 32 : 16) ||
+                    info.is_hdr != (workload != "sdr") ||
+                    info.format != (workload == "sdr" ? ImageFormat.QOI :
+                        workload == "float" ? ImageFormat.TIFF : ImageFormat.PNG) ||
+                    info.has_alpha) {
+                    throw new IOError.FAILED ("Incorrect profile image metadata");
                 }
                 memory_profile_stage ("ready", 0);
             } catch (Error error) {
                 failed = true;
-                stderr.printf ("HDR profile load: %s\n", error.message);
+                stderr.printf ("Raster profile load: %s\n", error.message);
             }
             pending--;
         });
@@ -76,10 +135,10 @@ private void load_views (ImageView[] views, File file, int side) throws Error {
         Thread.usleep (1000);
     }
     if (pending != 0) {
-        throw new IOError.TIMED_OUT ("HDR profile load callbacks did not complete");
+        throw new IOError.TIMED_OUT ("Raster profile load callbacks did not complete");
     }
     if (failed) {
-        throw new IOError.FAILED ("HDR profile load failed");
+        throw new IOError.FAILED ("Raster profile load failed");
     }
 }
 
@@ -97,7 +156,10 @@ private void clear_views (ImageView[] views) throws Error {
 }
 
 /** Runs repeated clear, replacement or concurrent loads in one mapped consumer process. */
-private void exercise (string path, int side, int cycles, string scenario) throws Error {
+private void exercise (string path, int side, int cycles, string scenario,
+                       string workload, bool paint_only) throws Error {
+    int width = workload == "float" ? side : workload == "sdr" ? 8192 : 6000;
+    int height = workload == "float" ? side : workload == "sdr" ? 8192 : 4000;
     var window = new Gtk.Window ();
     window.set_default_size (640, 480);
     var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
@@ -135,12 +197,26 @@ private void exercise (string path, int side, int cycles, string scenario) throw
         var file = File.new_for_path (path);
         for (int cycle = 0; cycle < cycles; cycle++) {
             memory_profile_stage ("cycle-start", 0);
-            load_views (views, file, side);
+            load_views (views, file, width, height, workload);
             foreach (var view in views) {
                 wait_for_paint (view);
-                verify_presentation (view);
             }
             memory_profile_stage ("painted", 0);
+            if (!paint_only) {
+                foreach (var view in views) {
+                    verify_readback (window, view, workload);
+                }
+                memory_profile_stage ("readback", 0);
+            } else {
+                // Check the presentation exists without a second renderer pass.
+                foreach (var view in views) {
+                    var snapshot = new Gtk.Snapshot ();
+                    view.snapshot (snapshot);
+                    if (snapshot.to_node () == null) {
+                        throw new IOError.FAILED ("Profile paint has no presentation");
+                    }
+                }
+            }
             if (scenario != "replace") {
                 clear_views (views);
                 memory_profile_stage ("cleared", 0);
@@ -163,26 +239,30 @@ private void exercise (string path, int side, int cycles, string scenario) throw
 int main (string[] args) {
     int side = 0;
     int cycles = 0;
-    if (args.length != 5 || !int.try_parse (args[2], out side) ||
+    string workload = args.length >= 6 ? args[5] : "float";
+    bool paint_only = args.length == 7 && args[6] == "paint-only";
+    if ((args.length < 5 || args.length > 7 || (args.length == 7 && !paint_only)) || !int.try_parse (args[2], out side) ||
         !int.try_parse (args[3], out cycles) || side < 128 || side > 4096 ||
         side % 128 != 0 || cycles < 1 || cycles > 20 ||
         (args[4] != "repeat" && args[4] != "replace" && args[4] != "concurrent" &&
          args[4] != "queued") ||
         (args[4] == "concurrent" && side > 2048) ||
         (args[4] == "queued" && side > 1024) ||
+        (workload != "float" && workload != "sdr" && workload != "pq" && workload != "hlg") ||
+        (workload != "float" && args[4] != "repeat" && args[4] != "replace") ||
         Environment.get_variable ("MAJORIS_IMAGE_TEST_WORKER") == null ||
         !Gtk.init_check ()) {
-        stderr.printf ("Usage: profile-hdr-memory TIFF SIDE CYCLES repeat|replace|concurrent|queued\n");
+        stderr.printf ("Usage: profile-hdr-memory FILE SIDE CYCLES repeat|replace|concurrent|queued [float|sdr|pq|hlg [paint-only]]\n");
         return 1;
     }
     try {
-        exercise (args[1], side, cycles, args[4]);
+        exercise (args[1], side, cycles, args[4], workload, paint_only);
         // Exercise has released its local widget/window references at this point.
         settle (250);
         memory_profile_stage ("destroyed", 0);
         return 0;
     } catch (Error error) {
-        stderr.printf ("HDR memory profile: %s\n", error.message);
+        stderr.printf ("Raster memory profile: %s\n", error.message);
         return 1;
     }
 }

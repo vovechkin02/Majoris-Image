@@ -188,6 +188,15 @@ verify_exact_output(void)
     verify_reference_rows(edges, 7, 1, 28, 10, output);
     verify_reference_rows(edges, 4, 1, 28, DBL_MAX, output);
     verify_reference_rows(edges + 24, 1, 1, 4, 0, output);
+    // Identical RGB runs must not reuse alpha or cross a padded row boundary.
+    const float runs[] = {
+        4, -0.5f, 0.5f, 0, 4, -0.5f, 0.5f, 0.25f, 4, -0.5f, 0.5f, 1,
+        NAN, NAN, NAN, NAN,
+        -0.0f, 0.5f, 1, 1, 0.0f, 0.5f, 1, 0.5f, -0.0f, 0.5f, 1, 0,
+        NAN, NAN, NAN, NAN
+    };
+    verify_reference_rows(runs, 3, 2, 16, 0, output);
+    verify_reference_rows(runs, 3, 2, 16, 10, output);
 }
 
 /** Requests cancellation after the first row, retaining the original row checkpoint. */

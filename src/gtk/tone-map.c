@@ -82,6 +82,17 @@ image_tone_map_apply(const float *pixels, size_t stride, uint32_t width,
         for (uint32_t x = 0; x < width; x++) {
             const float *pixel = row + (size_t)x * 4;
             uint16_t *target = output + ((size_t)y * width + x) * 4;
+            // RGB mapping depends only on RGB and the fixed image-wide peak.
+            // Reuse the immediately preceding mapped color within this row;
+            // alpha remains independent, and no allocation or persistent cache is needed.
+            if (x && pixel[0] == pixel[-4] && pixel[1] == pixel[-3] &&
+                pixel[2] == pixel[-2]) {
+                target[0] = target[-4];
+                target[1] = target[-3];
+                target[2] = target[-2];
+                target[3] = (uint16_t)lround(pixel[3] * 65535.0);
+                continue;
+            }
             double scale = 1;
             if (compress_highlights) {
                 double maximum = pixel[0] > pixel[1] ? pixel[0] : pixel[1];

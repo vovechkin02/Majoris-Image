@@ -93,9 +93,9 @@ API, wire format and resource limits are unchanged.
   AS/CPU caps produced the full RGBA8 geometry and correct sample values.
   It is not a compiled production adapter test. Independent Pillow checks
   confirmed both 24 MP HDR fixtures' exact three sample regions.
-- Native Meson/Vala/GTK, complete production decoder/sandbox, installed
-  rendering and physical HDR qualification have not been run on this
-  candidate: development headers and target toolchain are unavailable.
+- During the source-only implementation, native Meson/Vala/GTK, complete
+  production decoder/sandbox, installed rendering and physical HDR
+  qualification had not been run: development headers and target toolchain are unavailable.
   The Python release checker uses synthetic positive outputs in its
   regression tests; no native renderer timings or peak RSS are claimed.
 

@@ -16,7 +16,7 @@ the full requested format inventory.
 | Public namespace | `Majoris.Image` (provisional 0.x API) |
 | Shared library | `libmajoris-image.so.0` (planned ABI 0) |
 | License | Pending project-owner selection; see [LICENSE](LICENSE) |
-| Status | Viewing Priorities 1 and 2 passed Debian 13 foundation and strict qualification, including all 27 mandatory tests and twelve real-camera fixtures. Debian binary packages built successfully. Physical display and input qualification remain pending. |
+| Status | Viewing Priorities 1–3 passed Debian 13 foundation and strict qualification, including all 27 mandatory tests and twelve real-camera fixtures. Priority 3 matched Xvfb/Wayland renderer profiling and Debian binary packaging passed. Physical HDR output and manual hardware input qualification remain pending. |
 
 ## Contents
 
@@ -119,7 +119,9 @@ still-image bytes are released before texture and fallback preparation. The isol
 Waiting requests retain their existing cancellation and deadline behavior.
 This is a transient-work limit, not a limit on caller-owned bytes or resident
 images across widgets. See [Viewing Priority 1](docs/viewing-priority1.md) for
-the implementation and qualification status. APNG OVER uses linear light, including HDR and
+the implementation and qualification status. [Viewing Priority 3](docs/viewing-priority3.md)
+adds bounded renderer-stage measurements and exact repeated-color reuse in HDR fallback.
+No new image formats, controls or resource policies are introduced. APNG OVER uses linear light, including HDR and
 profiled frames; canceled wraps do not consume a playback repetition. Timed HEIF tracks are unsupported by the pinned
 libheif item API. No editing, export or thumbnail API exists.
 

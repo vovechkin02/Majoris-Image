@@ -1,0 +1,17 @@
+Check every imported libheif compile definition when probing the ISO gain-map
+API. CMake's required definitions are separate options; applying -D only to
+the first element of the imported list makes the probe fail on Debian.
+
+--- a/cmake/Findlibheif.cmake
++++ b/cmake/Findlibheif.cmake
+@@ -92,7 +92,9 @@
+     list(APPEND CMAKE_REQUIRED_INCLUDES ${LIBHEIF_INCLUDE_DIR})
+   endif()
+   if(LIBHEIF_DEFS)
+-    set(CMAKE_REQUIRED_DEFINITIONS "-D${LIBHEIF_DEFS}")
++    foreach(definition IN LISTS LIBHEIF_DEFS)
++      list(APPEND CMAKE_REQUIRED_DEFINITIONS "-D${definition}")
++    endforeach()
+   endif()
+
+   # Perform a compile-only check to avoid linking transitive dependencies

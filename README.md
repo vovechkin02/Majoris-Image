@@ -14,9 +14,9 @@ the full requested format inventory.
 | Platform baseline | Debian 13 (Trixie), GTK 4.18, GLib 2.82 |
 | Development environment | Debian under Windows 11 WSL; Windows HDR enabled |
 | Public namespace | `Majoris.Image` (provisional 0.x API) |
-| Shared library | `libmajoris-image.so.0` (planned ABI 0) |
+| Shared library | `libmajoris-image.so.0` (ABI major 0) |
 | License | Pending project-owner selection; see [LICENSE](LICENSE) |
-| Status | Viewing Priorities 1–3 passed Debian 13 foundation and strict qualification, including all 27 mandatory tests and twelve real-camera fixtures. Priority 3 matched Xvfb/Wayland renderer profiling and Debian binary packaging passed. Physical HDR output and manual hardware input qualification remain pending. |
+| Status | Final Correctness Priority 1 passed Debian 13 native compilation, all 28 mandatory tests, foundation and strict qualification, 119 qualified image cases with 138 independent comparisons and installed presentations, matched Xvfb/Wayland performance verification, and Debian binary packaging and installed API qualification. Physical HDR output and manual hardware input qualification remain unverified. See [qualification](docs/qualification.md). |
 
 ## Contents
 
@@ -246,6 +246,9 @@ build/install instructions, or an equivalent Debian package. Require `UHDR_ENABL
 and a compatible installed libheif build. For installation use
 `-DUHDR_BUILD_DEPS=OFF -DUHDR_ENABLE_HEIF=ON -DUHDR_ENABLE_INSTALL=ON`;
 avoid a second incompatible libheif in the same worker.
+For the pinned libheif 1.23.6 and libultrahdr 2.0.2 SDK, apply the documented
+threading, ISO gain-map API, and feature-probe patches in
+[packaging](docs/packaging.md) and verify HEIF support is enabled.
 HEVC encoding and decoding plugins are required for the mandatory ISO gain-map test.
 Wayland protocols 1.41+ and wayland-scanner generate the standard client bindings. Libraries and HEVC
 plugins must be in the sandbox-visible system library tree. Confirm

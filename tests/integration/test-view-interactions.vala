@@ -514,6 +514,68 @@ private async void verify_vector_disposal (Gtk.Box host, ImageView view, string 
             view.source_texture_for_test () == null);
 }
 
+/** Verifies a reentrant no-op selection wins and same-frame cancellation is observed. */
+private async void verify_reentrant_selection (ImageView view) throws Error {
+    var ready_info = view.info;
+    var ready_texture = view.source_texture_for_test ();
+    assert (ready_info.is_animated && ready_info.image_index == 0 && view.playing);
+    bool nested_started = false;
+    bool nested_finished = false;
+    ulong observer = view.notify["playing"].connect (() => {
+        if (!view.playing && !nested_started) {
+            nested_started = true;
+            view.select_image_async.begin (0, null, (source, result) => {
+                try {
+                    view.select_image_async.end (result);
+                } catch (Error error) {
+                    assert_not_reached ();
+                }
+                nested_finished = true;
+            });
+        }
+    });
+    try {
+        try {
+            yield view.select_image_async (2);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert (nested_started && !view.playing &&
+                    view.running_selection_for_test () == null);
+        }
+        int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+        while (!nested_finished && get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        assert (nested_finished && view.info == ready_info &&
+                view.source_texture_for_test () == ready_texture &&
+                view.load_state == LoadState.READY && !view.playing);
+    } finally {
+        view.disconnect (observer);
+    }
+
+    view.play ();
+    var caller = new Cancellable ();
+    observer = view.notify["playing"].connect (() => {
+        if (!view.playing) {
+            caller.cancel ();
+        }
+    });
+    try {
+        try {
+            yield view.select_image_async (0, caller);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert (caller.is_cancelled () && !view.playing &&
+                    view.running_selection_for_test () == null &&
+                    view.info == ready_info && view.source_texture_for_test () == ready_texture &&
+                    view.load_state == LoadState.READY);
+        }
+    } finally {
+        view.disconnect (observer);
+    }
+}
+
 /** Verifies manual selection, playback, failure retention and cancellation on clear. */
 private async void verify_sequence_view (ImageView view, string fixture_root) throws Error {
     var file = File.new_for_path (Path.build_filename (fixture_root, "images", "tiff-pages.tiff"));
@@ -543,10 +605,45 @@ private async void verify_sequence_view (ImageView view, string fixture_root) th
     }
     file = File.new_for_path (Path.build_filename (fixture_root, "images", "gif-disposal.gif"));
     yield view.load_async (file);
-    view.pause ();
+    yield verify_reentrant_selection (view);
+    view.play ();
+    assert (view.playing);
+    // The host may restart playback synchronously when selection pauses it.
+    // The newer play action wins without starting a competing manual decode.
+    bool restarted = false;
+    ulong playback_observer = view.notify["playing"].connect (() => {
+        if (!view.playing && !restarted) {
+            restarted = true;
+            view.play ();
+            assert (view.running_selection_for_test () == null);
+        }
+    });
+    try {
+        try {
+            yield view.select_image_async (2);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert (restarted && view.playing && view.info.image_index == 0 &&
+                    (view.running_selection_for_test () == null ||
+                     view.automatic_selection_for_test ()));
+        }
+        int64 restart_deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+        while (view.info.image_index == 0 && get_monotonic_time () < restart_deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        assert (view.playing && view.info.image_index == 1);
+    } finally {
+        view.disconnect (playback_observer);
+        view.pause ();
+    }
     assert (view.info.is_animated && view.info.image_count == 3 && view.info.play_count == 3);
+    // Start from a different frame so manual selection exercises an actual decode.
+    yield view.select_image_async (0);
+    var prior_frame = view.source_texture_for_test ();
     yield view.select_image_async (1);
-    assert (view.info.image_index == 1 && !view.playing && view.info.frame_duration_ms == 160);
+    assert (view.info.image_index == 1 && !view.playing && view.info.frame_duration_ms == 160 &&
+            view.source_texture_for_test () != prior_frame);
     // Preparing the next frame early must not shorten the current visible delay.
     int64 started = get_monotonic_time ();
     view.play ();

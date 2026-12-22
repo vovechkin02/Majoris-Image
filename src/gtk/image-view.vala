@@ -68,6 +68,8 @@ namespace Majoris.Image {
         public bool playing { get; private set; default = false; }
         /** Encoded bytes retained only for a multi-image source. */
         private Bytes? sequence_source;
+        /** GTK-context selection generation, including requests that need no decoding. */
+        private uint64 selection_generation;
         /** Identity and cancellation token of the current presentation selection. */
         private Cancellable? sequence_request;
         /** Distinguishes a playback advance from an explicit selection. */
@@ -482,14 +484,17 @@ namespace Majoris.Image {
             }
         }
 
-        /** Cancels pending frame advancement or selection without changing ready pixels. */
-        private void cancel_selection () {
+        /** Invalidates prior selection intent and returns its replacement generation. */
+        private uint64 cancel_selection () {
+            // Capture ownership before canceling, which may invoke synchronous observers.
+            var generation = ++selection_generation;
             animation_timer?.destroy ();
             animation_timer = null;
             var previous = sequence_request;
             sequence_request = null;
             sequence_automatic = false;
             previous?.cancel ();
+            return generation;
         }
 
         /** Pauses timed playback while retaining the currently displayed frame. */
@@ -507,6 +512,7 @@ namespace Majoris.Image {
             if (disposed || detaching || info == null || !info.is_animated || playing) {
                 return;
             }
+            selection_generation++;
             completed_plays = 0;
             playing = true;
             schedule_animation ();
@@ -527,7 +533,8 @@ namespace Majoris.Image {
             animation_timer = timer;
             timer.set_callback (() => {
                 animation_timer = null;
-                if (!playing || info == null || !get_mapped () || disposed) {
+                if (!playing || info == null || !get_mapped () || disposed || detaching ||
+                    sequence_request != null) {
                     return Source.REMOVE;
                 }
                 int next = info.image_index + 1;
@@ -551,8 +558,12 @@ namespace Majoris.Image {
         }
 
         /** Selects an independent image or animation frame and pauses automatic playback. */
-        public async void select_image_async (int index, Cancellable? cancellable = null)
-                                              throws Error {
+        public extern async void select_image_async (int index, Cancellable? cancellable = null)
+                                                     throws Error;
+
+        /** Performs a selection for the explicit GTask that owns its final error. */
+        internal async void select_image_request_async (int index, Task task) throws Error {
+            var cancellable = task.get_cancellable ();
             if (disposed || detaching || info == null || index < 0 || index >= info.image_count) {
                 throw new ImageError.INVALID_DATA ("Image index is outside the current collection");
             }
@@ -560,15 +571,23 @@ namespace Majoris.Image {
                 cancellable.set_error_if_cancelled ();
             }
             var previous_info = info;
-            cancel_selection ();
-            playing = false;
-            if (info != previous_info || sequence_request != null || disposed || detaching) {
+            var generation = cancel_selection ();
+            if (generation != selection_generation || sequence_request != null) {
                 throw new IOError.CANCELLED ("Image selection superseded");
+            }
+            playing = false;
+            // A synchronous notification may have issued a newer selection, even a no-op.
+            if (generation != selection_generation || info != previous_info ||
+                sequence_request != null || playing || disposed || detaching) {
+                throw new IOError.CANCELLED ("Image selection superseded");
+            }
+            if (cancellable != null) {
+                cancellable.set_error_if_cancelled ();
             }
             if (index == previous_info.image_index) {
                 return;
             }
-            yield select_presentation_async (index, cancellable, false);
+            yield select_presentation_async (index, task, false);
         }
 
         /** Waits on the initiating context until a deadline or cancellation. */
@@ -597,10 +616,11 @@ namespace Majoris.Image {
         }
 
         /** Decodes one presentation and atomically replaces the ready texture on success. */
-        private async void select_presentation_async (int index, Cancellable? caller,
+        private async void select_presentation_async (int index, Task? task,
                                                        bool automatic, int64 not_before = 0)
                                                        throws Error {
-            if (sequence_source == null || info == null || disposed || detaching) {
+            if (sequence_source == null || info == null || disposed || detaching ||
+                sequence_request != null) {
                 throw new IOError.CANCELLED ("Image collection no longer available");
             }
             var source = sequence_source;
@@ -608,15 +628,20 @@ namespace Majoris.Image {
             var request = new Cancellable ();
             sequence_request = request;
             sequence_automatic = automatic;
+            // Match the load path: the first caller cancellation or deadline wins.
+            int cancellation_reason = 0;
+            var caller = task != null ? task.get_cancellable () : null;
             ulong handler = 0;
             if (caller != null) {
-                handler = caller.connect ((source) => { request.cancel (); });
+                handler = caller.connect ((source) => {
+                    AtomicInt.compare_and_exchange (ref cancellation_reason, 0, 1);
+                    request.cancel ();
+                });
             }
-            bool expired = false;
             var deadline = new TimeoutSource (REQUEST_TIMEOUT_MS);
             deadline.set_callback (() => {
-                if (sequence_request == request && !request.is_cancelled ()) {
-                    expired = true;
+                if (sequence_request == request && !request.is_cancelled () &&
+                    AtomicInt.compare_and_exchange (ref cancellation_reason, 0, 2)) {
                     request.cancel ();
                 }
                 return Source.REMOVE;
@@ -663,6 +688,9 @@ namespace Majoris.Image {
                 thaw_notify ();
                 schedule_animation ();
             } catch (Error error) {
+                // Snapshot the cause before changing playing (notifications may reenter).
+                int reason = AtomicInt.get (ref cancellation_reason);
+                bool canceled = reason == 1 || request.is_cancelled ();
                 if (sequence_request == request) {
                     sequence_request = null;
                     sequence_automatic = false;
@@ -670,10 +698,12 @@ namespace Majoris.Image {
                         playing = false;
                     }
                 }
-                if (expired) {
+                if (reason == 2) {
                     throw new ImageError.TIMED_OUT ("Image selection exceeded its deadline");
                 }
-                request.set_error_if_cancelled ();
+                if (canceled) {
+                    throw new IOError.CANCELLED ("Image selection canceled");
+                }
                 throw error;
             } finally {
                 deadline.destroy ();
@@ -684,21 +714,16 @@ namespace Majoris.Image {
         }
 
         /** Loads a GIO file; opens and closes its stream without blocking GTK. */
-        public async void load_async (File file, Cancellable? cancellable = null) throws Error {
-            yield load_source_async (file, null, null, cancellable);
-        }
+        public extern async void load_async (File file, Cancellable? cancellable = null)
+                                             throws Error;
 
         /** Loads from the stream's current position; the caller retains stream ownership. */
-        public async void load_stream_async (InputStream stream,
-                                             Cancellable? cancellable = null) throws Error {
-            yield load_source_async (null, stream, null, cancellable);
-        }
+        public extern async void load_stream_async (InputStream stream,
+                                                    Cancellable? cancellable = null) throws Error;
 
         /** Loads immutable encoded bytes without requiring a filename. */
-        public async void load_bytes_async (Bytes bytes,
-                                            Cancellable? cancellable = null) throws Error {
-            yield load_source_async (null, null, bytes, cancellable);
-        }
+        public extern async void load_bytes_async (Bytes bytes,
+                                                   Cancellable? cancellable = null) throws Error;
 
         /** Cancels the active request and clears metadata and pixels synchronously. */
         public void clear () {
@@ -741,8 +766,9 @@ namespace Majoris.Image {
         }
 
         /** Cancels superseded work and commits only the still-current request. */
-        private async void load_source_async (File? file, InputStream? stream, Bytes? bytes,
-                                              Cancellable? caller) throws Error {
+        internal async void load_source_async (File? file, InputStream? stream, Bytes? bytes,
+                                               Task task) throws Error {
+            var caller = task.get_cancellable ();
             if (disposed || detaching) {
                 throw new IOError.CLOSED ("ImageView is disposed or detaching");
             }
@@ -991,6 +1017,11 @@ namespace Majoris.Image {
         /** Observes a pending indexed request in the non-installed integration tests. */
         internal Cancellable? running_selection_for_test () {
             return sequence_request;
+        }
+
+        /** Distinguishes a pending automatic advance from a competing manual selection. */
+        internal bool automatic_selection_for_test () {
+            return sequence_request != null && sequence_automatic;
         }
 
         /** Supplies the current source or refreshed vector texture to non-installed tests. */

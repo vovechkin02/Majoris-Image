@@ -137,6 +137,11 @@ test('ImageView validates isolated worker response', python,
   env: ['MAJORIS_IMAGE_TEST_WORKER=' + invalid_worker.full_path()],
   depends: invalid_worker,
   suite: 'integration', timeout: 75)
+test('ImageView selection cancellation and deadline', python,
+  args: isolated_runner + [loading_test, fixture_root, 'selection-deadline'],
+  env: ['MAJORIS_IMAGE_TEST_WORKER=' + invalid_worker.full_path()],
+  depends: invalid_worker,
+  suite: 'integration', timeout: 75)
 
 # Source color conversion and the bounded SDR shoulder use independent oracles.
 avif_gainmap_generator = executable('make-avif-gainmap', 'support/make_avif_gainmap.c',

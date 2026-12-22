@@ -617,6 +617,68 @@ private void verify_hdr_preparation_limit () {
     queued.clear ();
 }
 
+/** Verifies selection cancellation, timeout, retained pixels and subsequent slot reuse. */
+private async void verify_selection_deadline (ImageView view) throws Error {
+    yield view.load_bytes_async (response_case (67));
+    assert (view.info.image_count == 2 && view.info.image_index == 0 && !view.playing);
+    var ready = view.source_texture_for_test ();
+    var ready_info = view.info;
+    var caller = new Cancellable ();
+    var thread = new Thread<void*> ("selection-cancel", () => {
+        Thread.usleep (250000);
+        caller.cancel ();
+        return null;
+    });
+    try {
+        try {
+            yield view.select_image_async (1, caller);
+            assert_not_reached ();
+        } catch (IOError.CANCELLED error) {
+            assert (view.info == ready_info && view.source_texture_for_test () == ready &&
+                    view.load_state == LoadState.READY && !view.playing);
+        }
+    } finally {
+        thread.join ();
+    }
+    assert (view.running_selection_for_test () == null &&
+            ImageView.active_preparations_for_test () == 0);
+
+    // Forward a late caller cancellation from the private token's deadline signal.
+    // The already-recorded deadline must retain its classification.
+    var late_caller = new Cancellable ();
+    bool finished = false;
+    bool timed_out = false;
+    int64 started = get_monotonic_time ();
+    view.select_image_async.begin (1, late_caller, (source, result) => {
+        try {
+            view.select_image_async.end (result);
+        } catch (ImageError.TIMED_OUT error) {
+            timed_out = true;
+        } catch (Error error) {
+            assert_not_reached ();
+        }
+        finished = true;
+    });
+    var running = view.running_selection_for_test ();
+    assert (running != null);
+    ulong observer = running.connect ((source) => { late_caller.cancel (); });
+    int64 deadline = started + 30 * TimeSpan.SECOND;
+    while (!finished && get_monotonic_time () < deadline) {
+        MainContext.default ().iteration (false);
+        Thread.usleep (1000);
+    }
+    running.disconnect (observer);
+    assert (finished && timed_out && late_caller.is_cancelled () &&
+            get_monotonic_time () - started >= 19 * TimeSpan.SECOND);
+    assert (view.info == ready_info && view.source_texture_for_test () == ready &&
+            view.load_state == LoadState.READY && !view.playing);
+    assert (view.running_selection_for_test () == null &&
+            ImageView.active_preparations_for_test () == 0);
+    yield view.load_bytes_async (response_case (67));
+    assert (view.load_state == LoadState.READY && view.info.image_count == 2);
+    view.clear ();
+}
+
 /** Tests each invalid response and a stalled isolated worker's real deadline. */
 private async void verify_invalid_responses (ImageView view) throws Error {
     for (uint8 selector = 0; selector < 42; selector++) {
@@ -665,6 +727,22 @@ private async void verify_invalid_responses (ImageView view) throws Error {
         } catch (ImageError.INVALID_DATA error) {
             assert (view.load_state == LoadState.FAILED && view.info == null);
         }
+    }
+    // Check both bytes of RGBA16 alpha, including corruption after the first chunk.
+    foreach (uint8 selector in new uint8[] {60, 61, 62}) {
+        try {
+            yield view.load_bytes_async (response_case (selector));
+            assert_not_reached ();
+        } catch (ImageError.INVALID_DATA error) {
+            assert (view.load_state == LoadState.FAILED && view.info == null);
+        }
+    }
+    foreach (uint8 selector in new uint8[] {63, 64, 65, 66}) {
+        yield view.load_bytes_async (response_case (selector));
+        assert (view.info != null && view.info.height == 257 &&
+                view.info.bit_depth == (selector == 63 || selector == 65 ? 8 : 16) &&
+                view.info.has_alpha == (selector >= 65) && view.load_state == LoadState.READY);
+        view.clear ();
     }
     yield view.load_bytes_async (response_case (56));
     assert (view.info != null && view.info.width == 8192 && view.info.height == 4097 &&
@@ -721,13 +799,22 @@ private async void verify_invalid_responses (ImageView view) throws Error {
     yield verify_slow_stream_admission ();
     verify_hdr_preparation_limit ();
     int64 started = get_monotonic_time ();
+    var late_caller = new Cancellable ();
+    ulong observer = view.notify["load-state"].connect (() => {
+        if (view.load_state == LoadState.FAILED) {
+            late_caller.cancel ();
+        }
+    });
     try {
-        yield view.load_bytes_async (response_case (8));
+        yield view.load_bytes_async (response_case (8), late_caller);
         assert_not_reached ();
     } catch (ImageError.TIMED_OUT error) {
         int64 elapsed = get_monotonic_time () - started;
         assert (elapsed >= 19 * TimeSpan.SECOND && elapsed < 30 * TimeSpan.SECOND);
-        assert (view.load_state == LoadState.FAILED && view.info == null);
+        assert (view.load_state == LoadState.FAILED && view.info == null &&
+                late_caller.is_cancelled ());
+    } finally {
+        view.disconnect (observer);
     }
 }
 
@@ -1423,6 +1510,10 @@ private async void verify_loading (string root, string mode) throws Error {
         }
         if (mode == "invalid-response") {
             yield verify_invalid_responses (view);
+            return;
+        }
+        if (mode == "selection-deadline") {
+            yield verify_selection_deadline (view);
             return;
         }
         yield verify_input_allocation_failures (view);

@@ -1,3 +1,48 @@
+# Final Correctness Priority 1 qualification — 0.1.39
+
+This source update is based on GitHub commit
+`89a7a2b789006c338d7740a7b95114acc7cd99dd` and does not change the public
+API, codec catalog, sandbox or resource limits. It fixes reentrant playback
+ownership, selection cancellation/deadline classification and inconsistent
+opaque integer decoder responses. The final closure also prevents reentrant
+same-frame selections from being superseded and checks cancellation after
+playing notifications. See
+[Final Correctness Priority 1](final-correctness-priority1.md) for the
+implementation, corrective findings, SDK versions and matched measurements.
+
+The public GTask completion path was corrected after native regressions exposed
+late caller cancellation overriding an already recorded load or selection
+deadline. The package and installed API continue to expose the same 0.1.39
+contract. Qualification used the exact frozen catalog and LFS camera corpus
+and the full pinned HEIF/Ultra HDR SDK documented in [packaging](packaging.md).
+
+| Candidate check | Observed result |
+| --- | --- |
+| Source checks | 1,290/1,290 declarations documented, 56 core and 12 profiler regressions passed, 100 frozen cases and 37/37 format families verified. |
+| Native compilation | Clean debugoptimized build on Debian 13.5 using GCC/G++ 14.2.0, Vala 0.56.18, Meson 1.7.0, GTK 4.18.6 and GLib 2.84.4. |
+| Mandatory Meson suite | 28 passed, zero failures, skips, unexpected passes or timeouts. |
+| Foundation gate | Fresh installation, C/Vala/PyGObject consumers, GIR/typelib, exact exports, callable signatures, dependency metadata and SONAME passed. |
+| Strict format gate | 119 qualified cases, 138 independent numerical comparisons, 138 installed presentations, maximum SDR/HDR rendering, concurrent HDR admission and recovery, twelve pinned camera RAW fixtures, extended codecs and indexed sequences passed. |
+| Matched performance | 32 alternating Xvfb raster profiles, 8 actual Wayland profiles, and matched GIF and cancellation measurements passed. Median load-to-ready increases were at most 0.53% in Xvfb. Peak memory was comparable and heap attribution identified the same dominant Mesa/GTK allocation group. |
+| Debian package build | All 28 mandatory tests passed during `dpkg-buildpackage -us -uc -b`; the three 0.1.39 binary packages were constructed and installed successfully. The packaged multiarch public API and 138 installed presentations passed. |
+| Actual Wayland | Five required mapped viewing-interaction, ordinary loading, maximum SDR and large PQ/HLG fallback tests passed. No Wayland color-management protocol was advertised. Physical HDR scanout remains unverified. |
+
+### Strict qualification measurements
+
+| Workload | Observed elapsed time (ms) | Consumer peak RSS (KiB) |
+| --- | ---: | ---: |
+| Installed maximum 8192 × 8192 SDR raster | 1,204.1 | 1,308,884 |
+| Installed maximum 4096 × 4096 floating-point HDR raster | 1,483.0 | 1,000,540 |
+| Concurrent HDR admission and slot reuse | 861.276 | 212,216 |
+
+These are whole-process observations from the final strict gate. The matched
+performance measurements use the existing instrumented, non-installed consumer.
+The complete baseline/candidate timing and RSS/PSS medians, allocation trace
+findings, and evidence locations are recorded in
+[Final Correctness Priority 1](final-correctness-priority1.md#matched-performance-verification).
+
+Historical qualification results for the preceding commits follow below.
+
 # Viewing Priority 3 qualification closure
 
 Viewing Priority 3 passed native compilation, numerical regressions,
@@ -5,7 +50,7 @@ foundation and strict release qualification on Debian 13.5. The complete
 matched renderer performance investigation is recorded in
 [Viewing Priority 3](viewing-priority3.md). Version 0.1.39 was retained.
 
-| Current candidate check | Observed result |
+| Preceding candidate check | Observed result |
 | --- | --- |
 | Build and declaration documentation | Clean debugoptimized build, including the non-installed profiler. 1,255/1,255 declarations documented. |
 | Independent regressions | 56 core and 12 profiler tests passed, 100 frozen cases and 37/37 format families verified. |

@@ -48,6 +48,7 @@ REQUIRED_TESTS = (
     "ImageView viewing interactions",
     "ImageView sandbox failure is closed",
     "ImageView validates isolated worker response",
+    "ImageView selection cancellation and deadline",
     "HDR memory evidence regression",
 )
 
@@ -86,7 +87,8 @@ def verify_results(registration: list[dict], results: list[dict]) -> None:
                 "ImageView large HLG sandbox rendering",
                 "ImageView viewing interactions",
                 "ImageView sandbox failure is closed",
-                "ImageView validates isolated worker response"}
+                "ImageView validates isolated worker response",
+                "ImageView selection cancellation and deadline"}
                 else "unit"]
         for suite in suites:
             qualified = suite if ":" in suite else f"majoris-image:{suite}"

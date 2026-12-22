@@ -247,7 +247,9 @@ before allocating pixels. A fallible allocation provides exactly the validated
 payload size, never more than 256 MiB. The receiver reads into that allocation
 in pixel-aligned 1 MiB chunks, validates every float sample (finite IEEE values,
 straight alpha in [0, 1], opaque when no alpha is declared), and checks
-cancellation between chunks. It requires exact EOF and successful worker exit
+integer alpha bytes for full opacity when the header declares no alpha. These
+checks use the existing chunks without allocating a second image. Cancellation
+is checked between chunks. It requires exact EOF and successful worker exit
 before transferring ownership to immutable GBytes. Trailing bytes are rejected
 immediately; partial payloads never publish a texture. Negative finite RGB and
 HDR headroom remain valid.
@@ -262,7 +264,11 @@ suspends vector refresh and indexed advancement but does not cancel an initial l
 request has a 20-second cooperative deadline, including GIO reads; the decoder
 is forcibly stopped and reaped on cancellation or transport failure. The deadline
 only cancels the still-current, uncancelled request. A caller cancellation and
-deadline preserve the first recorded cause, even while cleanup is pending. A caller's
+deadline preserve the first recorded cause, even while cleanup is pending.
+The public load and selection methods use a private C bridge to create GLib
+tasks with automatic finish-time cancellation disabled. Vala owns the request
+processing and explicit classification, including notification reentrancy.
+A caller's
 custom input stream must honor GIO cancellation. File streams opened by the
 library are closed asynchronously; caller streams remain open. Async calls keep
 the widget alive through completion, so hosts with an unrooted widget that is no

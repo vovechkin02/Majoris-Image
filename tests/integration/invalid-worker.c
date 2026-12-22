@@ -126,6 +126,10 @@ write_oversized_response(void)
     if (!write_header(1, 1, 0, 0, 8, 8, 76)) {
         return 0;
     }
+    // Emit an opaque declared pixel before the trailing bytes.
+    if (fwrite("\xff\xff\xff\xff", 1, 4, stdout) != 4) {
+        return 0;
+    }
     for (size_t index = 0; index < 4096; index++) {
         if (fwrite(block, 1, sizeof block, stdout) != sizeof block) {
             return 0;
@@ -165,7 +169,54 @@ write_chunked_float(uint32_t width, uint32_t height, int invalid)
 }
 
 /**
+ * Streams integer pixels across a 1 MiB boundary, optionally corrupting one
+ * alpha byte of the final pixel. A zero bad_byte leaves the payload opaque.
+ */
+static int
+write_integer_alpha(uint32_t depth, uint32_t alpha, size_t bad_byte)
+{
+    unsigned char row[4096];
+    memset(row, 255, sizeof row);
+    uint32_t width = depth == 8 ? 1024 : 512;
+    if (!write_header(width, 257, alpha, 0, depth, depth, 76)) {
+        return 0;
+    }
+    for (size_t index = 0; index < 257; index++) {
+        if (index == 256 && bad_byte) {
+            row[sizeof row - bad_byte] = 0;
+        }
+        if (fwrite(row, 1, sizeof row, stdout) != sizeof row) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/** Emits a two-page TIFF response or stalls when the second page is requested. */
+static int
+write_stalled_selection(int argc, char **argv)
+{
+    if (argc != 3 || strcmp(argv[1], "--image-index")) {
+        return 0;
+    }
+    if (!strcmp(argv[2], "1")) {
+        sleep(60);
+        return 0;
+    }
+    if (strcmp(argv[2], "default") && strcmp(argv[2], "0")) {
+        return 0;
+    }
+    const unsigned char sequence[16] = {2, [12] = 1};
+    const unsigned char pixel[4] = {32, 64, 128, 255};
+    return write_header(1, 1, 0, 2, 8, 8, 60) &&
+        fwrite(sequence, 1, sizeof sequence, stdout) == sizeof sequence &&
+        fwrite(pixel, 1, sizeof pixel, stdout) == sizeof pixel;
+}
+
+/**
  * main:
+ * @argc: Number of worker command-line arguments.
+ * @argv: Worker arguments, including an optional presentation index.
  *
  * Emits a selected malformed protocol response or stalls after reading input.
  * The ninth input byte selects the case after the PNG detection signature.
@@ -174,7 +225,7 @@ write_chunked_float(uint32_t width, uint32_t height, int invalid)
  * Returns: Zero after writing the selected response, otherwise nonzero.
  */
 int
-main(void)
+main(int argc, char **argv)
 {
     if (!check_isolation()) {
         return 1;
@@ -212,7 +263,7 @@ main(void)
             success = write_header(1, 1, 0, 0, 8, 8, 76) && fwrite("abc", 1, 3, stdout) == 3;
             break;
         case 6:
-            success = write_header(1, 1, 0, 0, 8, 8, 76) && fwrite("abcde", 1, 5, stdout) == 5;
+            success = write_header(1, 1, 0, 0, 8, 8, 76) && fwrite("abc\xff" "e", 1, 5, stdout) == 5;
             break;
         case 7:
             success = write_oversized_response();
@@ -418,6 +469,24 @@ main(void)
         case 59:
             // PPM cannot exceed the ordinary limit within the encoded byte budget.
             success = write_color_header(4097, 4096, 0, 17, 8, 8, 0, 1, 13, 76);
+            break;
+        case 60:
+            success = write_integer_alpha(8, 0, 1);
+            break;
+        case 61:
+        case 62:
+            success = write_integer_alpha(16, 0, input[8] == 61 ? 1 : 2);
+            break;
+        case 63:
+        case 64:
+            success = write_integer_alpha(input[8] == 63 ? 8 : 16, 0, 0);
+            break;
+        case 65:
+        case 66:
+            success = write_integer_alpha(input[8] == 65 ? 8 : 16, 1, 1);
+            break;
+        case 67:
+            success = write_stalled_selection(argc, argv);
             break;
         case 49:
             // A large float PNG remains outside the host's payload policy.

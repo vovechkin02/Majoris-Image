@@ -191,7 +191,13 @@ to 100 ms before the next display deadline. A prepared frame is not presented
 early; decoding latency may still extend the displayed duration. No realtime/video timing guarantee is made. Finite
 animations stop at the last frame. A canceled wrap does not consume a play.
 Manual selection preserves view rotation and
-fit/manual zoom mode, subject to the selected image's bounds. Clearing, loading
+fit/manual zoom mode, subject to the selected image's bounds. A newer playback
+or selection action issued synchronously by a playing-property observer
+supersedes the interrupted manual selection, including a selection of the
+already displayed frame. Caller cancellation is checked after notifications
+even when no decode is needed. Selection cancellation and deadline errors use
+the same first-cause policy as initial loads; failed selections retain the last
+good image. Clearing, loading
 another source, detaching or disposal cancels obsolete selections. The widget
 retains encoded bytes only for multi-image sources and vectors, not a cache of
 decoded frames. Host applications own playback and selection controls.

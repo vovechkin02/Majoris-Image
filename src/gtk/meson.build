@@ -20,6 +20,7 @@ image_sources = files(
   '../core/image-loader.vala',
   '../core/input-memory.c',
   'image-view.vala',
+  'request-task.c',
   'texture-color.c',
   'tone-map.c',
   'output-feedback.c',

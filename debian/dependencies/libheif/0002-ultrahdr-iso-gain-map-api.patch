@@ -1,0 +1,258 @@
+Adapt the libultrahdr 2.0.2 ISO 21496-1 gain-map API to libheif 1.23.6.
+Based on upstream libheif PR 1503 as distributed in libultrahdr 2.0.2;
+uses the current libheif bounded item and property APIs and retains the
+upstream API contracts used by the HEIF/AVIF reconstruction paths.
+Upstream library and this adaptation use the library LGPL-3.0-or-later license.
+
+--- a/libheif/api/libheif/heif_image_handle.h
++++ b/libheif/api/libheif/heif_image_handle.h
+@@ -21,6 +21,8 @@
+ #ifndef LIBHEIF_HEIF_IMAGE_HANDLE_H
+ #define LIBHEIF_HEIF_IMAGE_HANDLE_H
+
++#include "heif_color.h"
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+@@ -189,6 +191,19 @@
+                                                      uint32_t component_idx,
+                                                      const char* content_id);
+
++// ISO 21496-1 gain-map API used by libultrahdr (upstream PR 1503).
++LIBHEIF_API
++heif_error heif_image_handle_get_gain_map_image_handle(
++    const heif_image_handle* handle, heif_image_handle** gain_map_handle);
++LIBHEIF_API
++size_t heif_image_handle_get_gain_map_metadata_size(const heif_image_handle* handle);
++LIBHEIF_API
++heif_error heif_image_handle_get_gain_map_metadata(const heif_image_handle* handle, void* out_data);
++
++LIBHEIF_API
++heif_error heif_image_handle_get_derived_image_nclx_color_profile(
++    const heif_image_handle* handle, heif_color_profile_nclx** out_data);
++
+ #ifdef __cplusplus
+ }
+ #endif
+--- a/libheif/api/libheif/heif_image_handle.cc
++++ b/libheif/api/libheif/heif_image_handle.cc
+@@ -352,3 +352,119 @@
+   }
+ #endif
+ }
++
++// Locate the ISO 21496-1 relationship through the current bounded item parser.
++static bool find_gain_map(const heif_image_handle* handle, heif_item_id& tone_map,
++                          heif_item_id& gain_map)
++{
++  if (!handle || handle->image->get_id() != handle->context->get_heif_file()->get_primary_image_ID()) {
++    return false;
++  }
++  auto file = handle->context->get_heif_file();
++  auto references = file->get_iref_box();
++  if (!references || !file->get_ftyp_box()->has_compatible_brand(fourcc("tmap"))) {
++    return false;
++  }
++  bool found = false;
++  for (auto item : file->get_item_IDs()) {
++    if (file->get_item_type_4cc(item) != fourcc("tmap")) {
++      continue;
++    }
++    auto images = references->get_references(item, fourcc("dimg"));
++    if (images.size() != 2 || images[0] != handle->image->get_id() ||
++        images[0] == images[1] || !handle->context->get_image(images[1], false)) {
++      continue;
++    }
++    if (found) {
++      return false;
++    }
++    found = true;
++    tone_map = item;
++    gain_map = images[1];
++  }
++  return found;
++}
++
++heif_error heif_image_handle_get_gain_map_image_handle(
++    const heif_image_handle* handle, heif_image_handle** gain_map_handle)
++{
++  if (!gain_map_handle) {
++    return heif_error_null_pointer_argument;
++  }
++  *gain_map_handle = nullptr;
++  return exception_guard([&]() -> heif_error {
++    heif_item_id tone_map, gain_map;
++    if (!find_gain_map(handle, tone_map, gain_map)) {
++      return {heif_error_Invalid_input, heif_suberror_Nonexisting_item_referenced,
++              "No unambiguous ISO gain-map image"};
++    }
++    auto gain = std::make_unique<heif_image_handle>();
++    gain->image = handle->context->get_image(gain_map, false);
++    gain->context = handle->context;
++    *gain_map_handle = gain.release();
++    return heif_error_success;
++  });
++}
++
++size_t heif_image_handle_get_gain_map_metadata_size(const heif_image_handle* handle)
++{
++  try {
++    heif_item_id tone_map, gain_map;
++    if (find_gain_map(handle, tone_map, gain_map)) {
++      auto metadata = handle->context->get_heif_file()->get_item_data(tone_map, nullptr);
++      if (metadata && metadata->size() > 1 && (*metadata)[0] == 0) {
++        return metadata->size() - 1;
++      }
++    }
++  } catch (...) {
++    // The upstream size API cannot return an error object.
++  }
++  return 0;
++}
++
++heif_error heif_image_handle_get_gain_map_metadata(const heif_image_handle* handle, void* out_data)
++{
++  if (!out_data) {
++    return heif_error_null_pointer_argument;
++  }
++  return exception_guard([&]() -> heif_error {
++    heif_item_id tone_map, gain_map;
++    if (!find_gain_map(handle, tone_map, gain_map)) {
++      return {heif_error_Invalid_input, heif_suberror_No_item_data, "No ISO gain-map metadata"};
++    }
++    auto metadata = handle->context->get_heif_file()->get_item_data(tone_map, nullptr);
++    if (!metadata) {
++      return metadata.error_struct(handle->context.get());
++    }
++    if (metadata->size() <= 1 || (*metadata)[0] != 0) {
++      return {heif_error_Invalid_input, heif_suberror_Unsupported_data_version,
++              "Invalid ISO gain-map metadata version"};
++    }
++    memcpy(out_data, metadata->data() + 1, metadata->size() - 1);
++    return heif_error_success;
++  });
++}
++
++heif_error heif_image_handle_get_derived_image_nclx_color_profile(
++    const heif_image_handle* handle, heif_color_profile_nclx** out_data)
++{
++  if (!out_data) {
++    return heif_error_null_pointer_argument;
++  }
++  *out_data = nullptr;
++  return exception_guard([&]() -> heif_error {
++    heif_item_id tone_map, gain_map;
++    if (find_gain_map(handle, tone_map, gain_map)) {
++      auto colr = handle->context->get_heif_file()->get_property_for_item<Box_colr>(tone_map);
++      if (colr) {
++        auto profile = std::dynamic_pointer_cast<const color_profile_nclx>(colr->get_color_profile());
++        if (profile) {
++          return profile->get_nclx_color_profile().get_nclx_color_profile(out_data)
++              .error_struct(handle->context.get());
++        }
++      }
++    }
++    return {heif_error_Color_profile_does_not_exist, heif_suberror_Unspecified,
++            "No derived ISO gain-map NCLX profile"};
++  });
++}
+--- a/libheif/api/libheif/heif_encoding.h
++++ b/libheif/api/libheif/heif_encoding.h
+@@ -423,6 +423,15 @@
+                                          const heif_encoder_descriptor** out_encoders,
+                                          int count);
+
++// ISO 21496-1 gain-map API used by libultrahdr (upstream PR 1503).
++LIBHEIF_API
++heif_error heif_context_encode_gain_map_image(
++    heif_context* ctx, const heif_image_handle* base_image_handle,
++    heif_encoder* encoder, const heif_image* gain_map_image,
++    const heif_encoding_options* input_options, const uint8_t* gain_map_metadata,
++    int gain_map_metadata_len, const heif_color_profile_nclx* derived_image_nclx,
++    heif_image_handle** out_image_handle);
++
+ #ifdef __cplusplus
+ }
+ #endif
+--- a/libheif/api/libheif/heif_encoding.cc
++++ b/libheif/api/libheif/heif_encoding.cc
+@@ -843,3 +843,78 @@
+ {
+   return heif_get_encoder_descriptors(format, name, out_encoder_descriptors, count);
+ }
++
++// Adapt the upstream PR 1503 writer to the current item and property APIs.
++heif_error heif_context_encode_gain_map_image(
++    heif_context* ctx, const heif_image_handle* base_image_handle,
++    heif_encoder* encoder, const heif_image* gain_map_image,
++    const heif_encoding_options* input_options, const uint8_t* gain_map_metadata,
++    int gain_map_metadata_len, const heif_color_profile_nclx* derived_image_nclx,
++    heif_image_handle** out_image_handle)
++{
++  if (!ctx || !base_image_handle || !encoder || !gain_map_image || !gain_map_metadata) {
++    return heif_error_null_pointer_argument;
++  }
++  if (gain_map_metadata_len <= 0) {
++    return error_invalid_parameter_value;
++  }
++  if (out_image_handle) {
++    *out_image_handle = nullptr;
++  }
++  return exception_guard([&]() -> heif_error {
++    heif_image_handle* encoded_gain = nullptr;
++    heif_error err = heif_context_encode_image(ctx, gain_map_image, encoder, input_options, &encoded_gain);
++    if (err.code != heif_error_Ok) {
++      return err;
++    }
++    std::unique_ptr<heif_image_handle> gain(encoded_gain);
++    auto file = ctx->context->get_heif_file();
++    auto base_id = base_image_handle->image->get_id();
++    auto gain_id = gain->image->get_id();
++    if (base_id != file->get_primary_image_ID()) {
++      return error_invalid_parameter_value;
++    }
++    file->get_infe_box(gain_id)->set_hidden_item(true);
++    std::vector<uint8_t> metadata(1, 0);
++    metadata.insert(metadata.end(), gain_map_metadata, gain_map_metadata + gain_map_metadata_len);
++    auto tone_map = file->add_infe(fourcc("tmap"), metadata.data(), metadata.size());
++    if (!tone_map) {
++      return tone_map.error_struct(ctx->context.get());
++    }
++    auto tmap_id = *tone_map;
++    auto infe = file->get_infe_box(tmap_id);
++    infe->set_item_name("GMap");
++    infe->set_hidden_item(false);
++
++    auto ispe = std::make_shared<Box_ispe>();
++    ispe->set_size(base_image_handle->image->get_ispe_width(), base_image_handle->image->get_ispe_height());
++    file->add_property(tmap_id, ispe, false);
++    auto pixi = std::make_shared<Box_pixi>();
++    pixi->add_channel_bits(10);
++    pixi->add_channel_bits(10);
++    pixi->add_channel_bits(10);
++    file->add_property(tmap_id, pixi, false);
++    if (derived_image_nclx) {
++      auto profile = std::make_shared<color_profile_nclx>();
++      profile->set_from_heif_color_profile_nclx(derived_image_nclx);
++      auto colr = std::make_shared<Box_colr>();
++      colr->set_color_profile(profile);
++      file->add_property(tmap_id, colr, false);
++    }
++    file->add_iref_reference(tmap_id, fourcc("dimg"), {base_id, gain_id});
++    auto group = std::make_shared<Box_EntityToGroup>();
++    group->set_short_type(fourcc("altr"));
++    auto group_id = file->get_unused_item_id();
++    if (!group_id) {
++      return group_id.error_struct(ctx->context.get());
++    }
++    group->set_group_id(*group_id);
++    group->set_item_ids({tmap_id, base_id});
++    file->add_entity_group_box(group);
++    file->get_ftyp_box()->add_compatible_brand(fourcc("tmap"));
++    if (out_image_handle) {
++      *out_image_handle = gain.release();
++    }
++    return heif_error_success;
++  });
++}

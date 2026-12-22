@@ -20,7 +20,7 @@ not a different widget or an alias GType. The Vala namespace and C identifiers
 remain unchanged. The build corrects the Vala 0.56 GIR writer's private-setter
 property flags; the runtime GObject properties are already read-only. It does
 not maintain a second handwritten GIR or change property mutation behavior.
-The linker export map explicitly lists the 40 allowed C symbols (38 required
+The linker export map explicitly lists the 44 allowed C symbols (42 required
 and two compiler-support symbols permitted when generated). New symbols with
 public type prefixes are not automatically exported. The installed qualification
 gate requires the public constructor, exact callable method and property-getter
@@ -104,6 +104,14 @@ When packaging libheif 1.23.6, apply the
 [libde265 plugin compatibility patch](../debian/dependencies/libheif/0001-honor-single-thread-budget-in-libde265.patch).
 It lets an explicit one-thread decode use the calling thread under the same
 limit. The Debian package remains `libheif-plugin-libde265`.
+For the full Ultra HDR 2.0.2 HEIF/AVIF build with libheif 1.23.6, also apply the
+[ISO gain-map API compatibility patch](../debian/dependencies/libheif/0002-ultrahdr-iso-gain-map-api.patch)
+to libheif and the
+[CMake compile-definition patch](../debian/dependencies/libultrahdr/0002-check-libheif-compile-definitions.patch)
+to libultrahdr. The former adapts the upstream Ultra HDR gain-map interface to
+libheif's current item APIs. The latter fixes the compile-time feature probe.
+Require a successful gain-map API probe and `UHDR_ENABLE_HEIF=ON` before
+installing the packages. The worker links one version of libheif.
 
 The owner must approve a project license, copyright notices and maintainer
 identity before any public distribution. `debian/copyright` and

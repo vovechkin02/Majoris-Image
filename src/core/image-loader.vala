@@ -386,6 +386,9 @@ namespace Majoris.Image {
                     }
                     if (storage_depth == 32) {
                         validate_float_samples (payload[offset:offset + length], alpha == 1);
+                    } else if (alpha == 0) {
+                        validate_opaque_integer_samples (payload[offset:offset + length],
+                                                         (int) bytes_per_pixel);
                     }
                     request.set_error_if_cancelled ();
                     offset += length;
@@ -405,6 +408,17 @@ namespace Majoris.Image {
                 return new DecodedImage (pixels, info, storage_depth, primaries, transfer, peak_nits);
             } finally {
                 free (memory);
+            }
+        }
+
+        /** Rejects transparent integer pixels when the source declares no alpha. */
+        private static void validate_opaque_integer_samples (uint8[] data, int stride)
+                                                             throws ImageError {
+            // Opaque RGBA16 has two 0xff alpha bytes in either native byte order.
+            for (int offset = stride - 1; offset < data.length; offset += stride) {
+                if (data[offset] != 255 || (stride == 8 && data[offset - 1] != 255)) {
+                    throw new ImageError.INVALID_DATA ("Invalid opaque integer decoder sample");
+                }
             }
         }
 

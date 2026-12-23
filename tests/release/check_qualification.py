@@ -50,6 +50,7 @@ REQUIRED_TESTS = (
     "ImageView validates isolated worker response",
     "ImageView selection cancellation and deadline",
     "HDR memory evidence regression",
+    "Sequence performance evidence regression",
 )
 
 

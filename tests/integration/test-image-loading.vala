@@ -1443,6 +1443,137 @@ private async void verify_precision (Gtk.Window window, ImageView view, string r
     }
 }
 
+/** Measures publication to mapped painting before checking a rendered center pixel. */
+private void record_sequence_sample (Gtk.Window window, ImageView view, int64 ready_us) {
+    assert (view.info != null && view.load_state == LoadState.READY);
+    var started = get_monotonic_time ();
+    var node = snapshot_view (view);
+    var paint_us = get_monotonic_time () - started;
+    assert (node != null);
+    var renderer = window.get_renderer ();
+    assert (renderer != null);
+    Graphene.Rect viewport = Graphene.Rect ();
+    viewport.init (0, 0, view.get_width (), view.get_height ());
+    var rendered = renderer.render_texture (node, viewport);
+    var downloader = new Gdk.TextureDownloader (rendered);
+    downloader.set_format (Gdk.MemoryFormat.R8G8B8A8);
+    size_t stride;
+    var pixels = downloader.download_bytes (out stride);
+    unowned uint8[]? data = pixels.get_data ();
+    assert (data != null);
+    size_t offset = (size_t) (rendered.get_height () / 2) * stride +
+        (size_t) (rendered.get_width () / 2) * 4;
+    assert (offset + 4 <= pixels.get_size ());
+    stdout.printf ("SEQUENCE %d %d %d %d %u %u %" + int64.FORMAT + " %" +
+                   int64.FORMAT + " %u %u %u %u\n",
+                   view.info.image_index, view.info.image_count, view.info.width,
+                   view.info.height, view.info.frame_duration_ms, view.info.play_count,
+                   ready_us, paint_us, (uint) data[offset], (uint) data[offset + 1],
+                   (uint) data[offset + 2], (uint) data[offset + 3]);
+}
+
+/** Reads one positive Linux process-memory observation in KiB. */
+private int64 sequence_rss (string key) throws Error {
+    string status;
+    FileUtils.get_contents ("/proc/self/status", out status);
+    foreach (var line in status.split ("\n")) {
+        if (line.has_prefix (key)) {
+            var value = int64.parse (line.substring (key.length).strip ().split (" ")[0]);
+            if (value > 0) {
+                return value;
+            }
+        }
+    }
+    throw new IOError.FAILED ("Sequence consumer memory observation unavailable");
+}
+
+/** Profiles manual traversal and bounded continuous playback across a wrap. */
+private async void verify_sequence_profile (Gtk.Window window, ImageView view,
+                                            string path) throws Error {
+    wait_for_mapping (view);
+    uint8[] encoded;
+    FileUtils.get_data (path, out encoded);
+    var pause_handler = view.notify["playing"].connect (() => {
+        if (view.playing) {
+            view.pause ();
+        }
+    });
+    var started = get_monotonic_time ();
+    try {
+        yield view.load_bytes_async (new Bytes.take ((owned) encoded));
+    } finally {
+        view.disconnect (pause_handler);
+    }
+    assert (view.info != null && !view.playing && view.info.image_index == 0);
+    record_sequence_sample (window, view, get_monotonic_time () - started);
+    int count = view.info.image_count;
+    int[] indices = {count / 2, count - 1, 0};
+    foreach (var index in indices) {
+        started = get_monotonic_time ();
+        yield view.select_image_async (index);
+        assert (view.info.image_index == index && !view.playing);
+        record_sequence_sample (window, view, get_monotonic_time () - started);
+    }
+    int64 observed_peak = 0;
+    if (view.info.is_animated) {
+        assert (count >= 32);
+        started = get_monotonic_time ();
+        yield view.select_image_async (count - 8);
+        record_sequence_sample (window, view, get_monotonic_time () - started);
+        int step = 0;
+        int painted_step = 0;
+        var clock = view.get_frame_clock ();
+        assert (clock != null);
+        observed_peak = sequence_rss ("VmRSS:");
+        stdout.printf ("SEQUENCE_MEMORY 0 %" + int64.FORMAT + "\n", observed_peak);
+        var advance_handler = view.notify["info"].connect (() => {
+            step++;
+            assert (view.info != null && view.info.image_index == (count - 8 + step) % count);
+            stdout.printf ("SEQUENCE_ADVANCE %d %d %" + int64.FORMAT + "\n",
+                           step, view.info.image_index, get_monotonic_time () - started);
+            if (step % 8 == 0) {
+                try {
+                    var rss = sequence_rss ("VmRSS:");
+                    if (rss > observed_peak) {
+                        observed_peak = rss;
+                    }
+                    stdout.printf ("SEQUENCE_MEMORY %d %" + int64.FORMAT + "\n", step, rss);
+                } catch (Error error) {
+                    stderr.printf ("%s\n", error.message);
+                    assert_not_reached ();
+                }
+            }
+            if (step == 32) {
+                view.pause ();
+            }
+        });
+        var paint_handler = clock.after_paint.connect (() => {
+            if (step > painted_step) {
+                painted_step = step;
+                stdout.printf ("SEQUENCE_PAINT %d %" + int64.FORMAT + "\n",
+                               step, get_monotonic_time () - started);
+            }
+        });
+        started = get_monotonic_time ();
+        view.play ();
+        var deadline = started + 180 * TimeSpan.SECOND;
+        while (step < 32 && view.playing && get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        view.disconnect (advance_handler);
+        view.pause ();
+        assert (step == 32);
+        record_sequence_sample (window, view, get_monotonic_time () - started);
+        clock.disconnect (paint_handler);
+        assert (painted_step == 32);
+    }
+    // Linux RSS accounting can fluctuate; retain every observed value as a peak floor.
+    var kernel_peak = sequence_rss ("VmHWM:");
+    var peak = observed_peak > kernel_peak ? observed_peak : kernel_peak;
+    stdout.printf ("SEQUENCE_RSS %" + int64.FORMAT + " kB\n", peak);
+}
+
 /** Exercises the installed or build-tree API, including real sandboxed loading. */
 private async void verify_loading (string root, string mode) throws Error {
     if (mode == "fallback-conversions") {
@@ -1456,6 +1587,10 @@ private async void verify_loading (string root, string mode) throws Error {
     window.child = view;
     window.present ();
     try {
+        if (mode == "sequence-profile") {
+            yield verify_sequence_profile (window, view, root);
+            return;
+        }
         if (mode == "maximum-raster") {
             yield verify_maximum_raster (window, view);
             return;

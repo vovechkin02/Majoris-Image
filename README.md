@@ -16,7 +16,7 @@ the full requested format inventory.
 | Public namespace | `Majoris.Image` (provisional 0.x API) |
 | Shared library | `libmajoris-image.so.0` (ABI major 0) |
 | License | Pending project-owner selection; see [LICENSE](LICENSE) |
-| Status | Final Correctness Priority 1 passed Debian 13 native compilation, all 28 mandatory tests, foundation and strict qualification, 119 qualified image cases with 138 independent comparisons and installed presentations, matched Xvfb/Wayland performance verification, and Debian binary packaging and installed API qualification. Physical HDR output and manual hardware input qualification remain unverified. See [qualification](docs/qualification.md). |
+| Status | Final Correctness Priority 2 passed native Debian 13 release compilation, all 29 mandatory tests, foundation and strict qualification, Debian packaging and installed API qualification. All nine [long-sequence workloads](docs/final-correctness-priority2.md) passed four rounds on both WSLg Wayland and Xvfb. Production code retains the qualified Priority 1 baseline. Physical HDR output and manual hardware input qualification remain unverified. See [qualification](docs/qualification.md). |
 
 ## Contents
 

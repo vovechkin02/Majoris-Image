@@ -1,3 +1,25 @@
+# Final Correctness Priority 2 qualification — 0.1.39
+
+The measurement closure retains the qualified production source from commit
+`02a862605daa0f128a71cad092c54a2eb4834f75`. The Debian 13 release build, all
+29 mandatory tests, all 1,330 declaration checks, 67 Python regressions and
+12 HDR profiler regressions passed. All 1,856 generated fixture oracle
+comparisons passed. Foundation, strict and installed-only qualification
+passed, including 119 qualified cases, 138 independent numerical comparisons,
+138 installed presentations and twelve pinned camera RAW fixtures. Debian
+binary construction and installation passed, including all 29 tests.
+
+Four rounds of nine sequence workloads passed on each of actual WSLg Wayland
+and Xvfb. Every automatic sequence completed 32 advances across wraparound
+with full mapped paint coverage. JPEG XL was the largest measured bottleneck
+(roughly 709–721 ms per worker selection in Wayland), followed by GIF and
+late AVIF traversal. The patterned APNG playback cadence also exceeded its
+minimum frame hold. The evidence does not justify a production change that
+preserves the current complete-stream validation and bounded isolated design.
+See [Priority 2 measurements](final-correctness-priority2.md#sequence-performance-results)
+for the full timing, CPU, RSS and mapped-paint inventory. Physical HDR scanout
+remains separately unverified.
+
 # Final Correctness Priority 1 qualification — 0.1.39
 
 This source update is based on GitHub commit

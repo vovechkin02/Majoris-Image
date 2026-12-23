@@ -24,7 +24,8 @@
 | ImageView large HDR sandbox rendering | integration | 24 MP PQ PNG16, native source color and samples, mapped SDR fallback pixels, simulated destination selection, cancellation during real fallback and positive timing/RSS evidence |
 | ImageView large HLG sandbox rendering | integration | Separate 24 MP HLG PNG16 process, native source color and samples, mapped SDR fallback pixels, simulated destination selection and positive timing/RSS evidence |
 | Indexed images and animation fidelity | unit | Frozen frame/page/representation pixels, timings, loops, APNG disposal and blending, texture offsets, mixed Netpbm, JPEG XL, and index bounds |
-| Worker resource and performance qualification | unit | Synthetic 24/30.72 MP DNG under AS/CPU caps, large integer stills and exact 256 MiB payload boundaries, reference ICC v2 and equivalent/nonmatching v4 profiles across eligible still codecs, colored AVIF RGBA8, HEIF 10-bit RGBA in 16-bit storage, and JPEG XL RGBA16 reference-ICC samples, conflicting PQ/HLG with ICC, asymmetric 48 MP JPEG and PNG samples, color-state and sample fidelity, ordinary and RAW limits, APNG latency and malformed-input probes |
+| Worker resource and performance qualification | unit | Synthetic 24/30.72 MP DNG under AS/CPU caps, large integer stills and exact 256 MiB payload boundaries, reference ICC v2 and equivalent/nonmatching v4 profiles across eligible still codecs, colored AVIF RGBA8, HEIF 10-bit RGBA in 16-bit storage, and JPEG XL RGBA16 reference-ICC samples, conflicting PQ/HLG with ICC, asymmetric 48 MP JPEG and PNG samples, color-state and sample fidelity, ordinary and RAW limits, APNG latency, long APNG/GIF/WebP/TIFF indexed fidelity and malformed-input probes |
+| Sequence performance evidence regression | unit | Complete worker header and pixel checks, positive resource metrics, native meter input-size isolation, ordered wraparound, hold/completion timing and paint/memory evidence consistency |
 | SVG raster resolution and limits | unit | Native SVG/SVGZ sampling density, intrinsic CSS viewport, invalid arguments, nonvector and resource-limit rejection |
 | ImageView viewing interactions | integration | Mapped fit, actual size, anchored scroll and drag controller signals, keyboard, view rotation, clipping, child resize, HDR/SDR transform parity, SVG/SVGZ refresh and supersession, reentrant playback and same-frame selection superseding manual selection, cancellation from a playing notification, real manual frame transition |
 | ImageView sandbox failure is closed | integration | Missing worker fails without fallback |
@@ -52,6 +53,15 @@ The standalone worker test uses controlled checked-in fixtures; the widget
 never invokes the decoder without bubblewrap. Native integration runs require a
 working graphical session or Xvfb plus sandbox support. Missing namespaces
 fail the sandboxed loading tests, rather than becoming a passing skip.
+
+## Long-sequence performance
+
+See [Final Correctness Priority 2](final-correctness-priority2.md) for the
+opt-in matched worker and mapped GTK sequence profiler, extended AVIF/JPEG XL
+and larger APNG/TIFF workloads, bounded automatic wraparound, worker resource
+observations and target measurement status. The Sequence performance evidence
+regression adds a mandatory test name; no additional runtime dependencies
+are introduced.
 
 ## Frozen corpus
 

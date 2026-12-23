@@ -15,13 +15,14 @@ from pathlib import Path
 from PIL import Image, ImageCms, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'support'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "performance"))
+from profile_sequences import LIMITS, fixtures as sequence_fixtures, run_worker as profile_sequence_worker
 from raw_fixture import make_dng
 from test_texture_worker import dds, ktx2_one_level
 
 
 # These mirror the private production address-space and CPU limits. File output
 # is used only by this native test harness; the real sandbox uses pipes.
-LIMITS = ['/usr/bin/prlimit', '--as=805306368:805306368', '--cpu=5:5', '--']
 ENVIRONMENT = {**os.environ, 'OMP_NUM_THREADS': '1', 'RAYON_NUM_THREADS': '1'}
 
 
@@ -614,6 +615,14 @@ def verify_animation_cost(worker):
               f'{statistics.median(measurements):.1f} ms including pipe transfer')
 
 
+def verify_long_sequences(worker):
+    """Require exact first, middle, late and backward indexed sequence results."""
+    for case in sequence_fixtures():
+        for index in (0, case.count // 2, case.count - 1, 0):
+            metrics = profile_sequence_worker(worker, case, index)
+            print(f"PASS {case.name} index {index}/{case.count}: {metrics}")
+
+
 def verify_mutations(worker, root):
     """Check fixed malformed probes across small frozen inputs without a fuzzer."""
     catalog = json.loads((root / 'catalog.json').read_text())['cases']
@@ -646,6 +655,7 @@ def main():
     verify_remaining_integer_stills(worker.resolve())
     verify_large_texture_surfaces(worker.resolve())
     verify_animation_cost(worker.resolve())
+    verify_long_sequences(worker.resolve())
     verify_mutations(worker.resolve(), root)
 
 

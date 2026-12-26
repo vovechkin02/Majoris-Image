@@ -61,7 +61,11 @@ opt-in matched worker and mapped GTK sequence profiler, extended AVIF/JPEG XL
 and larger APNG/TIFF workloads, bounded automatic wraparound, worker resource
 observations and target measurement status. The Sequence performance evidence
 regression adds a mandatory test name; no additional runtime dependencies
-are introduced.
+are introduced. See [Sequence Optimization Priority 1](sequence-optimization-priority1.md)
+for the validated JPEG XL selection regression, lossy and dependent crops,
+internal reference frames, custom ICC and integer HDR/alpha, malformed tails,
+command-sensitive request routing, and matched full-load versus repeat-selection
+profiling with `--candidate-validated-jxl`.
 
 ## Frozen corpus
 

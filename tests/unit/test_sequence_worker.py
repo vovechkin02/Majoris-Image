@@ -36,6 +36,69 @@ def decode(worker, source, index, status=0):
     return header, pixels
 
 
+def validated_jxl(worker, source, index, count, status=0):
+    """Exercise the private selection path only after a complete initial decode."""
+    result = subprocess.run([str(worker), '--validated-jxl-index', str(index), str(count)],
+                            input=source, capture_output=True, timeout=15)
+    assert result.returncode == status, (index, count, result.returncode, result.stderr)
+    if status:
+        assert not result.stdout
+        return None, None
+    return struct.unpack('<19I', result.stdout[:76]), result.stdout[76:]
+
+
+def jxl_selections(worker, root, generator):
+    """Validate independent and dependent indexed output, metadata and request bounds."""
+    for mode in (None, '--dependent', '--hdr-alpha', '--lossy', '--lossy-dependent',
+                 '--reference', '--icc', '--icc-alpha', '--long'):
+        source = subprocess.check_output([str(generator)] + ([mode] if mode else []),
+                                         timeout=60)
+        initial, _ = decode(worker, source, 'default')
+        count = 128 if mode == '--long' else 2 if mode == '--reference' else 3
+        assert initial[15] == count
+        for index in (0, count // 2, count - 1, 0):
+            expected = decode(worker, source, index)
+            assert validated_jxl(worker, source, index, count) == expected
+            assert expected[0][15:] == (
+                count, index, 40 if mode == '--long' else
+                100 * (index + (2 if mode == '--reference' else 1)),
+                0 if mode == '--long' else 2)
+            if mode in ('--dependent', '--reference'):
+                red, green, blue = (bytes((255, 0, 0, 255)), bytes((0, 255, 0, 255)),
+                                    bytes((0, 0, 255, 255)))
+                pixels = (red * 6, green + red * 5, green + blue + red * 4)
+                assert expected[1] == pixels[index + (1 if mode == '--reference' else 0)]
+            if mode == '--hdr-alpha':
+                assert expected[0][:9] == (3, 2, 1, 11, 16, 16, 1, 9, 16)
+                assert expected[0][13] == 10000000
+                rgba = struct.unpack('=24H', expected[1])
+                assert rgba[:4] == (12000 + index * 8000, 23456, 34567,
+                                    10000 + index * 15000)
+            if mode in ('--icc', '--icc-alpha'):
+                # The deliberately nonstandard profile must use float linear RGB,
+                # not the ordinary encoded-RGB path. Compare alpha independently.
+                assert expected[0][:9] == (
+                    3, 2, int(mode == '--icc-alpha'), 11,
+                    16 if mode == '--icc-alpha' else 8, 32, 0, 1, 8)
+                rgba = struct.unpack('=24f', expected[1])
+                alpha = (10000 + index * 15000) / 65535 if mode == '--icc-alpha' else 1
+                assert all(math.isclose(value, alpha, abs_tol=1e-6)
+                           for value in rgba[3::4])
+        # Even a first-frame request for a new source must reject a malformed tail.
+        decode(worker, source[:-1], 'default', 3)
+        decode(worker, source[:-1], 0, 3)
+        print(f'PASS JPEG XL validated selection fidelity {mode or "tiny"}')
+    for index, count in (('default', 3), (-1, 3), (0, 1), (3, 3), (0, 4097),
+                         (0, '999999999999999999'), (0, '')):
+        validated_jxl(worker, source, index, count, 3)
+    for name in ('jxl-lossless.jxl', 'png-icc.png'):
+        validated_jxl(worker, (root / 'images' / name).read_bytes(), 0, 3, 3)
+    # A trusted count cannot fabricate a missing selected output.
+    source = subprocess.check_output([str(generator)], timeout=15)
+    validated_jxl(worker, source, 3, 4, 3)
+    print('PASS private JPEG XL index/count/type bounds')
+
+
 def frozen(worker, root):
     """Compare all frozen independent selection references without replacing them."""
     for case in json.loads((root / 'catalog.json').read_text())['cases']:
@@ -56,6 +119,8 @@ def frozen(worker, root):
             oracle = (root / ref['artifact']['path']).read_bytes()
             compare_pixels(pixels, oracle, ref['layout'], ref['max_error'],
                            ref['mean_error'])
+            if case['id'] == 'jxl-animation':
+                assert validated_jxl(worker, data, index, count) == (header, pixels)
             print(f'PASS {case["id"]} selection {index}')
         header, pixels = decode(worker, data, 'default')
         assert header[15] == count
@@ -328,6 +393,7 @@ def main():
         print(f'PASS lossless JPEG XL animation frame {index}')
     decode(worker, source, 3, 3)
     print('PASS JPEG XL index bounds')
+    jxl_selections(worker, root, generator)
 
 
 if __name__ == '__main__':

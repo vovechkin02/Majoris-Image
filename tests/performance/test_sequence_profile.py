@@ -53,6 +53,19 @@ class SequenceProfileTests(unittest.TestCase):
         header[2], header[3], header[13] = 0, 11, 2550000
         validate_worker(HEADER.pack(*header) + self.pixels, 0, case)
 
+    def test_validated_jxl_request(self):
+        """Use the count-bearing command only for explicitly validated JPEG XL bytes."""
+        case = replace(self.case, format_id=11)
+        header = self.header.copy()
+        header[2], header[3], header[13] = 0, 11, 2550000
+        response = SimpleNamespace(stdout=HEADER.pack(*header) + self.pixels)
+        with patch('profile_sequences.subprocess.run', return_value=response) as run:
+            run_worker(Path('/worker'), case, 0, validated_jxl=True)
+            self.assertEqual(run.call_args.args[0], LIMITS + [
+                '/worker', '--validated-jxl-index', '0', '128'])
+        with self.assertRaises(ValueError):
+            run_worker(Path('/worker'), self.case, 0, validated_jxl=True)
+
     def test_worker_header_fields(self):
         """Reject a discrepancy in each individual private protocol field."""
         for offset in range(len(self.header)):

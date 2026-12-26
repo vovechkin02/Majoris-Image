@@ -445,8 +445,18 @@ Priority 11 uses one on-demand indexed request across animation and independent
 still collections. PNG frame rectangles reuse the existing PNG reader, then
 apply source/over and disposal to one canvas. GIF streams its frames, retaining
 only the canvas and bounded restore state. WebP uses its animation decoder;
-AVIF and JPEG XL use codec frame APIs. JPEG XL retains the selected output and
-one reusable scratch buffer while counting frames. TIFF selects a directory,
+AVIF and JPEG XL use codec frame APIs. Initial and ordinary indexed JPEG XL
+requests retain the selected output and one reusable scratch buffer while
+validating and counting all displayed frames. Only an already validated,
+retained immutable JPEG XL animation source may use the private count-bearing
+indexed request. libjxl skips earlier displayed frame output while resolving
+required dependencies, and the worker stops after the selected coalesced
+frame. The count is bounded but trusted from initial displayed-frame decoding,
+not independently recounted per optimized selection. This does not extend the
+ordinary libjxl acceptance boundary to arbitrary trailing bytes. The source and
+metadata are published together; replacing or clearing the image discards that
+validation. Each selection still uses a new isolated
+worker and the same pixel/color/resource checks. TIFF selects a directory,
 HEIF selects a top-level item (not auxiliary gain-map items), and icon and
 texture readers reuse their existing representation decoders. Netpbm decodes
 and discards other bounded images. No decoded-frame cache or new codec library

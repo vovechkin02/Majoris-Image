@@ -648,7 +648,12 @@ namespace Majoris.Image {
             });
             deadline.attach (MainContext.ref_thread_default ());
             try {
-                var result = yield prepare_image_async (source, request, 0, 0, index);
+                // The initial load validated the complete sequence. The same immutable
+                // retained Bytes is used for every selection until replacement or clear.
+                int validated_jxl_count = previous_info.format == ImageFormat.JXL &&
+                    previous_info.is_animated ? previous_info.image_count : 0;
+                var result = yield prepare_image_async (source, request, 0, 0, index,
+                    null, null, validated_jxl_count);
                 request.set_error_if_cancelled ();
                 bool netpbm = previous_info.format >= ImageFormat.PBM &&
                     previous_info.format <= ImageFormat.PAM && result.info.format >= ImageFormat.PBM &&
@@ -847,7 +852,8 @@ namespace Majoris.Image {
         /** Shares admission, input acquisition, decoding and fallback across presentation paths. */
         private static async PreparedImage prepare_image_async (Bytes? source, Cancellable request,
             int render_width = 0, int render_height = 0, int image_index = -1,
-            File? file = null, InputStream? stream = null) throws Error {
+            File? file = null, InputStream? stream = null,
+            int validated_jxl_count = 0) throws Error {
             // Take ownership in the same coroutine that releases the slot.
             // A cancellable async handoff can discard a successful admission.
             while (true) {
@@ -894,7 +900,7 @@ namespace Majoris.Image {
                 }
 #endif
                 var result = yield ImageLoader.decode_async (encoded, request, render_width,
-                    render_height, image_index);
+                    render_height, image_index, validated_jxl_count);
                 // A still raster no longer needs its acquired encoded bytes during
                 // potentially large texture and fallback allocations.
                 Bytes? retained_source = null;

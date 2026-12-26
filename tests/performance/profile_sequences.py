@@ -162,9 +162,13 @@ def validate_worker(data, index, case):
         raise ValueError(f'Incorrect worker pixels at index {index}')
 
 
-def run_worker(worker, case, index, meter=None):
+def run_worker(worker, case, index, meter=None, validated_jxl=False):
     """Verify a direct worker or profile it through the lightweight native meter."""
     command = LIMITS + [str(worker), '--image-index', str(index)]
+    if validated_jxl:
+        if case.format_id != 11:
+            raise ValueError('Validated selection is private to JPEG XL')
+        command = LIMITS + [str(worker), '--validated-jxl-index', str(index), str(case.count)]
     environment = {**os.environ, 'OMP_NUM_THREADS': '1', 'RAYON_NUM_THREADS': '1'}
     if meter is None:
         # Ordinary correctness tests need no separate measurement process.
@@ -314,10 +318,19 @@ def profile(args, cases):
             evidence = dict(source_sha256=sha256(path), encoded_bytes=len(case.source),
                             count=case.count, width=case.width, height=case.height,
                             indices=indices, raw={label: [] for label, _, _ in variants})
+            evidence['worker_request'] = {
+                label: ['full'] + [
+                    'validated-jxl' if label == 'candidate' and case.format_id == 11 and
+                    args.candidate_validated_jxl else 'full' for _ in indices[1:]]
+                for label, _, _ in variants}
             for iteration in range(args.rounds):
                 ordered = variants if iteration % 2 == 0 else list(reversed(variants))
                 for label, worker, view in ordered:
-                    samples = [run_worker(worker, case, index, args.worker_meter) for index in indices]
+                    # First request verifies every frame before using the exact same bytes
+                    # for the candidate's private indexed path.
+                    samples = [run_worker(worker, case, index, args.worker_meter,
+                                          mode == 'validated-jxl')
+                               for index, mode in zip(indices, evidence['worker_request'][label])]
                     evidence['raw'][label].append(dict(
                         worker=samples, view=run_view(view, worker, path, case) if view else None))
             evidence['worker_median'] = {
@@ -352,6 +365,8 @@ def main():
     for variant in ('baseline', 'candidate'):
         parser.add_argument(f'--{variant}-worker', type=lambda p: Path(p).resolve())
         parser.add_argument(f'--{variant}-view', type=lambda p: Path(p).resolve())
+    parser.add_argument('--candidate-validated-jxl', action='store_true',
+                        help='measure validated candidate JPEG XL selections after full load')
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
@@ -365,6 +380,8 @@ def main():
         parser.error('baseline view requires baseline worker')
     if args.baseline_worker and bool(args.baseline_view) != bool(args.candidate_view):
         parser.error('matched comparisons require both views or neither')
+    if args.candidate_validated_jxl and (not args.extended or not args.jxl_generator):
+        parser.error('validated JPEG XL profiling requires extended fixtures and generator')
     if args.output.exists():
         parser.error('output already exists; use a fresh report path')
     profile(args, cases)

@@ -1,3 +1,22 @@
+# Sequence Optimization Priority 1 qualification — 0.1.39
+
+The JPEG XL indexed selection closure passed native Debian 13 release
+compilation and 29/29 mandatory tests. The sandboxed routing regression and
+ordinary-versus-validated JPEG XL comparisons passed. Foundation, strict
+release, Debian packaging, the installed API test and installed-only strict
+qualification passed. The strict gate covered 119 cases, 138 independent
+comparisons, 138 installed presentations, all 37 format families and twelve
+pinned camera RAW assets.
+
+Four matched rounds of all nine workloads passed on both actual WSLg Wayland
+and Xvfb against `6c53d10018cbd18283af60c77f1b11a0a8511fb9`. JPEG XL repeat
+worker requests improved from roughly 704–712 ms to 21 ms, while the median
+mapped frame interval improved from about 724 ms to 40.8 ms on both displays.
+All observed automatic publications were painted. Initial validation was
+preserved and unrelated workloads showed no material regression. See
+[Sequence Optimization Priority 1](sequence-optimization-priority1.md) for
+the measured timing, CPU and memory data and the physical HDR limitation.
+
 # Final Correctness Priority 2 qualification — 0.1.39
 
 The measurement closure retains the qualified production source from commit

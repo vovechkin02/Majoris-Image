@@ -16,7 +16,7 @@ the full requested format inventory.
 | Public namespace | `Majoris.Image` (provisional 0.x API) |
 | Shared library | `libmajoris-image.so.0` (ABI major 0) |
 | License | Pending project-owner selection; see [LICENSE](LICENSE) |
-| Status | Final Correctness Priority 2 passed native Debian 13 release compilation, all 29 mandatory tests, foundation and strict qualification, Debian packaging and installed API qualification. All nine [long-sequence workloads](docs/final-correctness-priority2.md) passed four rounds on both WSLg Wayland and Xvfb. Production code retains the qualified Priority 1 baseline. Physical HDR output and manual hardware input qualification remain unverified. See [qualification](docs/qualification.md). |
+| Status | Sequence Optimization Priority 1 passed native Debian 13 release compilation, all 29 mandatory tests, foundation, strict and installed-only qualification, and Debian packaging. All nine matched sequence workloads passed on WSLg Wayland and Xvfb. JPEG XL mapped playback reached a 40.8 ms median frame interval on both displays. See [JPEG XL optimization](docs/sequence-optimization-priority1.md) and [qualification](docs/qualification.md). Physical HDR output remains unverified. |
 
 ## Contents
 
@@ -108,7 +108,10 @@ multi-presentation sources retain the ordinary policy. Priority 11 adds indexed 
 animations, TIFF pages, HEIF items, ICO/ICNS representations, Netpbm streams
 and DDS/KTX/KTX2 subresources. Playback prepares at most one next frame shortly
 before its presentation deadline, never presents it early, and suspends while
-unmapped. Priority 12 also skips irrelevant APNG canvas history at independent
+unmapped. Initial JPEG XL loads validate all displayed frames; subsequent indexed
+requests on the same retained immutable bytes skip irrelevant frame output and
+stop after producing the selected coalesced presentation. New sources always
+undergo ordinary displayed-frame decoding before validation can be reused. Priority 12 also skips irrelevant APNG canvas history at independent
 SOURCE frames. HDR fallback conversion uses bounded strips and a single
 image-wide highlight peak. At most two input/decode/fallback preparations run at
 once per process; queued file and stream requests do not acquire encoded data

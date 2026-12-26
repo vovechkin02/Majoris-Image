@@ -1967,6 +1967,11 @@ static int
 decode(const unsigned char *data, size_t size, Image *image,
        uint32_t render_width, uint32_t render_height)
 {
+    const int jxl = (size >= 2 && data[0] == 0xff && data[1] == 0x0a) ||
+        (size >= 12 && !memcmp(data, "\0\0\0\x0cJXL \r\n\x87\n", 12));
+    if (image->validated_jxl_count && !jxl) {
+        return STATUS_INVALID;
+    }
     if (size >= 8 && png_sig_cmp(data, 0, 8) == 0) {
         image->format = FORMAT_PNG;
         for (size_t offset = 8; size - offset >= 12;) {
@@ -2061,8 +2066,7 @@ decode(const unsigned char *data, size_t size, Image *image,
         image->format = FORMAT_HEIF;
         return decode_heif(data, size, image);
     }
-    if ((size >= 2 && data[0] == 0xff && data[1] == 0x0a) ||
-        (size >= 12 && !memcmp(data, "\0\0\0\x0cJXL \r\n\x87\n", 12))) {
+    if (jxl) {
         image->format = FORMAT_JXL;
         return decode_jxl(data, size, image);
     }
@@ -2202,21 +2206,26 @@ write_image(const Image *image, int indexed)
         fflush(stdout) == 0 ? 0 : STATUS_INVALID;
 }
 
-/** Parses a nonzero decimal render side without overflow or signs. */
+/** Parses an unsigned decimal value within the supplied bound, without overflow. */
 static int
-parse_render_side(const char *text, uint32_t *value)
+parse_bounded_decimal(const char *text, uint32_t maximum, uint32_t *value)
 {
     *value = 0;
     if (!*text) {
         return 0;
     }
     for (; *text; text++) {
-        if (*text < '0' || *text > '9' || *value > MAX_DIMENSION / 10) {
+        if (*text < '0' || *text > '9') {
             return 0;
         }
-        *value = *value * 10 + (unsigned int)(*text - '0');
+        unsigned int digit = (unsigned int)(*text - '0');
+        if (*value > maximum / 10 ||
+            (*value == maximum / 10 && digit > maximum % 10)) {
+            return 0;
+        }
+        *value = *value * 10 + digit;
     }
-    return *value > 0 && *value <= MAX_DIMENSION;
+    return 1;
 }
 
 /** Reads one bounded input, dispatches the codec and emits only successful results. */
@@ -2224,28 +2233,23 @@ int
 main(int argc, char **argv)
 {
     uint32_t render_width = 0, render_height = 0;
-    int indexed = argc == 3 && !strcmp(argv[1], "--image-index");
-    uint32_t requested = DEFAULT_IMAGE;
+    int validated_jxl = argc == 4 && !strcmp(argv[1], "--validated-jxl-index");
+    int indexed = validated_jxl || (argc == 3 && !strcmp(argv[1], "--image-index"));
+    uint32_t requested = DEFAULT_IMAGE, validated_jxl_count = 0;
     if (indexed) {
-        if (strcmp(argv[2], "default")) {
-            if (!*argv[2]) {
-                return STATUS_INVALID;
-            }
-            requested = 0;
-            for (const char *digit = argv[2]; *digit; digit++) {
-                if (*digit < '0' || *digit > '9' || requested >= MAX_IMAGES) {
-                    return STATUS_INVALID;
-                }
-                requested = requested * 10 + (unsigned int)(*digit - '0');
-            }
-            if (requested >= MAX_IMAGES) {
-                return STATUS_INVALID;
-            }
+        if (strcmp(argv[2], "default") &&
+            !parse_bounded_decimal(argv[2], MAX_IMAGES - 1, &requested)) {
+            return STATUS_INVALID;
+        }
+        if (validated_jxl && (!parse_bounded_decimal(argv[3], MAX_IMAGES, &validated_jxl_count) ||
+            validated_jxl_count < 2 || requested >= validated_jxl_count)) {
+            return STATUS_INVALID;
         }
     } else if (argc != 1) {
         if (argc != 4 || strcmp(argv[1], "--vector-size") ||
-            !parse_render_side(argv[2], &render_width) ||
-            !parse_render_side(argv[3], &render_height)) {
+            !parse_bounded_decimal(argv[2], MAX_DIMENSION, &render_width) ||
+            !parse_bounded_decimal(argv[3], MAX_DIMENSION, &render_height) ||
+            !render_width || !render_height) {
             return STATUS_INVALID;
         }
         int dimension_status = check_dimensions(render_width, render_height);
@@ -2259,10 +2263,11 @@ main(int argc, char **argv)
     if (status) {
         return status;
     }
-    Image image = {.requested = requested, .count = 1, .plays = 1};
+    Image image = {.requested = requested, .validated_jxl_count = validated_jxl_count,
+                   .count = 1, .plays = 1};
     // The larger input allowance is reserved for recognized camera negatives.
     if (size > MAX_ENCODED_BYTES) {
-        status = render_width ? STATUS_LIMIT : decode_raw(input, size, &image);
+        status = render_width || validated_jxl ? STATUS_LIMIT : decode_raw(input, size, &image);
         if (status == STATUS_UNSUPPORTED && image.format != FORMAT_RAW) {
             status = STATUS_LIMIT;
         }

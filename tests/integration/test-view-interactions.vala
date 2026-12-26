@@ -576,6 +576,39 @@ private async void verify_reentrant_selection (ImageView view) throws Error {
     }
 }
 
+/** Validates JPEG XL selection reuse and rejection when the immutable source changes. */
+private async void verify_jxl_selection (ImageView view, string fixture_root) throws Error {
+    uint8[] data;
+    FileUtils.get_data (Path.build_filename (fixture_root, "..", "fixtures-qualified",
+        "images", "jxl-animation.jxl"), out data);
+    var source = new Bytes.take ((owned) data);
+    yield view.load_bytes_async (source);
+    view.pause ();
+    assert (view.info.format == ImageFormat.JXL && view.info.is_animated &&
+            view.info.image_count == 3 && view.info.image_index == 0);
+    var initial = view.source_texture_for_test ();
+    yield view.select_image_async (2);
+    assert (view.info.image_count == 3 && view.info.image_index == 2 &&
+            view.info.frame_duration_ms == 300 && view.source_texture_for_test () != initial);
+    yield view.select_image_async (1);
+    assert (view.info.image_index == 1 && view.info.frame_duration_ms == 200);
+    yield view.select_image_async (0);
+    assert (view.info.image_index == 0 && view.info.frame_duration_ms == 100);
+    // A new, truncated source must undergo full validation despite a prior valid load.
+    try {
+        yield view.load_bytes_async (new Bytes.from_bytes (source, 0, source.get_size () - 1));
+        assert_not_reached ();
+    } catch (ImageError.INVALID_DATA error) {
+        assert (view.load_state == LoadState.FAILED && view.info == null);
+    }
+    yield view.load_bytes_async (source);
+    view.pause ();
+    yield view.select_image_async (2);
+    assert (view.load_state == LoadState.READY && view.info.image_index == 2);
+    view.clear ();
+    assert (view.info == null && view.load_state == LoadState.EMPTY);
+}
+
 /** Verifies manual selection, playback, failure retention and cancellation on clear. */
 private async void verify_sequence_view (ImageView view, string fixture_root) throws Error {
     var file = File.new_for_path (Path.build_filename (fixture_root, "images", "tiff-pages.tiff"));
@@ -752,6 +785,7 @@ private async void verify_interactions (string fixture_root) throws Error {
         yield verify_hdr_view (view, fixture_root);
         stdout.printf ("Checking image sequences\n");
         yield verify_sequence_view (view, fixture_root);
+        yield verify_jxl_selection (view, fixture_root);
         stdout.printf ("Checking vector disposal\n");
         yield verify_vector_disposal (host, view, fixture_root);
     } finally {

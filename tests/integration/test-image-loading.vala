@@ -617,6 +617,33 @@ private void verify_hdr_preparation_limit () {
     queued.clear ();
 }
 
+/** Exercises the ordinary load and validated selection routing inside the sandbox. */
+private async void verify_indexed_request_routing (ImageView view) throws Error {
+    // The isolated test worker accepts only the correct command and count for
+    // each source. Replacing JPEG XL with a different count or TIFF must reset
+    // the validation context; clearing and reloading must also use a full load.
+    foreach (uint8 selector in new uint8[] {68, 69, 70, 68}) {
+        yield view.load_bytes_async (response_case (selector));
+        view.pause ();
+        int count = selector == 68 ? 3 : 2;
+        assert (view.load_state == LoadState.READY && view.info.image_index == 0 &&
+            view.info.image_count == count &&
+            view.info.format == (selector == 70 ? ImageFormat.TIFF : ImageFormat.JXL));
+        yield view.select_image_async (count - 1);
+        assert (view.load_state == LoadState.READY && view.info.image_index == count - 1 &&
+            view.info.image_count == count);
+        yield view.select_image_async (0);
+        assert (view.info.image_index == 0 && view.info.image_count == count);
+    }
+    view.clear ();
+    yield view.load_bytes_async (response_case (69));
+    view.pause ();
+    assert (view.info.image_count == 2 && view.info.image_index == 0);
+    yield view.select_image_async (1);
+    assert (view.info.image_count == 2 && view.info.image_index == 1);
+    view.clear ();
+}
+
 /** Verifies selection cancellation, timeout, retained pixels and subsequent slot reuse. */
 private async void verify_selection_deadline (ImageView view) throws Error {
     yield view.load_bytes_async (response_case (67));
@@ -1649,6 +1676,7 @@ private async void verify_loading (string root, string mode) throws Error {
         }
         if (mode == "selection-deadline") {
             yield verify_selection_deadline (view);
+            yield verify_indexed_request_routing (view);
             return;
         }
         yield verify_input_allocation_failures (view);

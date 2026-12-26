@@ -163,7 +163,7 @@ test('SDR fallback numerical fidelity', python,
 
 # Independent test-only encoder for indexed JPEG XL animation fidelity.
 jxl_animation_generator = executable('make-jxl-animation', 'support/make_jxl_animation.c',
-  dependencies: jxl_dep)
+  dependencies: [jxl_dep, lcms_dep])
 test('Indexed images and animation fidelity', python,
   args: isolated_runner + [python.full_path()] + files('unit/test_sequence_worker.py') +
     [decode_worker, fixture_root, jxl_animation_generator],

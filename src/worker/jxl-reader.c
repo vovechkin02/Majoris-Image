@@ -62,12 +62,26 @@ decode_jxl(const unsigned char *data, size_t size, Image *image)
     JxlPixelFormat layout = {4, JXL_TYPE_UINT8, JXL_NATIVE_ENDIAN, 0};
     uint32_t count = 0, delay = 0;
     uint32_t target = image->requested == DEFAULT_IMAGE ? 0 : image->requested;
+    // Ordinary requests validate every frame. Only the host's retained, previously
+    // validated immutable source can use this private indexed path.
+    const uint32_t validated_count = image->validated_jxl_count;
+    if (validated_count) {
+        if (validated_count < 2 || validated_count > MAX_IMAGES ||
+            image->requested >= validated_count) {
+            goto done;
+        }
+        JxlDecoderSkipFrames(decoder, target);
+        count = target;
+    }
     int color_ready = 0;
     int use_icc = 0;
     for (;;) {
         JxlDecoderStatus event = JxlDecoderProcessInput(decoder);
         if (event == JXL_DEC_BASIC_INFO) {
             if (JxlDecoderGetBasicInfo(decoder, &info) != JXL_DEC_SUCCESS) {
+                break;
+            }
+            if (validated_count && !info.have_animation) {
                 break;
             }
             if (!isfinite(info.intensity_target) || !isfinite(info.min_nits) ||
@@ -179,17 +193,28 @@ decode_jxl(const unsigned char *data, size_t size, Image *image)
                 image->duration = delay;
             }
             count++;
-        } else if (event == JXL_DEC_SUCCESS) {
-            status = select_image(image, count, 0);
-            if (!status && info.have_animation) {
-                image->plays = info.animation.num_loops;
+            if (validated_count) {
+                count = validated_count;
+                status = 0;
+                break;
             }
-            if (status == 0 && use_icc) {
-                status = apply_icc(image, profile, profile_length, info.num_color_channels);
+        } else if (event == JXL_DEC_SUCCESS) {
+            // An optimized request must actually produce its selected frame.
+            if (!validated_count) {
+                status = 0;
             }
             break;
         } else {
             break;
+        }
+    }
+    if (status == 0) {
+        status = select_image(image, count, 0);
+        if (!status && info.have_animation) {
+            image->plays = info.animation.num_loops;
+        }
+        if (!status && use_icc) {
+            status = apply_icc(image, profile, profile_length, info.num_color_channels);
         }
     }
 done:

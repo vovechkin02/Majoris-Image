@@ -107,6 +107,8 @@ typedef struct Image {
     uint32_t requested;
     /** Nonzero only for an indexed JPEG XL request on an already validated immutable source. */
     uint32_t validated_jxl_count;
+    /** Nonzero only for an indexed GIF request on an already validated immutable source. */
+    uint32_t validated_gif_count;
     /** Number of selectable presentations, including animation frames. */
     uint32_t count;
     /** Selected zero-based presentation in encoded order. */

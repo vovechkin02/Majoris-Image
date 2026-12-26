@@ -162,13 +162,19 @@ def validate_worker(data, index, case):
         raise ValueError(f'Incorrect worker pixels at index {index}')
 
 
-def run_worker(worker, case, index, meter=None, validated_jxl=False):
+def run_worker(worker, case, index, meter=None, validated_jxl=False,
+               validated_gif=False):
     """Verify a direct worker or profile it through the lightweight native meter."""
     command = LIMITS + [str(worker), '--image-index', str(index)]
     if validated_jxl:
         if case.format_id != 11:
             raise ValueError('Validated selection is private to JPEG XL')
         command = LIMITS + [str(worker), '--validated-jxl-index', str(index), str(case.count)]
+    if validated_gif:
+        if validated_jxl or case.format_id != 4:
+            raise ValueError('Validated GIF selection requires GIF input only')
+        command = LIMITS + [str(worker), '--validated-gif-index',
+                            str(index), str(case.count)]
     environment = {**os.environ, 'OMP_NUM_THREADS': '1', 'RAYON_NUM_THREADS': '1'}
     if meter is None:
         # Ordinary correctness tests need no separate measurement process.
@@ -321,7 +327,9 @@ def profile(args, cases):
             evidence['worker_request'] = {
                 label: ['full'] + [
                     'validated-jxl' if label == 'candidate' and case.format_id == 11 and
-                    args.candidate_validated_jxl else 'full' for _ in indices[1:]]
+                    args.candidate_validated_jxl else
+                    'validated-gif' if label == 'candidate' and case.format_id == 4 and
+                    args.candidate_validated_gif else 'full' for _ in indices[1:]]
                 for label, _, _ in variants}
             for iteration in range(args.rounds):
                 ordered = variants if iteration % 2 == 0 else list(reversed(variants))
@@ -329,7 +337,8 @@ def profile(args, cases):
                     # First request verifies every frame before using the exact same bytes
                     # for the candidate's private indexed path.
                     samples = [run_worker(worker, case, index, args.worker_meter,
-                                          mode == 'validated-jxl')
+                                          mode == 'validated-jxl',
+                                          mode == 'validated-gif')
                                for index, mode in zip(indices, evidence['worker_request'][label])]
                     evidence['raw'][label].append(dict(
                         worker=samples, view=run_view(view, worker, path, case) if view else None))
@@ -367,6 +376,8 @@ def main():
         parser.add_argument(f'--{variant}-view', type=lambda p: Path(p).resolve())
     parser.add_argument('--candidate-validated-jxl', action='store_true',
                         help='measure validated candidate JPEG XL selections after full load')
+    parser.add_argument('--candidate-validated-gif', action='store_true',
+                        help='measure candidate GIF selections after full validation')
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()

@@ -36,10 +36,10 @@ def decode(worker, source, index, status=0):
     return header, pixels
 
 
-def validated_jxl(worker, source, index, count, status=0):
+def validated_selection(worker, source, index, count, status=0, codec='jxl'):
     """Exercise the private selection path only after a complete initial decode."""
-    result = subprocess.run([str(worker), '--validated-jxl-index', str(index), str(count)],
-                            input=source, capture_output=True, timeout=15)
+    command = [str(worker), f'--validated-{codec}-index', str(index), str(count)]
+    result = subprocess.run(command, input=source, capture_output=True, timeout=15)
     assert result.returncode == status, (index, count, result.returncode, result.stderr)
     if status:
         assert not result.stdout
@@ -58,7 +58,7 @@ def jxl_selections(worker, root, generator):
         assert initial[15] == count
         for index in (0, count // 2, count - 1, 0):
             expected = decode(worker, source, index)
-            assert validated_jxl(worker, source, index, count) == expected
+            assert validated_selection(worker, source, index, count) == expected
             assert expected[0][15:] == (
                 count, index, 40 if mode == '--long' else
                 100 * (index + (2 if mode == '--reference' else 1)),
@@ -90,12 +90,12 @@ def jxl_selections(worker, root, generator):
         print(f'PASS JPEG XL validated selection fidelity {mode or "tiny"}')
     for index, count in (('default', 3), (-1, 3), (0, 1), (3, 3), (0, 4097),
                          (0, '999999999999999999'), (0, '')):
-        validated_jxl(worker, source, index, count, 3)
+        validated_selection(worker, source, index, count, 3)
     for name in ('jxl-lossless.jxl', 'png-icc.png'):
-        validated_jxl(worker, (root / 'images' / name).read_bytes(), 0, 3, 3)
+        validated_selection(worker, (root / 'images' / name).read_bytes(), 0, 3, 3)
     # A trusted count cannot fabricate a missing selected output.
     source = subprocess.check_output([str(generator)], timeout=15)
-    validated_jxl(worker, source, 3, 4, 3)
+    validated_selection(worker, source, 3, 4, 3)
     print('PASS private JPEG XL index/count/type bounds')
 
 
@@ -119,8 +119,10 @@ def frozen(worker, root):
             oracle = (root / ref['artifact']['path']).read_bytes()
             compare_pixels(pixels, oracle, ref['layout'], ref['max_error'],
                            ref['mean_error'])
-            if case['id'] == 'jxl-animation':
-                assert validated_jxl(worker, data, index, count) == (header, pixels)
+            if case['id'] == 'jxl-animation' or case['format'] == 'GIF':
+                codec = 'gif' if case['format'] == 'GIF' else 'jxl'
+                assert validated_selection(worker, data, index, count,
+                                           codec=codec) == (header, pixels)
             print(f'PASS {case["id"]} selection {index}')
         header, pixels = decode(worker, data, 'default')
         assert header[15] == count
@@ -129,6 +131,97 @@ def frozen(worker, root):
                        ref['layout'], ref['max_error'], ref['mean_error'])
         decode(worker, data, count, 3)
         print(f'PASS {case["id"]} default and index bounds')
+
+
+def gif_selections(worker, root):
+    """Check GIF restart, disposal, transparency, loop metadata and frame limits."""
+    # Four-entry global palette, two columns and four rows. Clear codes keep the
+    # independently encoded LZW stream at a fixed three-bit code width.
+    prefix = b'GIF89a' + struct.pack('<HHBBB', 2, 4, 0x81, 0, 0)
+    prefix += bytes((0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255))
+    source = prefix
+
+    def frame(x, width, disposal, transparent, pixels, interlaced=False):
+        """Encode a frame with a fixed-width LZW stream."""
+        codes = [code for pixel in pixels for code in (4, pixel)] + [5]
+        packed = sum(code << (3 * i) for i, code in enumerate(codes))
+        data = packed.to_bytes((3 * len(codes) + 7) // 8, 'little')
+        return (b'\x21\xf9\x04' + bytes((disposal * 4 + int(transparent), 4, 0, 0, 0)) +
+                b'\x2c' +
+                struct.pack('<HHHHB', x, 0, width, 4, 0x40 if interlaced else 0) +
+                bytes((2, len(data))) + data + b'\0')
+
+    source += frame(0, 2, 1, True, [0, 1] * 4)
+    source += frame(0, 2, 3, False, [2] * 8)
+    source += frame(1, 1, 1, False, [3] * 4)
+    source += frame(0, 2, 2, False, [1] * 8)
+    source += frame(1, 1, 1, True, [0, 1, 2, 3])
+    source += frame(0, 2, 1, False, [1, 2, 3, 1, 2, 3, 1, 2], True)
+    source += frame(0, 2, 1, True, [0, 3] * 4)
+    # The loop extension deliberately follows the final frame.
+    source += b'\x21\xff\x0bNETSCAPE2.0\x03\x01\x02\x00\x00\x3b'
+    initial, _ = decode(worker, source, 'default')
+    assert initial[15:] == (7, 0, 40, 3)
+    for index in (0, 1, 2, 3, 4, 5, 6, 0):
+        expected = decode(worker, source, index)
+        assert expected[0][15:] == (7, index, 40, 3)
+        assert validated_selection(worker, source, index, 7, codec='gif') == expected
+    for index, count in (('default', 7), (-1, 7), (0, 1), (7, 7),
+                         (0, 4097), (0, 8), (0, 6), (0, '999999999999999')):
+        validated_selection(worker, source, index, count, 3, codec='gif')
+    decode(worker, source[:-1], 'default', 3)
+    decode(worker, source[:-1], 0, 3)
+    # A structurally present but invalid compressed tail must also fail a full load.
+    malformed = source[:-1] + b'\x2c' + struct.pack('<HHHHB', 0, 0, 2, 4, 0)
+    malformed += b'\x02\x01\x3c\x00\x3b'
+    decode(worker, malformed, 'default', 3)
+    decode(worker, malformed, 0, 3)
+    validated_selection(worker, source[:-1], 0, 7, 3, codec='gif')
+    validated_selection(worker, (root / 'images' / 'png-icc.png').read_bytes(),
+                        0, 7, 3, codec='gif')
+    print('PASS GIF validated restart, dependency, interlace, late loops and bounds')
+
+    # No later frame replaces the whole canvas: selection must replay history.
+    frames = [frame(0, 2, 1, False, [1] * 8)]
+    rgba = (bytes(4), bytes((255, 0, 0, 255)), bytes((0, 255, 0, 255)),
+            bytes((0, 0, 255, 255)))
+    columns = [1, 1]
+    oracle = [rgba[1] * 8]
+    for index in range(1, 128):
+        column, color = index % 2, index % 3 + 1
+        frames.append(frame(column, 1, 1, False, [color] * 4))
+        columns[column] = color
+        oracle.append((rgba[columns[0]] + rgba[columns[1]]) * 4)
+    source = prefix + b''.join(frames) + b'\x3b'
+    initial, pixels = decode(worker, source, 'default')
+    assert initial[15:] == (128, 0, 40, 1) and pixels == oracle[0]
+    for index in (0, 64, 127, 0):
+        expected = decode(worker, source, index)
+        assert expected[0][15:] == (128, index, 40, 1)
+        assert expected[1] == oracle[index]
+        assert validated_selection(worker, source, index, 128,
+                                   codec='gif') == expected
+    print('PASS GIF long dependent replay and analytical pixels')
+
+    # Exercise the exact frame limit without a large decoded canvas.
+    repeated = frame(0, 2, 1, True, [0, 1] * 4)
+    source = prefix + repeated * 4096 + b'\x3b'
+    initial, pixels = decode(worker, source, 'default')
+    expected_pixels = (rgba[0] + rgba[1]) * 4
+    assert initial[15:] == (4096, 0, 40, 1) and pixels == expected_pixels
+    for index in (0, 2048, 4095, 0):
+        expected = decode(worker, source, index)
+        assert expected[0][15:] == (4096, index, 40, 1)
+        assert expected[1] == expected_pixels
+        assert validated_selection(worker, source, index, 4096,
+                                   codec='gif') == expected
+    excess = prefix + repeated * 4097 + b'\x3b'
+    decode(worker, excess, 'default', 4)
+    decode(worker, excess, 0, 4)
+    validated_selection(worker, excess, 0, 4096, 4, codec='gif')
+    # A still GIF cannot use the private animation path.
+    validated_selection(worker, prefix + repeated + b'\x3b', 0, 2, 3, codec='gif')
+    print('PASS GIF exact frame limit, excess count and still rejection')
 
 
 def chunk(kind, data):
@@ -379,6 +472,7 @@ def main():
     frozen(worker, root)
     if '--frozen-only' in sys.argv[4:]:
         return
+    gif_selections(worker, root)
     apng(worker)
     apng_restart(worker)
     apng_color(worker, root)

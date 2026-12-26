@@ -620,15 +620,16 @@ private void verify_hdr_preparation_limit () {
 /** Exercises the ordinary load and validated selection routing inside the sandbox. */
 private async void verify_indexed_request_routing (ImageView view) throws Error {
     // The isolated test worker accepts only the correct command and count for
-    // each source. Replacing JPEG XL with a different count or TIFF must reset
+    // each source. Replacing JPEG XL with a different count, GIF or TIFF must reset
     // the validation context; clearing and reloading must also use a full load.
-    foreach (uint8 selector in new uint8[] {68, 69, 70, 68}) {
+    foreach (uint8 selector in new uint8[] {68, 69, 71, 70, 68}) {
         yield view.load_bytes_async (response_case (selector));
         view.pause ();
         int count = selector == 68 ? 3 : 2;
         assert (view.load_state == LoadState.READY && view.info.image_index == 0 &&
             view.info.image_count == count &&
-            view.info.format == (selector == 70 ? ImageFormat.TIFF : ImageFormat.JXL));
+            view.info.format == (selector == 70 ? ImageFormat.TIFF :
+                selector == 71 ? ImageFormat.GIF : ImageFormat.JXL));
         yield view.select_image_async (count - 1);
         assert (view.load_state == LoadState.READY && view.info.image_index == count - 1 &&
             view.info.image_count == count);

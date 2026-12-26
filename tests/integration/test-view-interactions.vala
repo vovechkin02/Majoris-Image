@@ -720,6 +720,26 @@ private async void verify_sequence_view (ImageView view, string fixture_root) th
     view.disconnect (observer);
     assert (!view.playing && view.info.image_index == 2 && wraps == 2);
 
+    // Replacing validated GIF bytes with a truncated source must fail the full load.
+    uint8[] gif_data;
+    FileUtils.get_data (Path.build_filename (fixture_root, "images", "gif-disposal.gif"),
+        out gif_data);
+    var gif_source = new Bytes.take ((owned) gif_data);
+    try {
+        yield view.load_bytes_async (
+            new Bytes.from_bytes (gif_source, 0, gif_source.get_size () - 1));
+        assert_not_reached ();
+    } catch (ImageError.INVALID_DATA error) {
+        assert (view.load_state == LoadState.FAILED && view.info == null && !view.playing &&
+                view.source_texture_for_test () == null);
+    }
+    yield view.load_bytes_async (gif_source);
+    view.pause ();
+    assert (view.info.format == ImageFormat.GIF && view.info.image_count == 3 &&
+            view.info.image_index == 0);
+    yield view.select_image_async (2);
+    assert (view.load_state == LoadState.READY && view.info.image_index == 2);
+
     // A real worker-start failure must preserve the selected texture and metadata.
     var ready = view.source_texture_for_test ();
     var ready_info = view.info;

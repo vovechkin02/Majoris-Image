@@ -1,3 +1,21 @@
+# Sequence Optimization Priority 2 qualification — 0.1.39
+
+The GIF closure passed the Debian 13 release build, all 29 native tests, the
+foundation and strict release gates, Debian packaging, installed-only
+foundation and strict verification, and the installed API autopkgtest in a
+machine-isolated Debian guest. Strict qualification covered 119 cases across
+37 format families, 138 independent comparisons and 138 installed
+presentations, including twelve pinned camera RAW files.
+
+Against baseline `b8d1be4372f729142405ef3cd201f73de863bc84`, both matched
+display runs passed all nine workloads. GIF repeat worker selection improved
+3.7–4.7×. The median mapped GIF interval fell from 74.7 to 41.3 ms on
+Wayland and from 73.5 to 41.4 ms on Xvfb. JPEG XL held at approximately
+41 ms on both displays. See
+[Sequence Optimization Priority 2](sequence-optimization-priority2.md)
+for the exact candidate identity, results, evidence and physical HDR
+limitation.
+
 # Sequence Optimization Priority 1 qualification — 0.1.39
 
 The JPEG XL indexed selection closure passed native Debian 13 release

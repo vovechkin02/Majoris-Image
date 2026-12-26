@@ -16,7 +16,7 @@ the full requested format inventory.
 | Public namespace | `Majoris.Image` (provisional 0.x API) |
 | Shared library | `libmajoris-image.so.0` (ABI major 0) |
 | License | Pending project-owner selection; see [LICENSE](LICENSE) |
-| Status | Sequence Optimization Priority 1 passed native Debian 13 release compilation, all 29 mandatory tests, foundation, strict and installed-only qualification, and Debian packaging. All nine matched sequence workloads passed on WSLg Wayland and Xvfb. JPEG XL mapped playback reached a 40.8 ms median frame interval on both displays. See [JPEG XL optimization](docs/sequence-optimization-priority1.md) and [qualification](docs/qualification.md). Physical HDR output remains unverified. |
+| Status | Sequence Optimization Priority 2 passed native Debian 13 release compilation, all 29 mandatory tests, the foundation and strict gates, Debian packaging, installed-only qualification and the machine-isolated installed API autopkgtest. GIF mapped playback reached 41.3 ms on WSLg Wayland and 41.4 ms on Xvfb, with JPEG XL retaining its Priority 1 cadence. See [GIF optimization](docs/sequence-optimization-priority2.md), [JPEG XL optimization](docs/sequence-optimization-priority1.md) and [qualification](docs/qualification.md). Physical HDR scanout remains unverified. |
 
 ## Contents
 
@@ -110,7 +110,9 @@ and DDS/KTX/KTX2 subresources. Playback prepares at most one next frame shortly
 before its presentation deadline, never presents it early, and suspends while
 unmapped. Initial JPEG XL loads validate all displayed frames; subsequent indexed
 requests on the same retained immutable bytes skip irrelevant frame output and
-stop after producing the selected coalesced presentation. New sources always
+stop after producing the selected coalesced presentation. Validated GIF selections
+skip compressed frames before the latest safe opaque full-canvas restart and
+stop after the selected frame. New sources always
 undergo ordinary displayed-frame decoding before validation can be reused. Priority 12 also skips irrelevant APNG canvas history at independent
 SOURCE frames. HDR fallback conversion uses bounded strips and a single
 image-wide highlight peak. At most two input/decode/fallback preparations run at

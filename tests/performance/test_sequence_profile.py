@@ -66,6 +66,19 @@ class SequenceProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_worker(Path('/worker'), self.case, 0, validated_jxl=True)
 
+    def test_validated_gif_request(self):
+        """Use the GIF-specific count-bearing command for validated GIF only."""
+        case = replace(self.case, format_id=4)
+        header = self.header.copy()
+        header[2], header[3] = 0, 4
+        response = SimpleNamespace(stdout=HEADER.pack(*header) + self.pixels)
+        with patch('profile_sequences.subprocess.run', return_value=response) as run:
+            run_worker(Path('/worker'), case, 0, validated_gif=True)
+            self.assertEqual(run.call_args.args[0], LIMITS + [
+                '/worker', '--validated-gif-index', '0', '128'])
+        with self.assertRaises(ValueError):
+            run_worker(Path('/worker'), self.case, 0, validated_gif=True)
+
     def test_worker_header_fields(self):
         """Reject a discrepancy in each individual private protocol field."""
         for offset in range(len(self.header)):

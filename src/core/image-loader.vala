@@ -445,7 +445,8 @@ namespace Majoris.Image {
         /** Starts a mandatory restricted process, with no unrestricted fallback. */
 #endif
         private static Subprocess start_worker (int render_width, int render_height,
-                                                int image_index, int validated_jxl_count)
+                                                int image_index, int validated_count,
+                                                ImageFormat validated_format)
                                                 throws ImageError {
             string worker = WORKER_PATH;
 #if IMAGEVIEW_TEST
@@ -475,10 +476,11 @@ namespace Majoris.Image {
                 argv += "--vector-size";
                 argv += render_width.to_string ();
                 argv += render_height.to_string ();
-            } else if (validated_jxl_count > 0) {
-                argv += "--validated-jxl-index";
+            } else if (validated_count > 0) {
+                argv += validated_format == ImageFormat.GIF ?
+                    "--validated-gif-index" : "--validated-jxl-index";
                 argv += image_index.to_string ();
-                argv += validated_jxl_count.to_string ();
+                argv += validated_count.to_string ();
             } else {
                 argv += "--image-index";
                 argv += image_index < 0 ? "default" : image_index.to_string ();
@@ -517,7 +519,8 @@ namespace Majoris.Image {
                                                          int render_width = 0,
                                                          int render_height = 0,
                                                          int image_index = -1,
-                                                         int validated_jxl_count = 0) throws Error {
+                                                         int validated_count = 0,
+                                                         ImageFormat validated_format = ImageFormat.JXL) throws Error {
             request.set_error_if_cancelled ();
             if (input == null) {
                 throw new ImageError.INVALID_DATA ("No encoded image supplied");
@@ -532,7 +535,7 @@ namespace Majoris.Image {
             }
             bool indexed = render_width == 0 && render_height == 0;
             var process = start_worker (render_width, render_height, image_index,
-                validated_jxl_count);
+                validated_count, validated_format);
             ulong handler = request.connect ((source) => {
                 process.force_exit ();
             });

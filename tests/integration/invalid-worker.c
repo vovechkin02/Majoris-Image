@@ -217,18 +217,20 @@ write_stalled_selection(int argc, char **argv)
 static int
 write_routed_selection(int argc, char **argv, unsigned char selector)
 {
-    const int jxl = selector != 70;
+    const int jxl = selector == 68 || selector == 69;
+    const int gif = selector == 71;
     const unsigned char count = selector == 68 ? 3 : 2;
     const char *index = count == 3 ? "2" : "1";
     const char *count_arg = count == 3 ? "3" : "2";
     unsigned char selected = 0;
     if (argc == 3 && !strcmp(argv[1], "--image-index") && !strcmp(argv[2], "default")) {
         // Every newly loaded source must take the ordinary validation path.
-    } else if (jxl && argc == 4 && !strcmp(argv[1], "--validated-jxl-index") &&
+    } else if ((jxl || gif) && argc == 4 &&
+               !strcmp(argv[1], gif ? "--validated-gif-index" : "--validated-jxl-index") &&
                (!strcmp(argv[2], index) || !strcmp(argv[2], "0")) &&
                !strcmp(argv[3], count_arg)) {
         selected = !strcmp(argv[2], "0") ? 0 : count - 1;
-    } else if (!jxl && argc == 3 && !strcmp(argv[1], "--image-index") &&
+    } else if (!jxl && !gif && argc == 3 && !strcmp(argv[1], "--image-index") &&
                (!strcmp(argv[2], index) || !strcmp(argv[2], "0"))) {
         selected = !strcmp(argv[2], "0") ? 0 : count - 1;
     } else {
@@ -236,9 +238,9 @@ write_routed_selection(int argc, char **argv, unsigned char selector)
     }
     // Long hold prevents automatic advancement before the test pauses the view.
     const unsigned char sequence[16] = {count, [4] = selected,
-        [8] = jxl ? 0xd0 : 0, [9] = jxl ? 7 : 0, [12] = 1};
+        [8] = (jxl || gif) ? 0xd0 : 0, [9] = (jxl || gif) ? 7 : 0, [12] = 1};
     const unsigned char pixel[4] = {32, 64, 128, 255};
-    return write_header(1, 1, 0, jxl ? 11 : 2, 8, 8, 60) &&
+    return write_header(1, 1, 0, jxl ? 11 : gif ? 4 : 2, 8, 8, 60) &&
         fwrite(sequence, 1, sizeof sequence, stdout) == sizeof sequence &&
         fwrite(pixel, 1, sizeof pixel, stdout) == sizeof pixel;
 }
@@ -521,6 +523,7 @@ main(int argc, char **argv)
         case 68:
         case 69:
         case 70:
+        case 71:
             success = write_routed_selection(argc, argv, input[8]);
             break;
         case 49:

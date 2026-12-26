@@ -1181,9 +1181,27 @@ gif_background(Image *image, const GifFileType *gif, const GifImageDesc *frame, 
     }
 }
 
-/** Streams GIF frames, retaining only the selected canvas and optional restore buffer. */
+/** Skips compressed sub-blocks without expanding pixels on an already validated source. */
 static int
-decode_gif(const unsigned char *data, size_t size, Image *image)
+gif_skip_image(GifFileType *gif)
+{
+    int code_size;
+    GifByteType *block;
+    if (DGifGetCode(gif, &code_size, &block) == GIF_ERROR) {
+        return STATUS_INVALID;
+    }
+    while (block) {
+        if (DGifGetCodeNext(gif, &block) == GIF_ERROR) {
+            return STATUS_INVALID;
+        }
+    }
+    return 0;
+}
+
+/** Scans trusted metadata or streams GIF frames into the selected canvas. */
+static int
+gif_pass(const unsigned char *data, size_t size, Image *image,
+         int scan_only, uint32_t *restart, uint32_t *known_plays)
 {
     Input input = {data, size, 0};
     int error;
@@ -1193,7 +1211,9 @@ decode_gif(const unsigned char *data, size_t size, Image *image)
     }
     uint32_t count = 0;
     uint32_t target = image->requested == DEFAULT_IMAGE ? 0 : image->requested;
-    int status = check_raster_dimensions(gif->SWidth, gif->SHeight, target == 0);
+    uint32_t validated_count = image->validated_gif_count;
+    int status = check_raster_dimensions(gif->SWidth, gif->SHeight,
+                                         target == 0 && !validated_count);
     uint32_t delay = 0, plays = 1;
     int transparent = -1, disposal = 0, previous_disposal = 0, previous_alpha = 0;
     GifImageDesc previous = {0};
@@ -1254,7 +1274,22 @@ decode_gif(const unsigned char *data, size_t size, Image *image)
                 status = STATUS_INVALID;
                 break;
             }
-            if (count == 0) {
+            // An opaque full canvas replaces every previous pixel. Restore-to-previous
+            // frames are only restart points when they are the requested presentation.
+            if (scan_only && count <= target && transparent < 0 &&
+                (count == target || disposal != 3) && frame->Left == 0 && frame->Top == 0 &&
+                frame->Width == gif->SWidth && frame->Height == gif->SHeight) {
+                *restart = count;
+            }
+            if (scan_only || count < *restart) {
+                status = gif_skip_image(gif);
+                count++;
+                transparent = -1;
+                disposal = 0;
+                delay = 0;
+                continue;
+            }
+            if (count == *restart) {
                 status = allocate_image(image, gif->SWidth, gif->SHeight, 8, 8, transparent >= 0);
                 if (status) {
                     break;
@@ -1334,17 +1369,32 @@ decode_gif(const unsigned char *data, size_t size, Image *image)
             transparent = -1;
             disposal = 0;
             delay = 0;
+            if (validated_count && count > target) {
+                break;
+            }
         }
     }
-    if (!status) {
-        status = select_image(image, count, 0);
-        if (count > 1) {
+    if (!status && scan_only) {
+        status = count == validated_count ? 0 : STATUS_INVALID;
+        *known_plays = plays;
+    } else if (!status) {
+        if (validated_count) {
+            if (count != target + 1 || !image->pixels) {
+                status = STATUS_INVALID;
+            }
+            count = validated_count;
+            plays = *known_plays;
+        }
+        if (!status) {
+            status = select_image(image, count, 0);
+        }
+        if (!status && count > 1) {
             image->alpha = 0;
             for (size_t i = 3; i < bytes; i += 4) {
                 image->alpha |= image->pixels[i] != 255;
             }
             image->plays = plays;
-        } else {
+        } else if (!status) {
             image->duration = 0;
             for (size_t i = 3; i < bytes; i += 4) {
                 image->alpha |= image->pixels[i] != 255;
@@ -1355,6 +1405,20 @@ decode_gif(const unsigned char *data, size_t size, Image *image)
     free(saved);
     DGifCloseFile(gif, &error);
     return status;
+}
+
+/** Ordinary requests validate every LZW row; trusted requests replay only dependencies. */
+static int
+decode_gif(const unsigned char *data, size_t size, Image *image)
+{
+    uint32_t restart = 0, plays = 1;
+    if (image->validated_gif_count) {
+        int status = gif_pass(data, size, image, 1, &restart, &plays);
+        if (status) {
+            return status;
+        }
+    }
+    return gif_pass(data, size, image, 0, &restart, &plays);
 }
 
 /** Decodes the small QOI opcode set with exact bounds and end-marker verification. */
@@ -1969,7 +2033,8 @@ decode(const unsigned char *data, size_t size, Image *image,
 {
     const int jxl = (size >= 2 && data[0] == 0xff && data[1] == 0x0a) ||
         (size >= 12 && !memcmp(data, "\0\0\0\x0cJXL \r\n\x87\n", 12));
-    if (image->validated_jxl_count && !jxl) {
+    const int gif = size >= 6 && (!memcmp(data, "GIF87a", 6) || !memcmp(data, "GIF89a", 6));
+    if ((image->validated_jxl_count && !jxl) || (image->validated_gif_count && !gif)) {
         return STATUS_INVALID;
     }
     if (size >= 8 && png_sig_cmp(data, 0, 8) == 0) {
@@ -2008,7 +2073,7 @@ decode(const unsigned char *data, size_t size, Image *image,
         image->format = FORMAT_WEBP;
         return decode_webp(data, size, image);
     }
-    if (size >= 6 && (!memcmp(data, "GIF87a", 6) || !memcmp(data, "GIF89a", 6))) {
+    if (gif) {
         image->format = FORMAT_GIF;
         return decode_gif(data, size, image);
     }
@@ -2234,15 +2299,17 @@ main(int argc, char **argv)
 {
     uint32_t render_width = 0, render_height = 0;
     int validated_jxl = argc == 4 && !strcmp(argv[1], "--validated-jxl-index");
-    int indexed = validated_jxl || (argc == 3 && !strcmp(argv[1], "--image-index"));
-    uint32_t requested = DEFAULT_IMAGE, validated_jxl_count = 0;
+    int validated_gif = argc == 4 && !strcmp(argv[1], "--validated-gif-index");
+    int validated = validated_jxl || validated_gif;
+    int indexed = validated || (argc == 3 && !strcmp(argv[1], "--image-index"));
+    uint32_t requested = DEFAULT_IMAGE, validated_count = 0;
     if (indexed) {
         if (strcmp(argv[2], "default") &&
             !parse_bounded_decimal(argv[2], MAX_IMAGES - 1, &requested)) {
             return STATUS_INVALID;
         }
-        if (validated_jxl && (!parse_bounded_decimal(argv[3], MAX_IMAGES, &validated_jxl_count) ||
-            validated_jxl_count < 2 || requested >= validated_jxl_count)) {
+        if (validated && (!parse_bounded_decimal(argv[3], MAX_IMAGES, &validated_count) ||
+            validated_count < 2 || requested >= validated_count)) {
             return STATUS_INVALID;
         }
     } else if (argc != 1) {
@@ -2263,11 +2330,13 @@ main(int argc, char **argv)
     if (status) {
         return status;
     }
-    Image image = {.requested = requested, .validated_jxl_count = validated_jxl_count,
+    Image image = {.requested = requested,
+                   .validated_jxl_count = validated_jxl ? validated_count : 0,
+                   .validated_gif_count = validated_gif ? validated_count : 0,
                    .count = 1, .plays = 1};
     // The larger input allowance is reserved for recognized camera negatives.
     if (size > MAX_ENCODED_BYTES) {
-        status = render_width || validated_jxl ? STATUS_LIMIT : decode_raw(input, size, &image);
+        status = render_width || validated ? STATUS_LIMIT : decode_raw(input, size, &image);
         if (status == STATUS_UNSUPPORTED && image.format != FORMAT_RAW) {
             status = STATUS_LIMIT;
         }

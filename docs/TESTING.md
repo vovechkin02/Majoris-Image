@@ -66,6 +66,10 @@ for the validated JPEG XL selection regression, lossy and dependent crops,
 internal reference frames, custom ICC and integer HDR/alpha, malformed tails,
 command-sensitive request routing, and matched full-load versus repeat-selection
 profiling with `--candidate-validated-jxl`.
+For the event-driven automatic playback measurement correction and its matched
+reassessment, see [Sequence Measurement Priority 1](sequence-measurement-priority1.md).
+Unlike production comparisons, that experiment must retain the old polling
+probe in the baseline checkout.
 
 ## Frozen corpus
 

@@ -147,6 +147,28 @@ class SequenceProfileTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'minimum hold'):
                     parse_view('\n'.join(changed), self.case)
 
+    def test_playback_deadline(self):
+        """Accept the final advance at the deadline but not one microsecond later."""
+        # Deliberately keep final snapshot readiness and painting after publication.
+        for final_us in (179_999_999, 180_000_000, 180_000_001, 182_400_000):
+            lines = transcript(self.case)
+            for i, line in enumerate(lines):
+                fields = line.split()
+                if fields[:2] == ['SEQUENCE_ADVANCE', str(PLAYBACK_STEPS)]:
+                    fields[-1] = str(final_us)
+                elif fields[:2] == ['SEQUENCE_PAINT', str(PLAYBACK_STEPS)]:
+                    fields[-1] = str(final_us + 1000)
+                elif i == 5:
+                    fields[7] = str(final_us + 2000)
+                lines[i] = ' '.join(fields)
+            with self.subTest(final_us=final_us):
+                if final_us <= 180_000_000:
+                    report = parse_view('\n'.join(lines), self.case)
+                    self.assertEqual(report['advances'][-1]['elapsed_us'], final_us)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'measurement deadline'):
+                        parse_view('\n'.join(lines), self.case)
+
     def test_playback_completion_order(self):
         """Reject a completion observation that precedes the final publication."""
         lines = transcript(self.case)

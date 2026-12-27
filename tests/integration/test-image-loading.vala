@@ -1550,6 +1550,8 @@ private async void verify_sequence_profile (Gtk.Window window, ImageView view,
         record_sequence_sample (window, view, get_monotonic_time () - started);
         int step = 0;
         int painted_step = 0;
+        int64 last_advance_us = 0;
+        int64 playback_limit_us = 180 * TimeSpan.SECOND;
         var clock = view.get_frame_clock ();
         assert (clock != null);
         observed_peak = sequence_rss ("VmRSS:");
@@ -1557,8 +1559,9 @@ private async void verify_sequence_profile (Gtk.Window window, ImageView view,
         var advance_handler = view.notify["info"].connect (() => {
             step++;
             assert (view.info != null && view.info.image_index == (count - 8 + step) % count);
+            last_advance_us = get_monotonic_time () - started;
             stdout.printf ("SEQUENCE_ADVANCE %d %d %" + int64.FORMAT + "\n",
-                           step, view.info.image_index, get_monotonic_time () - started);
+                           step, view.info.image_index, last_advance_us);
             if (step % 8 == 0) {
                 try {
                     var rss = sequence_rss ("VmRSS:");
@@ -1582,19 +1585,42 @@ private async void verify_sequence_profile (Gtk.Window window, ImageView view,
                                step, get_monotonic_time () - started);
             }
         });
+        // Let the normal main context service decoder I/O and rendering without
+        // sleeping between dispatches. Resume once on stop or the original deadline.
+        var completion = new TimeoutSource ((uint) (playback_limit_us / TimeSpan.MILLISECOND));
+        completion.set_callback (() => {
+            verify_sequence_profile.callback ();
+            return Source.REMOVE;
+        });
+        var stopped_handler = view.notify["playing"].connect (() => {
+            if (!view.playing) {
+                completion.set_ready_time (0);
+            }
+        });
         started = get_monotonic_time ();
+        completion.set_ready_time (started + playback_limit_us);
+        completion.attach (MainContext.ref_thread_default ());
         view.play ();
-        var deadline = started + 180 * TimeSpan.SECOND;
-        while (step < 32 && view.playing && get_monotonic_time () < deadline) {
-            MainContext.default ().iteration (false);
-            Thread.usleep (1000);
+        if (!view.playing) {
+            // Even a synchronous refusal to start must resume and fail closed.
+            completion.set_ready_time (0);
         }
+        yield;
+        completion.destroy ();
+        view.disconnect (stopped_handler);
         view.disconnect (advance_handler);
         view.pause ();
-        assert (step == 32);
-        record_sequence_sample (window, view, get_monotonic_time () - started);
-        clock.disconnect (paint_handler);
-        assert (painted_step == 32);
+        try {
+            // A ready timeout may dispatch after a late publication. Check the
+            // recorded publication, not the later cleanup or final paint time.
+            if (step != 32 || last_advance_us > playback_limit_us) {
+                throw new IOError.FAILED ("Playback stopped or exceeded the measurement deadline");
+            }
+            record_sequence_sample (window, view, get_monotonic_time () - started);
+            assert (painted_step == 32);
+        } finally {
+            clock.disconnect (paint_handler);
+        }
     }
     // Linux RSS accounting can fluctuate; retain every observed value as a peak floor.
     var kernel_peak = sequence_rss ("VmHWM:");

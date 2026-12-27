@@ -26,6 +26,7 @@ HOLD = 40
 HEADER = struct.Struct('<19I')
 LIMITS = ['/usr/bin/prlimit', '--as=805306368:805306368', '--cpu=5:5', '--']
 PLAYBACK_STEPS = 32
+PLAYBACK_LIMIT_US = 180_000_000
 
 
 @dataclass(frozen=True)
@@ -245,6 +246,8 @@ def parse_view(output, case):
         hold_us = max(20, case.duration) * 1000
         if any(b - a < hold_us for a, b in zip(elapsed, elapsed[1:])):
             raise ValueError('Automatic playback advanced before its minimum hold')
+        if elapsed[-1] > PLAYBACK_LIMIT_US:
+            raise ValueError('Automatic playback exceeded the measurement deadline')
         steps = [row['step'] for row in paints]
         if (not steps or steps[-1] != PLAYBACK_STEPS or steps != sorted(set(steps)) or
                 any(not 1 <= row['step'] <= PLAYBACK_STEPS or

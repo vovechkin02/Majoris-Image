@@ -1,3 +1,19 @@
+# Sequence Measurement Priority 1 qualification — 0.1.39
+
+The corrected playback profiler passed 29/29 native tests on WSLg Wayland,
+9/9 Xvfb integration tests, 14/14 native-meter profiler regressions, and the
+foundation and strict gates on Debian 13. The strict run passed 119 cases,
+138 independent comparisons and 138 staged-install presentations.
+
+Four alternating rounds of nine workloads compared the original polling
+probe at `8cd8bf9742d1b23a7a0fe8ad8b0b1ea9cad7b630` with the corrected
+event-driven probe using one shared worker binary. Patterned APNG measured
+104.94 to 40.64 ms on Wayland and 104.05 to 40.66 ms on Xvfb. All 42
+production files were preserved. See
+[Sequence Measurement Priority 1](sequence-measurement-priority1.md)
+for the measurements and evidence. Debian binary package qualification
+remains historical. Physical HDR scanout remains unverified.
+
 # Sequence Optimization Priority 2 qualification — 0.1.39
 
 The GIF closure passed the Debian 13 release build, all 29 native tests, the

@@ -193,7 +193,7 @@ detex 0.1.2 (ETC/EAC), the upstream bcdec header for signed BC4/5 and BC6H/BC7,
 LibRaw 0.21+, librsvg 2.54+, Cairo, system fonts and a kernel
 permitting its sandbox namespaces. The offline source-color tests additionally require Pillow, NumPy, the Ghostscript
 reference profiles and `cjxl`. Regenerating the corpus or running independent comparisons
-requires the development-only tools listed in [testing](docs/testing.md).
+requires the development-only tools listed in [testing](docs/TESTING.md).
 Python, PyGObject and those tools are not library runtime dependencies.
 GObject introspection tooling and GTK GIR development metadata are required
 for the build. PyGObject is required only for the installed binding test.
@@ -350,7 +350,7 @@ xvfb-run -a python3 -B tests/release/check_qualification.py \
 The gate installs into a temporary prefix, requires every mandatory test to
 pass, and runs fresh independent fixture validation. The retained release
 corpus includes the frozen baseline, generated variants and pinned camera
-assets. See [testing](docs/testing.md) for the reproducible generation and
+assets. See [testing](docs/TESTING.md) for the reproducible generation and
 import commands. Use `--foundation-only` for the native baseline tests and
 installed consumers. The strict gate checks the pinned real-camera files
 through the installed worker; missing or resource-limited files do not count as
@@ -371,17 +371,20 @@ python3 -B tests/unit/test_fixtures.py
 python3 -B tests/support/verify_fixtures.py
 ```
 
-For a strict fixture-readiness check (currently fails on documented gaps):
+For strict fixture readiness, hydrate the qualified corpus and check its
+catalog. The offline baseline alone does not satisfy the strict inventory:
 
 ```sh
-python3 -B tests/support/verify_fixtures.py --require-all
+git lfs pull --include='tests/fixtures-qualified/**'
+python3 -B tests/support/verify_fixtures.py --require-all \
+    --catalog tests/fixtures-qualified/catalog.json
 ```
 
 Regeneration, independent decoding comparisons, and external reference
-acquisition are described in [testing](docs/testing.md) and the dedicated
+acquisition are described in [testing](docs/TESTING.md) and the dedicated
 [fixture dependency guide](docs/fixture-dependencies.md).
 
-See [testing](docs/testing.md) for fixture and hardware requirements and
+See [testing](docs/TESTING.md) for fixture and hardware requirements and
 [qualification](docs/qualification.md) for the actual 0.1.39 results.
 
 ## Documentation and contribution

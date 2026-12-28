@@ -10,6 +10,7 @@
 | Documentation checker regression | unit | Missing/filler summaries and declaration scope |
 | Foundation qualification regression | unit | Exact passing registration inventory, timeout ownership, generated GIR callable/property contract, real linker map on synthetic ELF symbols and Debian dependency metadata |
 | Fixture catalog integrity and oracle regression | unit | Asset hashes, comparison contracts, acquisition and strict gate regressions |
+| EXIF orientation pixel fidelity | unit | Exact pixel tuples, geometry and metadata for all eight EXIF orientations, in-place ownership and allocation failure handling |
 | Bounded encoded input allocation | unit | Actual worker input reader; exact bytes at growth boundaries and both encoded limits, small-input allocation size, short reads, I/O errors, allocation failure and release |
 | Host encoded input allocation and ownership | unit | Initial and growth allocation denial, original pointer preservation, zero-copy immutable transfer, final-reference destruction using the private host allocator |
 | Standard raster decoder pixels and rejection | unit | 31 frozen raster oracles, seven decoded lossy references, 18 supplemental cases, default sequence and malformed inputs |
@@ -25,6 +26,7 @@
 | ImageView large HLG sandbox rendering | integration | Separate 24 MP HLG PNG16 process, native source color and samples, mapped SDR fallback pixels, simulated destination selection and positive timing/RSS evidence |
 | Indexed images and animation fidelity | unit | Frozen frame/page/representation pixels, timings, loops, APNG disposal and blending, texture offsets, mixed Netpbm, JPEG XL, and index bounds |
 | Worker resource and performance qualification | unit | Synthetic 24/30.72 MP DNG under AS/CPU caps, large integer stills and exact 256 MiB payload boundaries, reference ICC v2 and equivalent/nonmatching v4 profiles across eligible still codecs, colored AVIF RGBA8, HEIF 10-bit RGBA in 16-bit storage, and JPEG XL RGBA16 reference-ICC samples, conflicting PQ/HLG with ICC, asymmetric 48 MP JPEG and PNG samples, color-state and sample fidelity, ordinary and RAW limits, APNG latency, long APNG/GIF/WebP/TIFF indexed fidelity and malformed-input probes |
+| HDR memory evidence regression | unit | Stage order, memory counters, large-workload dimensions, paint/readback separation, bounded admission, retained evidence and invalid transcript rejection |
 | Sequence performance evidence regression | unit | Complete worker header and pixel checks, positive resource metrics, native meter input-size isolation, ordered wraparound, minimum holds, exact publication deadline, paint/memory evidence consistency and additive playback tail summaries |
 | SVG raster resolution and limits | unit | Native SVG/SVGZ sampling density, intrinsic CSS viewport, invalid arguments, nonvector and resource-limit rejection |
 | ImageView viewing interactions | integration | Mapped fit, actual size, anchored scroll and drag controller signals, keyboard, view rotation, clipping, child resize, HDR/SDR transform parity, SVG/SVGZ refresh and supersession, reentrant playback and same-frame selection superseding manual selection, cancellation from a playing notification, real manual frame transition |
@@ -297,8 +299,9 @@ rendering qualification.
 
 ## GTK and HDR qualification
 
-Every required format must eventually pass the production decoder and GTK
-rendering tests. Use 640 x 480 logical pixels for compact widget tests, 800 x 600
+The native and strict software gates passed the production decoder and GTK
+presentation tests for the qualified cases across all 37 required format
+families. See [qualification](qualification.md) for the observed results. Use 640 x 480 logical pixels for compact widget tests, 800 x 600
 for standard interaction integration and 960 x 720 for a future interactive demo. Wait for
 actual mapping/allocation before geometry-dependent actions. The current widget
 creates source-tagged static SDR/HDR GDK textures. Separate encoded HDR,
@@ -350,8 +353,8 @@ The mode verifies pinned hashes, requires a successful RAW worker response and
 compares its oriented 16-bit pixels with the external LibRaw C-API output.
 Missing or resource-limited camera files are reported and prevent a passing real
 camera gate. No sample is automatically downloaded; qualification is subject to
-the current request limits and installed codec versions. Model-specific support
-remains unverified until those real files have passed.
+the current request limits and installed codec versions. The twelve pinned real-camera files passed strict qualification; additional
+models remain unverified until their own files pass.
 
 ## Priority 10 viewing qualification
 
@@ -378,8 +381,9 @@ not a mutable environment or a production fault-injection option.
 Both tests are mandatory in the existing exact-name qualification inventory.
 Run the mapped test additionally with `GDK_SCALE=2` on a suitable X11 display
 and with the target Wayland configuration; confirm the actual GTK scale factor
-and test physical wheel, drag and pinch delivery. No local GTK execution is
-claimed for this release. The existing headless HDR caveat remains unchanged.
+and test physical wheel, drag and pinch delivery. Native mapped GTK tests
+passed on WSLg Wayland and Xvfb; those automated tests do not qualify
+physical input delivery or physical HDR output.
 
 ## Priority 12 resource and lifecycle qualification
 

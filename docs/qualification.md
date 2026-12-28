@@ -319,7 +319,7 @@ The working evidence directories are `build/foundation-complete-evidence/`,
 `build/debian-installed-evidence/`, and `build/autopkgtest-verified-evidence/`.
 The Debian package build log is `build/debian-packages-verified.log`.
 See `build/qualification-summary.json` for the run summary and
-[testing](testing.md) for the physical output, input and scaling procedure.
+[testing](TESTING.md) for the physical output, input and scaling procedure.
 
 ---
 
@@ -378,7 +378,7 @@ and autopkgtest, and physical HDR/SDR and input/scale observations on the target
 The elapsed-time instrumentation is source-only until the GTK integration test
 executes. No physical output or target timing/RSS measurement is claimed.
 License and maintainer metadata remain owner decisions. See the existing
-[testing instructions](testing.md) and [packaging instructions](packaging.md).
+[testing instructions](TESTING.md) and [packaging instructions](packaging.md).
 
 This closes the identified source-level qualification contract, not all
 qualification execution. Do not expand viewing scope or relax the gates to
@@ -436,7 +436,7 @@ result is claimed. Binary Debian build, installed API and autopkgtest still
 require the target. Physical HDR/SDR feedback and instrument measurements and
 physical input/scale behavior remain separate requirements. Windows HDR enabled
 does not qualify WSLg HDR. The project license and maintainer decisions remain
-with the owner. See [testing](testing.md) for exact execution instructions.
+with the owner. See [testing](TESTING.md) for exact execution instructions.
 
 ---
 
@@ -1932,4 +1932,4 @@ or conformance files for every codec are not required to design the viewer core.
 Additional compression profiles, image-sequence variants, multipart images and
 color metadata fixtures are qualified with the readers that implement them.
 This is not a reduction of the supported-format or HDR presentation requirements.
-See [testing](testing.md) for the exact acquisition and qualification workflow.
+See [testing](TESTING.md) for the exact acquisition and qualification workflow.

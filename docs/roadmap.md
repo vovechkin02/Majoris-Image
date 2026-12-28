@@ -1,28 +1,45 @@
 # Implementation roadmap
 
-This is the clean-slate roadmap. Do not claim later milestones based on the
-foundation or work from another image project.
+This is the clean-slate roadmap. Each milestone is assessed against its own
+viewing scope, not work from another image project.
+
+## Current status — 0.1.39
+
+The software qualification recorded in
+[qualification](qualification.md) covers the native Debian 13 release build,
+all 29 mandatory tests, foundation and strict release gates, and all 37
+required format families within their documented representation boundaries.
+The latest event-driven sequence measurement qualification is recorded at
+commit `ac880e77ff3ccf8338e9c976bf1d7d7e544d76b0`. Debian binary packaging,
+installed-only qualification and the machine-isolated installed API
+autopkgtest passed for the preceding qualified production implementation;
+those gates were not rerun for the measurement-only change.
 
 | Priority | Deliverable | Status in 0.1.39 |
 | --- | --- | --- |
-| 1 | Project foundation, initial widget, Meson, standards, README, build checks | Foundation closure source delivered; native verification pending |
-| 2 | Fixture generation, reference management and testing infrastructure | Source delivered; 100 frozen cases across 37 families; strict external and independent qualification pending |
-| 3 | Core decoding architecture and basic GTK ImageView presentation | Lifecycle and rendering closure source delivered; native pilot verified, GTK/sandbox qualification pending |
-| 4 | Standard raster formats and tests | Static SDR readers and fidelity closure delivered; native pixel tests passed, GTK/sandbox qualification pending |
-| 5 | HDR and modern formats and tests | Closure corrections delivered; available native subset tested, full codec and GTK/sandbox qualification pending |
-| 6 | Color management and HDR presentation | Focused viewing-scope source closure delivered: unified gain math, ordinary HDR ICC, extended-linear output policy and asynchronous fallback; full codec, GTK and hardware qualification pending |
-| 7 | Legacy and bitmap formats and tests | Scoped source closure delivered; PCX palette correctness verified, 18 frozen and 33 supplemental/rejection groups pass; full GTK/sandbox qualification pending |
-| 8 | Texture and icon formats and tests | Scoped correctness closure delivered: ordinary luminance and packed colors, descriptor datatype and range consistency, explicit sRGB transfer, KTX1 ASTC HDR inference; 101 native groups passed; upstream codec and GTK qualification outstanding; HDR 6x6 intermediate outside pinned SDK boundary |
-| 9 | Additional formats, vector images and camera RAW | Scoped correctness closure delivered; mixed-unit SVG sizing, binary/XML detection and conventional merged Photoshop transparency corrected; 86 native groups passed; real-camera, complete codec, GTK and sandbox qualification pending |
-| 10 | Viewing interactions and GUI tests | Scoped interaction correctness closure delivered: smooth-scroll units, resize/rotation zoom bounds, focused GUI regression coverage; native resolution tests passed, GTK compilation and mapped interaction qualification pending |
-| 11 | Animation and multi-image viewing | Scoped source closure delivered: linear-light APNG compositing, HDR/ICC fidelity and committed playback loop accounting; 63 native groups passed; timed HEIF tracks unsupported, GTK and full codec qualification pending |
-| 12 | Performance, security and lifecycle qualification | Scoped resource/lifecycle source closure: measured RAW and APNG improvements, exact transport, bounded HDR strips, two admitted preparation pipelines, deterministic HDR fallback admission/slot reuse tests, direct read-only mount verification and consistent test deadlines; full target resource, GTK and sandbox qualification pending |
-| 13 | Public API integration, GIR and Debian packaging | Scoped packaging/ABI source closure: public-only C/Vala/GI consumers, generated GIR/typelib, finite export map, exact callable/read-only property gates, Debian build and GIR dependency metadata; target compilation, binary package and installed runtime qualification pending |
-| 14 | Complete format and hardware qualification | Scoped qualification contract closure delivered: strict frozen-corpus and approved external identity checks, installed-selection gates, target-only fixture completion, resource timing/RSS and actual-surface observation tests; target build, complete corpus, binary packages and physical hardware verification outstanding |
+| 1 | Project foundation, initial widget, Meson, standards, README, build checks | Implemented; native release build, declaration documentation and mandatory tests passed. |
+| 2 | Fixture generation, reference management and testing infrastructure | Implemented; 100 frozen cases across 37 families; strict corpus of 119 cases and 138 independent comparisons passed. |
+| 3 | Core decoding architecture and basic GTK ImageView presentation | Implemented; native GTK loading, rendering, cancellation, lifecycle and sandbox tests passed. |
+| 4 | Standard raster formats and tests | Implemented; native pixel, malformed-input and GTK presentation checks passed within the supported raster representations. |
+| 5 | HDR and modern formats and tests | Implemented; native high-precision/HDR, modern codec, HEVC and staged-install presentation checks passed. Physical display output is separate. |
+| 6 | Color management and HDR presentation | Implemented; qualified gain-map reconstruction, HDR ICC, extended-linear output policy and asynchronous SDR fallback passed native numerical and GTK tests. Actual HDR scanout remains unverified. |
+| 7 | Legacy and bitmap formats and tests | Implemented; frozen and supplemental exact pixel and rejection tests, including PCX palette behavior, passed. |
+| 8 | Texture and icon formats and tests | Implemented; native texture tests, including upstream ASTC, Basis and complex block-codec cases, and strict qualification passed. UASTC HDR 6x6 intermediate remains outside the pinned SDK boundary. |
+| 9 | Additional formats, vector images and camera RAW | Implemented; native JP2/J2K, stored PSD/PSB, SVG/SVGZ, synthetic DNG and twelve pinned real-camera RAW cases passed. Other RAW models require individual qualification. |
+| 10 | Viewing interactions and GUI tests | Implemented; mapped GTK interaction and resolution tests passed. Physical input delivery and target display scaling remain hardware observations. |
+| 11 | Animation and multi-image viewing | Implemented; native indexed fidelity, wraparound, cancellation and mapped playback tests passed. Timed HEIF tracks remain unsupported by the pinned item API. |
+| 12 | Performance, security and lifecycle qualification | Implemented; resource limits, sandbox, transport, admission, fallback/cancellation and measured sequence/renderer qualification passed. Results are workload- and renderer-specific, not global memory or latency guarantees. |
+| 13 | Public API integration, GIR and Debian packaging | Implemented; foundation C/Vala/PyGObject consumers, GIR/typelib, ABI and SONAME passed. The preceding production qualification also passed Debian binary construction, installed-only checks and machine-isolated autopkgtest. |
+| 14 | Complete format and hardware qualification | Software gates passed: 119 qualified cases across 37 families, 138 independent comparisons and 138 staged-install presentations, including twelve pinned RAW assets. Physical HDR/SDR output, physical input and target scaling observations remain outstanding. |
 
-The official package must cover the [required format catalog](formats.md).
-Implement and test each format in its owning milestone. The final package
-should provide Vala/C development interfaces and a versioned ABI. Debian runtime and development package names are `libmajoris-image-0` and
-`libmajoris-image-dev`, with `gir1.2-majorisimage-0.1` for the typelib. SONAME
-0 is retained. See [packaging](packaging.md). No earlier API or implementation
-is inherited.
+The [required format catalog](formats.md) and [architecture](architecture.md)
+define the supported viewing boundaries. Passing the software gates does not
+qualify every possible format variant, prove physical HDR output or authorize
+public distribution. Project license and maintainer metadata remain owner
+decisions; see [packaging](packaging.md).
+
+The Vala/C development interfaces and versioned ABI retain SONAME 0. Debian
+runtime and development package names are `libmajoris-image-0` and
+`libmajoris-image-dev`, with `gir1.2-majorisimage-0.1` for the typelib.
+No earlier API or implementation is inherited. Historical evidence remains
+in the milestone-specific reports linked from [qualification](qualification.md).

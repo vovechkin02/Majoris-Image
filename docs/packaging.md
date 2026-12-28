@@ -166,4 +166,4 @@ Debian packages, repeat with `--installed-prefix /usr --libdir lib/$(dpkg-archit
 and the same catalog. Retain the `dpkg-buildpackage` and autopkgtest results,
 actual package contents and resolved dependency metadata. The installed-only
 check is not evidence of build-tree numerical tests, binary construction or
-physical HDR. See [testing](testing.md) for the separate output observation.
+physical HDR. See [testing](TESTING.md) for the separate output observation.

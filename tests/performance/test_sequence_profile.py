@@ -11,25 +11,31 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from profile_sequences import (HEADER, LIMITS, PLAYBACK_STEPS, Sequence, color,
-                               expected_pixels, parse_view, run_worker, validate_worker)
+                               add_playback_summaries, expected_pixels, parse_view,
+                               profile, run_worker, validate_worker)
 
 
 METER = None
+MAPPED_BINARY = dict(worker_sha256='0' * 64, view_sha256='1' * 64)
 
 
-def transcript(case):
+def transcript(case, intervals=None):
     """Build an independent valid transcript spanning animation wraparound."""
     start = case.count - 8
+    intervals = intervals if intervals is not None else [50000] * PLAYBACK_STEPS
     lines = []
     for index in (0, case.count // 2, case.count - 1, 0, start,
                   (start + PLAYBACK_STEPS) % case.count):
         lines.append('SEQUENCE ' + ' '.join(map(str, (
             index, case.count, case.width, case.height, case.duration, case.plays,
-            PLAYBACK_STEPS * 50000 + 500 if index == (start + PLAYBACK_STEPS) % case.count else 2000,
+            sum(intervals) + 500
+            if index == (start + PLAYBACK_STEPS) % case.count else 2000,
             5000, *color(index)))))
-    for step in range(1, PLAYBACK_STEPS + 1):
-        lines.append(f'SEQUENCE_ADVANCE {step} {(start + step) % case.count} {step * 50000}')
-        lines.append(f'SEQUENCE_PAINT {step} {step * 50000 + 1000}')
+    elapsed = 0
+    for step, interval in enumerate(intervals, 1):
+        elapsed += interval
+        lines.append(f'SEQUENCE_ADVANCE {step} {(start + step) % case.count} {elapsed}')
+        lines.append(f'SEQUENCE_PAINT {step} {elapsed + 1000}')
     for step in range(0, PLAYBACK_STEPS + 1, 8):
         lines.append(f'SEQUENCE_MEMORY {step} 45000')
     lines.append('SEQUENCE_RSS 50000 kB')
@@ -102,6 +108,201 @@ class SequenceProfileTests(unittest.TestCase):
         self.assertEqual(len(result['paints']), PLAYBACK_STEPS)
         self.assertEqual(len(result['memory']), 5)
         self.assertEqual(result['consumer_peak_rss_kib'], 50000)
+
+    def test_playback_tail_summary(self):
+        """Expose slow final frames even when the overall median stays at the hold."""
+        first = parse_view('\n'.join(transcript(
+            self.case, [70000] * 7 + [40000] * 25)), self.case)
+        second = parse_view('\n'.join(transcript(
+            self.case, [40000] * 7 + [90000] + [40000] * 24)), self.case)
+        raw = dict(candidate=[dict(view=first), dict(view=second)],
+                   baseline=[dict(view=second), dict(view=second)])
+        evidence = dict(count=128, raw=raw, view_median={'candidate': {}})
+        report = dict(rounds=2, binaries=dict(candidate=MAPPED_BINARY,
+                                             baseline=MAPPED_BINARY),
+                      cases={'apng': evidence})
+        before = json.dumps(evidence)
+        add_playback_summaries(report)
+        summaries = evidence.pop('playback_summary')
+        self.assertEqual(json.dumps(evidence), before)
+        result = summaries['candidate']
+        self.assertEqual(result['overall'], dict(
+            sample_count=64, median_ms=40, p95_ms=70, max_ms=90))
+        self.assertEqual(result['late_frames'], dict(
+            sample_count=14, median_ms=55, p95_ms=70, max_ms=70))
+        self.assertEqual(result['median_of_round_medians_ms'], 40)
+        self.assertEqual(result['rounds'][0]['late_frames']['sample_count'], 7)
+        self.assertEqual(result['rounds'][1]['overall']['p95_ms'], 40)
+        self.assertEqual(result['rounds'][1]['overall']['max_ms'], 90)
+        self.assertEqual(summaries['baseline']['late_frames']['max_ms'], 40)
+        shorter = replace(self.case, count=64)
+        view = parse_view('\n'.join(transcript(
+            shorter, [70000] * 7 + [40000] * 25)), shorter)
+        report = dict(rounds=2, binaries=dict(candidate=MAPPED_BINARY),
+                      cases={'apng-patterned': dict(
+            count=64, raw={'candidate': [dict(view=view)] * 2})})
+        add_playback_summaries(report)
+        result = report['cases']['apng-patterned']['playback_summary']['candidate']
+        self.assertEqual(result['late_frames'], dict(
+            sample_count=14, median_ms=70, p95_ms=70, max_ms=70))
+
+    def test_playback_summary_without_animation(self):
+        """Keep worker-only profiling and independent pages free of tail metrics."""
+        for name, binary, count, view in (
+                ('apng', dict(MAPPED_BINARY, view_sha256=None), 128, None),
+                ('tiff', MAPPED_BINARY, 256, {'advances': []}),
+                ('tiff-1024', MAPPED_BINARY, 1024, {'advances': []})):
+            with self.subTest(name=name):
+                report = dict(rounds=2, binaries=dict(candidate=binary), cases={
+                    name: dict(count=count, raw={'candidate': [dict(view=view)] * 2})})
+                add_playback_summaries(report)
+                self.assertEqual(report['cases'][name]['playback_summary'], {})
+
+    def test_incomplete_playback_summary(self):
+        """Reject absent rounds, missing views and invalid publication timelines."""
+        valid = parse_view('\n'.join(transcript(self.case)), self.case)
+        for problem in ('round', 'view', 'missing', 'index', 'hold', 'deadline',
+                        'float-step', 'float-index', 'bool-step', 'bool-index'):
+            bad = json.loads(json.dumps(valid))
+            rows = [dict(view=valid), dict(view=bad)]
+            if problem == 'round':
+                rows.pop()
+            elif problem == 'view':
+                rows[1]['view'] = None
+            elif problem == 'missing':
+                bad['advances'].pop()
+            elif problem == 'index':
+                bad['advances'][7]['index'] = 1
+            elif problem == 'hold':
+                bad['advances'][0]['elapsed_us'] = 39999
+            elif problem == 'deadline':
+                bad['advances'][-1]['elapsed_us'] = 180000001
+            elif problem == 'float-step':
+                bad['advances'][0]['step'] = 1.0
+            elif problem == 'float-index':
+                bad['advances'][0]['index'] = 121.0
+            elif problem == 'bool-step':
+                bad['advances'][0]['step'] = True
+            else:
+                bad['advances'][7]['index'] = False
+            report = dict(rounds=2, binaries=dict(candidate=MAPPED_BINARY),
+                          cases={'apng': dict(
+                count=128, raw={'candidate': rows})})
+            with self.subTest(problem=problem), self.assertRaises(ValueError):
+                add_playback_summaries(report)
+
+    def test_summarize_retained_report(self):
+        """Reprocess raw JSON without running native binaries or replacing evidence."""
+        view = parse_view('\n'.join(transcript(self.case)), self.case)
+        report = dict(rounds=2, binaries=dict(candidate=MAPPED_BINARY),
+                      cases={'apng': dict(
+                          count=128, raw={'candidate': [dict(view=view)] * 2})})
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'raw.json'
+            output = Path(directory) / 'summary.json'
+            original = json.dumps(report)
+            source.write_text(original, encoding='utf-8')
+            command = [sys.executable, '-B', str(Path(__file__).with_name(
+                'profile_sequences.py')), '--summarize-report', str(source), '--output']
+            subprocess.run(command + [str(output)], check=True, timeout=20)
+            expected = json.loads(original)
+            add_playback_summaries(expected)
+            self.assertEqual(json.loads(output.read_text(encoding='utf-8')), expected)
+            for destination in (source, output):
+                result = subprocess.run(command + [str(destination)],
+                                        capture_output=True, timeout=20)
+                self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(source.read_text(encoding='utf-8'), original)
+            bad_output = Path(directory) / 'invalid.json'
+            result = subprocess.run(command + [str(bad_output), '--rounds', '2'],
+                                    capture_output=True, timeout=20)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(bad_output.exists())
+            self.assertEqual(json.loads(output.read_text(encoding='utf-8')), expected)
+
+    def test_retained_report_metadata_consistency(self):
+        """Reject missing variants and observations that contradict binary metadata."""
+        view = parse_view('\n'.join(transcript(self.case)), self.case)
+        original = dict(rounds=2, binaries=dict(candidate=MAPPED_BINARY,
+                                                baseline=MAPPED_BINARY),
+                        cases={'apng': dict(count=128, raw={
+                            'candidate': [dict(view=view)] * 2,
+                            'baseline': [dict(view=view)] * 2})})
+        for problem in ('missing-baseline', 'missing-candidate', 'extra-variant',
+                        'missing-all-views', 'unexpected-views', 'bad-cases',
+                        'bad-raw', 'bad-binaries', 'bad-rows'):
+            report = json.loads(json.dumps(original))
+            raw = report['cases']['apng']['raw']
+            if problem == 'missing-baseline':
+                raw.pop('baseline')
+            elif problem == 'missing-candidate':
+                raw.pop('candidate')
+            elif problem == 'extra-variant':
+                raw['other'] = raw['candidate']
+            elif problem == 'missing-all-views':
+                raw['candidate'] = [dict(view=None)] * 2
+            elif problem == 'unexpected-views':
+                report['binaries']['candidate']['view_sha256'] = None
+            elif problem == 'bad-cases':
+                report['cases'] = []
+            elif problem == 'bad-raw':
+                report['cases']['apng']['raw'] = []
+            elif problem == 'bad-binaries':
+                report['binaries'] = []
+            else:
+                raw['candidate'] = {'first': raw['candidate'][0],
+                                    'second': raw['candidate'][1]}
+            with self.subTest(problem=problem), self.assertRaises(ValueError):
+                add_playback_summaries(report)
+
+    def test_malformed_retained_report_cli(self):
+        """Fail cleanly without writing output for invalid report structures."""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'raw.json'
+            output = Path(directory) / 'summary.json'
+            command = [sys.executable, '-B', str(Path(__file__).with_name(
+                'profile_sequences.py')), '--summarize-report', str(source),
+                '--output', str(output)]
+            for report in ([], {'rounds': 2, 'cases': ['invalid']},
+                           {'rounds': 2, 'cases': {'apng': {}}, 'binaries': []}):
+                original = json.dumps(report)
+                source.write_text(original, encoding='utf-8')
+                result = subprocess.run(command, capture_output=True, timeout=20)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b'invalid retained report', result.stderr)
+                self.assertNotIn(b'Traceback', result.stderr)
+                self.assertFalse(output.exists())
+                self.assertEqual(source.read_text(encoding='utf-8'), original)
+
+    def test_fresh_report_summary(self):
+        """Include matching tail statistics in new profiles and offline summaries."""
+        view = parse_view('\n'.join(transcript(
+            self.case, [70000] * 7 + [40000] * 25)), self.case)
+        metrics = dict(elapsed_ms=1, cpu_ms=1, peak_rss_kib=100)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / 'binary'
+            binary.write_bytes(b'measurement binary')
+            args = SimpleNamespace(candidate_worker=binary, candidate_view=binary,
+                                   baseline_worker=binary, baseline_view=binary,
+                                   worker_meter=binary, rounds=4,
+                                   output=root / 'fresh.json',
+                                   candidate_validated_jxl=False,
+                                   candidate_validated_gif=False)
+            with patch('profile_sequences.run_worker', return_value=metrics), patch(
+                    'profile_sequences.run_view', return_value=view):
+                profile(args, [self.case])
+            fresh = json.loads(args.output.read_text(encoding='utf-8'))
+            summary = fresh['cases']['apng']['playback_summary']
+            self.assertEqual(set(summary), {'baseline', 'candidate'})
+            for result in summary.values():
+                self.assertEqual(result['overall'], dict(
+                    sample_count=128, median_ms=40, p95_ms=70, max_ms=70))
+                self.assertEqual(result['late_frames'], dict(
+                    sample_count=28, median_ms=70, p95_ms=70, max_ms=70))
+            del fresh['cases']['apng']['playback_summary']
+            add_playback_summaries(fresh)
+            self.assertEqual(fresh, json.loads(args.output.read_text(encoding='utf-8')))
 
     def test_bad_view_values(self):
         """Reject zero ready and paint timings, invalid pixels, and nonpositive RSS."""

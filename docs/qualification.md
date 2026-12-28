@@ -1,3 +1,19 @@
+# Sequence Measurement Priority 2 qualification — 0.1.39
+
+Playback tail reporting passed the Debian 13 release build, all 29
+mandatory Wayland tests, all nine Xvfb integration tests, 21 profiler
+regressions and the foundation and strict gates. The strict run passed
+119 cases across 37 format families, 138 independent comparisons and
+138 staged-install presentations. All 42 production files were preserved.
+
+The retained Priority 1 Wayland and Xvfb profiles passed independent
+summary verification. AVIF's event-driven late-frame median was 66.75 ms
+on Wayland and 66.15 ms on Xvfb, compared with overall medians of about
+41 ms. See [Sequence Measurement Priority 2](sequence-measurement-priority2.md)
+for the full window and late-frame comparisons and evidence. Debian
+binary packaging, installed-only qualification and physical HDR status
+retain their existing records.
+
 # Sequence Measurement Priority 1 qualification — 0.1.39
 
 The corrected playback profiler passed 29/29 native tests on WSLg Wayland,

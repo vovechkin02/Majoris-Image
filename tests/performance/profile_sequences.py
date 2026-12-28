@@ -202,6 +202,27 @@ def run_worker(worker, case, index, meter=None, validated_jxl=False,
     return metrics
 
 
+def playback_intervals(advances, count, duration):
+    """Validate ordered publications and return their intervals in microseconds."""
+    start = count - 8
+    if (not isinstance(advances, list) or
+            any(type(row['step']) is not int or type(row['index']) is not int
+                for row in advances)):
+        raise ValueError('Invalid automatic playback publication identifiers')
+    if [(row['step'], row['index']) for row in advances] != [
+            (i, (start + i) % count) for i in range(1, PLAYBACK_STEPS + 1)]:
+        raise ValueError('Incomplete or reordered automatic playback')
+    elapsed = [0] + [row['elapsed_us'] for row in advances]
+    if any(type(value) is not int for value in elapsed):
+        raise ValueError('Invalid automatic playback timing')
+    intervals = [b - a for a, b in zip(elapsed, elapsed[1:])]
+    if any(interval < max(20, duration) * 1000 for interval in intervals):
+        raise ValueError('Automatic playback advanced before its minimum hold')
+    if elapsed[-1] > PLAYBACK_LIMIT_US:
+        raise ValueError('Automatic playback exceeded the measurement deadline')
+    return intervals
+
+
 def parse_view(output, case):
     """Validate the complete mapped-view transcript and retain raw timing samples."""
     records, advances, paints, memory = [], [], [], []
@@ -239,15 +260,8 @@ def parse_view(output, case):
     if case.duration:
         start = case.count - 8
         expected_indices += [start, (start + PLAYBACK_STEPS) % case.count]
-        if [(row['step'], row['index']) for row in advances] != [
-                (i, (start + i) % case.count) for i in range(1, PLAYBACK_STEPS + 1)]:
-            raise ValueError('Incomplete or reordered automatic playback')
+        playback_intervals(advances, case.count, case.duration)
         elapsed = [0] + [row['elapsed_us'] for row in advances]
-        hold_us = max(20, case.duration) * 1000
-        if any(b - a < hold_us for a, b in zip(elapsed, elapsed[1:])):
-            raise ValueError('Automatic playback advanced before its minimum hold')
-        if elapsed[-1] > PLAYBACK_LIMIT_US:
-            raise ValueError('Automatic playback exceeded the measurement deadline')
         steps = [row['step'] for row in paints]
         if (not steps or steps[-1] != PLAYBACK_STEPS or steps != sorted(set(steps)) or
                 any(not 1 <= row['step'] <= PLAYBACK_STEPS or
@@ -269,6 +283,67 @@ def parse_view(output, case):
             raise ValueError('Consumer peak RSS is below an observed RSS sample')
     return dict(samples=records, advances=advances, paints=paints, memory=memory,
                 consumer_peak_rss_kib=peak)
+
+
+def interval_summary(intervals):
+    """Summarize publication intervals in milliseconds using nearest-rank p95."""
+    ordered = sorted(intervals)
+    return dict(sample_count=len(ordered),
+                median_ms=statistics.median(ordered) / 1000,
+                p95_ms=ordered[math.ceil(0.95 * len(ordered)) - 1] / 1000,
+                max_ms=ordered[-1] / 1000)
+
+
+def add_playback_summaries(report):
+    """Derive additive tail metrics from the existing mapped publication evidence."""
+    if (not isinstance(report, dict) or not isinstance(report['cases'], dict) or
+            not report['cases'] or type(report['rounds']) is not int or
+            report['rounds'] < 2):
+        raise ValueError('Missing or invalid cases or rounds')
+    binaries = report['binaries']
+    if (not isinstance(binaries, dict) or
+            set(binaries) not in ({'candidate'}, {'baseline', 'candidate'})):
+        raise ValueError('Invalid binary variants')
+    for name, evidence in report['cases'].items():
+        count = evidence['count']
+        summaries = {}
+        raw = evidence['raw']
+        if not isinstance(raw, dict) or set(raw) != set(binaries):
+            raise ValueError(f'Raw variants do not match declared binaries: {name}')
+        for label, rows in raw.items():
+            if not isinstance(rows, list) or len(rows) != report['rounds']:
+                raise ValueError(f'Incomplete rounds: {name}/{label}')
+            views = [row['view'] for row in rows]
+            has_view = binaries[label]['view_sha256'] is not None
+            if any((view is not None) != has_view for view in views):
+                raise ValueError(
+                    f'Mapped views do not match declared binary: {name}/{label}')
+            if not has_view:
+                continue
+            # Independent TIFF pages never play automatically.
+            if name in ('tiff', 'tiff-1024'):
+                if any(view['advances'] != [] for view in views):
+                    raise ValueError(f'Unexpected page playback: {name}/{label}')
+                continue
+            if type(count) is not int or count < PLAYBACK_STEPS + 8:
+                raise ValueError(f'Invalid sequence count: {name}/{label}')
+            intervals, late, rounds = [], [], []
+            for view in views:
+                advances = view['advances']
+                # All generated animated workloads use the same HOLD.
+                current = playback_intervals(advances, count, HOLD)
+                current_late = [interval for row, interval in zip(advances, current)
+                                if row['index'] >= count - 7]
+                intervals.extend(current)
+                late.extend(current_late)
+                rounds.append(dict(overall=interval_summary(current),
+                                   late_frames=interval_summary(current_late)))
+            summaries[label] = dict(
+                overall=interval_summary(intervals), late_frames=interval_summary(late),
+                median_of_round_medians_ms=statistics.median(
+                    row['overall']['median_ms'] for row in rounds),
+                rounds=rounds)
+        evidence['playback_summary'] = summaries
 
 
 def run_view(view, worker, path, case):
@@ -363,13 +438,17 @@ def profile(args, cases):
                 for label, rows in evidence['raw'].items() if rows[0]['view']}
             report['cases'][case.name] = evidence
             print(f'PASS {case.name}: {evidence["worker_median"]}', flush=True)
+    add_playback_summaries(report)
     args.output.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
 
 
 def main():
-    """Run fixture verification or an explicitly requested matched profile."""
+    """Verify fixtures, profile sequences or summarize a retained raw report."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--verify-fixtures', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--verify-fixtures', action='store_true')
+    mode.add_argument('--summarize-report', type=Path,
+                      help='add playback summaries to a retained raw JSON report')
     parser.add_argument('--extended', action='store_true')
     parser.add_argument('--worker-meter', type=lambda p: Path(p).resolve())
     parser.add_argument('--avif-generator', type=lambda p: Path(p).resolve())
@@ -381,9 +460,27 @@ def main():
                         help='measure validated candidate JPEG XL selections after full load')
     parser.add_argument('--candidate-validated-gif', action='store_true',
                         help='measure candidate GIF selections after full validation')
-    parser.add_argument('--rounds', type=int, default=4)
+    parser.add_argument('--rounds', type=int, help='profile rounds (default: 4)')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
+    if args.summarize_report:
+        if not args.output or args.output.exists():
+            parser.error('summarizing requires a fresh output path')
+        if (args.extended or args.worker_meter or args.avif_generator or
+                args.jxl_generator or args.baseline_worker or args.baseline_view or
+                args.candidate_worker or args.candidate_view or
+                args.candidate_validated_jxl or args.candidate_validated_gif or
+                args.rounds is not None):
+            parser.error('summarizing does not accept native profiling arguments')
+        try:
+            report = json.loads(args.summarize_report.read_text(encoding='utf-8'))
+            add_playback_summaries(report)
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            parser.error(f'invalid retained report: {error}')
+        args.output.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+        return
+    if args.rounds is None:
+        args.rounds = 4
     cases = fixtures(args.extended, args.avif_generator, args.jxl_generator)
     if args.verify_fixtures:
         verify_fixtures(cases)

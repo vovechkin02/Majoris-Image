@@ -25,7 +25,7 @@
 | ImageView large HLG sandbox rendering | integration | Separate 24 MP HLG PNG16 process, native source color and samples, mapped SDR fallback pixels, simulated destination selection and positive timing/RSS evidence |
 | Indexed images and animation fidelity | unit | Frozen frame/page/representation pixels, timings, loops, APNG disposal and blending, texture offsets, mixed Netpbm, JPEG XL, and index bounds |
 | Worker resource and performance qualification | unit | Synthetic 24/30.72 MP DNG under AS/CPU caps, large integer stills and exact 256 MiB payload boundaries, reference ICC v2 and equivalent/nonmatching v4 profiles across eligible still codecs, colored AVIF RGBA8, HEIF 10-bit RGBA in 16-bit storage, and JPEG XL RGBA16 reference-ICC samples, conflicting PQ/HLG with ICC, asymmetric 48 MP JPEG and PNG samples, color-state and sample fidelity, ordinary and RAW limits, APNG latency, long APNG/GIF/WebP/TIFF indexed fidelity and malformed-input probes |
-| Sequence performance evidence regression | unit | Complete worker header and pixel checks, positive resource metrics, native meter input-size isolation, ordered wraparound, hold/completion timing and paint/memory evidence consistency |
+| Sequence performance evidence regression | unit | Complete worker header and pixel checks, positive resource metrics, native meter input-size isolation, ordered wraparound, minimum holds, exact publication deadline, paint/memory evidence consistency and additive playback tail summaries |
 | SVG raster resolution and limits | unit | Native SVG/SVGZ sampling density, intrinsic CSS viewport, invalid arguments, nonvector and resource-limit rejection |
 | ImageView viewing interactions | integration | Mapped fit, actual size, anchored scroll and drag controller signals, keyboard, view rotation, clipping, child resize, HDR/SDR transform parity, SVG/SVGZ refresh and supersession, reentrant playback and same-frame selection superseding manual selection, cancellation from a playing notification, real manual frame transition |
 | ImageView sandbox failure is closed | integration | Missing worker fails without fallback |
@@ -70,6 +70,10 @@ For the event-driven automatic playback measurement correction and its matched
 reassessment, see [Sequence Measurement Priority 1](sequence-measurement-priority1.md).
 Unlike production comparisons, that experiment must retain the old polling
 probe in the baseline checkout.
+[Sequence Measurement Priority 2](sequence-measurement-priority2.md) documents
+the additive per-round and pooled publication tail metrics, final-frame
+intervals and offline summarization of retained raw reports with declared binary and
+mapped-view consistency checks.
 
 ## Frozen corpus
 

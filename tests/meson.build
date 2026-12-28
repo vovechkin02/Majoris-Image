@@ -161,15 +161,16 @@ tone_test = executable('test-tone-map', 'unit/test-tone-map.c', '../src/gtk/tone
 test('SDR fallback numerical fidelity', python,
   args: isolated_runner + [tone_test], suite: 'unit', timeout: 75)
 
+subdir('performance')
+
 # Independent test-only encoder for indexed JPEG XL animation fidelity.
 jxl_animation_generator = executable('make-jxl-animation', 'support/make_jxl_animation.c',
   dependencies: [jxl_dep, lcms_dep])
 test('Indexed images and animation fidelity', python,
   args: isolated_runner + [python.full_path()] + files('unit/test_sequence_worker.py') +
-    [decode_worker, fixture_root, jxl_animation_generator],
+    [decode_worker, fixture_root, jxl_animation_generator, avif_animation_generator],
   suite: 'unit', timeout: 180)
 test('Worker resource and performance qualification', python,
   args: isolated_runner + [python.full_path()] + files('unit/test_resource_worker.py') +
     [decode_worker, fixture_root], suite: 'unit', timeout: 180, is_parallel: false)
 
-subdir('performance')

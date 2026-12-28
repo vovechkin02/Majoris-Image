@@ -245,6 +245,59 @@ write_routed_selection(int argc, char **argv, unsigned char selector)
         fwrite(pixel, 1, sizeof pixel, stdout) == sizeof pixel;
 }
 
+/** Writes one complete indexed opaque AVIF frame of the synthetic three-frame sequence. */
+static int
+write_avif_frame(unsigned char selected)
+{
+    const unsigned char sequence[16] = {3, [4] = selected, [8] = 40};
+    const unsigned char pixel[4] = {32, 64, selected, 255};
+    return write_header(1, 1, 0, 9, 8, 8, 60) &&
+        fwrite(sequence, 1, sizeof sequence, stdout) == sizeof sequence &&
+        fwrite(pixel, 1, sizeof pixel, stdout) == sizeof pixel;
+}
+
+/** Allows ordinary selection but injects distinct failures into a two-frame AVIF range. */
+static int
+write_avif_response(int argc, char **argv, unsigned char selector)
+{
+    if (argc == 3 && !strcmp(argv[1], "--image-index")) {
+        if (!strcmp(argv[2], "default") || !strcmp(argv[2], "0")) {
+            return write_avif_frame(0) && fflush(stdout) == 0 ? 0 : 1;
+        }
+        if (!strcmp(argv[2], "1") || !strcmp(argv[2], "2")) {
+            return write_avif_frame((unsigned char)(argv[2][0] - '0')) &&
+                fflush(stdout) == 0 ? 0 : 1;
+        }
+    }
+    if (argc != 4 || strcmp(argv[1], "--avif-range-index") ||
+        strcmp(argv[2], "1") || strcmp(argv[3], "2")) {
+        return 1;
+    }
+    if (selector == 72) {
+        return 2; // Genuine ineligibility: no response bytes.
+    }
+    if (selector == 73) {
+        return write_header(1, 1, 0, 9, 8, 8, 35) && fflush(stdout) == 0 ? 2 : 1;
+    }
+    if (!write_avif_frame(1)) {
+        return 1;
+    }
+    if (selector == 75 && !write_avif_frame(2)) {
+        return 1;
+    }
+    if (selector == 77 && !write_header(1, 1, 0, 9, 8, 8, 35)) {
+        return 1;
+    }
+    if (fflush(stdout) != 0) {
+        return 1;
+    }
+    if (selector == 76) {
+        sleep(60); // First frame delivered; remaining response deliberately stalls.
+        return 1;
+    }
+    return 2; // Partial or complete response paired with an invalid unsupported exit.
+}
+
 /**
  * main:
  * @argc: Number of worker command-line arguments.
@@ -526,6 +579,13 @@ main(int argc, char **argv)
         case 71:
             success = write_routed_selection(argc, argv, input[8]);
             break;
+        case 72:
+        case 73:
+        case 74:
+        case 75:
+        case 76:
+        case 77:
+            return write_avif_response(argc, argv, input[8]);
         case 49:
             // A large float PNG remains outside the host's payload policy.
             success = write_color_header(4097, 4096, 0, 0, 8, 32, 0, 1, 8, 76);

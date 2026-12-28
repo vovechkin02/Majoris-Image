@@ -9,7 +9,7 @@ namespace Majoris.Image {
     public sealed class ImageView : Gtk.Widget {
         /** Wall-clock deadline for one load, including input and decoder I/O. */
         private const uint REQUEST_TIMEOUT_MS = 20000;
-        /** Prepare at most one next frame shortly before its display deadline. */
+        /** Prepare at most one next texture shortly before its display deadline. */
         private const uint ANIMATION_LEAD_MS = 100;
 
         /** Limit simultaneous input, decode and fallback preparations in this process. */
@@ -70,6 +70,12 @@ namespace Majoris.Image {
         private Bytes? sequence_source;
         /** GTK-context selection generation, including requests that need no decoding. */
         private uint64 selection_generation;
+        /** A bounded AVIF lookahead window, discarded with selection ownership. */
+        private DecodedImage[] avif_lookahead = {};
+        /** Next unread frame in the optional AVIF lookahead window. */
+        private int avif_cursor;
+        /** Avoid repeating an ineligible optional range request for this source. */
+        private bool avif_batch_disabled;
         /** Identity and cancellation token of the current presentation selection. */
         private Cancellable? sequence_request;
         /** Distinguishes a playback advance from an explicit selection. */
@@ -484,10 +490,17 @@ namespace Majoris.Image {
             }
         }
 
+        /** Releases every retained AVIF lookahead frame with its selection ownership. */
+        private void discard_avif_lookahead () {
+            avif_lookahead = {};
+            avif_cursor = 0;
+        }
+
         /** Invalidates prior selection intent and returns its replacement generation. */
         private uint64 cancel_selection () {
             // Capture ownership before canceling, which may invoke synchronous observers.
             var generation = ++selection_generation;
+            discard_avif_lookahead ();
             animation_timer?.destroy ();
             animation_timer = null;
             var previous = sequence_request;
@@ -499,6 +512,7 @@ namespace Majoris.Image {
 
         /** Pauses timed playback while retaining the currently displayed frame. */
         public void pause () {
+            discard_avif_lookahead ();
             animation_timer?.destroy ();
             animation_timer = null;
             if (sequence_automatic) {
@@ -540,6 +554,7 @@ namespace Majoris.Image {
                 int next = info.image_index + 1;
                 if (next == info.image_count) {
                     if (info.play_count != 0 && completed_plays >= info.play_count - 1) {
+                        discard_avif_lookahead ();
                         playing = false;
                         return Source.REMOVE;
                     }
@@ -653,8 +668,43 @@ namespace Majoris.Image {
                 int validated_count = (previous_info.format == ImageFormat.JXL ||
                     previous_info.format == ImageFormat.GIF) &&
                     previous_info.is_animated ? previous_info.image_count : 0;
-                var result = yield prepare_image_async (source, request, 0, 0, index,
-                    null, null, validated_count, previous_info.format);
+                DecodedImage? cached = null;
+                int avif_frames = 1;
+                if (automatic && previous_info.format == ImageFormat.AVIF) {
+                    if (avif_cursor < avif_lookahead.length &&
+                        avif_lookahead[avif_cursor].info.image_index == index) {
+                        cached = avif_lookahead[avif_cursor++];
+                        if (avif_cursor == avif_lookahead.length) {
+                            discard_avif_lookahead ();
+                        }
+                    } else {
+                        discard_avif_lookahead ();
+                        if (!avif_batch_disabled && !previous_info.is_hdr &&
+                            !previous_info.has_alpha && previous_info.bit_depth == 8 &&
+                            (uint64) previous_info.width * previous_info.height * 4 *
+                            ImageLoader.MAX_AVIF_BATCH_FRAMES <= ImageLoader.MAX_AVIF_BATCH_BYTES) {
+                            avif_frames = int.min (ImageLoader.MAX_AVIF_BATCH_FRAMES,
+                                previous_info.image_count - index);
+                        }
+                    }
+                }
+                PreparedImage result;
+                try {
+                    result = yield prepare_image_async (source, request, 0, 0, index,
+                        null, null, validated_count, previous_info.format, cached, avif_frames);
+                } catch (ImageError.UNSUPPORTED error) {
+                    if (avif_frames == 1) {
+                        throw error;
+                    }
+                    // Range ineligibility does not reject an otherwise valid current frame.
+                    request.set_error_if_cancelled ();
+                    if (sequence_request != request) {
+                        throw new IOError.CANCELLED ("Image selection superseded");
+                    }
+                    avif_batch_disabled = true;
+                    result = yield prepare_image_async (source, request, 0, 0, index,
+                        null, null, validated_count, previous_info.format);
+                }
                 request.set_error_if_cancelled ();
                 bool netpbm = previous_info.format >= ImageFormat.PBM &&
                     previous_info.format <= ImageFormat.PAM && result.info.format >= ImageFormat.PBM &&
@@ -674,6 +724,10 @@ namespace Majoris.Image {
                 request.set_error_if_cancelled ();
                 if (sequence_request != request || disposed || info != previous_info) {
                     throw new IOError.CANCELLED ("Image selection superseded");
+                }
+                if (result.following.length > 0) {
+                    avif_lookahead = result.following;
+                    avif_cursor = 0;
                 }
                 sequence_request = null;
                 sequence_automatic = false;
@@ -698,6 +752,7 @@ namespace Majoris.Image {
                 int reason = AtomicInt.get (ref cancellation_reason);
                 bool canceled = reason == 1 || request.is_cancelled ();
                 if (sequence_request == request) {
+                    discard_avif_lookahead ();
                     sequence_request = null;
                     sequence_automatic = false;
                     if (playing) {
@@ -753,6 +808,7 @@ namespace Majoris.Image {
             vector_source = vector ? encoded_source : null;
             sequence_source = image_info != null && image_info.image_count > 1 ?
                 encoded_source : null;
+            avif_batch_disabled = false;
             completed_plays = 0;
             playing = image_info != null && image_info.is_animated;
             fit_mode = true;
@@ -848,13 +904,16 @@ namespace Majoris.Image {
             public Gdk.Texture? fallback;
             /** Encoded input retained only for initial vector or collection presentations. */
             public Bytes? encoded_source;
+            /** Bounded AVIF outputs kept as pixels until their automatic selection. */
+            public DecodedImage[] following;
         }
 
         /** Shares admission, input acquisition, decoding and fallback across presentation paths. */
         private static async PreparedImage prepare_image_async (Bytes? source, Cancellable request,
             int render_width = 0, int render_height = 0, int image_index = -1,
             File? file = null, InputStream? stream = null,
-            int validated_count = 0, ImageFormat validated_format = ImageFormat.JXL) throws Error {
+            int validated_count = 0, ImageFormat validated_format = ImageFormat.JXL,
+            DecodedImage? cached = null, int avif_frames = 1) throws Error {
             // Take ownership in the same coroutine that releases the slot.
             // A cancellable async handoff can discard a successful admission.
             while (true) {
@@ -900,8 +959,13 @@ namespace Majoris.Image {
                     memory_profile_stage ("encoded-ready", encoded.get_size ());
                 }
 #endif
-                var result = yield ImageLoader.decode_async (encoded, request, render_width,
-                    render_height, image_index, validated_count, validated_format);
+                DecodedImage result;
+                if (cached != null) {
+                    result = cached;
+                } else {
+                    result = yield ImageLoader.decode_async (encoded, request, render_width,
+                        render_height, image_index, validated_count, validated_format, avif_frames);
+                }
                 // A still raster no longer needs its acquired encoded bytes during
                 // potentially large texture and fallback allocations.
                 Bytes? retained_source = null;
@@ -939,7 +1003,7 @@ namespace Majoris.Image {
                     }
                 }
                 request.set_error_if_cancelled ();
-                return {result.info, image_texture, sdr, retained_source};
+                return {result.info, image_texture, sdr, retained_source, result.following};
             } finally {
 #if IMAGEVIEW_MEMORY_PROFILE
                 if (render_width == 0 && image_index == -1) {
@@ -1024,6 +1088,11 @@ namespace Majoris.Image {
         /** Observes a pending indexed request in the non-installed integration tests. */
         internal Cancellable? running_selection_for_test () {
             return sequence_request;
+        }
+
+        /** Counts unread bounded AVIF lookahead frames in the non-installed test build. */
+        internal int avif_lookahead_for_test () {
+            return avif_lookahead.length - avif_cursor;
         }
 
         /** Distinguishes a pending automatic advance from a competing manual selection. */

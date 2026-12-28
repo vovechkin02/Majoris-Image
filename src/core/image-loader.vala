@@ -18,6 +18,9 @@ namespace Majoris.Image {
         /** Source peak-light hint in cd/m²; zero means unspecified. */
         internal double peak_nits { get; private set; }
 
+        /** Optional adjacent AVIF outputs, admitted within the same bounded worker response. */
+        internal DecodedImage[] following = {};
+
         /** Takes references to the validated immutable result. */
         internal DecodedImage (Bytes pixels, ImageInfo info, uint32 storage_depth,
                                uint32 primaries, uint32 transfer, double peak_nits) {
@@ -32,6 +35,10 @@ namespace Majoris.Image {
 
     /** Bounded content dispatch and private isolated worker transport. */
     internal sealed class ImageLoader : Object {
+        /** AVIF lookahead is restricted to eight RGBA8 frames and four MiB total. */
+        internal const int MAX_AVIF_BATCH_FRAMES = 8;
+        /** Aggregate pixel bytes for one AVIF lookahead response. */
+        internal const size_t MAX_AVIF_BATCH_BYTES = 4 * 1024 * 1024;
         /** Maximum encoded input bytes, shared with the worker protocol. */
         internal const size_t MAX_INPUT = 64 * 1024 * 1024;
         /** Larger input and geometry are permitted only for the recognized RAW reader. */
@@ -144,7 +151,10 @@ namespace Majoris.Image {
         /** Validates the header before allocating an exact, bounded pixel response. */
         private static async DecodedImage read_response_async (Subprocess process, bool indexed,
                                                                int image_index, size_t input_size,
-                                                               Cancellable request) throws Error {
+                                                               Cancellable request,
+                                                               bool last = true,
+                                                               size_t batch_remaining = 0,
+                                                               bool avif_batch = false) throws Error {
             size_t header_size = indexed ? INDEXED_HEADER_SIZE : HEADER_SIZE;
             var stream = process.get_stdout_pipe ();
             var data = new uint8[(int) header_size];
@@ -152,7 +162,11 @@ namespace Majoris.Image {
             yield stream.read_all_async (data, Priority.DEFAULT, request, out received);
             if (received != header_size) {
                 yield process.wait_async (request);
-                check_status (process);
+                request.set_error_if_cancelled ();
+                // Only an empty first range response can signal optional ineligibility.
+                // Every accepted frame consumes some of the initial byte budget.
+                check_status (process, !avif_batch ||
+                    (received == 0 && batch_remaining == MAX_AVIF_BATCH_BYTES));
                 throw new ImageError.INVALID_DATA ("Incomplete decoder response");
             }
             uint32 width = read_le32 (data, 0);
@@ -355,6 +369,11 @@ namespace Majoris.Image {
             if (payload_size > MAX_PIXELS * 16) {
                 throw new ImageError.RESOURCE_LIMIT ("Decoder pixel byte limit exceeded");
             }
+            if (avif_batch && (format != (uint32) ImageFormat.AVIF ||
+                depth != 8 || storage_depth != 8 || hdr != 0 || alpha != 0 || presentation_count < 2 ||
+                primaries != 1 || transfer != 13 || payload_size > batch_remaining)) {
+                throw new ImageError.INVALID_DATA ("Invalid AVIF lookahead response");
+            }
             var info = new ImageInfo ((ImageFormat) format, (int) width, (int) height,
                 (int) depth, alpha == 1, hdr == 1, (int) presentation_count,
                 (int) selected, duration, plays);
@@ -393,13 +412,15 @@ namespace Majoris.Image {
                     request.set_error_if_cancelled ();
                     offset += length;
                 }
-                // The validated header is no longer needed; reuse its first byte.
-                if ((yield stream.read_async (data[0:1], Priority.DEFAULT, request)) != 0) {
-                    throw new ImageError.INVALID_DATA ("Unexpected trailing decoder data");
+                if (last) {
+                    // The validated header is no longer needed; reuse its first byte.
+                    if ((yield stream.read_async (data[0:1], Priority.DEFAULT, request)) != 0) {
+                        throw new ImageError.INVALID_DATA ("Unexpected trailing decoder data");
+                    }
+                    yield process.wait_async (request);
+                    request.set_error_if_cancelled ();
+                    check_status (process, !avif_batch);
                 }
-                yield process.wait_async (request);
-                request.set_error_if_cancelled ();
-                check_status (process);
 #if IMAGEVIEW_MEMORY_PROFILE
                 memory_profile_stage ("response-ready", payload_size);
 #endif
@@ -446,7 +467,8 @@ namespace Majoris.Image {
 #endif
         private static Subprocess start_worker (int render_width, int render_height,
                                                 int image_index, int validated_count,
-                                                ImageFormat validated_format)
+                                                ImageFormat validated_format,
+                                                int avif_frames = 1)
                                                 throws ImageError {
             string worker = WORKER_PATH;
 #if IMAGEVIEW_TEST
@@ -476,6 +498,10 @@ namespace Majoris.Image {
                 argv += "--vector-size";
                 argv += render_width.to_string ();
                 argv += render_height.to_string ();
+            } else if (avif_frames > 1) {
+                argv += "--avif-range-index";
+                argv += image_index.to_string ();
+                argv += avif_frames.to_string ();
             } else if (validated_count > 0) {
                 argv += validated_format == ImageFormat.GIF ?
                     "--validated-gif-index" : "--validated-jxl-index";
@@ -495,13 +521,17 @@ namespace Majoris.Image {
         }
 
         /** Maps a completed worker status without exposing raw parser diagnostics. */
-        private static void check_status (Subprocess process) throws ImageError {
+        private static void check_status (Subprocess process, bool allow_unsupported = true)
+                                          throws ImageError {
             if (process.get_successful ()) {
                 return;
             }
             if (process.get_if_exited ()) {
                 switch (process.get_exit_status ()) {
                     case 2:
+                        if (!allow_unsupported) {
+                            throw new ImageError.INVALID_DATA ("Unsupported exit after AVIF range data");
+                        }
                         throw new ImageError.UNSUPPORTED (
                             "Image format or representation is not implemented");
                     case 3:
@@ -520,7 +550,8 @@ namespace Majoris.Image {
                                                          int render_height = 0,
                                                          int image_index = -1,
                                                          int validated_count = 0,
-                                                         ImageFormat validated_format = ImageFormat.JXL) throws Error {
+                                                         ImageFormat validated_format = ImageFormat.JXL,
+                                                         int avif_frames = 1) throws Error {
             request.set_error_if_cancelled ();
             if (input == null) {
                 throw new ImageError.INVALID_DATA ("No encoded image supplied");
@@ -534,8 +565,13 @@ namespace Majoris.Image {
                 throw new ImageError.INVALID_DATA ("Input has no bytes");
             }
             bool indexed = render_width == 0 && render_height == 0;
+            if (avif_frames < 1 || avif_frames > MAX_AVIF_BATCH_FRAMES ||
+                (avif_frames > 1 && (!indexed || image_index < 0 ||
+                 image_index > 4096 - avif_frames || validated_count != 0))) {
+                throw new ImageError.INVALID_DATA ("Invalid AVIF lookahead request");
+            }
             var process = start_worker (render_width, render_height, image_index,
-                validated_count, validated_format);
+                validated_count, validated_format, avif_frames);
             ulong handler = request.connect ((source) => {
                 process.force_exit ();
             });
@@ -557,8 +593,27 @@ namespace Majoris.Image {
                 input_data = null;
                 input = null;
                 yield output.close_async (Priority.DEFAULT, request);
-                return yield read_response_async (process, indexed, image_index,
-                                                  input_size, request);
+                if (avif_frames == 1) {
+                    return yield read_response_async (process, indexed, image_index,
+                                                      input_size, request);
+                }
+                size_t remaining = MAX_AVIF_BATCH_BYTES;
+                var first = yield read_response_async (process, true, image_index,
+                    input_size, request, false, remaining, true);
+                remaining -= first.pixels.get_size ();
+                var following = new DecodedImage[avif_frames - 1];
+                for (int i = 1; i < avif_frames; i++) {
+                    var frame = yield read_response_async (process, true, image_index + i,
+                        input_size, request, i == avif_frames - 1, remaining, true);
+                    if (frame.info.image_count != first.info.image_count ||
+                        frame.info.play_count != first.info.play_count) {
+                        throw new ImageError.INVALID_DATA ("Inconsistent AVIF lookahead metadata");
+                    }
+                    remaining -= frame.pixels.get_size ();
+                    following[i - 1] = frame;
+                }
+                first.following = (owned) following;
+                return first;
             } catch (Error error) {
                 process.force_exit ();
                 yield process.wait_async (null);

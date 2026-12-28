@@ -459,15 +459,32 @@ validation. Each selection still uses a new isolated
 worker and the same pixel/color/resource checks. TIFF selects a directory,
 HEIF selects a top-level item (not auxiliary gain-map items), and icon and
 texture readers reuse their existing representation decoders. Netpbm decodes
-and discards other bounded images. No decoded-frame cache or new codec library
-is introduced. A later frame's compressed payload may only be checked when it
-is selected. APNG OVER blends straight alpha in linear light. SDR uses the
+and discards other bounded images. Except for the explicitly bounded automatic
+AVIF lookahead below, no decoded-frame cache is introduced. No new codec
+library is introduced. A later frame's compressed payload may only be checked
+when selected or admitted into that lookahead window. APNG OVER blends straight alpha in linear light. SDR uses the
 source transfer (sRGB when untagged, BT.709, linear or declared gamma) and
 returns to the original integer precision; ICC-managed samples already use
 linear float. Named PQ/HLG is converted using the existing HDR color path to
 extended linear BT.2020 before compositing. Source operations retain the
 original SDR sample tuples; frozen source-only frame references are unchanged.
 Image-wide color properties after IDAT are rejected.
+
+Automatic AVIF playback may request up to eight adjacent frames in one isolated
+worker, using the same libavif decoder to avoid replaying dependent samples for
+every frame. The window never crosses a wrap, and is limited to four MiB of
+opaque sRGB RGBA8 pixels checked before allocation by the worker and host.
+All complete indexed responses must validate and the worker must exit
+successfully before publishing any of the batch. Only one texture is prepared
+at a time; the extra immutable pixel responses are retained by the current
+selection owner. Pause, manual selection, unmap, replacement, failure and
+disposal discard the window. An ineligible window (including a failed future
+frame) selects the current presentation using the ordinary request once,
+then disables lookahead for that source. This fallback requires an unsupported
+exit before the worker emits any response bytes. Once a range emits data,
+an unsupported exit is invalid, including after a complete range.
+Malformed transport is not retried. High precision, alpha, ICC, gain maps and larger animations keep ordinary
+one-shot decoding. See [AVIF sequence optimization](sequence-optimization-avif.md).
 
 The GTK widget uses one timer and one cancellable selection. It keeps the last
 ready texture until the current request succeeds, preserves view transforms,

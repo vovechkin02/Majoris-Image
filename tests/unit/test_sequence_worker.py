@@ -47,6 +47,53 @@ def validated_selection(worker, source, index, count, status=0, codec='jxl'):
     return struct.unpack('<19I', result.stdout[:76]), result.stdout[76:]
 
 
+def avif_ranges(worker, root, generator):
+    """Check exact adjacent AVIF outputs, admission, and private command bounds."""
+    source = subprocess.check_output([str(generator)], timeout=60)
+    for index, count in ((0, 8), (64, 8), (121, 7), (126, 2)):
+        expected = bytearray()
+        for selected in range(index, index + count):
+            header, pixels = decode(worker, source, selected)
+            assert header[:9] == (320, 240, 0, 9, 8, 8, 0, 1, 13)
+            assert header[15:] == (128, selected, 40, 0)
+            rgba = bytes((selected, (selected * 3 + 19) % 256,
+                          (selected * 7 + 31) % 256, 255))
+            assert pixels == rgba * (320 * 240)
+            expected.extend(struct.pack('<19I', *header) + pixels)
+        result = subprocess.run([str(worker), '--avif-range-index', str(index),
+                                 str(count)], input=source, capture_output=True,
+                                timeout=15, check=True)
+        assert result.stdout == expected
+    keyed = subprocess.check_output([str(generator), '--keyframes'], timeout=60)
+    expected = b''.join(struct.pack('<19I', *header) + pixels
+                        for header, pixels in (decode(worker, keyed, i)
+                                               for i in range(112, 120)))
+    result = subprocess.run([str(worker), '--avif-range-index', '112', '8'],
+                            input=keyed, capture_output=True, timeout=15, check=True)
+    assert result.stdout == expected
+    large = subprocess.check_output([str(generator), '--large'], timeout=60)
+    assert decode(worker, large, 0)[0][:2] == (640, 480)
+    result = subprocess.run([str(worker), '--avif-range-index', '0', '4'],
+                            input=large, capture_output=True, timeout=15)
+    assert result.returncode == 2 and not result.stdout
+    for index, count in (('default', 2), (-1, 2), (0, 0), (0, 1), (0, 9),
+                         (4095, 2), (4096, 2), (0, '999999999999999')):
+        result = subprocess.run([str(worker), '--avif-range-index', str(index),
+                                 str(count)], input=source, capture_output=True,
+                                timeout=15)
+        assert result.returncode == 3 and not result.stdout
+    for data, index, count, status in (
+            (source, 127, 2, 2), (source[:-1], 121, 7, None),
+            ((root / 'images' / 'png-icc.png').read_bytes(), 0, 2, 3),
+            ((root / 'images' / 'avif-sdr.avif').read_bytes(), 0, 2, 2)):
+        result = subprocess.run([str(worker), '--avif-range-index', str(index),
+                                 str(count)], input=data, capture_output=True,
+                                timeout=15)
+        assert result.returncode in ((2, 3) if status is None else (status,))
+        assert not result.stdout
+    print('PASS bounded dependent AVIF range fidelity and rejection')
+
+
 def jxl_selections(worker, root, generator):
     """Validate independent and dependent indexed output, metadata and request bounds."""
     for mode in (None, '--dependent', '--hdr-alpha', '--lossy', '--lossy-dependent',
@@ -472,6 +519,9 @@ def main():
     frozen(worker, root)
     if '--frozen-only' in sys.argv[4:]:
         return
+    if len(sys.argv) < 5:
+        raise SystemExit('The AVIF animation generator is required for indexed tests')
+    avif_ranges(worker, root, Path(sys.argv[4]))
     gif_selections(worker, root)
     apng(worker)
     apng_restart(worker)

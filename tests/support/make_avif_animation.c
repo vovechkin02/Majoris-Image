@@ -4,9 +4,15 @@
 
 /** Generates a long lossless identity-matrix AVIF animation for profiling. */
 int
-main(void)
+main(int argc, char **argv)
 {
-    avifImage *image = avifImageCreate(320, 240, 8, AVIF_PIXEL_FORMAT_YUV444);
+    int keyframes = argc == 2 && !strcmp(argv[1], "--keyframes");
+    int large = argc == 2 && !strcmp(argv[1], "--large");
+    if (argc != 1 && !keyframes && !large) {
+        return 1;
+    }
+    avifImage *image = avifImageCreate(large ? 640 : 320, large ? 480 : 240,
+                                     8, AVIF_PIXEL_FORMAT_YUV444);
     avifEncoder *encoder = avifEncoderCreate();
     avifRWData encoded = AVIF_DATA_EMPTY;
     int status = 1;
@@ -25,7 +31,10 @@ main(void)
     encoder->speed = 8;
     encoder->timescale = 1000;
     encoder->repetitionCount = AVIF_REPETITION_COUNT_INFINITE;
-    for (unsigned int frame = 0; frame < 128; frame++) {
+    if (keyframes) {
+        encoder->keyframeInterval = 16;
+    }
+    for (unsigned int frame = 0; frame < (large ? 4U : 128U); frame++) {
         // Identity YUV stores G, B, R in full-range planes.
         const uint8_t components[] = {(uint8_t)(frame * 3 + 19),
                                       (uint8_t)(frame * 7 + 31), (uint8_t)frame};

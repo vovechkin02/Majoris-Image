@@ -645,6 +645,98 @@ private async void verify_indexed_request_routing (ImageView view) throws Error 
     view.clear ();
 }
 
+/** Exercises range-only fallback, fail-closed response validation and active cancellation. */
+private async void verify_avif_range_responses (ImageView view) throws Error {
+    wait_for_mapping (view);
+    foreach (uint8 selector in new uint8[] {72, 73, 74, 75, 77}) {
+        // Verify the exact error class independently of automatic playback's error handling.
+        try {
+            yield ImageLoader.decode_async (response_case (selector), new Cancellable (),
+                0, 0, 1, 0, ImageFormat.AVIF, 2);
+            assert_not_reached ();
+        } catch (ImageError.UNSUPPORTED error) {
+            assert (selector == 72);
+        } catch (ImageError.INVALID_DATA error) {
+            assert (selector != 72);
+        }
+
+        // Every selector accepts the ordinary command, so an accidental fallback
+        // would publish frame one rather than retaining the previous READY image.
+        yield view.load_bytes_async (response_case (selector));
+        view.pause ();
+        var initial_info = view.info;
+        var initial_texture = view.source_texture_for_test ();
+        assert (initial_info.format == ImageFormat.AVIF && initial_info.image_index == 0);
+        view.play ();
+        int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+        while (view.playing && view.info == initial_info && get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        if (selector == 72) {
+            assert (view.info.image_index == 1 && view.playing);
+            // A second range at wraparound would be rejected by the test worker.
+            // Successful wrap therefore proves the ineligible source stays on ordinary requests.
+            deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+            while (view.playing && view.info.image_index != 0 && get_monotonic_time () < deadline) {
+                MainContext.default ().iteration (false);
+                Thread.usleep (1000);
+            }
+            assert (view.playing && view.info.image_index == 0);
+            view.pause ();
+        } else {
+            assert (!view.playing && view.info == initial_info &&
+                view.source_texture_for_test () == initial_texture);
+        }
+        assert (view.load_state == LoadState.READY && view.avif_lookahead_for_test () == 0 &&
+                view.running_selection_for_test () == null &&
+                ImageView.active_preparations_for_test () == 0);
+    }
+
+    // The range worker sends its first frame and stalls. Neither pause nor
+    // replacement may publish that speculative frame or leave a preparation slot held.
+    foreach (bool replace in new bool[] {false, true}) {
+        yield view.load_bytes_async (response_case (76));
+        view.pause ();
+        var initial_info = view.info;
+        var initial_texture = view.source_texture_for_test ();
+        view.play ();
+        int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+        while (!view.automatic_selection_for_test () && get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        var running = view.running_selection_for_test ();
+        assert (running != null && view.automatic_selection_for_test ());
+        // Allow the worker to enter its response stall, without waiting for its deadline.
+        int64 observe_until = get_monotonic_time () + 250 * TimeSpan.MILLISECOND;
+        while (get_monotonic_time () < observe_until) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        assert (view.running_selection_for_test () == running &&
+                view.info == initial_info && view.avif_lookahead_for_test () == 0 &&
+                ImageView.active_preparations_for_test () == 1);
+        if (replace) {
+            yield view.load_bytes_async (response_case (70));
+            assert (view.info.format == ImageFormat.TIFF && view.info.image_index == 0);
+        } else {
+            view.pause ();
+            assert (view.info == initial_info && view.source_texture_for_test () == initial_texture);
+        }
+        deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
+        while (ImageView.active_preparations_for_test () != 0 && get_monotonic_time () < deadline) {
+            MainContext.default ().iteration (false);
+            Thread.usleep (1000);
+        }
+        assert (running.is_cancelled () && !view.playing && view.load_state == LoadState.READY &&
+                view.running_selection_for_test () == null && view.avif_lookahead_for_test () == 0 &&
+                ImageView.active_preparations_for_test () == 0);
+        assert (replace ? view.info.format == ImageFormat.TIFF : view.info == initial_info);
+    }
+    view.clear ();
+}
+
 /** Verifies selection cancellation, timeout, retained pixels and subsequent slot reuse. */
 private async void verify_selection_deadline (ImageView view) throws Error {
     yield view.load_bytes_async (response_case (67));
@@ -1515,6 +1607,63 @@ private int64 sequence_rss (string key) throws Error {
     throw new IOError.FAILED ("Sequence consumer memory observation unavailable");
 }
 
+/** Exercises automatic AVIF range ownership, cache consumption and explicit invalidation. */
+private async void verify_avif_lookahead (ImageView view) throws Error {
+    for (int scenario = 0; scenario < 3; scenario++) {
+        int stop_index = scenario == 1 ? 2 : 1;
+        bool manual = scenario == 2;
+        yield view.select_image_async (0);
+        int step = 0;
+        bool manual_done = false;
+        var completion = new TimeoutSource (5000);
+        completion.set_callback (() => {
+            verify_avif_lookahead.callback ();
+            return Source.REMOVE;
+        });
+        var handler = view.notify["info"].connect (() => {
+            if (manual && step == stop_index) {
+                return; // Ignore the explicit return to frame zero.
+            }
+            step++;
+            assert (view.info.image_index == step);
+            assert (view.avif_lookahead_for_test () == 2 - step);
+            if (step == stop_index) {
+                if (manual) {
+                    // Issue an explicit selection while the unread frame still belongs
+                    // to playback, before the next automatic timer can consume it.
+                    view.select_image_async.begin (0, null, (obj, result) => {
+                        try {
+                            view.select_image_async.end (result);
+                            manual_done = true;
+                        } catch (Error error) {
+                            assert_not_reached ();
+                        }
+                        completion.set_ready_time (0);
+                    });
+                } else {
+                    view.pause ();
+                    assert (view.avif_lookahead_for_test () == 0);
+                    completion.set_ready_time (0);
+                }
+            }
+        });
+        completion.attach (MainContext.ref_thread_default ());
+        view.play ();
+        yield;
+        completion.destroy ();
+        view.disconnect (handler);
+        if (manual) {
+            assert (manual_done && view.info.image_index == 0 && !view.playing &&
+                    view.avif_lookahead_for_test () == 0);
+        }
+        view.pause ();
+        assert (step == stop_index && view.avif_lookahead_for_test () == 0);
+    }
+    yield view.select_image_async (1);
+    assert (view.info.image_index == 1 && !view.playing &&
+            view.avif_lookahead_for_test () == 0);
+}
+
 /** Profiles manual traversal and bounded continuous playback across a wrap. */
 private async void verify_sequence_profile (Gtk.Window window, ImageView view,
                                             string path) throws Error {
@@ -1704,6 +1853,7 @@ private async void verify_loading (string root, string mode) throws Error {
         if (mode == "selection-deadline") {
             yield verify_selection_deadline (view);
             yield verify_indexed_request_routing (view);
+            yield verify_avif_range_responses (view);
             return;
         }
         yield verify_input_allocation_failures (view);
@@ -1757,6 +1907,7 @@ private async void verify_loading (string root, string mode) throws Error {
         view.pause ();
         assert (view.load_state == LoadState.READY && view.info.is_animated &&
                 view.info.image_count == 3);
+        yield verify_avif_lookahead (view);
         yield view.load_bytes_async (rgb);
         verify_snapshot (window, view, root, "png-rgb");
         try {

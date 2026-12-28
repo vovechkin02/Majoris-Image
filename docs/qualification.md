@@ -1,3 +1,20 @@
+# AVIF sequence optimization closure — 0.1.39
+
+The closure passed the native release build, all 29 Wayland tests, all nine
+Xvfb integration tests, all 21 profiler regressions, the foundation and strict
+gates, Debian package construction, installed-only qualification and the
+machine-isolated installed API autopkgtest. The strict run passed 119 cases
+across 37 families, 138 independent comparisons and 138 staged-install
+presentations. The library retained all 44 public exports and its SONAME.
+
+Against the fresh baseline at `2ad5a3c79fa2be9748217c970ff1d8b0b54b221c`,
+AVIF's late-frame median fell from 66.81 to 40.16 ms on Wayland and from
+64.79 to 40.15 ms on Xvfb. Cold range starts kept the late-frame p95 at
+71.68 and 69.86 ms respectively. All nine workloads completed four rounds
+on each display. See [AVIF sequence optimization](sequence-optimization-avif.md)
+for the candidate identity, resource observations, test results and evidence.
+Physical HDR scanout remains unverified.
+
 # Sequence Measurement Priority 2 qualification — 0.1.39
 
 Playback tail reporting passed the Debian 13 release build, all 29

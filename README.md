@@ -16,7 +16,7 @@ the full requested format inventory.
 | Public namespace | `Majoris.Image` (provisional 0.x API) |
 | Shared library | `libmajoris-image.so.0` (ABI major 0) |
 | License | Pending project-owner selection; see [LICENSE](LICENSE) |
-| Status | Sequence Optimization Priority 2 passed native Debian 13 release compilation, all 29 mandatory tests, the foundation and strict gates, Debian packaging, installed-only qualification and the machine-isolated installed API autopkgtest. GIF mapped playback reached 41.3 ms on WSLg Wayland and 41.4 ms on Xvfb, with JPEG XL retaining its Priority 1 cadence. See [GIF optimization](docs/sequence-optimization-priority2.md), [JPEG XL optimization](docs/sequence-optimization-priority1.md) and [qualification](docs/qualification.md). The [automatic playback measurement correction](docs/sequence-measurement-priority1.md) passed native Debian 13 qualification. The event-driven probe measured patterned APNG at about 40.6 ms on WSLg Wayland and Xvfb with the existing decoder and renderer. [Playback tail reporting](docs/sequence-measurement-priority2.md) passed native Debian 13 qualification and reassessment of the retained Wayland and Xvfb reports. AVIF late-frame medians were about 66 ms on both displays. Physical HDR scanout remains unverified. |
+| Status | Sequence Optimization Priority 2 passed native Debian 13 release compilation, all 29 mandatory tests, the foundation and strict gates, Debian packaging, installed-only qualification and the machine-isolated installed API autopkgtest. GIF mapped playback reached 41.3 ms on WSLg Wayland and 41.4 ms on Xvfb, with JPEG XL retaining its Priority 1 cadence. See [GIF optimization](docs/sequence-optimization-priority2.md), [JPEG XL optimization](docs/sequence-optimization-priority1.md) and [qualification](docs/qualification.md). The [automatic playback measurement correction](docs/sequence-measurement-priority1.md) passed native Debian 13 qualification. The event-driven probe measured patterned APNG at about 40.6 ms on WSLg Wayland and Xvfb with the existing decoder and renderer. [Playback tail reporting](docs/sequence-measurement-priority2.md) passed native Debian 13 qualification and reassessment of the retained Wayland and Xvfb reports. AVIF late-frame medians were about 66 ms on both displays. [AVIF bounded lookahead](docs/sequence-optimization-avif.md) passed native Debian 13 release, strict and installed package qualification. Late-frame medians reached about 40 ms on Wayland and Xvfb. Cold range starts still dominate the late-frame p95. Physical HDR scanout remains unverified. |
 
 ## Contents
 
@@ -106,7 +106,9 @@ and gain-map paths retain their original policy.
 Other ICC/calibrated conversions, gain maps, floating-point HDR and
 multi-presentation sources retain the ordinary policy. Priority 11 adds indexed viewing of APNG, GIF, WebP, AVIF and JPEG XL
 animations, TIFF pages, HEIF items, ICO/ICNS representations, Netpbm streams
-and DDS/KTX/KTX2 subresources. Playback prepares at most one next frame shortly
+and DDS/KTX/KTX2 subresources. Small opaque sRGB AVIF animations may retain a
+bounded window of adjacent decoded pixels; all other selections remain
+on-demand. Playback prepares at most one next texture shortly
 before its presentation deadline, never presents it early, and suspends while
 unmapped. Initial JPEG XL loads validate all displayed frames; subsequent indexed
 requests on the same retained immutable bytes skip irrelevant frame output and

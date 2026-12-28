@@ -271,10 +271,85 @@ avif_large_still(const avifDecoder *decoder)
             icc_is_srgb(source->icc.data, source->icc.size)));
 }
 
-/** Decodes AVIF at its native color precision and retains its CICP RGB state. */
-int
-decode_avif(const unsigned char *data, size_t size, Image *image)
+/** Converts the selected codec frame with the ordinary AVIF color and geometry policy. */
+static int
+avif_output(avifDecoder *decoder, Image *image)
 {
+    avifImage *source = decoder->image;
+    int large = avif_large_still(decoder);
+    int status = check_raster_dimensions(source->width, source->height, large);
+    if (status != 0) {
+        return status;
+    }
+    if (decoder->imageCount > 1) {
+        double duration = decoder->imageTiming.duration * 1000;
+        if (!isfinite(duration) || duration < 0 || duration > MAX_FRAME_MS) {
+            status = STATUS_INVALID;
+            return status;
+        }
+        image->duration = (uint32_t)fmax(1, round(duration));
+        image->plays = decoder->repetitionCount == AVIF_REPETITION_COUNT_INFINITE ? 0 :
+            decoder->repetitionCount < 0 ? 1 : (uint32_t)decoder->repetitionCount + 1;
+    }
+    image->max_cll = (uint32_t)source->clli.maxCLL * 10000U;
+    image->max_fall = (uint32_t)source->clli.maxPALL * 10000U;
+    if (source->gainMap) {
+        status = avif_gain_map(image, source, decoder->alphaPresent != 0);
+        return status;
+    }
+    int direct_icc = source->icc.size && large && (uint64_t)source->width * source->height > MAX_PIXELS;
+    if (direct_icc || !source->icc.size) {
+        status = direct_icc ? set_color(image, 1, 13) :
+            set_color(image, source->colorPrimaries, source->transferCharacteristics);
+        if (status != 0) {
+            return status;
+        }
+    } else {
+        image->primaries = source->colorPrimaries;
+        image->transfer = source->transferCharacteristics;
+    }
+    unsigned int storage = source->depth > 8 ? 16 : 8;
+    status = allocate_image(image, source->width, source->height, source->depth, storage,
+                            decoder->alphaPresent != 0);
+    if (status != 0) {
+        return status;
+    }
+    avifRGBImage rgb;
+    avifRGBImageSetDefaults(&rgb, source);
+    rgb.depth = storage;
+    rgb.format = AVIF_RGB_FORMAT_RGBA;
+    rgb.alphaPremultiplied = AVIF_FALSE;
+    rgb.pixels = image->pixels;
+    rgb.rowBytes = source->width * (storage / 8 * 4);
+    if (avifImageYUVToRGB(source, &rgb) != AVIF_RESULT_OK) {
+        status = STATUS_INVALID;
+        return status;
+    }
+    if (source->icc.size && !direct_icc) {
+        status = apply_icc(image, source->icc.data, source->icc.size,
+            source->yuvFormat == AVIF_PIXEL_FORMAT_YUV400 ? 1 : 3);
+    }
+    if (status == 0) {
+        status = avif_geometry(image, source);
+    }
+    return status;
+}
+
+/** Limits optional lookahead to small, ordinary integer SDR frames before allocation. */
+static int
+avif_batch_eligible(const avifImage *source, uint32_t frames)
+{
+    return source->depth == 8 && !source->gainMap && !source->icc.size &&
+        source->colorPrimaries == AVIF_COLOR_PRIMARIES_BT709 &&
+        source->transferCharacteristics == AVIF_TRANSFER_CHARACTERISTICS_SRGB &&
+        (uint64_t)source->width * source->height <= MAX_AVIF_BATCH_BYTES / (4 * frames);
+}
+
+/** Opens one bounded decoder and resolves adjacent selections without replaying their prefix. */
+static int
+decode_avif_images(const unsigned char *data, size_t size, Image *images, uint32_t frames)
+{
+    Image *image = &images[0];
     avifDecoder *decoder = avifDecoderCreate();
     if (!decoder) {
         return STATUS_LIMIT;
@@ -316,69 +391,60 @@ decode_avif(const unsigned char *data, size_t size, Image *image)
         status = STATUS_UNSUPPORTED;
         goto done;
     }
-    if (avifDecoderNthImage(decoder, image->selected) != AVIF_RESULT_OK) {
-        status = STATUS_INVALID;
+    if (frames > 1 && (decoder->imageCount < 2 ||
+        frames > (uint32_t)decoder->imageCount - image->selected || decoder->alphaPresent ||
+        !avif_batch_eligible(source, frames))) {
+        status = STATUS_UNSUPPORTED;
         goto done;
     }
-    large = avif_large_still(decoder);
-    status = check_raster_dimensions(source->width, source->height, large);
-    if (status != 0) {
-        goto done;
-    }
-    if (decoder->imageCount > 1) {
-        double duration = decoder->imageTiming.duration * 1000;
-        if (!isfinite(duration) || duration < 0 || duration > MAX_FRAME_MS) {
-            status = STATUS_INVALID;
+    uint32_t first = image->selected;
+    for (uint32_t offset = 0; offset < frames; offset++) {
+        Image *selected = &images[offset];
+        if (offset) {
+            selected->requested = first + offset;
+            selected->selected = first + offset;
+            selected->count = image->count;
+            selected->format = FORMAT_AVIF;
+            selected->plays = 1;
+        }
+        if (avifDecoderNthImage(decoder, selected->selected) != AVIF_RESULT_OK) {
+            status = offset ? STATUS_UNSUPPORTED : STATUS_INVALID;
             goto done;
         }
-        image->duration = (uint32_t)fmax(1, round(duration));
-        image->plays = decoder->repetitionCount == AVIF_REPETITION_COUNT_INFINITE ? 0 :
-            decoder->repetitionCount < 0 ? 1 : (uint32_t)decoder->repetitionCount + 1;
-    }
-    image->max_cll = (uint32_t)source->clli.maxCLL * 10000U;
-    image->max_fall = (uint32_t)source->clli.maxPALL * 10000U;
-    if (source->gainMap) {
-        status = avif_gain_map(image, source, decoder->alphaPresent != 0);
-        goto done;
-    }
-    int direct_icc = source->icc.size && large && (uint64_t)source->width * source->height > MAX_PIXELS;
-    if (direct_icc || !source->icc.size) {
-        status = direct_icc ? set_color(image, 1, 13) :
-            set_color(image, source->colorPrimaries, source->transferCharacteristics);
-        if (status != 0) {
+        if (frames > 1 && (decoder->alphaPresent || !avif_batch_eligible(decoder->image, frames))) {
+            status = STATUS_UNSUPPORTED;
             goto done;
         }
-    } else {
-        image->primaries = source->colorPrimaries;
-        image->transfer = source->transferCharacteristics;
-    }
-    unsigned int storage = source->depth > 8 ? 16 : 8;
-    status = allocate_image(image, source->width, source->height, source->depth, storage,
-                            decoder->alphaPresent != 0);
-    if (status != 0) {
-        goto done;
-    }
-    avifRGBImage rgb;
-    avifRGBImageSetDefaults(&rgb, source);
-    rgb.depth = storage;
-    rgb.format = AVIF_RGB_FORMAT_RGBA;
-    rgb.alphaPremultiplied = AVIF_FALSE;
-    rgb.pixels = image->pixels;
-    rgb.rowBytes = source->width * (storage / 8 * 4);
-    if (avifImageYUVToRGB(source, &rgb) != AVIF_RESULT_OK) {
-        status = STATUS_INVALID;
-        goto done;
-    }
-    if (source->icc.size && !direct_icc) {
-        status = apply_icc(image, source->icc.data, source->icc.size,
-            source->yuvFormat == AVIF_PIXEL_FORMAT_YUV400 ? 1 : 3);
-    }
-    if (status == 0) {
-        status = avif_geometry(image, source);
+        status = avif_output(decoder, selected);
+        if (status) {
+            // A later invalid frame must not make an earlier valid selection fail.
+            if (offset) {
+                status = STATUS_UNSUPPORTED;
+            }
+            goto done;
+        }
     }
 done:
     avifDecoderDestroy(decoder);
     return status;
+}
+
+/** Decodes AVIF at its native color precision and retains its CICP RGB state. */
+int
+decode_avif(const unsigned char *data, size_t size, Image *image)
+{
+    return decode_avif_images(data, size, image, 1);
+}
+
+/** Decodes a small consecutive SDR8 window, with ordinary selection on ineligibility. */
+int
+decode_avif_batch(const unsigned char *data, size_t size, Image *images, uint32_t frames)
+{
+    if (frames < 2 || frames > MAX_AVIF_BATCH_FRAMES || !is_avif(data, size)) {
+        return STATUS_INVALID;
+    }
+    images[0].format = FORMAT_AVIF;
+    return decode_avif_images(data, size, images, frames);
 }
 
 /** Selects a recognized legacy gain map; rejects unsupported renditions before decoding. */

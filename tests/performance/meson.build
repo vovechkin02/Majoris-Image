@@ -16,7 +16,7 @@ test('HDR memory evidence regression', python,
   args: isolated_runner + [python.full_path()] + files('test_memory_profile.py'),
   suite: 'unit', timeout: 75)
 
-executable('make-avif-animation', '../support/make_avif_animation.c',
+avif_animation_generator = executable('make-avif-animation', '../support/make_avif_animation.c',
   dependencies: avif_dep, build_by_default: false, install: false)
 
 sequence_meter = executable('measure-sequence-worker', 'measure-sequence-worker.c',

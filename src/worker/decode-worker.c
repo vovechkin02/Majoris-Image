@@ -2293,6 +2293,67 @@ parse_bounded_decimal(const char *text, uint32_t maximum, uint32_t *value)
     return 1;
 }
 
+/** Applies the same final metadata, layout and color checks to every response. */
+static int
+validate_output(Image *image, uint32_t requested)
+{
+    int status = 0;
+    if (!status && image->count == 1) {
+        image->duration = 0;
+        image->plays = 1;
+    }
+    if (!status && ((requested != DEFAULT_IMAGE && requested != image->selected) ||
+        !image->count || image->count > MAX_IMAGES || image->selected >= image->count ||
+        image->duration > MAX_FRAME_MS || (!image->duration && image->plays != 1))) {
+        status = STATUS_INVALID;
+    }
+    if (status == 0) {
+        status = check_image_layout(image, image->width, image->height, image->storage_depth);
+    }
+    if (status == 0) {
+        status = normalize_transfer(image);
+    }
+    if (status == 0 && image->storage_depth == 32) {
+        const float *samples = (const float *)image->pixels;
+        for (size_t index = 0; index < (size_t)image->width * image->height * 4; index++) {
+            if (!isfinite(samples[index]) ||
+                (index % 4 == 3 && (samples[index] < 0 || samples[index] > 1))) {
+                status = STATUS_INVALID;
+                break;
+            }
+        }
+    }
+    if (status == 0 && (image->mastering_max > 100000000U ||
+            image->mastering_min > image->mastering_max || image->max_cll > 100000000U ||
+            image->max_fall > 100000000U || (image->max_cll && image->max_fall > image->max_cll) ||
+            image->intensity_target > 100000000U || image->gain_headroom > 16000U)) {
+        status = STATUS_INVALID;
+    }
+    return status;
+}
+
+/** Writes a bounded AVIF window only after all of its outputs have validated. */
+static int
+write_avif_batch(const unsigned char *data, size_t size, uint32_t index, uint32_t frames)
+{
+    Image images[MAX_AVIF_BATCH_FRAMES] = {0};
+    images[0].requested = index;
+    int status = decode_avif_batch(data, size, images, frames);
+    for (uint32_t i = 0; !status && i < frames; i++) {
+        status = validate_output(&images[i], index + i);
+        if (i && status) {
+            status = STATUS_UNSUPPORTED;
+        }
+    }
+    for (uint32_t i = 0; !status && i < frames; i++) {
+        status = write_image(&images[i], 1);
+    }
+    for (uint32_t i = 0; i < frames; i++) {
+        free(images[i].pixels);
+    }
+    return status;
+}
+
 /** Reads one bounded input, dispatches the codec and emits only successful results. */
 int
 main(int argc, char **argv)
@@ -2300,12 +2361,17 @@ main(int argc, char **argv)
     uint32_t render_width = 0, render_height = 0;
     int validated_jxl = argc == 4 && !strcmp(argv[1], "--validated-jxl-index");
     int validated_gif = argc == 4 && !strcmp(argv[1], "--validated-gif-index");
+    int avif_batch = argc == 4 && !strcmp(argv[1], "--avif-range-index");
     int validated = validated_jxl || validated_gif;
-    int indexed = validated || (argc == 3 && !strcmp(argv[1], "--image-index"));
-    uint32_t requested = DEFAULT_IMAGE, validated_count = 0;
+    int indexed = avif_batch || validated || (argc == 3 && !strcmp(argv[1], "--image-index"));
+    uint32_t requested = DEFAULT_IMAGE, validated_count = 0, batch_frames = 0;
     if (indexed) {
         if (strcmp(argv[2], "default") &&
             !parse_bounded_decimal(argv[2], MAX_IMAGES - 1, &requested)) {
+            return STATUS_INVALID;
+        }
+        if (avif_batch && (!parse_bounded_decimal(argv[3], MAX_AVIF_BATCH_FRAMES, &batch_frames) ||
+            batch_frames < 2 || requested == DEFAULT_IMAGE || requested > MAX_IMAGES - batch_frames)) {
             return STATUS_INVALID;
         }
         if (validated && (!parse_bounded_decimal(argv[3], MAX_IMAGES, &validated_count) ||
@@ -2330,6 +2396,12 @@ main(int argc, char **argv)
     if (status) {
         return status;
     }
+    if (avif_batch) {
+        status = size > MAX_ENCODED_BYTES ? STATUS_LIMIT :
+            write_avif_batch(input, size, requested, batch_frames);
+        free(input);
+        return status;
+    }
     Image image = {.requested = requested,
                    .validated_jxl_count = validated_jxl ? validated_count : 0,
                    .validated_gif_count = validated_gif ? validated_count : 0,
@@ -2347,36 +2419,8 @@ main(int argc, char **argv)
     if (!status && render_width && image.format != FORMAT_SVG && image.format != FORMAT_SVGZ) {
         status = STATUS_UNSUPPORTED;
     }
-    if (!status && image.count == 1) {
-        image.duration = 0;
-        image.plays = 1;
-    }
-    if (!status && ((requested != DEFAULT_IMAGE && requested != image.selected) ||
-        !image.count || image.count > MAX_IMAGES || image.selected >= image.count ||
-        image.duration > MAX_FRAME_MS || (!image.duration && image.plays != 1))) {
-        status = STATUS_INVALID;
-    }
     if (status == 0) {
-        status = check_image_layout(&image, image.width, image.height, image.storage_depth);
-    }
-    if (status == 0) {
-        status = normalize_transfer(&image);
-    }
-    if (status == 0 && image.storage_depth == 32) {
-        const float *samples = (const float *)image.pixels;
-        for (size_t index = 0; index < (size_t)image.width * image.height * 4; index++) {
-            if (!isfinite(samples[index]) ||
-                (index % 4 == 3 && (samples[index] < 0 || samples[index] > 1))) {
-                status = STATUS_INVALID;
-                break;
-            }
-        }
-    }
-    if (status == 0 && (image.mastering_max > 100000000U ||
-            image.mastering_min > image.mastering_max || image.max_cll > 100000000U ||
-            image.max_fall > 100000000U || (image.max_cll && image.max_fall > image.max_cll) ||
-            image.intensity_target > 100000000U || image.gain_headroom > 16000U)) {
-        status = STATUS_INVALID;
+        status = validate_output(&image, requested);
     }
     if (status == 0) {
         status = write_image(&image, indexed);

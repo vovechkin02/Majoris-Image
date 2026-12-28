@@ -16,6 +16,8 @@
 #define MAX_RAW_PIXELS (32U * 1024U * 1024U)
 #define MAX_DIMENSION 8192U
 #define MAX_IMAGES 4096U
+#define MAX_AVIF_BATCH_FRAMES 8U
+#define MAX_AVIF_BATCH_BYTES (4U * 1024U * 1024U)
 #define DEFAULT_IMAGE UINT32_MAX
 #define MAX_FRAME_MS 86400000U
 #define MAX_ICC_BYTES (4U * 1024U * 1024U)
@@ -199,6 +201,9 @@ IMAGE_LINKAGE int decode_pfm(const unsigned char *data, size_t size, Image *imag
 IMAGE_LINKAGE int decode_radiance(const unsigned char *data, size_t size, Image *image);
 /** Decodes one static AVIF image. */
 IMAGE_LINKAGE int decode_avif(const unsigned char *data, size_t size, Image *image);
+/** Decodes a bounded adjacent SDR8 AVIF window using one codec instance. */
+IMAGE_LINKAGE int decode_avif_batch(const unsigned char *data, size_t size,
+    Image *images, uint32_t frames);
 /** Reads the documented legacy Apple gain-map headroom from HEIF Exif. */
 IMAGE_LINKAGE int apple_gain_headroom(const unsigned char *data, size_t size, double *headroom);
 /** Reconstructs a legacy Apple gain map from a bounded monochrome plane. */

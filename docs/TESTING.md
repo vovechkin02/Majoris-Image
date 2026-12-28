@@ -24,7 +24,7 @@
 | ImageView maximum raster sandbox rendering | integration | Generated full 8192 x 8192 RGBA8 QOI, mandatory isolated loading and mapped rendered pixel, positive load/render time and consumer peak RSS; missing registration or measurement fails release qualification |
 | ImageView large HDR sandbox rendering | integration | 24 MP PQ PNG16, native source color and samples, mapped SDR fallback pixels, simulated destination selection, cancellation during real fallback and positive timing/RSS evidence |
 | ImageView large HLG sandbox rendering | integration | Separate 24 MP HLG PNG16 process, native source color and samples, mapped SDR fallback pixels, simulated destination selection and positive timing/RSS evidence |
-| Indexed images and animation fidelity | unit | Frozen frame/page/representation pixels, timings, loops, APNG disposal and blending, texture offsets, mixed Netpbm, JPEG XL, and index bounds |
+| Indexed images and animation fidelity | unit | Frozen frame/page/representation pixels, timings, loops, APNG disposal and blending, texture offsets, mixed Netpbm, JPEG XL, bounded AVIF ranges and index bounds |
 | Worker resource and performance qualification | unit | Synthetic 24/30.72 MP DNG under AS/CPU caps, large integer stills and exact 256 MiB payload boundaries, reference ICC v2 and equivalent/nonmatching v4 profiles across eligible still codecs, colored AVIF RGBA8, HEIF 10-bit RGBA in 16-bit storage, and JPEG XL RGBA16 reference-ICC samples, conflicting PQ/HLG with ICC, asymmetric 48 MP JPEG and PNG samples, color-state and sample fidelity, ordinary and RAW limits, APNG latency, long APNG/GIF/WebP/TIFF indexed fidelity and malformed-input probes |
 | HDR memory evidence regression | unit | Stage order, memory counters, large-workload dimensions, paint/readback separation, bounded admission, retained evidence and invalid transcript rejection |
 | Sequence performance evidence regression | unit | Complete worker header and pixel checks, positive resource metrics, native meter input-size isolation, ordered wraparound, minimum holds, exact publication deadline, paint/memory evidence consistency and additive playback tail summaries |
@@ -76,6 +76,12 @@ probe in the baseline checkout.
 the additive per-round and pooled publication tail metrics, final-frame
 intervals and offline summarization of retained raw reports with declared binary and
 mapped-view consistency checks.
+[AVIF sequence optimization](sequence-optimization-avif.md) adds exact
+adjacent-frame comparisons, range and byte-budget rejection, and mapped
+lookahead consumption, pause and manual-selection invalidation in the
+existing indexed and GTK tests. The selection-deadline test adds synthetic
+zero-output fallback, malformed range response rejection, and active-range
+pause/replacement regressions. The test registration inventory is unchanged.
 
 ## Frozen corpus
 

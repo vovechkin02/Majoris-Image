@@ -458,9 +458,16 @@ metadata are published together; replacing or clearing the image discards that
 validation. Each selection still uses a new isolated
 worker and the same pixel/color/resource checks. TIFF selects a directory,
 HEIF selects a top-level item (not auxiliary gain-map items), and icon and
-texture readers reuse their existing representation decoders. Netpbm decodes
-and discards other bounded images. Except for the explicitly bounded automatic
-AVIF lookahead below, no decoded-frame cache is introduced. No new codec
+texture readers reuse their existing representation decoders. Netpbm validates
+every bounded raster but materializes only the selected image. Unselected packed
+PBM and full-range binary samples need only span validation; plain and
+restricted-range samples still require token or range validation. For a binary
+raster delimiter of CR followed by LF, an exact remaining raster length or a
+complete adjacent Netpbm magic at the CR-only raster end identifies LF as
+data. Otherwise the existing CRLF preference is retained, including genuinely
+ambiguous inter-image gaps. No raster scanning or backtracking is used. Except
+for the explicitly bounded automatic AVIF lookahead below, no decoded-frame cache
+is introduced. No new codec
 library is introduced. A later frame's compressed payload may only be checked
 when selected or admitted into that lookahead window. APNG OVER blends straight alpha in linear light. SDR uses the
 source transfer (sRGB when untagged, BT.709, linear or declared gamma) and

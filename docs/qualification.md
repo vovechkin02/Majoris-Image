@@ -1,3 +1,158 @@
+# Netpbm Collection Delimiter Correctness Priority 1 — 0.1.39
+
+This candidate extends the Netpbm Priority 2 optimization below (GitHub base
+`768990c1c8fab07907f98803abbea86a4b80ddc6`, source archive SHA-256
+`8654f222a7e1d64545f3223b916c14c3c53a1c7c565b9a7038f81020a2661`).
+For binary P4/P5/P6 raster delimiters, CR followed by a first sample of LF
+is no longer mistaken for CRLF when a complete next-image magic immediately
+follows the CR-only raster. The existing exact remaining-length case is
+preserved. Otherwise CRLF remains preferred, including ambiguous inter-image
+gaps. Only a bounded magic-token check is added; the normal parser still
+validates every subsequent header and raster. No scanning, backtracking,
+new protocol, dependency or allocation is introduced.
+
+The mandatory indexed worker test now checks CR, CRLF and LF delimiters,
+odd-width PBM, 8/16-bit PGM and PPM, header comments and byte values resembling
+whitespace or magic, first/middle/last selections, default selection, exact
+pixels and metadata, plain/PAM following images, invalid tails and limits.
+The previous Priority 2 worker fails the new CR-only collection regression.
+Warning-clean optimized and UBSan reduced native workers using the actual
+legacy reader and shared geometry, indexed output and input helpers passed
+the 51 legacy test groups and expanded Netpbm suite. Declaration coverage
+is 1,382/1,382; all 77 supporting regressions passed, 100 bundled fixture files
+and all 37 format families verified, and all 768 available analytical sequence
+presentations matched.
+
+The Priority 2 selected-raster optimization is retained. A local audit build
+counted one RGBA allocation for the first and last selections of an eight-page
+PBM collection and an eight-page collection containing the repaired delimiter.
+Ordinary eight-page PBM responses matched the previous candidate byte for byte.
+Five alternating reduced-worker meter rounds showed unchanged median child
+peak RSS (21,256 KiB); elapsed medians for first/last selection were 22.65/22.22
+ms before and 23.84/25.45 ms after. These short local measurements are not
+a native performance qualification or evidence of a statistically established
+regression. No new performance claim is made. Reproducible Netpbm performance
+evidence remains a separate Priority 2 follow-up.
+
+### Debian 13 release qualification
+
+The 759-entry candidate ZIP matched SHA-256
+`2db021929b301733cffd2ec01e62d86298e414f118a080046d57a6eeba4eef85`.
+The Git baseline was `768990c1c8fab07907f98803abbea86a4b80ddc6`. The
+workspace matched the candidate, and the candidate differed from the
+Priority 2 archive in the six scoped files. Git LFS retrieval and integrity
+checks passed. The 24 hydrated assets matched their pinned hashes and sizes
+and the workspace pointers remained intact.
+
+The native build used Debian 13.5 on WSL2 kernel 6.18.58.1, GCC/G++ 14.2.0,
+Vala 0.56.18, Meson 1.7.0, Ninja 1.12.1, GTK 4.18.6 and GLib 2.84.4.
+Meson used release optimization with `--prefix=/usr`. Both displays used
+GSK OpenGL and Mesa 25.0.7. The established pinned codec dependencies
+and bubblewrap namespaces worked. The native release introduced no compiler
+diagnostics relative to the preceding qualification. The packaged and native
+libraries retained the same 44 exports and SONAME `libmajoris-image.so.0`.
+
+| Gate | Observed result |
+| --- | --- |
+| Declarations | 1,382/1,382 |
+| Standalone checks | 8 documentation, 23 qualification tooling, 25 fixture tests passed |
+| Fixture verification | 100 bundled, 119 strict, 37 families and 768 exact analytical presentations |
+| Mandatory tests | 29/29 on Xvfb and 29/29 on WSLg Wayland |
+| Targeted indexed test | Passed separately under Xvfb |
+| Foundation | Installed C, Vala and PyGObject, GIR, typelib and ABI passed |
+| Strict | 138 independent comparisons and 138 staged-install presentations across 119 cases |
+| Debian packages | All 29 package-build tests passed |
+| Installed-only qualification | Foundation and strict passed against the three newly built packages |
+| Installed API | Autopkgtest passed in a machine-isolated Debian 13.8 QEMU guest |
+
+The mandatory suites had zero failures, skips, timeouts or unexpected passes.
+The full worker produced exact P4/P5/P6 pixels for CR-only, CRLF and LF
+delimiters, including eight- and sixteen-bit samples and an LF first raster
+byte. First, middle, last and default selection metadata matched. Malformed
+and truncated tails, invalid unselected rasters and oversized collections
+continued to fail without a response payload. Only the selected raster is
+materialized. The same regression failed on the disposable build with the
+Priority 2 delimiter behavior, which returned status 3 instead of a valid
+first indexed response for the CR-only case.
+
+Package inspection verified `libmajoris-image-0`, `libmajoris-image-dev`,
+`gir1.2-majorisimage-0.1`, dependency metadata, modes and the private decoder
+at `/usr/libexec/majoris-image-decode`. The installed strict gate passed 138
+presentations and maximum SDR/HDR checks. The exact packages, build logs,
+negative-control transcript and release evidence are in
+`build-netpbm-release/`. Physical HDR scanout remains unverified.
+
+Nine alternating rounds compared the Priority 2 archive with the candidate
+using the existing native worker meter and identical release settings.
+The 15 first, middle, last and single-image indexed cases produced
+byte-identical responses across both workers. Default responses also
+matched. The largest median elapsed increase was 0.83 ms, and the
+largest median worker peak RSS increase was 60 KiB. The P4 eight-page
+first selection measured 43.31 to 41.38 ms elapsed, 33.34 to 32.59 ms
+CPU and 37,872 to 37,828 KiB peak RSS. No material regression was
+observed. The complete per-selection table and raw elapsed, CPU and RSS
+samples are in `build-netpbm-release/matched-netpbm.md` and
+`build-netpbm-release/matched-netpbm.json`. The wider Priority 2
+benchmark remains separate.
+
+# Netpbm Collection Optimization Priority 2 — 0.1.39
+
+Based on `768990c1c8fab07907f98803abbea86a4b80ddc6`, Netpbm collection
+selection now allocates and normalizes only the requested raster. Every
+header, geometry, raster span, plain sample and restricted-range binary
+sample is still validated. Packed PBM and full-range binary samples may
+advance over a checked span without decoding discarded pixels. Collection
+count, selection metadata, output format, limits and failure behavior
+are preserved. No new protocol, cache, public API or dependency is added.
+The separately identified CR/LF delimiter ambiguity in binary collections
+is outside this optimization; delimiter handling is unchanged.
+
+Warning-clean optimized and UBSan reduced native workers built from the
+actual legacy reader and shared geometry, indexed output and input
+helpers passed all 51 legacy test groups and the expanded Netpbm indexed
+regressions. All seven raster encodings, full and restricted maxima,
+alpha and both storage precisions are covered. Unselected malformed
+rasters, unsupported tuples, invalid geometry and collection limits still
+reject without pixels. The same suite passed the baseline. A deterministic
+80-collection differential probe compared 480 valid and malformed
+selection responses against the baseline without any difference. Declaration
+coverage remained 1,380/1,380. All 77 supporting regressions passed
+(8 documentation, 23 qualification tooling, 25 fixture and 21 profiler).
+Bundled verification passed 100 files and all 37 families; all 768
+available analytical sequence presentations matched.
+
+Local performance evidence used the existing native sequence meter,
+identical reduced-worker builds (C11, GCC -O2), indexed selections and
+five alternating baseline/candidate rounds with binary stdout discarded
+during timing. Selected responses were compared byte for byte separately.
+PBM frames were 2048 x 2048 zero-packed rasters. PGM frames were
+1024 x 1024 repeating byte ramps (0..255 or 0..31, respectively).
+Medians below are milliseconds; peak RSS is the metered child, not the
+GTK consumer or total process tree.
+
+| Selection | Baseline elapsed | Candidate elapsed | Baseline CPU | Candidate CPU |
+| --- | ---: | ---: | ---: | ---: |
+| PBM 1 page | 52.51 | 52.78 | 52.27 | 52.51 |
+| PBM 4 pages, first | 223.43 | 55.86 | 222.46 | 54.89 |
+| PBM 8 pages, first | 374.97 | 58.59 | 372.94 | 56.50 |
+| PBM 8 pages, last | 384.46 | 59.67 | 381.79 | 56.51 |
+| PGM 8 pages, full range, first | 121.68 | 27.79 | 113.62 | 19.10 |
+| PGM 8 pages, restricted range, first | 114.09 | 56.77 | 109.01 | 53.26 |
+
+An audit build counted eight RGBA allocations on the baseline eight-page
+workloads and one on the candidate. First-page eight-page PBM child peak
+RSS was 37,708 versus 21,256 KiB; both last-page readings were about 21 MiB.
+The small single-page full-range PGM control measured 17.98 versus 17.60
+ms; its restricted-range counterpart measured 14.59 versus 16.93 ms.
+Nine additional alternating rounds at 2048 x 2048 measured 68.08 versus
+63.21 ms (full range) and 70.34 versus 65.20 ms (restricted range). These
+local timings are not a native sandbox or mapped GTK performance claim.
+
+Native Debian 13 release compilation, sandboxed integration, strict and
+installed qualification remain pending for this candidate. Previous
+qualification below relates to the unchanged baseline. Physical HDR
+scanout remains unverified.
+
 # Linear HDR Parser Correctness Priority 1 — 0.1.39
 
 Based on `c71507d2e54b63dbbebe2e7466eb3c51fc904f4c`, PFM and Radiance RGBE

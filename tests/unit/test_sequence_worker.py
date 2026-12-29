@@ -497,6 +497,68 @@ def textures(worker):
         print(f'PASS KTX2 reversed mip offsets, supercompression {scheme}')
 
 
+def netpbm_delimiters(worker):
+    """Preserve binary LF samples at CR-only and CRLF collection boundaries."""
+    tail = b'P5\n1 1\n255\n\x7f'
+    tail_pixels = bytes((127, 127, 127, 255))
+    cases = (
+        (b'P4\r9 1', b'\x0a\x23', (9, 1, 0, 15, 1, 8),
+         bytes(value for v in (255, 255, 255, 255, 0, 255, 0, 255, 255)
+               for value in (v, v, v, 255))),
+        (b'P5\r3 1\r255', b'\x0a\x23\x20', (3, 1, 0, 16, 8, 8),
+         bytes(value for v in (10, 35, 32) for value in (v, v, v, 255))),
+        (b'P5\r1 1\r65535# comment', b'\x0a\x23', (1, 1, 0, 16, 16, 16),
+         struct.pack('=4H', 0x0a23, 0x0a23, 0x0a23, 65535)),
+        (b'P6\r1 1\r255', b'\x0a\x23\x20', (1, 1, 0, 17, 8, 8), bytes((10, 35, 32, 255))),
+        (b'P6\r1 1\r65535', b'\x0a\x23\x20\x50\x00\x23', (1, 1, 0, 17, 16, 16),
+         struct.pack('=4H', 0x0a23, 0x2050, 0x0023, 65535)),
+        # A true CRLF raster can end with P; the following magic must still align.
+        (b'P5\r2 1\r255', b'\x0aP', (2, 1, 0, 16, 8, 8),
+         bytes((10, 10, 10, 255, 80, 80, 80, 255))),
+    )
+    for prefix, raster, metadata, expected in cases:
+        for delimiter in (b'\r', b'\r\n', b'\n'):
+            frame = prefix + delimiter + raster
+            header, pixels = decode(worker, frame, 0)
+            assert header[:6] == metadata and header[15:] == (1, 0, 0, 1) and pixels == expected
+            for frames, target in (((frame, tail), 0), ((tail, frame, tail), 1), ((tail, frame), 1)):
+                collection = b''.join(frames)
+                for index in range(len(frames)):
+                    selected, pixels = decode(worker, collection, index)
+                    assert selected[15:] == (len(frames), index, 0, 1)
+                    if index == target:
+                        assert selected[:15] == header[:15] and pixels == expected
+                    else:
+                        assert selected[:6] == (1, 1, 0, 16, 8, 8) and pixels == tail_pixels
+                assert decode(worker, collection, 'default') == decode(worker, collection, 0)
+        cr = prefix + b'\r' + raster
+        for bad in (b'P5\n1 1\n255\n', b'P9\n1 1\n', b'P5x', b'P5\n1 1\n3\n\x04'):
+            decode(worker, cr + bad, 0, 3)
+            decode(worker, tail + cr + bad, 1, 3)
+        decode(worker, cr + b'P5\n8193 1\n255\n', 0, 4)
+
+    # Lookahead recognizes the ordinary plain and PAM magics as well.
+    head = b'P5\r1 1\r255\r\x0a'
+    pam = (b'P7\r\nWIDTH 1\r\nHEIGHT 1\r\nDEPTH 2\r\nMAXVAL 255\r\n'
+           b'TUPLTYPE GRAYSCALE_ALPHA\r\nENDHDR\r\n\x23\x80')
+    for next_frame, next_pixels in ((b'P1\t1 1\n0\n', bytes((255, 255, 255, 255))),
+                                     (pam, bytes((35, 35, 35, 128)))):
+        assert decode(worker, head + next_frame, 0)[1] == bytes((10, 10, 10, 255))
+        assert decode(worker, head + next_frame, 1)[1] == next_pixels
+
+    # Both interpretations can consume a valid raster when a gap follows LF.
+    # Retain CRLF in this genuinely ambiguous case; do not backtrack.
+    ambiguous = b'P5\r1 1\r255\r\n\x20' + tail
+    header, pixels = decode(worker, ambiguous, 0)
+    assert header[15:] == (2, 0, 0, 1) and pixels == bytes((32, 32, 32, 255))
+    assert decode(worker, ambiguous, 1)[1] == tail_pixels
+    # A hash-valued sample remains data, not a comment at the raster start.
+    hash_frame = b'P5\r1 1\r255\r\n#' + tail
+    assert decode(worker, hash_frame, 0)[1] == bytes((35, 35, 35, 255))
+    assert decode(worker, hash_frame, 1)[1] == tail_pixels
+    print('PASS Netpbm CR, CRLF and LF binary collection delimiters and malformed tails')
+
+
 def netpbm(worker):
     """Check mixed Netpbm images and bounds without a collection cache."""
     data = b'P5\n1 1\n255\n\x11P6\n1 1\n255\n\x01\x02\x03'
@@ -506,11 +568,69 @@ def netpbm(worker):
     decode(worker, data, 2, 3)
     decode(worker, data[:-1], 0, 3)
     print('PASS Netpbm mixed collection and malformed tail')
+
+    # Exercise every raster encoding, full and restricted sample ranges, and alpha.
+    # The same frame is selected on its own and inside the mixed collection.
+    full_pam = (b'P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 65535\n'
+                b'TUPLTYPE RGB_ALPHA\nENDHDR\n')
+    gray_pam = (b'P7\nWIDTH 1\nHEIGHT 1\nDEPTH 2\nMAXVAL 4095\n'
+                b'TUPLTYPE GRAYSCALE_ALPHA\nENDHDR\n')
+    cases = (
+        (b'P1\n2 1\n01\n', (2, 1, 0, 15, 1, 8), bytes((255, 255, 255, 255, 0, 0, 0, 255))),
+        (b'P2\n1 1\n10\n5 # comment\n', (1, 1, 0, 16, 4, 8), bytes((128, 128, 128, 255))),
+        (b'P3\n1 1\n3\n1 2 3\n', (1, 1, 0, 17, 2, 8), bytes((85, 170, 255, 255))),
+        (b'P4\n9 1\n\x80\xff', (9, 1, 0, 15, 1, 8),
+         bytes((0, 0, 0, 255)) + bytes((255, 255, 255, 255)) * 7 + bytes((0, 0, 0, 255))),
+        (b'P5\n1 1\n255\n\x23', (1, 1, 0, 16, 8, 8), bytes((35, 35, 35, 255))),
+        (b'P5\n1 1\n65535\n\x0a\x23', (1, 1, 0, 16, 16, 16),
+         struct.pack('=4H', 0x0a23, 0x0a23, 0x0a23, 65535)),
+        (b'P5\n1 1\n1023\n\x02\x00', (1, 1, 0, 16, 10, 16),
+         struct.pack('=4H', 32800, 32800, 32800, 65535)),
+        (b'P6\n1 1\n255\n\x0a\x23\x20', (1, 1, 0, 17, 8, 8), bytes((10, 35, 32, 255))),
+        (b'P6\n1 1\n3\n\x01\x02\x03', (1, 1, 0, 17, 2, 8), bytes((85, 170, 255, 255))),
+        (full_pam + struct.pack('>4H', 1, 256, 65535, 1234), (1, 1, 1, 18, 16, 16),
+         struct.pack('=4H', 1, 256, 65535, 1234)),
+        (gray_pam + struct.pack('>2H', 2048, 1024), (1, 1, 1, 18, 12, 16),
+         struct.pack('=4H', 32776, 32776, 32776, 16388)),
+    )
+    collection = b''.join(case[0] for case in cases)
+    for index, (source, metadata, expected) in enumerate(cases):
+        header, pixels = decode(worker, source, 0)
+        assert header[:15] == metadata + (0, 1, 13, 0, 0, 0, 0, 0, 0)
+        assert header[15:] == (1, 0, 0, 1) and pixels == expected
+        selected, pixels = decode(worker, collection, index)
+        assert selected[:15] == header[:15] and pixels == expected
+        assert selected[15:] == (len(cases), index, 0, 1)
+    assert decode(worker, collection, 'default') == decode(worker, collection, 0)
+    decode(worker, collection, len(cases), 3)
+    print('PASS every Netpbm raster encoding, selected pixels and collection metadata')
+
     single = b'P5\n1 1\n255\n\x11'
+    # Unselected rasters still reject invalid tokens, range violations and truncation.
+    for malformed in (b'P1\n1 1\n2\n', b'P2\n1 1\n3\n4\n', b'P3\n1 1\n3\n1 2 4\n',
+                      b'P4\n9 1\n\x80', b'P5\n1 1\n3\n\x04', b'P5\n1 1\n1023\n\x04\x00',
+                      b'P5\n1 1\n65535\n\x01', b'P6\n1 1\n255\n\x01\x02',
+                      b'P6\n1 1\n3\n\x01\x02\x04', full_pam + bytes(7),
+                      gray_pam + struct.pack('>2H', 2048, 4096)):
+        decode(worker, single + malformed, 0, 3)
+        decode(worker, malformed + single, 1, 3)
+    unsupported = full_pam.replace(b'RGB_ALPHA', b'CMYK') + bytes(8)
+    for source, index in ((single + unsupported, 0), (unsupported + single, 1)):
+        decode(worker, source, index, 2)
+    for malformed, status in ((b'P4\n0 1\n', 3), (b'P5\n8193 1\n255\n', 4)):
+        decode(worker, single + malformed, 0, status)
+        decode(worker, malformed + single, 1, status)
+    # Both selected and discarded first images must retain the same collection limit.
+    large = b'P4\n8192 2049\n' + bytes(8192 * 2049 // 8)
+    for source in (large + single, single + large):
+        for index in (0, 1):
+            decode(worker, source, index, 4)
+    print('PASS unselected Netpbm raster validation and collection geometry limits')
     decode(worker, single * 4097, 0, 4)
     for index in ('-1', '1x', '4096', '99999999999999999999'):
         decode(worker, single, index, 3)
     print('PASS bounded collection and malformed selector rejection')
+    netpbm_delimiters(worker)
 
 
 def main():

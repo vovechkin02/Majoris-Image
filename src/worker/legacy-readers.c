@@ -77,6 +77,14 @@ pnm_number(LegacyInput *input, uint32_t *value)
     return 1;
 }
 
+/** Recognizes the complete Netpbm magic token at a candidate image boundary. */
+static int
+pnm_magic(const uint8_t *data, size_t size)
+{
+    return size >= 3 && data[0] == 'P' && data[1] >= '1' && data[1] <= '7' &&
+        isspace(data[2]);
+}
+
 /** Consumes the single binary raster delimiter, including a CRLF line ending. */
 static int
 pnm_raster_start(LegacyInput *input, uint64_t raster_size)
@@ -91,7 +99,13 @@ pnm_raster_start(LegacyInput *input, uint64_t raster_size)
     }
     if (*legacy_take(input, 1) == '\r' && input->size && *input->data == '\n' &&
         input->size != raster_size) {
-        legacy_take(input, 1);
+        // A complete adjacent magic at the CR-only raster end disambiguates LF
+        // as its first sample. Otherwise retain the existing CRLF preference.
+        // PAM's initial magic has no known raster length yet.
+        if (!raster_size || raster_size > input->size ||
+            !pnm_magic(input->data + (size_t)raster_size, input->size - (size_t)raster_size)) {
+            legacy_take(input, 1);
+        }
     }
     return 1;
 }
@@ -123,10 +137,10 @@ store_sample(Image *image, size_t index, const uint32_t rgba[4], uint32_t maximu
     }
 }
 
-/** Decodes a shared monochrome raster with explicit bit order and polarity. */
+/** Validates a packed monochrome raster, optionally expanding its bit order and polarity. */
 static int
 packed_mono(LegacyInput *input, Image *image, uint32_t width, uint32_t height,
-            size_t stride, int low_bit_first, int one_is_white)
+            size_t stride, int low_bit_first, int one_is_white, int materialize)
 {
     int status = check_raster_dimensions(width, height,
         image->format == FORMAT_XBM || image->format == FORMAT_WBMP ||
@@ -136,6 +150,13 @@ packed_mono(LegacyInput *input, Image *image, uint32_t width, uint32_t height,
     }
     if (stride < (width + 7U) / 8U || stride > input->size / height) {
         return STATUS_INVALID;
+    }
+    if (!materialize) {
+        // Every possible packed bit is valid, including unused row padding.
+        image->width = width;
+        image->height = height;
+        legacy_take(input, stride * height);
+        return 0;
     }
     status = allocate_image(image, width, height, 1, 8, 0);
     if (status != 0) {
@@ -276,14 +297,13 @@ pam_header(LegacyInput *input, uint32_t *width, uint32_t *height,
     return 0;
 }
 
-/** Consumes a single PBM, PGM, PPM or PAM raster from a bounded stream. */
+/** Validates one Netpbm raster, materializing pixels only for the requested presentation. */
 static int
-pnm_frame(LegacyInput *stream, Image *image)
+pnm_frame(LegacyInput *stream, Image *image, int materialize)
 {
     const uint8_t *data = stream->data;
     size_t size = stream->size;
-    if (size < 3 || data[0] != 'P' || data[1] < '1' || data[1] > '7' ||
-        !isspace(data[2])) {
+    if (!pnm_magic(data, size)) {
         return STATUS_INVALID;
     }
     unsigned int kind = data[1] - '0';
@@ -316,7 +336,7 @@ pnm_frame(LegacyInput *stream, Image *image)
         }
     }
     if (kind == 4) {
-        status = packed_mono(&input, image, width, height, (width + 7ULL) / 8, 0, 0);
+        status = packed_mono(&input, image, width, height, (width + 7ULL) / 8, 0, 0, materialize);
         *stream = input;
         return status;
     }
@@ -327,12 +347,26 @@ pnm_frame(LegacyInput *stream, Image *image)
     }
     unsigned int depth = sample_depth(maximum);
     unsigned int bytes = maximum > 255 ? 2 : 1;
-    if (!plain && (uint64_t)width * height * channels * bytes > input.size) {
+    size_t raster_size = (size_t)width * height * channels * bytes;
+    if (!plain && raster_size > input.size) {
         return STATUS_INVALID;
     }
-    status = allocate_image(image, width, height, depth, bytes * 8, alpha);
-    if (status != 0) {
-        return status;
+    if (materialize) {
+        status = allocate_image(image, width, height, depth, bytes * 8, alpha);
+        if (status != 0) {
+            return status;
+        }
+    } else {
+        // The existing raster geometry cap also bounds both 8- and 16-bit RGBA.
+        // Retain dimensions for the post-raster collection limit check.
+        image->width = width;
+        image->height = height;
+        if (!plain && (maximum == 255 || maximum == 65535)) {
+            // All encoded sample values are legal at the full storage maximum.
+            legacy_take(&input, raster_size);
+            *stream = input;
+            return 0;
+        }
     }
     for (size_t index = 0; index < (size_t)width * height; index++) {
         uint32_t samples[4] = {0, 0, 0, maximum};
@@ -354,6 +388,9 @@ pnm_frame(LegacyInput *stream, Image *image)
             if (samples[channel] > maximum) {
                 return STATUS_INVALID;
             }
+        }
+        if (!materialize) {
+            continue;
         }
         if (mono) {
             samples[0] = 1 - samples[0];
@@ -381,7 +418,7 @@ decode_pnm(const uint8_t *data, size_t size, Image *image)
         }
         // Only the first raster is a candidate for a larger single-image stream.
         Image frame = {.requested = image->requested, .count = count ? 2 : 1, .plays = 1};
-        int status = pnm_frame(&input, &frame);
+        int status = pnm_frame(&input, &frame, count == target);
         if (!status) {
             pnm_space(&input);
             if (input.size && (uint64_t)frame.width * frame.height > MAX_PIXELS) {
@@ -453,7 +490,7 @@ decode_wbmp(const uint8_t *data, size_t size, Image *image)
     if (input.size != stride * height) {
         return STATUS_INVALID;
     }
-    return packed_mono(&input, image, width, height, stride, 0, 1);
+    return packed_mono(&input, image, width, height, stride, 0, 1, 1);
 }
 
 /** Decodes Farbfeld big-endian straight RGBA16, including transparent RGB. */
@@ -839,7 +876,7 @@ decode_xbm(const uint8_t *data, size_t size, Image *image)
         goto done;
     }
     LegacyInput raster = {bitmap, count};
-    status = packed_mono(&raster, image, width, height, stride, 1, 1);
+    status = packed_mono(&raster, image, width, height, stride, 1, 1, 1);
 done:
     free(bitmap);
     return status;

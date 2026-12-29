@@ -1,3 +1,118 @@
+# Netpbm Collection Performance Evidence Priority 2 — 0.1.39
+
+Based on qualified commit `b0819db51eae78dc98c915627986b2b95240178c`,
+this evidence-only candidate adds the matched Netpbm runner described in
+[testing](TESTING.md#netpbm-collection-performance). Production code, ABI,
+protocol, resource limits, dependencies, fixtures and test registration
+inventory are unchanged. The original unoptimized comparison baseline is
+`768990c1c8fab07907f98803abbea86a4b80ddc6`, not the already optimized
+Priority 2 archive used for the preceding delimiter-regression comparison.
+
+Local GCC C11 -O2 reduced-worker builds used the identical extracted
+legacy-worker harness, shared geometry, indexed output and encoded-input
+helpers and the actual reader sources, whose Git blob hashes match the pinned
+revisions. The existing compiled native meter measured nine alternating rounds
+for 15 workloads and 31 selections (558 worker invocations). All responses
+matched independent analytical headers and complete pixel payloads. The
+[raw local report](evidence/netpbm-reduced-worker.json) retains input and
+response hashes, worker and meter hashes, scope, build settings and every
+measurement. These are reduced-worker measurements, not a fresh Debian release
+or sandbox qualification. The local harness is not shipped as an alternative
+worker; the native reproduction recipe uses the actual Meson-built workers.
+
+First-page eight-image medians (elapsed/CPU in ms; peak worker RSS in KiB):
+
+| Workload | Elapsed before / after | CPU before / after | RSS before / after |
+| --- | ---: | ---: | ---: |
+| PBM | 430.00 / 78.86 | 421.20 / 68.86 | 37,708 / 21,256 |
+| PGM8 full | 118.25 / 31.18 | 107.94 / 24.53 | 17,232 / 13,064 |
+| PGM8 restricted | 119.68 / 62.27 | 111.56 / 55.30 | 17,228 / 13,064 |
+| PGM16 full | 155.67 / 53.79 | 138.84 / 36.94 | 33,612 / 25,352 |
+| PGM16 restricted | 157.24 / 83.75 | 138.41 / 65.79 | 33,612 / 25,352 |
+| PPM8 | 169.12 / 59.42 | 150.59 / 39.80 | 33,616 / 29,448 |
+| PAM16 alpha | 59.08 / 46.50 | 49.43 / 33.83 | 21,324 / 19,208 |
+
+All multi-image median elapsed and CPU observations improved, including
+middle and last selections. Single-image child RSS was unchanged for all
+seven controls. Full-range PGM16 single-image medians increased from
+24.37 to 29.36 ms elapsed and 20.70 to 24.02 ms CPU. A further 21 alternating
+rounds (42 more validated invocations) measured 27.08 to 28.67 ms elapsed
+and 22.64 to 25.18 ms CPU, with unchanged 11,016 KiB RSS; see the
+[control report](evidence/netpbm-reduced-worker-pgm16-control.json).
+This residual local cost merits matched native confirmation; no speculative
+decoder change or performance-neutral claim is made.
+
+### Matched Debian 13 release evidence
+
+The 762-entry archive matched SHA-256
+`3388059f8e1aaa4c4623dbac2e329c3af89a800ba71c013be3c6899c35c9ee6c`.
+The benchmark compared the original unoptimized commit
+`768990c1c8fab07907f98803abbea86a4b80ddc6` with production commit
+`b0819db51eae78dc98c915627986b2b95240178c`. All 42 production entries
+matched the qualified candidate's Git blobs. The fresh library and worker
+were byte-identical to the earlier qualified Netpbm release build.
+Git LFS retrieval and integrity checks passed, and the 24 hydrated files
+matched their pinned sizes and hashes.
+
+Both workers used identical Meson release options and resource limits
+on Debian 13.5, WSL2 kernel 6.18.58.1, GCC/G++ 14.2.0, Vala 0.56.18,
+Meson 1.7.0, Ninja 1.12.1, GTK 4.18.6 and GLib 2.84.4. The pinned
+codec SDKs included libavif 1.2.1, libjxl 0.11.2, libheif 1.23.6,
+libultrahdr 2.0.2 and KTX 4.4.2. The renderer was GSK OpenGL with Mesa
+25.0.7 on WSLg Wayland and Xvfb. The fixture environment used Python
+3.13.5, Pillow 12.3.0, NumPy 2.2.4 and tifffile 2025.3.30. Bubblewrap
+namespaces worked. No new compiler diagnostics were observed.
+
+The nine-round [native report](evidence/netpbm-native-release.json)
+covers 15 workloads, 31 selections and 558 invocations. The 21-round
+[single-image controls](evidence/netpbm-native-controls.json) add 126
+invocations. Each invocation matched the exact analytical metadata and
+pixel payload. The reports contain worker, meter, fixture and response
+SHA-256 hashes and all per-round measurements. The retained reduced-worker
+reports remain historical.
+
+First selection medians for the eight collections are shown below.
+The complete 31-selection table is in `build-netpbm-perf/matched-netpbm.md`.
+
+| Workload | Elapsed before → after (ms) | CPU before → after (ms) | Peak RSS before → after (KiB) |
+| --- | ---: | ---: | ---: |
+| pbm-4 | 72.59 → 40.46 | 63.13 → 31.13 | 52,068 → 35,616 |
+| pbm-8 | 96.10 → 42.51 | 86.08 → 32.31 | 54,168 → 37,692 |
+| pgm8-full-8 | 75.89 → 32.25 | 70.66 → 27.77 | 33,684 → 29,540 |
+| pgm8-restricted-8 | 75.37 → 46.65 | 70.61 → 42.30 | 33,664 → 29,480 |
+| pgm16-full-8 | 91.93 → 45.49 | 84.34 → 36.66 | 50,120 → 41,804 |
+| pgm16-restricted-8 | 89.96 → 58.05 | 82.55 → 51.30 | 50,088 → 41,792 |
+| ppm8-8 | 91.02 → 46.59 | 84.33 → 40.73 | 50,080 → 45,868 |
+| pam16-alpha-8 | 44.93 → 38.88 | 40.61 → 34.99 | 37,792 → 35,640 |
+
+All 24 multi-image selections improved in median elapsed and CPU time.
+The native controls did not reproduce the reduced-worker full-range PGM16
+slowdown. Full-range PGM16 CPU moved from 25.89 to 25.62 ms,
+restricted PGM16 from 26.04 to 26.08 ms, and full-range PGM8 from 22.48 to
+22.05 ms. The elapsed ranges overlapped for all three controls. Median
+peak RSS changed by no more than 24 KiB. The 0.04 ms restricted PGM16
+increase was within observed round variation, with a median paired
+change of −0.27 ms. No material single-image regression was established.
+
+| Gate | Observed result |
+| --- | --- |
+| Source, fixture and tooling | 1,398 declarations, 56 supporting regressions, 24 tooling regressions, 100 bundled cases, 119 strict cases, 37 families and 768 exact analytical presentations |
+| Native tests | 29/29 on Xvfb and 29/29 on WSLg Wayland |
+| Targeted tests | Sequence performance evidence and indexed image fidelity passed separately |
+| Foundation | Installed C, Vala, PyGObject, GIR, typelib and ABI passed |
+| Strict | 138 independent comparisons and 138 staged-install presentations |
+| Debian packaging | All 29 package-build tests passed |
+| Installed-only | Foundation and strict passed against the three exact new packages |
+| Installed API | Autopkgtest passed under machine isolation in Debian QEMU |
+
+All native suites completed without failures, skips, unexpected passes
+or timeouts. The 44 exports and SONAME `libmajoris-image.so.0` were
+preserved. The package inspection, qualification logs and exact package
+files are retained in `build-netpbm-perf/`. The delivered source and
+test implementation needed no repairs. No runtime dependency, worker
+protocol, registration or production source changed. Physical HDR scanout
+remains unverified.
+
 # Netpbm Collection Delimiter Correctness Priority 1 — 0.1.39
 
 This candidate extends the Netpbm Priority 2 optimization below (GitHub base
@@ -148,10 +263,11 @@ Nine additional alternating rounds at 2048 x 2048 measured 68.08 versus
 63.21 ms (full range) and 70.34 versus 65.20 ms (restricted range). These
 local timings are not a native sandbox or mapped GTK performance claim.
 
-Native Debian 13 release compilation, sandboxed integration, strict and
-installed qualification remain pending for this candidate. Previous
-qualification below relates to the unchanged baseline. Physical HDR
-scanout remains unverified.
+At the time of this earlier Priority 2 candidate, native qualification
+was pending. The combined implementation subsequently passed the native
+gates recorded in the Priority 1 entry above. Its full matched native
+performance comparison against the original reader remains pending. Physical
+HDR scanout remains unverified.
 
 # Linear HDR Parser Correctness Priority 1 — 0.1.39
 

@@ -186,20 +186,26 @@ def run_worker(worker, case, index, meter=None, validated_jxl=False,
         validate_worker(result.stdout, index, case)
         return dict(elapsed_ms=elapsed)
 
+    response, metrics = measure_worker(command, case.source, meter, environment)
+    validate_worker(response, index, case)
+    return metrics
+
+
+def measure_worker(command, source, meter, environment):
+    """Measure a bounded worker and return its response and valid resource metrics."""
     with tempfile.TemporaryDirectory(prefix='majoris-sequence-meter-') as directory:
         metrics_path = Path(directory) / 'metrics.json'
         result = subprocess.run([str(meter), str(metrics_path), *command],
-                                input=case.source, capture_output=True,
+                                input=source, capture_output=True,
                                 timeout=20, check=True, env=environment)
         metrics = json.loads(metrics_path.read_text(encoding='utf-8'))
-    validate_worker(result.stdout, index, case)
     if (not isinstance(metrics, dict) or
             set(metrics) != {'elapsed_ms', 'cpu_ms', 'peak_rss_kib'} or
             any(type(metrics[key]) not in (int, float) or not math.isfinite(metrics[key]) or
                 metrics[key] <= 0 for key in metrics) or
             type(metrics['peak_rss_kib']) is not int):
         raise ValueError(f'Invalid worker metrics: {metrics}')
-    return metrics
+    return result.stdout, metrics
 
 
 def playback_intervals(advances, count, duration):

@@ -83,6 +83,55 @@ existing indexed and GTK tests. The selection-deadline test adds synthetic
 zero-output fallback, malformed range response rejection, and active-range
 pause/replacement regressions. The test registration inventory is unchanged.
 
+## Netpbm collection performance
+
+The opt-in `tests/performance/profile_netpbm.py` compares the original reader
+and the optimized candidate using the existing native worker meter. All
+measured indexed requests must match an independent analytical response
+(header and every RGBA byte). Workloads cover PBM (1, 4 and 8 pages),
+full-range and restricted 8/16-bit PGM, 8-bit PPM and 16-bit RGBA PAM
+(1 and 8 pages), with first, middle and last selections. All encoded
+collections fit the existing 32 MiB input ceiling. The test runner does
+not modify production code, relax resource limits or time GTK rendering.
+
+On the qualified Debian 13 toolchain, from the updated candidate checkout,
+build both revisions with identical release settings and the same installed
+codec SDKs. Use fresh worktree/build/report paths:
+
+```sh
+git worktree add --detach ../majoris-netpbm-baseline 768990c1c8fab07907f98803abbea86a4b80ddc6
+meson setup ../majoris-netpbm-baseline/build-perf ../majoris-netpbm-baseline --buildtype=release --prefix=/usr
+meson compile -C ../majoris-netpbm-baseline/build-perf majoris-image-decode
+meson setup build-netpbm-perf --buildtype=release --prefix=/usr
+meson compile -C build-netpbm-perf majoris-image-decode measure-sequence-worker
+
+python3 -B tests/performance/profile_netpbm.py \
+    --baseline-worker ../majoris-netpbm-baseline/build-perf/src/worker/majoris-image-decode \
+    --candidate-worker build-netpbm-perf/src/worker/majoris-image-decode \
+    --worker-meter build-netpbm-perf/tests/performance/measure-sequence-worker \
+    --baseline-revision 768990c1c8fab07907f98803abbea86a4b80ddc6 \
+    --candidate-revision "$(git rev-parse HEAD)" \
+    --scope native-release \
+    --build-description 'Debian 13, matched release builds; record actual compiler and codec versions' \
+    --rounds 9 --output build-netpbm-perf/matched-netpbm.json
+```
+
+Use the actual committed candidate ID and record the exact compiler versions,
+build options and dependency versions. Retain the JSON report and its binary
+and fixture hashes with qualification evidence. Each round reverses worker
+order, validates the complete response, and records raw elapsed/CPU milliseconds
+and peak worker RSS in KiB, with per-selection medians. Elapsed time includes
+the response pipe; the meter does not count the Python fixture buffer as worker
+RSS. Use the same machine and avoid simultaneous loads. Repeat the measurement
+with `--case pgm16-full-1 --rounds 21` for the full-range 16-bit single-image
+control, using a fresh output path. Any repeatable native single-image regression
+requires investigation; do not assert timing thresholds in ordinary unit tests.
+
+The existing Sequence performance evidence regression includes the Netpbm
+workload, oracle, run-order and incorrect-response tests. No new mandatory
+test registration is added. See [qualification](qualification.md) for the
+retained local evidence and its limitations.
+
 ## Frozen corpus
 
 `tests/fixtures/catalog.json` includes 100 encoded files, 116 selection-specific

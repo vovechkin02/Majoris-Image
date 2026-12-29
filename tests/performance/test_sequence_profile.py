@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import subprocess
+import struct
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,9 @@ from types import SimpleNamespace
 from dataclasses import replace
 from unittest.mock import patch
 
+from profile_netpbm import (NetpbmCase, encoded as netpbm_encoded,
+                            expected_response as netpbm_response,
+                            profile as profile_netpbm, workloads as netpbm_workloads)
 from profile_sequences import (HEADER, LIMITS, PLAYBACK_STEPS, Sequence, color,
                                add_playback_summaries, expected_pixels, parse_view,
                                profile, run_worker, validate_worker)
@@ -429,6 +433,89 @@ class SequenceProfileTests(unittest.TestCase):
                                     capture_output=True, timeout=20)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(failed.exists())
+
+
+class NetpbmProfileTests(unittest.TestCase):
+    """Check deterministic Netpbm evidence, exact responses and matched run order."""
+
+    def test_workload_inventory(self):
+        """Keep each raster family bounded and include single-image controls."""
+        cases = list(netpbm_workloads())
+        self.assertEqual(len(cases), 15)
+        self.assertEqual({case.kind for case in cases}, {4, 5, 6, 7})
+        self.assertEqual({case.maximum for case in cases if case.kind == 5},
+                         {31, 255, 4095, 65535})
+        for case in cases:
+            self.assertLessEqual(len(netpbm_encoded(case)), 32 * 1024 * 1024)
+            with self.subTest(case=case.name):
+                self.assertEqual(case.width % 8, 0)
+                self.assertIn(case.count, (1, 4, 8))
+
+    def test_independent_pixel_contract(self):
+        """Check exact PBM polarity, PGM normalization and native RGBA16 layout."""
+        pbm = NetpbmCase('pbm', 4, 8, 1, 2, 1)
+        self.assertEqual(netpbm_encoded(pbm), b'P4\n8 1\n\xa5P4\n8 1\n\xb4')
+        pixels = bytes(value for bit in (1, 0, 1, 0, 0, 1, 0, 1)
+                       for value in (255 * (1 - bit),) * 3 + (255,))
+        self.assertEqual(netpbm_response(pbm, 0),
+                         HEADER.pack(8, 1, 0, 15, 1, 8, 0, 1, 13,
+                                     0, 0, 0, 0, 0, 0, 2, 0, 0, 1) + pixels)
+        pgm = NetpbmCase('gray', 5, 8, 1, 1, 31)
+        self.assertEqual(netpbm_encoded(pgm)[:13], b'P5\n8 1\n31\n\x01\x14\x07')
+        self.assertEqual(netpbm_response(pgm, 0)[76:80], bytes((8, 8, 8, 255)))
+        pam = NetpbmCase('alpha', 7, 8, 1, 1, 4095)
+        values = (193, 1284, 2375, 3466)
+        self.assertEqual(netpbm_encoded(pam).split(b'ENDHDR\n')[1][:8],
+                         struct.pack('>4H', *values))
+        self.assertEqual(netpbm_response(pam, 0)[76:84],
+                         struct.pack('=4H', *(round(value * 65535 / 4095)
+                                              for value in values)))
+
+    def test_matched_evidence(self):
+        """Retain per-round metrics and refuse incorrect responses or incomplete runs."""
+        case = NetpbmCase('test', 5, 8, 1, 4, 255)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = SimpleNamespace(baseline_worker=root / 'baseline',
+                                   candidate_worker=root / 'candidate',
+                                   worker_meter=root / 'meter', rounds=2,
+                                   baseline_revision='a' * 40, candidate_revision='b' * 40,
+                                   scope='reduced-worker', build_description='unit fixture',
+                                   output=root / 'report.json')
+            for path in (args.baseline_worker, args.candidate_worker, args.worker_meter):
+                path.write_bytes(path.name.encode())
+            calls = []
+
+            def measure(command, source, meter, environment):
+                """Return independently controlled metrics in the requested order."""
+                self.assertEqual(source, netpbm_encoded(case))
+                self.assertEqual(meter, args.worker_meter)
+                self.assertEqual(command[:len(LIMITS)], LIMITS)
+                self.assertEqual(environment['OMP_NUM_THREADS'], '1')
+                index = int(command[-1])
+                calls.append((Path(command[-3]).name, index))
+                return netpbm_response(case, index), dict(
+                    elapsed_ms=2, cpu_ms=1, peak_rss_kib=100)
+
+            with patch('profile_netpbm.measure_worker', side_effect=measure):
+                profile_netpbm(args, [case])
+            report = json.loads(args.output.read_text())
+            self.assertEqual(list(report['cases']['test']['selections']), ['0', '2', '3'])
+            self.assertEqual(calls, [(label, index) for index in (0, 2, 3)
+                                     for label in ('baseline', 'candidate',
+                                                   'candidate', 'baseline')])
+            for selection in report['cases']['test']['selections'].values():
+                self.assertEqual(len(selection['raw']['baseline']), 2)
+                self.assertEqual(selection['median']['candidate']['cpu_ms'], 1)
+            # A malformed header or pixel mismatch must never publish partial evidence.
+            for offset in (0, 76):
+                args.output = root / f'bad-{offset}.json'
+                bad = bytearray(netpbm_response(case, 0))
+                bad[offset] ^= 1
+                with patch('profile_netpbm.measure_worker', return_value=(bytes(bad), {})):
+                    with self.assertRaisesRegex(ValueError, 'incorrect worker metadata or pixels'):
+                        profile_netpbm(args, [case])
+                self.assertFalse(args.output.exists())
 
 
 if __name__ == '__main__':

@@ -53,6 +53,67 @@ def verify_case(worker: Path, root: Path, case: dict) -> None:
     print(f"PASS {case['id']}: max={errors[0]:g}, mean={errors[1]:g}")
 
 
+def verify_linear_headers(worker: Path) -> None:
+    """Reject malformed linear-reader geometry and explicit RGBE color metadata."""
+    pfm_pixel = struct.pack("<f", 1)
+    pfm = b"Pf\n +1\t1  # dimensions\n-1\n" + pfm_pixel
+    assert invoke(worker, pfm, 0) == (
+        struct.pack("<9I", 1, 1, 0, 14, 32, 32, 1, 1, 8)
+        + struct.pack("=4f", 1, 1, 1, 1))
+    rgbe_prefix = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n"
+    rgbe_pixel = bytes((128, 64, 32, 130))
+    rgbe = rgbe_prefix + b"\n+X\t+1  -Y\t1  \n" + rgbe_pixel
+    expected_header = struct.pack("<9I", 1, 1, 0, 13, 8, 32, 1, 1, 8)
+    assert invoke(worker, rgbe, 0) == expected_header + struct.pack("=4f", 2, 1, .5, 1)
+
+    # Geometry must be checked before any conversion to the unsigned width/height type.
+    for dimension, status in ((b"0", 3), (b"-1", 3), (b"-4294967295", 3),
+                              (b"4294967297", 3), (b"18446744073709551617", 3),
+                              (b"1x", 3), (b"8193", 4), (b"4294967295", 4)):
+        for width, height in ((dimension, b"1"), (b"1", dimension)):
+            invoke(worker, b"Pf\n" + width + b" " + height + b"\n-1\n" + pfm_pixel, status)
+            invoke(worker, rgbe_prefix + b"\n-Y " + height + b" +X " + width +
+                   b"\n" + rgbe_pixel, status)
+    for dimensions in (b"1+1", b"1", b"1 1 trailing"):
+        invoke(worker, b"Pf\n" + dimensions + b"\n-1\n" + pfm_pixel, 3)
+    for resolution in (b"-Y 1+X 1", b"-Y1 +X 1", b"-Y 1 +Y 1",
+                       b"-Y 1 +X", b"-Y 1 +X 1 trailing"):
+        invoke(worker, rgbe_prefix + b"\n" + resolution + b"\n" + rgbe_pixel, 3)
+
+    valid = b"0.64 0.33 0.30 0.60 0.15 0.06 0.3127 0.329"
+    suffix = b"\n-Y 1 +X 1\n" + rgbe_pixel
+    invalid = (b"0.64 0.33 0.30 0.60 0.15 0.06 0 0",
+               b"0.64 0.33 0.30 0.60 0.15 0.06 0 nan",
+               b"0.64 0.33 0.30 0.60 0.15 0.06 0 1.1",
+               b"1.1 0.33 0.30 0.60 0.15 0.06 0.3127 0.329",
+               valid + b" trailing", valid.rsplit(b" ", 1)[0],
+               valid.replace(b"0.3127 0.329", b"0.3127+0.329"),
+               valid.replace(b"0.3127", b"inf"))
+    for values in invalid:
+        invoke(worker, rgbe_prefix + b"PRIMARIES=" + values + b"\n" + suffix, 3)
+    # An invalid declaration must not be hidden by a later valid declaration.
+    invoke(worker, rgbe_prefix + b"PRIMARIES=" + invalid[0] + b"\nPRIMARIES=" +
+           valid + b"\n" + suffix, 3)
+    calibrated = invoke(worker, rgbe_prefix + b"PRIMARIES=" + valid + b"  \n" + suffix, 0)
+    assert calibrated[:36] == expected_header
+    assert all(abs(actual - expected) < 0.002 for actual, expected in zip(
+        struct.unpack("=4f", calibrated[36:]), (2, 1, .5, 1), strict=True))
+    repeated = invoke(worker, rgbe_prefix + b"PRIMARIES=" + valid + b"\nPRIMARIES=" +
+                      valid + b"\n" + suffix, 0)
+    assert repeated == calibrated
+
+    # A zero white x with positive y must still enter the calibrated-color path.
+    zero_x = valid.replace(b"0.3127 0.329", b"0 0.1")
+    converted = invoke(worker, rgbe_prefix + b"PRIMARIES=" + zero_x + b"\n" + suffix, 0)
+    # Independent linear RGB-to-XYZ matrices from the declared axes and whites,
+    # Bradford adaptation from (0, 0.1) to D65, then XYZ-to-linear-sRGB.
+    expected = (6.700910, 0.450526, 0.357818, 1.0)
+    assert converted[:36] == expected_header
+    assert all(abs(actual - reference) < 0.002 for actual, reference in zip(
+        struct.unpack("=4f", converted[36:]), expected, strict=True)), "RGBE zero-x conversion"
+    print("PASS bounded PFM/RGBE dimensions, separators and explicit chromaticities")
+
+
 def verify_linear_variants(worker: Path) -> None:
     """Check grayscale PFM scaling, signed float samples and both RGBE encodings."""
     pfm = b"Pf\n2 1\n-2\n" + struct.pack("<2f", -0.25, 1.5)
@@ -143,6 +204,7 @@ def main() -> int:
         if identity in cases:
             invoke(args.worker, read_verified(catalog.parent, cases[identity]["image"]), 0)
             print(f"PASS default presentation {identity}")
+    verify_linear_headers(args.worker)
     verify_linear_variants(args.worker)
     verify_heif_renditions(args.worker)
     verify_supplemental(args.worker)

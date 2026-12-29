@@ -1,7 +1,6 @@
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -65,6 +64,28 @@ read_line(const unsigned char *data, size_t size, size_t *offset, char *line, si
     return 1;
 }
 
+/** Parses one unsigned decimal dimension before narrowing, and consumes its separator. */
+static int
+read_dimension(const char **cursor, uint32_t *dimension)
+{
+    const char *start = *cursor + strspn(*cursor, " \t\v\f\r");
+    if (*start == '+') {
+        start++;
+    }
+    if (*start < '0' || *start > '9') {
+        return 0;
+    }
+    char *end;
+    errno = 0;
+    unsigned long value = strtoul(start, &end, 10);
+    if (errno || value > UINT32_MAX || (*end && !isspace((unsigned char)*end))) {
+        return 0;
+    }
+    *dimension = (uint32_t)value;
+    *cursor = end + strspn(end, " \t\v\f\r");
+    return 1;
+}
+
 /** Reads a PFM header line, ignoring optional comments and empty lines. */
 static int
 pfm_line(const unsigned char *data, size_t size, size_t *offset, char *line, size_t capacity)
@@ -87,17 +108,19 @@ decode_pfm(const unsigned char *data, size_t size, Image *image)
 {
     size_t offset = 0;
     char line[256];
-    char extra;
-    unsigned int width;
-    unsigned int height;
+    uint32_t width;
+    uint32_t height;
     if (!pfm_line(data, size, &offset, line, sizeof line) ||
         (strcmp(line, "PF") && strcmp(line, "Pf"))) {
         return STATUS_INVALID;
     }
     unsigned int channels = line[1] == 'F' ? 3 : 1;
-    if (!pfm_line(data, size, &offset, line, sizeof line) ||
-        sscanf(line, "%u %u %c", &width, &height, &extra) != 2 ||
-        !pfm_line(data, size, &offset, line, sizeof line)) {
+    if (!pfm_line(data, size, &offset, line, sizeof line)) {
+        return STATUS_INVALID;
+    }
+    const char *dimensions = line;
+    if (!read_dimension(&dimensions, &width) || !read_dimension(&dimensions, &height) ||
+        *dimensions || !pfm_line(data, size, &offset, line, sizeof line)) {
         return STATUS_INVALID;
     }
     char *end;
@@ -213,6 +236,51 @@ rgbe_coordinate(char axis, char sign, uint32_t index, uint32_t length)
     return (axis == 'X' ? sign == '+' : sign == '-') ? index : length - 1 - index;
 }
 
+/** Parses a signed Radiance axis and its bounded decimal length. */
+static int
+read_rgbe_axis(const char **cursor, char *sign, char *axis, uint32_t *length)
+{
+    const char *start = *cursor;
+    if ((start[0] != '+' && start[0] != '-') ||
+        (start[1] != 'X' && start[1] != 'Y') ||
+        !isspace((unsigned char)start[2])) {
+        return 0;
+    }
+    *sign = start[0];
+    *axis = start[1];
+    *cursor = start + 2;
+    return read_dimension(cursor, length);
+}
+
+/** Reads exactly eight finite RGB and white chromaticities in Radiance header order. */
+static int
+read_rgbe_primaries(const char *cursor, double xy[8])
+{
+    for (unsigned int index = 0; index < 8; index++) {
+        char *end;
+        errno = 0;
+        double value = strtod(cursor, &end);
+        if (end == cursor || errno || !isfinite(value) ||
+            (*end && !isspace((unsigned char)*end))) {
+            return 0;
+        }
+        // The shared calibrated-color path expects the white point first.
+        xy[(index + 2) % 8] = value;
+        cursor = end + strspn(end, " \t\v\f\r");
+    }
+    if (*cursor) {
+        return 0;
+    }
+    // Validate every explicit declaration, including one later replaced by another.
+    for (unsigned int index = 0; index < 8; index += 2) {
+        if (xy[index] < 0 || xy[index + 1] <= 0 ||
+            xy[index] + xy[index + 1] > 1.00001) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /** Decodes RGBE scanlines and both axis orders, keeping linear floating-point values. */
 int
 decode_radiance(const unsigned char *data, size_t size, Image *image)
@@ -224,6 +292,7 @@ decode_radiance(const unsigned char *data, size_t size, Image *image)
         return STATUS_INVALID;
     }
     int format = 0;
+    int has_primaries = 0;
     double exposure = 1.0;
     double xy[8] = {0};
     for (;;) {
@@ -251,19 +320,21 @@ decode_radiance(const unsigned char *data, size_t size, Image *image)
             }
         }
         if (!strncmp(line, "PRIMARIES=", 10)) {
-            if (sscanf(line + 10, "%lf %lf %lf %lf %lf %lf %lf %lf",
-                    &xy[2], &xy[3], &xy[4], &xy[5], &xy[6], &xy[7], &xy[0], &xy[1]) != 8) {
+            if (!read_rgbe_primaries(line + 10, xy)) {
                 return STATUS_INVALID;
             }
+            has_primaries = 1;
         }
     }
-    char sign1, axis1, sign2, axis2, extra;
-    unsigned int major, minor;
-    if (!format || !read_line(data, size, &offset, line, sizeof line) ||
-        sscanf(line, "%c%c %u %c%c %u %c", &sign1, &axis1, &major,
-               &sign2, &axis2, &minor, &extra) != 6 || axis1 == axis2 ||
-        (axis1 != 'X' && axis1 != 'Y') || (axis2 != 'X' && axis2 != 'Y') ||
-        (sign1 != '+' && sign1 != '-') || (sign2 != '+' && sign2 != '-')) {
+    char sign1, axis1, sign2, axis2;
+    uint32_t major, minor;
+    if (!format || !read_line(data, size, &offset, line, sizeof line)) {
+        return STATUS_INVALID;
+    }
+    const char *resolution = line;
+    if (!read_rgbe_axis(&resolution, &sign1, &axis1, &major) ||
+        !read_rgbe_axis(&resolution, &sign2, &axis2, &minor) ||
+        *resolution || axis1 == axis2) {
         return STATUS_INVALID;
     }
     uint32_t width = axis1 == 'X' ? major : minor;
@@ -302,7 +373,7 @@ decode_radiance(const unsigned char *data, size_t size, Image *image)
     if (status == 0 && offset != size) {
         status = STATUS_INVALID;
     }
-    if (status == 0 && xy[0]) {
+    if (status == 0 && has_primaries) {
         status = apply_chromaticities(image, xy, 1.0);
     }
     return status;

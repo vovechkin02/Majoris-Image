@@ -1,3 +1,83 @@
+# Linear HDR Parser Correctness Priority 1 — 0.1.39
+
+Based on `c71507d2e54b63dbbebe2e7466eb3c51fc904f4c`, PFM and Radiance RGBE
+now reject negative and unrepresentable dimensions before narrowing, while
+representable dimensions exceeding existing limits retain the resource-limit
+status. Explicit RGBE primaries are validated as complete finite coordinate
+tuples and passed through the existing calibrated-color path even when white
+x is zero. No public API, decoder resource policy or unrelated reader changed.
+
+Focused native tests linked the actual linear readers and Little CMS color
+path in a reduced worker, using warning-clean optimized and UBSan builds.
+New header regressions, existing PFM/RGBE variants and all three frozen
+linear HDR pixel references passed in both builds. The positive zero-white-x
+regression uses an independent Bradford-adapted linear RGB matrix reference
+and fails when only the original conversion bypass is restored. The header
+regressions also fail against the original reader. Documentation coverage is
+1380/1380; all 77
+documentation, qualification, fixture and sequence-profiler regression
+tests passed, including the compiled native resource meter. Bundled fixture
+verification passed for all 100 files and 37 represented families.
+
+### Debian 13 release qualification
+
+The 759-entry closure ZIP matched SHA-256
+`66491d6a5229384f267eb46b0dd3a912294528525628b284ccdf8eba00afaf6f`.
+The baseline was `c71507d2e54b63dbbebe2e7466eb3c51fc904f4c`. Git LFS
+retrieval and integrity checks passed. All 24 hydrated assets matched their
+pinned SHA-256 and sizes. The commit preserves their tracked LFS pointers.
+
+The fresh Meson release build used `--prefix=/usr` on Debian 13.5 under WSL2
+kernel 6.18.58.1, with GCC/G++ 14.2.0, Vala 0.56.18, Meson 1.7.0, Ninja
+1.12.1, GTK 4.18.6 and GLib 2.84.4. The existing codec stack included
+Little CMS 2.16, libavif 1.2.1, libjxl 0.11.2, libheif 1.23.6 and
+libultrahdr 2.0.2. The native display tests used WSLg Wayland and Xvfb
+with GSK OpenGL on Mesa 25.0.7. Bubblewrap namespace creation passed.
+The candidate produced no new compiler diagnostics compared with the
+native baseline. Both the staged install and the binary package retained
+the exact 44 baseline exports and SONAME `libmajoris-image.so.0`.
+
+| Gate | Result |
+| --- | --- |
+| Declaration coverage | 1,380/1,380 |
+| Standalone regressions | 8/8 documentation, 23/23 qualification tooling, 25/25 fixture |
+| Fixture verification | 100 bundled cases, 119 strict cases and all 37 families |
+| Sequence fixture verification | Five workloads and 768 exact presentations |
+| Native Wayland suite | 29/29 |
+| Xvfb integration | 9/9 |
+| Profiler with native meter | 21/21 |
+| Foundation | C, Vala, PyGObject, GIR, typelib and ABI passed |
+| Strict | 119 cases, 138 independent comparisons and 138 staged-install presentations |
+| Debian package build | 29/29 mandatory tests passed |
+| Installed-only foundation and strict | Passed against the three newly built packages |
+| Installed API autopkgtest | Passed under machine isolation |
+
+The native suites reported zero failures, skips, timeouts or unexpected
+passes. Strict qualification included all twelve pinned camera RAW files.
+The HDR and modern worker test executed `verify_linear_headers()`. Both
+formats rejected negative, unrepresentable and malformed dimensions,
+and representable oversized dimensions retained resource-limit status.
+Malformed RGBE coordinate tuples stopped decoding even when a valid tuple
+followed. All three frozen PFM/RGBE references matched exactly.
+
+The zero-white-x RGBE fixture produced linear RGBA
+`(6.700910, 0.450526, 0.357818, 1.000000)` to six decimal places, within
+the existing absolute tolerance below 0.002. A disposable build with only
+the original zero-x bypass restored failed at `RGBE zero-x conversion`.
+The candidate passed the same invocation. The audit copy was restored and
+the deliberately regressed worker removed.
+
+Package inspection verified `libmajoris-image-0`, `libmajoris-image-dev`,
+and `gir1.2-majorisimage-0.1`, their dependencies and the executable
+decoder at `/usr/libexec/majoris-image-decode`. The exact package files
+were installed in a disposable Debian 13.8 QEMU guest with functional
+namespaces. Installed strict qualification passed 138 catalog
+presentations and both maximum raster render checks. The native and
+installed qualification logs, archive and fixture checks, regression and
+audit results, package files, and package inspection are retained under
+`build-linear-hdr-priority1/`. Previous qualification records are retained.
+Physical HDR scanout remains unverified.
+
 # AVIF sequence optimization closure — 0.1.39
 
 The closure passed the native release build, all 29 Wayland tests, all nine

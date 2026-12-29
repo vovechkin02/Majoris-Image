@@ -175,6 +175,9 @@ a repeatable material regression in either control. Results are not universal
 timing guarantees; do not impose timing thresholds in mandatory unit tests.
 The worker-only report does not qualify GTK presentation or the sandbox.
 Run the existing mandatory and release qualification gates separately.
+The qualified native run is retained in
+[bmp-native-release.json](evidence/bmp-native-release.json), with results
+in [qualification](qualification.md).
 
 ## Frozen corpus
 

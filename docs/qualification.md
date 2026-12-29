@@ -55,6 +55,76 @@ Local validation:
 - No new hardware qualification is claimed. Earlier qualified evidence below
   remains historical for the release before this production change.
 
+### Native Debian 13 qualification
+
+The 804-entry ZIP matched the candidate worktree and had SHA-256
+`ce43e1d1daac83aea14505960c123be9ae8709f22a4b60a4aeb2d1514b5e6a5f`.
+The measured baseline was `76cf656cc33d0c895490ab32cb763a5e7935ce93`.
+The candidate implementation was committed before measurement at
+`197cb0b1e1537ecaec6ef8732eabb6965ca2d572`. All 24 LFS objects were
+hydrated from their verified hashes and sizes. The pointers remained
+unchanged.
+
+Both builds used Debian 13.5 on WSL2 kernel 6.18.58.1 with identical Meson
+release options at optimization level 3 and prefix `/usr`. The toolchain
+was GCC/G++ 14.2.0, Vala 0.56.18, Meson 1.7.0, Ninja 1.12.1, GTK 4.18.6
+and GLib 2.84.4. The established codec SDKs included libavif 1.2.1,
+libjxl 0.11.2, libheif 1.23.6, libultrahdr 2.0.2, KTX 4.4.2 and ASTC 5.2.
+The display tests used GSK OpenGL and Mesa 25.0.7 on WSLg Wayland and
+Xvfb. Bubblewrap namespace creation passed. The candidate introduced
+no new compiler diagnostic messages. The header, VAPI, GIR and shared
+library matched the baseline byte for byte, including all 44 exports
+and SONAME `libmajoris-image.so.0`.
+
+The [native release report](evidence/bmp-native-release.json) contains
+four workloads with 21 alternating rounds each. All 168 complete
+responses matched independent metadata and pixel oracles. Both BGRX
+inputs are 25,165,878 bytes and remain under the ordinary 32 MiB
+encoded-input ceiling. Each timing and RSS observation refers to the
+metered child process with the existing resource limits.
+
+| Workload | Elapsed before → after (ms) | CPU before → after (ms) | Peak RSS before → after (KiB) |
+| --- | ---: | ---: | ---: |
+| bgrx-bottom-up | 112.13 → 68.43 | 96.74 → 53.14 | 66,232 → 66,216 |
+| bgrx-top-down | 110.87 → 69.30 | 95.03 → 53.13 | 66,192 → 66,208 |
+| bgr24-control | 63.79 → 62.70 | 48.69 → 46.94 | 60,084 → 60,064 |
+| rgba-bitfields-control | 143.21 → 144.41 | 126.20 → 127.55 | 66,220 → 66,216 |
+
+Median BGRX elapsed fell 39.0% bottom-up and 37.5% top-down. CPU fell
+45.1% and 44.1%. The 24-bit control improved slightly, and the explicit
+bitfields control varied by about 1% in elapsed and CPU time. Worker
+peak RSS medians differed by no more than 20 KiB. These observations
+show no material control or memory regression. The separate
+reduced-worker measurements are historical.
+
+| Gate | Result |
+| --- | --- |
+| Source and fixtures | 1,401/1,401 declarations, 8 documentation, 23 qualification tooling and 25 fixture regressions passed |
+| Fixture coverage | 100 bundled cases, 119 strict cases and 37 format families |
+| Mandatory Xvfb and WSLg Wayland tests | 29/29 on each display |
+| Foundation | C, Vala, PyGObject, GIR, typelib and ABI passed |
+| Strict | 138 independent comparisons and 138 staged-install presentations |
+| Debian packaging | All 29 package-build tests passed |
+| Installed-only | Foundation and strict passed with the exact new packages |
+| Installed API | Autopkgtest passed in a machine-isolated Debian QEMU guest |
+
+Native suites recorded zero failures, skips, timeouts or unexpected passes.
+BMP regression coverage included both row orientations, arbitrary unused
+fourth bytes, exact opaque RGBA8, truncation with zero output, BGR24,
+explicit bitfields, RGB565 and high-precision samples. The native worker
+passed real V4 calibrated color and V5 embedded ICC comparisons for BGRX.
+Strict qualification included twelve pinned camera RAW files and maximum
+SDR, maximum HDR and concurrent HDR preparation checks.
+
+Package inspection verified `libmajoris-image-0`, `libmajoris-image-dev`
+and `gir1.2-majorisimage-0.1`, dependency metadata and the executable
+worker at `/usr/libexec/majoris-image-decode`. The guest used Debian
+13.8 and kernel 6.12.117. Installed strict qualification passed all 138
+catalog presentations and both maximum raster checks. The build, test,
+ABI, package and installed evidence is retained in `build-bmp-perf/`.
+Qualification required no further production edits or dependencies.
+Physical HDR scanout remains unverified.
+
 # Netpbm Collection Performance Evidence Priority 2 — 0.1.39
 
 Based on qualified commit `b0819db51eae78dc98c915627986b2b95240178c`,

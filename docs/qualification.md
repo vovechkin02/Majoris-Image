@@ -1,3 +1,60 @@
+# BMP fixed-byte decoding performance Priority 1 — 0.1.39
+
+Based on commit `76cf656cc33d0c895490ab32cb763a5e7935ce93`, the existing
+BMP pixel loop now uses direct BGR/BGRX byte conversion for ordinary
+uncompressed 32-bit BI_RGB as well as 24-bit BGR. BI_RGB always ignores
+the fourth source byte and emits opaque RGBA8. The mask validation, explicit
+bitfield path, high-precision path, RLE, row bounds, orientation, allocation,
+color management and final transport remain unchanged. No API, ABI,
+dependency, fixture, resource limit or test registration change is required.
+
+The [matched reduced-worker report](evidence/bmp-reduced-worker.json)
+records 21 alternating rounds for four 3072-by-2048 workloads (168 verified
+worker invocations). Every metadata and pixel byte matched an analytical
+oracle. The ordinary BGRX encoded size is 25,165,878 bytes, below the
+32 MiB non-RAW input ceiling. The earlier exploratory 48 MiB BMP decoder
+probe did not exercise a valid full-worker input and is superseded by
+these bounded workloads. GCC 14.2.0 -O2 matched extracted BMP decoder builds
+used actual shared geometry, validation, transport and bounded input helpers.
+The reduced harness applies the normal 32 MiB BMP admission limit, and
+stubs ICC/calibrated conversion; it is not a production worker and is not
+shipped as one. The existing worker meter captures separate child RSS.
+
+Median elapsed/CPU times in ms and peak RSS in KiB:
+
+| Workload | Elapsed before / after | CPU before / after | RSS before / after |
+| --- | ---: | ---: | ---: |
+| BGRX bottom-up | 162.97 / 79.40 | 143.39 / 45.81 | 49,920 / 49,920 |
+| BGRX top-down | 164.35 / 63.17 | 138.92 / 42.94 | 49,920 / 49,920 |
+| BGR24 control | 55.65 / 52.11 | 39.76 / 36.52 | 43,648 / 43,648 |
+| Explicit RGBA bitfields control | 215.99 / 214.48 | 194.12 / 193.94 | 49,792 / 49,792 |
+
+The BGRX medians improve by 2.05–2.60 times elapsed and 3.13–3.24 times CPU.
+Neither control exhibits a material median regression in this matched report.
+These observations do not establish native GTK, sandboxed or installed
+performance. Follow the [native reproduction recipe](TESTING.md#bmp-fixed-byte-decoding-performance)
+with matched release workers and record actual toolchain/SDK versions.
+
+Local validation:
+
+- Reduced baseline, candidate and UBSan candidate: 12 BMP raster requests
+  each (nine exact valid responses, three rejected malformed inputs).
+  Also 96 independent patterned BMP requests across the three variants:
+  both BGR/BGRX layouts, both orientations, four geometries and truncation.
+- Declaration documentation 1,401/1,401; documentation regression 8/8;
+  qualification gate regression 23/23; fixture infrastructure 25/25;
+  sequence evidence regression 24/24. The 100 bundled fixtures and their
+  references verify across all 37 format families.
+- The native color regression now compares calibrated and embedded-ICC BGRX
+  with the existing checked BGR24 inputs. Real color conversion and the full
+  native worker, GTK, sandbox, packaging and installed qualification were
+  not run locally: Meson, Vala and native development SDKs are unavailable.
+  The strict all-assets verification cannot pass in this source archive
+  until the 24 Git LFS objects (12 camera assets and 12 pixel references)
+  are hydrated; their pointer identities match the qualified catalog.
+- No new hardware qualification is claimed. Earlier qualified evidence below
+  remains historical for the release before this production change.
+
 # Netpbm Collection Performance Evidence Priority 2 — 0.1.39
 
 Based on qualified commit `b0819db51eae78dc98c915627986b2b95240178c`,

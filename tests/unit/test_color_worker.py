@@ -38,15 +38,16 @@ def embedded_profile(png: bytes) -> bytes:
     raise ValueError('Missing ICC fixture profile')
 
 
-def bmp_color(profile: bytes | None) -> bytes:
-    """Construct a two-pixel V4 calibrated or V5 embedded-profile bitmap."""
+def bmp_color(profile: bytes | None, bits: int = 24) -> bytes:
+    """Construct matching BGR or BGRX V4 calibrated and V5 profiled bitmaps."""
     header_size = 124 if profile is not None else 108
     offset = 14 + header_size
-    pixels = bytes((64, 128, 192, 32, 96, 160, 0, 0))
+    pixels = (bytes((64, 128, 192, 32, 96, 160, 0, 0)) if bits == 24 else
+              bytes((64, 128, 192, 127, 32, 96, 160, 0)))
     profile = profile if profile is not None else b''
     header = bytearray(offset)
     struct.pack_into('<2sIHHI', header, 0, b'BM', offset + len(pixels) + len(profile), 0, 0, offset)
-    struct.pack_into('<IiiHHII', header, 14, header_size, 2, 1, 1, 24, 0, len(pixels))
+    struct.pack_into('<IiiHHII', header, 14, header_size, 2, 1, 1, bits, 0, len(pixels))
     if profile:
         struct.pack_into('<I', header, 70, 0x4d424544)
         struct.pack_into('<II', header, 126, header_size + len(pixels), len(profile))
@@ -123,6 +124,11 @@ def verify_calibrated_formats(worker: Path, profile: bytes) -> None:
     assert max(abs(a - b) for a, b in zip(pixels, (192, 128, 64, 255, 160, 96, 32, 255),
                                           strict=True)) <= 2
     print('PASS BMP embedded ICC')
+    # BGRX must reach the same calibrated/ICC conversion, with fully opaque alpha.
+    for source_profile in (None, profile):
+        assert invoke(worker, bmp_color(source_profile, 32), 0, raw=True) == invoke(
+            worker, bmp_color(source_profile), 0, raw=True)
+    print('PASS BMP BGRX calibrated and embedded ICC equivalence')
     malformed = bytearray(bmp_color(profile))
     struct.pack_into('<I', malformed, 126, 1)
     invoke(worker, malformed, 3)

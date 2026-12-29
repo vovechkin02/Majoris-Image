@@ -111,7 +111,7 @@ def bmp(width: int, height: int, bits: int, compression: int,
 
 
 def verify_bmp_variants(worker: Path) -> None:
-    """Exercise indexed RLE4/RLE8, RGB565 masks and negative-height row orientation."""
+    """Exercise RLE, packed masks, fixed byte layouts, orientation and raster bounds."""
     red = bytes((255, 0, 0, 255))
     green = bytes((0, 255, 0, 255))
     blue = bytes((0, 0, 255, 255))
@@ -128,6 +128,26 @@ def verify_bmp_variants(worker: Path) -> None:
     verify_case(worker, "bmp-rgb565", data, 2, 1, "BMP", False, 8, red + green)
     data = bmp(1, -2, 24, 0, b"", b"\x00\x00\xff\x00\xff\x00\x00\x00")
     verify_case(worker, "bmp-top-down", data, 1, 2, "BMP", False, 8, red + blue)
+    # BI_RGB BGRX ignores every fourth byte, even when it resembles alpha.
+    top = bytes((17, 93, 201, 0, 250, 2, 7, 127, 1, 254, 128, 255))
+    bottom = bytes((123, 45, 67, 255, 4, 5, 6, 0, 9, 8, 7, 33))
+    expected = bytes((201, 93, 17, 255, 7, 2, 250, 255, 128, 254, 1, 255,
+                      67, 45, 123, 255, 6, 5, 4, 255, 7, 8, 9, 255))
+    for height, payload in ((-2, top + bottom), (2, bottom + top)):
+        orientation = "top-down" if height < 0 else "bottom-up"
+        data = bmp(3, height, 32, 0, b"", payload)
+        verify_case(worker, f"bmp-bgrx-{orientation}", data, 3, 2,
+                    "BMP", False, 8, expected)
+        # Recompute the file size so rejection exercises the raster bounds.
+        invoke(worker, bmp(3, height, 32, 0, b"", payload[:-1]), 3)
+    # Explicitly declared alpha and nonstandard channel order still use masks.
+    masks = struct.pack("<4I", 0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000)
+    data = bmp(3, 1, 32, 6, masks, top)
+    verify_case(worker, "bmp-bitfields-rgba", data, 3, 1, "BMP", True, 8, top)
+    masks = struct.pack("<3I", 0x000000FF, 0x0000FF00, 0x00FF0000)
+    data = bmp(3, 1, 32, 3, masks, top)
+    verify_case(worker, "bmp-bitfields-rgbx", data, 3, 1, "BMP", False, 8,
+                bytes((17, 93, 201, 255, 250, 2, 7, 255, 1, 254, 128, 255)))
     malformed = bmp(4, 1, 8, 1, palette, bytes((5, 1, 0, 1)), 3)
     invoke(worker, malformed, 3)
 

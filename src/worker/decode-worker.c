@@ -1788,10 +1788,12 @@ decode_bmp(const unsigned char *data, size_t size, Image *image)
                 if (status != 0) {
                     return status;
                 }
-            } else if (bits == 24) {
-                pixel[0] = source[x * 3 + 2];
-                pixel[1] = source[x * 3 + 1];
-                pixel[2] = source[x * 3];
+            } else if (bits == 24 || (bits == 32 && compression == 0)) {
+                // BI_RGB uses fixed BGR/BGRX bytes; the fourth source byte is not alpha.
+                unsigned int bytes = bits / 8;
+                pixel[0] = source[x * bytes + 2];
+                pixel[1] = source[x * bytes + 1];
+                pixel[2] = source[x * bytes];
                 pixel[3] = 255;
             } else {
                 uint32_t value = bits == 16 ? read_u16(source + x * 2, 1) :

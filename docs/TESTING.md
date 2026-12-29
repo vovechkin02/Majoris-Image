@@ -132,6 +132,50 @@ workload, oracle, run-order and incorrect-response tests. No new mandatory
 test registration is added. See [qualification](qualification.md) for the
 retained local evidence and its limitations.
 
+## BMP fixed-byte decoding performance
+
+The existing raster regression checks both BGRX row orientations, arbitrary
+unused bytes, exact opaque RGBA8 output, truncated raster rejection, and
+explicit 32-bit RGB/alpha masks. The existing color regression also compares
+32-bit BGRX with independently checked 24-bit V4 calibrated and V5 embedded
+ICC output. No mandatory test registration or frozen fixture changes are needed.
+
+The opt-in `tests/performance/profile_bmp.py` compares the baseline and
+candidate with the existing worker meter. All four workloads are 3072 by
+2048 pixels, below the 32 MiB ordinary encoded-input limit: bottom-up and
+top-down BGRX, 24-bit BGR and explicit 32-bit alpha bitfields. Each response
+must match its independent complete metadata and pixel oracle.
+
+Use matched native release builds on the same machine and installed codec
+SDK versions. From the committed candidate checkout, use fresh worktree,
+build and report paths:
+
+```sh
+git worktree add --detach ../majoris-bmp-baseline 76cf656cc33d0c895490ab32cb763a5e7935ce93
+meson setup ../majoris-bmp-baseline/build-perf ../majoris-bmp-baseline --buildtype=release --prefix=/usr
+meson compile -C ../majoris-bmp-baseline/build-perf majoris-image-decode
+meson setup build-bmp-perf --buildtype=release --prefix=/usr
+meson compile -C build-bmp-perf majoris-image-decode measure-sequence-worker
+
+python3 -B tests/performance/profile_bmp.py \
+    --baseline-worker ../majoris-bmp-baseline/build-perf/src/worker/majoris-image-decode \
+    --candidate-worker build-bmp-perf/src/worker/majoris-image-decode \
+    --worker-meter build-bmp-perf/tests/performance/measure-sequence-worker \
+    --baseline-identity 76cf656cc33d0c895490ab32cb763a5e7935ce93 \
+    --candidate-identity "$(git rev-parse HEAD)" \
+    --scope native-release \
+    --build-description 'Debian 13, matched release builds; record actual compiler and codec versions' \
+    --rounds 21 --output build-bmp-perf/matched-bmp.json
+```
+
+Retain the raw report, including identities, input and response hashes,
+alternating measurements and elapsed/CPU/RSS medians. CPU and elapsed time
+should improve for both BGRX orientations without additional worker RSS or
+a repeatable material regression in either control. Results are not universal
+timing guarantees; do not impose timing thresholds in mandatory unit tests.
+The worker-only report does not qualify GTK presentation or the sandbox.
+Run the existing mandatory and release qualification gates separately.
+
 ## Frozen corpus
 
 `tests/fixtures/catalog.json` includes 100 encoded files, 116 selection-specific

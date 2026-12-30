@@ -176,6 +176,40 @@ def x_images(worker: Path) -> None:
     print('PASS XBM array bounds, XPM duplicate/unknown keys, invalid rows and unknown color rejection')
 
 
+def xpm_row_endings(worker: Path) -> None:
+    """Exercise exact XPM2 raster lengths at and above the CRLF capacity boundary."""
+    color = bytes((18, 52, 86, 255))
+    transparent = bytes(4)
+    for width, cpp in ((4094, 1), (4095, 1), (4096, 1), (8192, 1),
+                       (2047, 2), (2048, 2), (4096, 2), (8192, 32)):
+        first, second = b'a' * cpp, b'b' * cpp
+        top = (first + second) * (width // 2) + first * (width % 2)
+        bottom = (second + first) * (width // 2) + second * (width % 2)
+        pixels = ((color + transparent) * (width // 2) + color * (width % 2) +
+                  (transparent + color) * (width // 2) + transparent * (width % 2))
+        for ending, name in ((b'\n', 'LF'), (b'\r\n', 'CRLF')):
+            prefix = ending.join((b'! XPM2', f'{width} 2 2 {cpp}'.encode(),
+                                  first + b' c #123456', second + b' c None',
+                                  top)) + ending
+            identity = f'XPM2 {width}x2 cpp={cpp} {name}'
+            verify(worker, identity, prefix + bottom + ending,
+                   'XPM', width, 2, 8, pixels, True)
+            if ending == b'\r\n':
+                verify(worker, identity + ' final row at EOF', prefix + bottom,
+                       'XPM', width, 2, 8, pixels, True)
+            invoke(worker, prefix + bottom[:-1] + ending, 3)
+            invoke(worker, prefix + bottom + b'a' + ending, 3)
+    print('PASS XPM2 short and oversized raster row rejection')
+
+    # The quoted XPM3 raster capacity and CRLF between strings stay unchanged.
+    prefix = (b'/* XPM */\r\nstatic const char *a[]={'
+              b'"4096 1 1 1",\r\n"a c #123456",\r\n"')
+    row = b'a' * 4096
+    verify(worker, 'XPM3 wide quoted row with CRLF', prefix + row + b'"};',
+           'XPM', 4096, 1, 8, color * 4096)
+    invoke(worker, prefix + row + b'\r"};', 3)
+
+
 def wireless_and_farbfeld(worker: Path) -> None:
     """Check multibyte dimensions, row padding and lossless big-endian RGBA16."""
     verify(worker, 'WBMP multibyte width and odd padding', b'\0\0\x81\x01\x01' + bytes(16) + b'\xff',
@@ -201,6 +235,7 @@ def main() -> None:
     netpbm(worker)
     paintbrush(worker)
     x_images(worker)
+    xpm_row_endings(worker)
     wireless_and_farbfeld(worker)
 
 

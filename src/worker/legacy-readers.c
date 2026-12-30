@@ -1189,7 +1189,11 @@ decode_xpm(const uint8_t *data, size_t size, Image *image)
     if ((uint64_t)row_length * height > input.size || (uint64_t)colors * (cpp + 2) > input.size) {
         return STATUS_INVALID;
     }
-    size_t capacity = row_length + 1 > 4096 ? row_length + 1 : 4096;
+    // Plain XPM2 rows may include a carriage return before the line terminator.
+    size_t capacity = row_length + 1 + (plain ? 1 : 0);
+    if (capacity < 4096) {
+        capacity = 4096;
+    }
     char *line = malloc(capacity);
     XpmEntry *palette = calloc(colors, sizeof *palette);
     if (!line || !palette) {

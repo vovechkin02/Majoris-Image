@@ -50,14 +50,85 @@ and their references passed across 37 families; all 24 strict LFS pointer
 identities match the existing catalog, but the actual objects must be
 hydrated for strict native qualification.
 
-Native Meson/Vala release builds, mandatory native suites, foundation,
-strict, sandbox/GTK, packages, installed-only qualification, and the
-machine-isolated installed API autopkgtest were not run in this environment.
-Meson, Ninja, Vala and the pinned native SDK stack are unavailable. Use the
-[native PCX measurement recipe](TESTING.md#pcx-raw-scanline-performance) and
-the existing release gate procedures. Prior XPM2 native evidence below
-is historical for the preceding qualified production implementation.
-Physical display qualification remains separate.
+### Native Debian 13 release qualification
+
+The 808-entry ZIP contained 770 files and matched SHA-256
+`bd6a016ec769a7a3f3ff340e0ecbd7e140c29716f1a1944a48e603d1347b1a94`.
+The baseline was `8ed18136bd658706ba6b5c063d24644aefd183ab` and the
+tested implementation was `00fe71c609ea74f5928f574ddb4ae0f989ceedb7`.
+All 24 LFS objects matched their pinned hashes and sizes. The pointers
+and frozen fixtures were retained.
+
+The builds used identical Meson release options and prefix `/usr` on
+Debian 13.5 under WSL2 kernel 6.18.58.1. The toolchain was GCC/G++ 14.2.0,
+Vala 0.56.18, Meson 1.7.0, Ninja 1.12.1, GTK 4.18.6 and GLib 2.84.4.
+The pinned SDKs included libavif 1.2.1, libheif 1.23.6, libjxl 0.11.2,
+libultrahdr 2.0.2, KTX 4.4.2 and ASTC 5.2. Native display tests used
+GSK OpenGL with Mesa 25.0.7 on WSLg 1.0.79 and Xvfb. Bubblewrap namespaces
+worked. No new compiler diagnostic messages appeared. The generated public
+C header, VAPI, GIR, typelib and shared library matched the baseline byte for byte,
+with all 44 exports and SONAME `libmajoris-image.so.0` preserved.
+
+| Gate | Observed result |
+| --- | --- |
+| Declarations and supporting tests | 1,406/1,406 declarations. All 56 standalone regressions passed. |
+| Fixtures | 100 bundled, 119 strict, 37 format families and twelve pinned camera RAW assets |
+| Differential audit | 182/182 identical complete responses and statuses, including 16 valid and 29 malformed new PCX requests |
+| Native display suites | 29/29 on Xvfb and 29/29 on WSLg Wayland |
+| Foundation and strict | Installed consumers, GIR, typelib and ABI passed. 138 independent comparisons and 138 staged-install presentations passed. |
+| Debian packaging | All 29 package-build tests passed |
+| Installed-only | Foundation and strict passed with the three exact new packages |
+| Installed API | Existing autopkgtest passed in the machine-isolated Debian 13.8 QEMU guest |
+
+The candidate and baseline passed the same expanded legacy test. The audit
+compared complete wire metadata, pixels and exit status. All rejected
+inputs returned no bytes. Native suites completed without failures,
+skips, timeouts or unexpected passes. Strict qualification covered maximum
+SDR and HDR preparation, sandboxed loading and resource checks. The
+installed-only strict gate passed all 138 presentations against the
+actual packages. Package inspection verified dependency metadata and the
+private worker at `/usr/libexec/majoris-image-decode`.
+
+### Matched PCX worker performance
+
+The native reports use the supplied profiler and existing worker meter.
+Each run contains 21 alternating rounds on five workloads, for 210
+verified responses per report. The original 32 MiB encoded-input ceiling
+and worker resource limits were used. Every complete response matched
+its independent pixel and metadata oracle. Raw observations and worker,
+meter, source and response hashes are retained in the
+[first native report](evidence/pcx-native-release.json) and
+[repeat native report](evidence/pcx-native-release-repeat.json).
+The reduced-worker results above are historical.
+
+| Run | Workload | Elapsed baseline → candidate (ms) | CPU baseline → candidate (ms) | Peak RSS baseline → candidate (KiB) |
+| --- | --- | ---: | ---: | ---: |
+| 1 | raw-rgb | 68.41 → 63.88 (-6.6%) | 53.64 → 48.30 (-9.9%) | 60,200 → 60,212 |
+| 1 | raw-gray | 60.35 → 57.32 (-5.0%) | 45.34 → 44.01 (-2.9%) | 47,940 → 47,920 |
+| 1 | raw-indexed4 | 58.99 → 56.78 (-3.7%) | 43.94 → 42.64 (-3.0%) | 44,856 → 44,876 |
+| 1 | rle-rgb-repeat | 48.56 → 47.99 (-1.2%) | 35.77 → 35.10 (-1.9%) | 42,448 → 42,440 |
+| 1 | rle-rgb-literals | 77.77 → 77.01 (-1.0%) | 61.77 → 61.37 (-0.7%) | 60,224 → 60,228 |
+| 2 | raw-rgb | 69.59 → 63.94 (-8.1%) | 53.46 → 48.87 (-8.6%) | 60,352 → 60,384 |
+| 2 | raw-gray | 60.55 → 58.25 (-3.8%) | 47.23 → 44.13 (-6.6%) | 48,112 → 48,112 |
+| 2 | raw-indexed4 | 57.72 → 56.50 (-2.1%) | 43.32 → 43.54 (+0.5%) | 45,020 → 45,040 |
+| 2 | rle-rgb-repeat | 48.61 → 47.70 (-1.9%) | 35.54 → 34.23 (-3.7%) | 42,544 → 42,604 |
+| 2 | rle-rgb-literals | 77.90 → 77.65 (-0.3%) | 63.00 → 62.65 (-0.6%) | 60,372 → 60,404 |
+
+Raw RGB and grayscale elapsed and CPU medians improved in both runs.
+Indexed elapsed improved in both runs. Indexed CPU increased by 0.5% in
+the repeat, while the pooled median of all 42 samples per worker fell
+from 43.48 to 42.94 ms. Pooled raw RGB elapsed and CPU fell from 69.30 to
+63.89 ms and 53.61 to 48.43 ms. The repeat-heavy RLE control improved in
+both runs. Literal-heavy RLE pooled CPU changed from 61.98 to 62.07 ms.
+Peak RSS medians differed by at most 60 KiB across the ten comparisons.
+No repeatable material RLE or worker memory regression was observed.
+
+Qualification needed no changes to the supplied implementation. The raw
+path uses the checked encoded span and RLE retains its existing scratch
+buffer and decoder. No new runtime dependencies, frameworks, resource
+limits or test registrations were introduced. Logs, package files, ABI
+checks and installed qualification evidence are in
+`build-pcx-priority1/`. Physical HDR scanout remains unverified.
 
 # XPM2 CRLF Raster Boundary Correctness Priority 1 — 0.1.39
 

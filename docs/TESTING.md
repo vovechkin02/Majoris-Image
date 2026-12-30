@@ -237,7 +237,10 @@ worker RSS and no repeatable material regression in either RLE control.
 Do not assert timing thresholds in mandatory tests or treat the worker-only
 measurement as GTK, sandbox or installed qualification. Run the existing
 mandatory and release gates separately. The local reduced-worker results
-and limitations are recorded in [qualification](qualification.md).
+and limitations are recorded in [qualification](qualification.md). The
+[native report](evidence/pcx-native-release.json) and
+[native repeat](evidence/pcx-native-release-repeat.json) retain the
+qualified release-worker measurements.
 
 ## Frozen corpus
 

@@ -195,6 +195,50 @@ The qualified native run is retained in
 [bmp-native-release.json](evidence/bmp-native-release.json), with results
 in [qualification](qualification.md).
 
+## PCX raw scanline performance
+
+The existing mandatory legacy regression compares raw and RLE PCX with
+independent complete wire oracles for padded two-row monochrome, packed
+2/4-bit, planar 1/2-bit, indexed8, gray8 and RGB images. It covers high bytes,
+row and plane boundaries, truncated raster/palette data and trailing bytes.
+The 45 supplemental requests comprise 16 exact valid responses and 29
+malformed controls. No frozen fixtures or test registration are changed.
+
+The opt-in `tests/performance/profile_pcx.py` reuses the existing worker
+meter and reports matched raw RGB, grayscale, 4-bit indexed, repeated RLE
+RGB and literal RLE RGB workloads. Each 3072-by-2048 input fits the ordinary
+32 MiB encoded-input limit. Every invocation must match its independent
+complete metadata and pixel oracle. Use fresh paths and matched native
+release builds with identical installed SDK and compiler versions:
+
+```sh
+git worktree add --detach ../majoris-pcx-baseline 8ed18136bd658706ba6b5c063d24644aefd183ab
+meson setup ../majoris-pcx-baseline/build-perf ../majoris-pcx-baseline --buildtype=release --prefix=/usr
+meson compile -C ../majoris-pcx-baseline/build-perf majoris-image-decode
+meson setup build-pcx-perf --buildtype=release --prefix=/usr
+meson compile -C build-pcx-perf majoris-image-decode measure-sequence-worker
+
+python3 -B tests/performance/profile_pcx.py \
+    --baseline-worker ../majoris-pcx-baseline/build-perf/src/worker/majoris-image-decode \
+    --candidate-worker build-pcx-perf/src/worker/majoris-image-decode \
+    --worker-meter build-pcx-perf/tests/performance/measure-sequence-worker \
+    --baseline-identity 8ed18136bd658706ba6b5c063d24644aefd183ab \
+    --candidate-identity "$(git rev-parse HEAD)" \
+    --scope native-release \
+    --build-description 'Debian 13, matched release builds; record actual compiler and codec versions' \
+    --rounds 21 --output build-pcx-perf/matched-pcx.json
+```
+
+Record the raw evidence, including source and response hashes, worker and
+meter identities, alternating timings and separate child RSS. Repeat
+measurements with fresh reports when controls fluctuate. Require preserved
+pixel/status behavior, lower raw elapsed and CPU medians, no increased
+worker RSS and no repeatable material regression in either RLE control.
+Do not assert timing thresholds in mandatory tests or treat the worker-only
+measurement as GTK, sandbox or installed qualification. Run the existing
+mandatory and release gates separately. The local reduced-worker results
+and limitations are recorded in [qualification](qualification.md).
+
 ## Frozen corpus
 
 `tests/fixtures/catalog.json` includes 100 encoded files, 116 selection-specific

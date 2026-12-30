@@ -1,3 +1,64 @@
+# PCX raw scanline performance Priority 1 — 0.1.39
+
+Based on qualified commit `8ed18136bd658706ba6b5c063d24644aefd183ab`,
+uncompressed PCX rows use a checked read-only span of the existing encoded
+input. Only RLE rows require temporary scanline storage. The existing
+RLE helper, pixel conversion, palette/trailer interpretation, validation,
+input and output limits, and transport remain unchanged. There are no API,
+ABI, dependency, test registration or fixture changes.
+
+The mandatory legacy regression adds 45 requests: 16 exact valid raw/RLE
+responses and 29 malformed controls. All 182 legacy requests passed on
+matched baseline, optimized and UBSan reduced-worker builds; all 182
+baseline/candidate statuses and complete responses matched, including 88
+successful outputs and 94 rejections. All existing XPM2 regressions remain
+included.
+
+The opt-in measurement uses the existing worker meter and 3072-by-2048
+workloads within 32 MiB. Two separate 21-round runs (420 worker invocations)
+were verified against complete independent wire oracles. The reports
+[run 1](evidence/pcx-reduced-worker.json) and
+[run 2](evidence/pcx-reduced-worker-repeat.json) retain all raw observations,
+binary/source identities and hashes. GCC 14.2.0 -O2 matched reduced legacy
+worker builds use actual legacy decode, encoded input, geometry, allocation,
+validation, dispatch and transport helpers with the ordinary 32 MiB limit.
+They are not native SDK workers and are not shipped as such.
+
+Median elapsed and CPU time in ms (baseline / optimized), and peak RSS in
+KiB (unchanged in both runs):
+
+| Workload | Run 1 elapsed | Run 1 CPU | Run 2 elapsed | Run 2 CPU | RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| raw-rgb | 100.96 / 71.61 | 74.52 / 45.66 | 100.10 / 69.92 | 75.95 / 45.38 | 43,784 |
+| raw-gray | 74.90 / 60.18 | 60.03 / 45.96 | 69.10 / 59.15 | 54.71 / 47.03 | 31,496 |
+| raw-indexed4 | 65.75 / 63.47 | 53.67 / 52.00 | 60.93 / 56.20 | 51.81 / 45.18 | 28,424 |
+| rle-rgb-repeat | 42.76 / 43.05 | 32.38 / 32.84 | 38.53 / 40.56 | 31.22 / 33.20 | 25,992 |
+| rle-rgb-literals | 104.34 / 111.29 | 81.78 / 84.05 | 100.03 / 101.32 | 79.06 / 77.22 | 43,784 |
+
+Raw RGB elapsed medians improved 29–30% and CPU medians 39–40%. Raw gray
+elapsed improved 14–20%; raw indexed elapsed improved 3–8%. RSS was
+unchanged. Repeat-heavy RLE CPU medians increased 1.4% and 6.3%; literal
+RLE CPU medians increased 2.8% in one run and decreased 2.3% in the other.
+The RLE helper remains unchanged, but variation in the controls warrants
+native matched measurements before the performance priority is closed.
+These are workload-specific observations, not a universal guarantee.
+
+Local declaration documentation passed 1,406/1,406; documentation
+regression 8/8, qualification tooling 23/23, fixture infrastructure 25/25,
+and sequence evidence regression 24/24. All 100 bundled fixture files
+and their references passed across 37 families; all 24 strict LFS pointer
+identities match the existing catalog, but the actual objects must be
+hydrated for strict native qualification.
+
+Native Meson/Vala release builds, mandatory native suites, foundation,
+strict, sandbox/GTK, packages, installed-only qualification, and the
+machine-isolated installed API autopkgtest were not run in this environment.
+Meson, Ninja, Vala and the pinned native SDK stack are unavailable. Use the
+[native PCX measurement recipe](TESTING.md#pcx-raw-scanline-performance) and
+the existing release gate procedures. Prior XPM2 native evidence below
+is historical for the preceding qualified production implementation.
+Physical display qualification remains separate.
+
 # XPM2 CRLF Raster Boundary Correctness Priority 1 — 0.1.39
 
 Based on qualified commit `a1da938122ef05deca325608cd90d965a771c2e8`,

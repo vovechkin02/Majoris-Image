@@ -628,14 +628,16 @@ decode_pcx(const uint8_t *data, size_t size, Image *image)
             palette = cga;
         }
     }
-    uint8_t *row = malloc(row_size);
-    if (!row) {
+    uint8_t *row_buffer = encoding ? malloc(row_size) : NULL;
+    if (encoding && !row_buffer) {
         return STATUS_LIMIT;
     }
     status = allocate_image(image, width, height, rgb ? 8 : bits * planes, 8, 0);
     LegacyInput input = {data + 128, size - 128};
     for (uint32_t y = 0; status == 0 && y < height; y++) {
-        if (!pcx_row(&input, row, row_size, encoding)) {
+        // Raw planes already occupy a complete immutable input span.
+        const uint8_t *row = encoding ? row_buffer : legacy_take(&input, row_size);
+        if (!row || (encoding && !pcx_row(&input, row_buffer, row_size, encoding))) {
             status = STATUS_INVALID;
             break;
         }
@@ -657,7 +659,7 @@ decode_pcx(const uint8_t *data, size_t size, Image *image)
             pixel[3] = 255;
         }
     }
-    free(row);
+    free(row_buffer);
     if (status != 0) {
         return status;
     }

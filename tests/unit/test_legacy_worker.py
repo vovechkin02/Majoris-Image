@@ -150,6 +150,62 @@ def paintbrush(worker: Path) -> None:
     print('PASS PCX invalid RLE, stride, palette and unsupported plane layout')
 
 
+
+def pcx_raw_rows(worker: Path) -> None:
+    """Compare padded, multirow raw and RLE PCX with independent exact pixel oracles."""
+    palette = bytes(value for i in range(16) for value in (i * 17, 255 - i * 17, i * 8))
+    vga = bytes(value for i in range(256) for value in (i, 255 - i, i ^ 0x55))
+    for name, bits, planes, raster, indices, colors in (
+            ('mono', 1, 1, b'\xa0\xc0\x40\xff', (1, 0, 1, 0, 1, 0), palette),
+            ('packed2', 2, 1, b'\x1b\xc0\xe4\xff', (0, 1, 2, 3, 2, 1), palette),
+            ('packed4', 4, 1, b'\x1f\x2c\xe0\x3f', (1, 15, 2, 14, 0, 3), palette),
+            ('planar1', 1, 4, b'\xa0\xc0\x60\xff\x20\xc1\x80\xc2'
+                              b'\x40\xc3\xa0\xc4\x80\xc5\x20\xc6',
+             (9, 2, 7, 6, 1, 10), palette),
+            ('planar2', 2, 2, b'\x1b\xc0\xe4\xff\xe4\xc1\x1b\xc2',
+             (12, 9, 6, 3, 6, 9), palette),
+            ('indexed8', 8, 1, b'\xc0\xff\x0c\xc1\x01\xc2\x7f\xff',
+             (192, 255, 12, 1, 194, 127), vga),
+            ('gray8', 8, 1, b'\xc0\xff\x0c\xc1\x01\xc2\x7f\xff',
+             (192, 255, 12, 1, 194, 127), b'')):
+        stride = 4 if bits == 8 else 2
+        oracle = (bytes(value for index in indices for value in (*colors[index * 3:index * 3 + 3], 255))
+                  if colors else gray(*indices))
+        for encoding in (0, 1):
+            # Encode one literal at a time so high bytes and padding exercise both paths.
+            data = (b''.join(bytes((0xc1, value)) if value >= 0xc0 else bytes((value,))
+                             for value in raster) if encoding else raster)
+            source = pcx(3, 2, bits, planes, stride, data, colors, encoding=encoding,
+                         gray_palette=not colors)
+            verify(worker, f'PCX {name} encoding={encoding}', source,
+                   'PCX', 3, 2, bits * planes, oracle)
+            if encoding == 0:
+                # Cut inside each row, then check an unexpected trailing byte.
+                invoke(worker, source[:128 + stride * planes - 1], 3)
+                invoke(worker, source[:128 + len(raster) - 1], 3)
+                invoke(worker, source + b'\xff', 3)
+                if colors == vga:
+                    invoke(worker, source[:-1], 3)
+                    invoke(worker, source[:128 + len(raster)] + b'\x0b' + vga, 3)
+
+    raster = bytes((192, 1, 2, 255, 3, 4, 5, 193, 6, 7, 8, 194,
+                    9, 10, 11, 195, 12, 13, 14, 196, 15, 16, 17, 197))
+    oracle = bytes((192, 3, 6, 255, 1, 4, 7, 255, 2, 5, 8, 255,
+                    9, 12, 15, 255, 10, 13, 16, 255, 11, 14, 17, 255))
+    for encoding in (0, 1):
+        data = (b''.join(bytes((0xc1, value)) if value >= 0xc0 else bytes((value,))
+                         for value in raster) if encoding else raster)
+        source = pcx(3, 2, 8, 3, 4, data, encoding=encoding)
+        verify(worker, f'PCX RGB padded rows encoding={encoding}',
+               source, 'PCX', 3, 2, 8, oracle)
+        if encoding == 0:
+            for length in (128, 128 + 11, 128 + 12, 128 + 23):
+                invoke(worker, source[:length], 3)
+            invoke(worker, source + b'\0', 3)
+            invoke(worker, source + b'\x0c' + vga, 3)
+    print('PASS PCX raw row bounds and palette trailer rejection')
+
+
 def x_images(worker: Path) -> None:
     """Check historical word padding and indexed XPM color keys without a display server."""
     verify(worker, 'X10 word bitmap odd width',
@@ -234,6 +290,7 @@ def main() -> None:
     frozen(worker, root)
     netpbm(worker)
     paintbrush(worker)
+    pcx_raw_rows(worker)
     x_images(worker)
     xpm_row_endings(worker)
     wireless_and_farbfeld(worker)

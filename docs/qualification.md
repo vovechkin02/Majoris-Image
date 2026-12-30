@@ -1,3 +1,98 @@
+# XPM2 CRLF Raster Boundary Correctness Priority 1 — 0.1.39
+
+Based on qualified commit `a1da938122ef05deca325608cd90d965a771c2e8`,
+plain XPM2 raster line storage now reserves space for the optional carriage
+return before the newline in addition to the terminating NUL. Previously
+the row buffer could reject a valid CRLF row of 4095 bytes or longer, while
+the identical LF raster succeeded. The existing 4096-byte minimum buffer
+capacity is retained; only plain XPM2 may require one additional byte.
+Quoted XPM3 capacity, exact raster length, palette lookup, alpha, geometry
+and resource limits are unchanged.
+
+The existing Legacy bitmap decoder pixels and rejection test includes 58
+focused requests: 25 valid exact-wire cases and 33 malformed controls.
+It exercises the 4094/4095/4096-byte boundary, both line endings, two
+distinct rows, transparent and opaque colors, multibyte symbols up to 32
+characters, the 8192-pixel side limit, a final row at EOF, and a quoted
+XPM3 control. Short and oversized rows and embedded carriage returns in
+XPM3 strings are rejected without partial output.
+
+Local GCC 14.2.0 -O2 reduced-worker builds used the actual legacy reader,
+shared input, geometry, allocation, validation and transport helpers and
+the relevant content dispatch, with the ordinary encoded-input ceiling.
+The candidate and an additional UBSan build each passed all 137 legacy
+requests, including the 58 new requests. Across all 58 baseline/candidate
+comparisons, 12 valid CRLF inputs were newly accepted, and all remaining
+responses were unchanged. The original reader fails the newly registered
+boundary regression. This reduced harness is not a full native worker
+and is not shipped as one.
+
+Declaration documentation passed 1,402/1,402, documentation regressions
+8/8, qualification tooling regressions 23/23, fixture infrastructure
+regressions 25/25 and sequence evidence regressions 24/24. All 100 bundled
+fixtures and their references were verified across 37 format families.
+The 24 retained Git LFS pointer identities match the strict catalog;
+the actual objects must be hydrated before strict qualification.
+
+### Native Debian 13 release evidence
+
+The 805-entry candidate ZIP matched SHA-256
+`7f278abeb24ab282e446a17046c3e5d48734f4b65580bea3b33f57f3eb533b9e`
+and the supplied workspace. The native comparison baseline was
+`a1da938122ef05deca325608cd90d965a771c2e8`. The tested implementation
+and regression sources are recorded at `886b28ac5d1efa55d066dd160603c5180781c880`.
+All 24 LFS assets were retrieved and verified against their size and
+SHA-256. Their tracked pointers and the frozen references were retained.
+
+Both builds used Debian 13.5 on WSL2 kernel 6.18.58.1, GCC/G++ 14.2.0,
+Vala 0.56.18, Meson 1.7.0, Ninja 1.12.1, GTK 4.18.6 and GLib 2.84.4.
+Meson used release settings and prefix `/usr`. The pinned stack included
+libavif 1.2.1, libjxl 0.11.2, libheif 1.23.6, libultrahdr 2.0.2,
+KTX 4.4.2 and ASTC 5.2. GSK OpenGL used Mesa 25.0.7 on WSLg Wayland and
+Xvfb. Bubblewrap namespace creation passed. No new compiler diagnostic
+messages were observed. The generated public C header, VAPI, GIR and
+shared library matched the baseline byte for byte. All 44 exports and
+SONAME `libmajoris-image.so.0` were preserved.
+
+| Gate | Observed result |
+| --- | --- |
+| Declaration documentation | 1,402/1,402 |
+| Fixture coverage | 100 bundled cases, 119 strict cases, 37/37 families |
+| Native legacy worker | 137/137 requests |
+| Focused XPM | 58/58, including 25 valid and 33 malformed |
+| Native suites | 29/29 on Xvfb and 29/29 on WSLg Wayland |
+| Foundation | C, Vala, PyGObject, GIR, typelib and ABI passed |
+| Strict | 138 independent comparisons and 138 staged-install presentations |
+| Debian packaging | All 29 package-build tests passed |
+| Installed-only | Foundation and strict passed with the three exact new packages |
+| Installed API | Existing autopkgtest passed under machine isolation |
+
+The full native worker corrected all 12 previously rejected valid CRLF
+requests. The remaining 46 focused statuses and outputs were unchanged
+against the baseline. The candidate matched exact pixel and metadata
+oracles at 4,094, 4,095 and 4,096 raster bytes, at the 8,192-pixel width
+limit, with symbols up to 32 bytes, both line endings and final rows at
+EOF. Transparency and opaque palette entries remained exact. Malformed
+controls produced zero output. Plain XPM2 adds at most one byte to row
+capacity, and quoted XPM3 capacity is unchanged. The native suites had
+zero failures, skips, timeouts or unexpected passes. No extra profiling
+was indicated by the native tests.
+
+Strict qualification included the twelve pinned camera RAW assets,
+maximum SDR and HDR preparation and sandboxed loading. Package inspection
+verified the contents, modes and dependencies of `libmajoris-image-0`,
+`libmajoris-image-dev` and `gir1.2-majorisimage-0.1`, including the private
+decoder at `/usr/libexec/majoris-image-decode`. The exact newly built packages
+were tested in the disposable Debian 13.8 QEMU guest with functional
+namespaces. Installed strict passed 138 presentations and maximum SDR
+and HDR checks.
+
+Build logs, the differential audit, strict evidence, package files and
+installed results are retained in `build-xpm2-priority1/`. Qualification
+required no implementation changes beyond the supplied correction and
+tests. Historical BMP and Netpbm evidence was preserved. Physical HDR
+scanout remains unverified.
+
 # BMP fixed-byte decoding performance Priority 1 — 0.1.39
 
 Based on commit `76cf656cc33d0c895490ab32cb763a5e7935ce93`, the existing

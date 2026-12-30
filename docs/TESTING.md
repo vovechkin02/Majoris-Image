@@ -14,7 +14,7 @@
 | Bounded encoded input allocation | unit | Actual worker input reader; exact bytes at growth boundaries and both encoded limits, small-input allocation size, short reads, I/O errors, allocation failure and release |
 | Host encoded input allocation and ownership | unit | Initial and growth allocation denial, original pointer preservation, zero-copy immutable transfer, final-reference destruction using the private host allocator |
 | Standard raster decoder pixels and rejection | unit | 31 frozen raster oracles, seven decoded lossy references, 18 supplemental cases, default sequence and malformed inputs |
-| Legacy bitmap decoder pixels and rejection | unit | All 18 frozen legacy inputs, plus 27 focused numerical/rejection groups covering every family, including maxval, alpha, palettes, padding, weak-signature precedence and resource bounds |
+| Legacy bitmap decoder pixels and rejection | unit | All 18 frozen legacy inputs plus focused numerical and rejection groups covering every family, including maxval, alpha, palettes, padding, XPM2 LF/CRLF raster boundaries, weak-signature precedence and resource bounds |
 | Texture and icon decoder pixels and rejection | unit | 15 frozen base-level/default icon oracles; analytical BC, mip, KTX byte order/swizzle, compressed levels, ICO mask, ICNS JP2 and upstream ASTC/Basis cases |
 | Additional still-image decoder pixels and rejection | unit | Nine frozen JP2/J2K/PSD/PSB/SVG/SVGZ/RAW cases and targeted compression, precision, profile, vector resource, orientation and malformed-input checks |
 | HDR and modern decoder pixels and rejection | unit | 16 frozen HDR/modern cases, seven reader-specific supplemental cases, PFM/RGBE bounded dimension parsing, explicit RGBE chromaticities (including zero-white-x conversion) and scanline edge cases, default sequence and rendition checks; strict release also requires three HEVC cases |
@@ -55,6 +55,22 @@ The standalone worker test uses controlled checked-in fixtures; the widget
 never invokes the decoder without bubblewrap. Native integration runs require a
 working graphical session or Xvfb plus sandbox support. Missing namespaces
 fail the sandboxed loading tests, rather than becoming a passing skip.
+
+## XPM2 raster line endings
+
+The existing Legacy bitmap decoder pixels and rejection test checks wide plain
+XPM2 rows with LF and CRLF terminators, including raster byte lengths 4094,
+4095 and 4096, the maximum supported image width, multibyte symbols up to
+32 characters, two distinct rows, transparent palette entries and a final
+row at EOF. Short and oversized rows must be rejected without partial
+responses. The quoted XPM3 control retains its original row capacity and
+rejects a carriage return inside a raster string.
+
+The regression uses analytical complete wire responses and is exercised by
+the existing mandatory native test; no fixture regeneration, new test
+registration or resource-limit change is required. The native comparison
+passed all 58 focused requests. See [qualification](qualification.md)
+for the baseline results and retained evidence.
 
 ## Long-sequence performance
 

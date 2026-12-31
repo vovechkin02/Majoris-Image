@@ -57,15 +57,67 @@ passed across 37 families. The 24 strict LFS pointer identities match the
 existing catalog, but the actual objects must be hydrated for strict
 qualification. The changed reader compiled with -Wall -Wextra -Werror.
 
-Full native Meson/Vala release compilation, actual ICC conversion,
-29 mandatory tests on Xvfb and Wayland, foundation and strict gates,
-ABI verification, Debian packages, installed-only qualification and
-machine-isolated installed API autopkgtest remain pending. Meson, Ninja,
-Vala and the pinned native development SDK stack are unavailable locally.
-Use the [native measurement recipe](TESTING.md#psdpsb-opaque-rgb8-decoding-performance)
-and existing release gates. PCX native evidence below remains historical
-for the preceding qualified production implementation. Physical output
-qualification remains separate.
+## Native release qualification
+
+Baseline `4e064f7d5811bc7946c98247c89127e9ec94f698` and candidate
+`10ec4643eafee4203b5b4138e3048c2583c9108a` were built with identical
+release options on Debian 13.5 amd64 under WSL2 (kernel 6.18.58.1 and
+WSLg 1.0.79). The builds used GCC 14.2.0, Vala 0.56.18, Meson 1.7.0,
+Ninja 1.12.1, GTK 4.18.6, GLib 2.84.4, Little CMS 2.16 and zlib 1.3.1.
+The decoder SDKs included libavif 1.2.1, libheif 1.23.6, libjxl 0.11.2,
+libuhdr 2.0.2, KTX 4.4.2 and ASTC 5.2.
+
+The Additional still-image decoder test passed on both native workers.
+All 250 non-ICC responses matched byte for byte, including metadata.
+The 149 rejected requests produced zero output, and the 101 accepted
+requests retained their exact responses. Both workers passed the real
+embedded ICC fixture. The converted linear RGBA pixel was approximately
+`(0.215867579, 0.215863898, 0.215861633, 1.0)` with identical metadata.
+
+The [first run](evidence/psd-native-release.json), [repeat](evidence/psd-native-release-repeat.json)
+and [CPU-pinned check](evidence/psd-native-release-control-check.json)
+each verified all 168 complete responses across 21 rounds per workload.
+The tables use the worker meter's medians.
+
+| Run | Workload | Elapsed baseline → candidate (ms) | CPU baseline → candidate (ms) | Peak RSS baseline → candidate (KiB) |
+| --- | --- | ---: | ---: | ---: |
+| 1 | raw-rgb-psd | 140.46 → 61.93 (-55.9%) | 125.57 → 45.52 (-63.7%) | 60,180 → 60,164 |
+| 1 | rgb-zip-psb | 134.69 → 58.14 (-56.8%) | 122.57 → 45.81 (-62.6%) | 60,224 → 60,228 |
+| 1 | gray16-control | 169.77 → 171.38 (+0.9%) | 123.38 → 126.17 (+2.3%) | 78,652 → 78,640 |
+| 1 | alpha8-control | 159.49 → 166.54 (+4.4%) | 143.21 → 149.71 (+4.5%) | 66,368 → 66,348 |
+| 2 | raw-rgb-psd | 136.98 → 60.07 (-56.1%) | 122.22 → 45.32 (-62.9%) | 60,204 → 60,192 |
+| 2 | rgb-zip-psb | 134.87 → 58.25 (-56.8%) | 123.24 → 45.95 (-62.7%) | 60,224 → 60,268 |
+| 2 | gray16-control | 168.49 → 170.47 (+1.2%) | 124.99 → 124.76 (-0.2%) | 78,600 → 78,612 |
+| 2 | alpha8-control | 161.08 → 165.71 (+2.9%) | 144.49 → 149.55 (+3.5%) | 66,308 → 66,360 |
+| Pinned | raw-rgb-psd | 152.36 → 75.47 (-50.5%) | 125.80 → 49.01 (-61.0%) | 60,304 → 60,304 |
+| Pinned | rgb-zip-psb | 130.77 → 53.18 (-59.3%) | 123.68 → 46.51 (-62.4%) | 60,368 → 60,388 |
+| Pinned | gray16-control | 149.67 → 151.16 (+1.0%) | 123.37 → 124.31 (+0.8%) | 78,772 → 78,800 |
+| Pinned | alpha8-control | 185.36 → 188.54 (+1.7%) | 150.83 → 155.76 (+3.3%) | 66,488 → 66,464 |
+
+Opaque RGB elapsed time fell 50.5–59.3% and CPU time fell 61.0–63.7%.
+The largest absolute change in median peak RSS was 52 KiB. Grayscale
+elapsed time increased 0.9–1.2%, with CPU changes ranging from a 0.2%
+decrease to a 2.3% increase. The merged-alpha control remains open.
+Its median CPU time rose 3.3–4.5% across the three runs, including the
+pinned run, and elapsed time rose 1.7–4.4%. GCC emitted extra stack
+traffic in the unchanged generic pixel loop. Diagnostic variants did
+not reliably recover the CPU time, so the supplied implementation was
+retained and the performance gate remains unresolved.
+
+Native documentation coverage passed 1,411/1,411, along with all
+supporting checks. All 29 mandatory tests passed on Xvfb and all 29
+passed on WSLg Wayland. Foundation and strict qualification passed,
+including 138 strict independent comparisons and maximum-resource
+checks. The public header, VAPI, GIR, typelib and shared library matched
+the baseline byte for byte. The library retained 44 exported symbols
+and SONAME `libmajoris-image.so.0`.
+
+The Debian runtime, development and GIR packages built successfully
+with all 29 package-build tests passing. Installed-only foundation and
+strict qualification passed using those exact packages in a disposable
+Debian 13 QEMU testbed. The machine-isolated installed API autopkgtest
+also passed, exercising namespaces, Xvfb, consumer loading and the
+installed private worker. Physical HDR scanout remains unverified.
 
 # PCX raw scanline performance Priority 1 — 0.1.39
 

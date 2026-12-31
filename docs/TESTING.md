@@ -261,6 +261,12 @@ ordinary 32 MiB encoded-input limit: raw opaque RGB PSD, ZIP opaque RGB
 PSB, 16-bit grayscale and 8-bit merged-alpha controls. Every response
 must match its independent complete metadata and pixel oracle.
 
+The native [first run](evidence/psd-native-release.json),
+[repeat](evidence/psd-native-release-repeat.json) and
+[CPU-pinned check](evidence/psd-native-release-control-check.json) retain
+the individual measurements. The [qualification record](qualification.md#native-release-qualification)
+documents the open merged-alpha control gate.
+
 Use the same machine, release options and installed SDKs for both builds,
 with fresh build and report paths:
 

@@ -1,3 +1,72 @@
+# PSD/PSB opaque RGB8 performance Priority 1 — 0.1.39
+
+Based on qualified commit `4e064f7d5811bc7946c98247c89127e9ec94f698`,
+unprofiled 8-bit RGB composites without merged alpha now write existing
+planar bytes directly to opaque RGBA8 after all image, resource, section,
+compression and plane validation. Extra unmarked channels remain ignored.
+The general normalized-sample path and all ICC, merged transparency,
+grayscale, indexed, CMYK, high-precision and HDR behavior are unchanged.
+No API, ABI, dependency, resource limit, fixture or mandatory test
+registration changes are required.
+
+The existing Additional still-image decoder pixels and rejection test
+adds 216 requests: 72 exact valid RGB8 composites and 144 truncated or
+trailing-data rejections. It covers PSD/PSB, all four compression modes,
+every byte value, odd and single-pixel dimensions and extra channels.
+Matched reduced baseline, candidate and UBSan candidate builds passed
+all 216 new requests and 34 existing non-ICC PSD/PSB requests (including
+four frozen cases). All 250 baseline/candidate/UBSan statuses and complete
+responses matched: 101 valid and 149 rejected. The existing native ICC
+regression is retained but was not executed locally.
+
+Two separate 21-round matched measurements of four 3072-by-2048 workloads
+(336 verified worker invocations) used GCC 14.2.0 -O3 and the existing
+worker meter. The reduced harness uses the actual PSD reader, zlib
+decompression, shared geometry, allocation, encoded input, validation
+and transport, plus the ordinary 32 MiB encoded-input ceiling. It stubs
+ICC conversion and is neither a native full SDK worker nor an installed
+or sandboxed test. It is not shipped as a production worker.
+[Run 1](evidence/psd-reduced-worker.json) and
+[run 2](evidence/psd-reduced-worker-repeat.json) retain raw observations,
+source/response hashes, binaries, meter and build identities.
+
+Median elapsed and CPU times in ms (baseline / optimized), and peak RSS
+in KiB (unchanged in both runs):
+
+| Workload | Run 1 elapsed | Run 1 CPU | Run 2 elapsed | Run 2 CPU | RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| raw-rgb-psd | 213.64 / 61.93 | 194.96 / 37.14 | 221.50 / 60.97 | 199.73 / 41.10 | 43,776 |
+| rgb-zip-psb | 220.19 / 60.64 | 211.97 / 51.29 | 215.67 / 54.08 | 207.09 / 46.34 | 43,776 |
+| gray16-control | 208.02 / 197.97 | 182.32 / 180.17 | 218.98 / 212.11 | 189.98 / 187.73 | 62,208 |
+| alpha8-control | 253.56 / 238.91 | 231.38 / 217.60 | 271.47 / 254.91 | 237.67 / 228.72 | 49,920 |
+
+Raw opaque RGB PSD elapsed medians improved 71.0–72.5% and CPU medians
+79.4–81.0%; ZIP RGB PSB elapsed improved 72.5–74.9% and CPU improved
+75.8–77.6%. Both controls improved in elapsed and CPU medians in the two
+release-optimized reduced-worker runs, with no increase in peak RSS.
+Earlier exploratory -O2 prototypes showed 3.9–6.3% increases in grayscale
+control CPU medians; the -O3 measurements above did not reproduce them.
+Confirm the absence of repeatable material control regressions in matched
+native release builds. These measurements are workload-specific and do
+not establish native or installed performance guarantees.
+
+Local declaration documentation passed 1,411/1,411; documentation
+regressions 8/8, qualification tooling 23/23, fixture infrastructure 25/25
+and sequence evidence 24/24. All 100 bundled fixtures and their references
+passed across 37 families. The 24 strict LFS pointer identities match the
+existing catalog, but the actual objects must be hydrated for strict
+qualification. The changed reader compiled with -Wall -Wextra -Werror.
+
+Full native Meson/Vala release compilation, actual ICC conversion,
+29 mandatory tests on Xvfb and Wayland, foundation and strict gates,
+ABI verification, Debian packages, installed-only qualification and
+machine-isolated installed API autopkgtest remain pending. Meson, Ninja,
+Vala and the pinned native development SDK stack are unavailable locally.
+Use the [native measurement recipe](TESTING.md#psdpsb-opaque-rgb8-decoding-performance)
+and existing release gates. PCX native evidence below remains historical
+for the preceding qualified production implementation. Physical output
+qualification remains separate.
+
 # PCX raw scanline performance Priority 1 — 0.1.39
 
 Based on qualified commit `8ed18136bd658706ba6b5c063d24644aefd183ab`,

@@ -354,6 +354,18 @@ decode_psd(const uint8_t *data, size_t size, Image *image)
         return status;
     }
     image->alpha = 0;
+    if (depth == 8 && mode == 3 && !alpha && !icc) {
+        // Ordinary opaque RGB samples already match the RGBA8 output precision.
+        for (size_t index = 0; index < plane_size; index++) {
+            uint8_t *pixel = image->pixels + index * 4;
+            pixel[0] = planes[index];
+            pixel[1] = planes[plane_size + index];
+            pixel[2] = planes[2 * plane_size + index];
+            pixel[3] = 255;
+        }
+        free(owned);
+        return 0;
+    }
     for (size_t y = 0; y < height && !status; y++) {
         for (size_t x = 0; x < width; x++) {
             float rgba[4] = {0, 0, 0, 1};

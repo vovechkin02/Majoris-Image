@@ -241,6 +241,25 @@ def photoshop(worker):
     print('PASS PSD nonfinite float rejection')
 
 
+def photoshop_rgb8(worker):
+    """Verify opaque byte planes across PSD/PSB compression and ignored spot channels."""
+    for version, family in ((1, 'PSD'), (2, 'PSB')):
+        for compression in range(4):
+            for width, height in ((128, 2), (17, 3), (1, 1)):
+                for channels in (3, 4, 5):
+                    # Each channel has distinct values, including every byte at 128x2.
+                    planes = [bytes((index * (1 + 2 * channel) + channel * 17) % 256
+                                    for index in range(width * height))
+                              for channel in range(channels)]
+                    pixels = b''.join(bytes((*values, 255)) for values in zip(*planes[:3]))
+                    data = psd(version, width, height, 8, 3, planes, compression)
+                    check(worker, f'{family} RGB8 {width}x{height} compression={compression} '
+                          f'channels={channels}', data, family, width, height, 8, pixels)
+                    invoke(worker, data[:-1], 3)
+                    invoke(worker, data + b'\0', 3)
+    print('PASS PSD/PSB RGB8 truncated and trailing composite rejection')
+
+
 def vectors(worker):
     """Exercise viewport inference, transparent output and isolation policy."""
     data = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1">'
@@ -369,6 +388,7 @@ def main():
     frozen(worker, root)
     jpeg2000(worker)
     photoshop(worker)
+    photoshop_rgb8(worker)
     vectors(worker)
     raw_orientation(worker, root)
     return 0

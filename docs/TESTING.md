@@ -16,7 +16,7 @@
 | Standard raster decoder pixels and rejection | unit | 31 frozen raster oracles, seven decoded lossy references, 18 supplemental cases, default sequence and malformed inputs |
 | Legacy bitmap decoder pixels and rejection | unit | All 18 frozen legacy inputs plus focused numerical and rejection groups covering every family, including maxval, alpha, palettes, padding, XPM2 LF/CRLF raster boundaries, weak-signature precedence and resource bounds |
 | Texture and icon decoder pixels and rejection | unit | 15 frozen base-level/default icon oracles; analytical BC, mip, KTX byte order/swizzle, compressed levels, ICO mask, ICNS JP2 and upstream ASTC/Basis cases |
-| Additional still-image decoder pixels and rejection | unit | Nine frozen JP2/J2K/PSD/PSB/SVG/SVGZ/RAW cases and targeted compression, precision, profile, vector resource, orientation and malformed-input checks |
+| Additional still-image decoder pixels and rejection | unit | Nine frozen JP2/J2K/PSD/PSB/SVG/SVGZ/RAW cases and targeted compression, precision, profile, opaque PSD/PSB RGB8, vector resource, orientation and malformed-input checks |
 | HDR and modern decoder pixels and rejection | unit | 16 frozen HDR/modern cases, seven reader-specific supplemental cases, PFM/RGBE bounded dimension parsing, explicit RGBE chromaticities (including zero-white-x conversion) and scanline edge cases, default sequence and rendition checks; strict release also requires three HEVC cases |
 | Source color and gain map fidelity | unit | Four ICC PNG sources, calibrated BMP/TIFF, TGA correction, Radiance calibration, PNG light metadata, analytic AVIF/legacy Apple/native ISO HEIF reconstruction, embedded RGB/gray/CMYK profiles, custom gain axes, CICP-qualified ICC, ordinary HDR ICC, full-headroom equivalence, gain gamma/offsets and HDR-base cases, 16-bit native HEIF gain samples, matching apertures, and mandatory target ISO HEIF/ICC AVIF, custom EXR and JXL profile cases |
 | SDR fallback numerical fidelity | unit | Monotonic highlight shoulder, wide-gamut compression, SDR values, straight alpha, cancellation, invalid sample rejection and global-peak equivalence across padded/partial strips |
@@ -241,6 +241,56 @@ and limitations are recorded in [qualification](qualification.md). The
 [native report](evidence/pcx-native-release.json) and
 [native repeat](evidence/pcx-native-release-repeat.json) retain the
 qualified release-worker measurements.
+
+## PSD/PSB opaque RGB8 decoding performance
+
+The existing mandatory Additional still-image decoder pixels and rejection
+test covers raw, PackBits, ZIP and ZIP prediction composites, including
+16/32-bit precision, merged alpha, indexed, grayscale, CMYK and ICC.
+The supplemental opaque RGB8 matrix adds 216 requests (72 valid complete
+wire oracles and 144 malformed controls) across PSD/PSB, all four
+compression modes, three geometries and three to five stored channels.
+Only the first three channels are displayed when merged alpha is absent.
+The 128-by-2 cases exercise all 256 byte values in every channel.
+Truncated and trailing composite data must be rejected without output.
+No fixture regeneration or new mandatory test registration is required.
+
+The opt-in `tests/performance/profile_psd.py` compares matched release
+workers with the existing meter. Four 3072-by-2048 workloads fit the
+ordinary 32 MiB encoded-input limit: raw opaque RGB PSD, ZIP opaque RGB
+PSB, 16-bit grayscale and 8-bit merged-alpha controls. Every response
+must match its independent complete metadata and pixel oracle.
+
+Use the same machine, release options and installed SDKs for both builds,
+with fresh build and report paths:
+
+```sh
+git worktree add --detach ../majoris-psd-baseline 4e064f7d5811bc7946c98247c89127e9ec94f698
+meson setup ../majoris-psd-baseline/build-perf ../majoris-psd-baseline --buildtype=release --prefix=/usr
+meson compile -C ../majoris-psd-baseline/build-perf majoris-image-decode
+meson setup build-psd-perf --buildtype=release --prefix=/usr
+meson compile -C build-psd-perf majoris-image-decode measure-sequence-worker
+
+python3 -B tests/performance/profile_psd.py \
+    --baseline-worker ../majoris-psd-baseline/build-perf/src/worker/majoris-image-decode \
+    --candidate-worker build-psd-perf/src/worker/majoris-image-decode \
+    --worker-meter build-psd-perf/tests/performance/measure-sequence-worker \
+    --baseline-identity 4e064f7d5811bc7946c98247c89127e9ec94f698 \
+    --candidate-identity "$(git rev-parse HEAD)" \
+    --scope native-release \
+    --build-description 'Debian 13, matched release builds; record actual compiler and codec versions' \
+    --rounds 21 --output build-psd-perf/matched-psd.json
+```
+
+Retain all raw samples, input/response hashes, worker and meter identities,
+elapsed/CPU medians and separate child RSS. Confirm opaque RGB improvement
+without increased worker RSS or a repeatable material regression in either
+control. Repeat with a fresh report when controls fluctuate. Do not assert
+timing thresholds in ordinary unit tests. Run the existing native mandatory
+suite, including actual embedded ICC conversion, and the established
+foundation, strict, package and installed release gates separately. The
+worker-only measurement does not qualify GTK presentation or sandboxing.
+See [qualification](qualification.md) for the reduced-worker evidence.
 
 ## Frozen corpus
 

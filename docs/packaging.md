@@ -121,7 +121,27 @@ metadata before publishing. These recipes are for the owner's private builds.
 
 ### Build and verify
 
-From the extracted archive in a disposable Debian 13 development environment:
+From the extracted archive in a disposable Debian 13 development environment,
+verify that both Debian entry points retained their executable mode:
+
+```sh
+test -x debian/rules
+test -x debian/tests/installed-api
+```
+
+Both files must have mode 0755 in the source archive and mode 100755 in
+Git. When importing a ZIP into Git, use an extractor that preserves Unix
+permissions. If the extraction tool discards them, restore the executable
+bits and verify the tracked modes before committing:
+
+```sh
+chmod 0755 debian/rules debian/tests/installed-api
+git update-index --chmod=+x -- debian/rules debian/tests/installed-api
+git ls-files --stage -- debian/rules debian/tests/installed-api
+```
+
+Do not rely on a temporary chmod inside the autopkgtest testbed. Build
+from the permission-correct source:
 
 ```sh
 dpkg-checkbuilddeps

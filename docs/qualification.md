@@ -1,9 +1,15 @@
-# GLib Priority 2 closure candidate — 0.1.39
+# GLib Priority 2 qualification — 0.1.39
 
-The attach-before-publication correction, six admission cases and repeated
-performance evidence are documented in [GLib Priority 2](glib-priority2.md).
-Native qualification is pending;
-the record below remains the latest completed native software qualification.
+Implementation `91f387ea9b01df19fa43b711880ac1ddd548d4d4` passed the full native release and
+NDEBUG matrix, with 31/31 tests in each build on both Xvfb and Wayland.
+Foundation and strict passed on both backends, including 138 independent
+comparisons and 138 staged-install presentations per backend. Debian
+packages passed the mandatory build tests, installed-only foundation
+and strict qualification, and machine-isolated installed API autopkgtest.
+
+The event-driven admission improvement held for real queued file and
+stream requests, and the public API and ABI were preserved.
+[GLib Priority 2 results and raw evidence](glib-priority2.md)
 
 # GLib Priority 1 qualification — 0.1.39
 

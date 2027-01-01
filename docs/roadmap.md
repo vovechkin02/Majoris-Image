@@ -5,17 +5,12 @@ viewing scope, not work from another image project.
 
 ## Current status — 0.1.39
 
-The latest native software qualification covers GLib Priority 1 at
-implementation `089d44910429ccf1a66595e769768df00d29c160`. All 30 mandatory tests passed on Xvfb and
-Wayland. The focused release and NDEBUG suites, foundation and strict
-qualification, Debian packaging, installed-only checks and
-machine-isolated installed API autopkgtest passed.
-[Qualification record](qualification.md)
-
-GLib Priority 2 is an implementation closure candidate with event-driven
-preparation admission, attach-before-publication ordering and selected
-integration synchronization changes. Its focused evidence is recorded in
-[GLib Priority 2](glib-priority2.md); native software qualification is pending.
+The latest native software qualification covers GLib Priority 2 at
+implementation `91f387ea9b01df19fa43b711880ac1ddd548d4d4`. Both release and NDEBUG builds passed 31/31
+mandatory tests on Xvfb and Wayland. Event-driven admission improved
+queued file and stream completion. Foundation, strict, Debian packaging,
+installed-only and machine-isolated installed API gates passed.
+[GLib Priority 2 results](glib-priority2.md)
 
 | Priority | Deliverable | Status in 0.1.39 |
 | --- | --- | --- |

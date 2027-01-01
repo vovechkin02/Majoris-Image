@@ -12,11 +12,6 @@ namespace Majoris.Image {
         /** Prepare at most one next texture shortly before its display deadline. */
         private const uint ANIMATION_LEAD_MS = 100;
 
-        /** Limit simultaneous input, decode and fallback preparations in this process. */
-        private const int MAX_PREPARATIONS = 2;
-        /** Count of admitted pipelines, including canceled ones until cleanup completes. */
-        private static int active_preparations = 0;
-
         /** State of the most recent request; failures leave the view empty. */
         public LoadState load_state { get; private set; default = LoadState.EMPTY; }
         /** Metadata of the displayed image, or null when there is none. */
@@ -618,15 +613,53 @@ namespace Majoris.Image {
                 wait_until_async.callback ();
                 return Source.REMOVE;
             });
-            // Cancellation can arrive from another thread. Only make the source ready;
-            // resuming the async method and publishing GTK state stay on its context.
-            ulong handler = request.connect ((source) => { timer.set_ready_time (0); });
+            // Attach before exposing the source to cross-thread cancellation.
+            // Only make the source ready; the coroutine resumes on its own context.
             timer.attach (MainContext.ref_thread_default ());
+            ulong handler = request.connect ((source) => { timer.set_ready_time (0); });
             yield;
             if (handler != 0) {
                 request.disconnect (handler);
             }
             timer.destroy ();
+            request.set_error_if_cancelled ();
+        }
+
+        /** Acquires a process-wide slot only when actual capacity is available. */
+        [CCode (cname = "image_preparation_try_acquire", cheader_filename = "preparation-admission.h")]
+        private static extern bool try_acquire_preparation ();
+
+        /** Registers the source and rechecks capacity under the native admission lock. */
+        [CCode (cname = "image_preparation_watch", cheader_filename = "preparation-admission.h")]
+        private static extern void watch_preparation (Source source);
+
+        /** Unregisters before destroying the source, excluding concurrent wakeups. */
+        [CCode (cname = "image_preparation_unwatch", cheader_filename = "preparation-admission.h")]
+        private static extern void unwatch_preparation (Source source);
+
+        /** Releases capacity only after the admitted pipeline has finished cleanup. */
+        [CCode (cname = "image_preparation_release", cheader_filename = "preparation-admission.h")]
+        private static extern void release_preparation ();
+
+        /** Waits for capacity or cancellation without reserving a slot or polling. */
+        private static async void wait_for_preparation_async (Cancellable request) throws Error {
+            request.set_error_if_cancelled ();
+            var wakeup = new TimeoutSource (0);
+            wakeup.set_ready_time (-1);
+            wakeup.set_callback (() => {
+                wait_for_preparation_async.callback ();
+                return Source.REMOVE;
+            });
+            // Release and cancellation may race with registration, but not attachment.
+            wakeup.attach (MainContext.ref_thread_default ());
+            ulong handler = request.connect ((source) => { wakeup.set_ready_time (0); });
+            watch_preparation (wakeup);
+            yield;
+            unwatch_preparation (wakeup);
+            if (handler != 0) {
+                request.disconnect (handler);
+            }
+            wakeup.destroy ();
             request.set_error_if_cancelled ();
         }
 
@@ -918,13 +951,10 @@ namespace Majoris.Image {
             // A cancellable async handoff can discard a successful admission.
             while (true) {
                 request.set_error_if_cancelled ();
-                int active = AtomicInt.get (ref active_preparations);
-                if (active < MAX_PREPARATIONS && AtomicInt.compare_and_exchange (
-                    ref active_preparations, active, active + 1)) {
+                if (try_acquire_preparation ()) {
                     break;
                 }
-                yield wait_until_async (get_monotonic_time () + 25 * TimeSpan.MILLISECOND,
-                    request);
+                yield wait_for_preparation_async (request);
             }
             try {
                 // Acquire only after admission so queued file/stream requests cannot
@@ -1010,7 +1040,7 @@ namespace Majoris.Image {
                     memory_profile_stage ("preparation-released", 0);
                 }
 #endif
-                AtomicInt.add (ref active_preparations, -1);
+                release_preparation ();
             }
         }
 
@@ -1115,9 +1145,13 @@ namespace Majoris.Image {
             return yield create_sdr_texture_async (source, pixels, stride, 0, request);
         }
 
+        /** Reads the private native admission count for the test build. */
+        [CCode (cname = "image_preparation_active_count", cheader_filename = "preparation-admission.h")]
+        private static extern int preparation_active_count ();
+
         /** Observes admitted work without retaining any additional request objects. */
         internal static int active_preparations_for_test () {
-            return AtomicInt.get (ref active_preparations);
+            return preparation_active_count ();
         }
 
         /** Overrides only the test build's destination decision, never the installed library. */

@@ -32,6 +32,7 @@ REQUIRED_TESTS = (
     "Bounded encoded input allocation",
     "Host encoded input allocation and ownership",
     "ImageView async result identity",
+    "ImageView preparation admission notifications",
     "Standard raster decoder pixels and rejection",
     "HDR and modern decoder pixels and rejection",
     "Legacy bitmap decoder pixels and rejection",

@@ -16,25 +16,90 @@ private Bytes quadrant_image () {
     return new Bytes (builder.str.data);
 }
 
-/** Waits for real widget geometry, with a bounded main-context pump. */
-private void wait_for_mapping (ImageView view) {
-    int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
-    while ((!view.get_mapped () || view.get_width () <= 0 || view.get_height () <= 0) &&
-           get_monotonic_time () < deadline) {
-        MainContext.default ().iteration (false);
-        Thread.usleep (1000);
+/** Waits on the frame clock for mapped or changed geometry with a bounded watchdog. */
+private void wait_for_geometry (ImageView view, int previous_width = -1) {
+    if (view.get_mapped () && view.get_width () > 0 && view.get_height () > 0 &&
+        view.get_width () != previous_width) {
+        return;
     }
-    assert (view.get_mapped () && view.get_width () > 0 && view.get_height () > 0);
+    var context = MainContext.ref_thread_default ();
+    var loop = new MainLoop (context);
+    var watchdog = new TimeoutSource (5000);
+    watchdog.set_callback (() => {
+        loop.quit ();
+        return Source.REMOVE;
+    });
+    uint tick = view.add_tick_callback ((widget, clock) => {
+        if (view.get_mapped () && view.get_width () > 0 && view.get_height () > 0 &&
+            view.get_width () != previous_width) {
+            loop.quit ();
+        }
+        return Source.CONTINUE;
+    });
+    watchdog.attach (context);
+    loop.run ();
+    watchdog.destroy ();
+    view.remove_tick_callback (tick);
+    assert (view.get_mapped () && view.get_width () > 0 && view.get_height () > 0 &&
+            view.get_width () != previous_width);
+}
+
+/** Waits for real initial allocation instead of assuming the requested window size. */
+private void wait_for_mapping (ImageView view) {
+    wait_for_geometry (view);
 }
 
 /** Waits for a changed child allocation instead of assuming a window manager size. */
 private void wait_for_resize (ImageView view, int previous_width) {
-    int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
-    while (view.get_width () == previous_width && get_monotonic_time () < deadline) {
-        MainContext.default ().iteration (false);
-        Thread.usleep (1000);
+    wait_for_geometry (view, previous_width);
+}
+
+/** Waits until the visible frame changes or a watchdog expires. */
+private void wait_for_frame_change (ImageView view, int previous_index, int64 deadline) {
+    if (view.info == null || view.info.image_index != previous_index) {
+        return;
     }
-    assert (view.get_width () > 0 && view.get_width () != previous_width);
+    var context = MainContext.ref_thread_default ();
+    var loop = new MainLoop (context);
+    var watchdog = new TimeoutSource (0);
+    watchdog.set_ready_time (deadline);
+    watchdog.set_callback (() => {
+        loop.quit ();
+        return Source.REMOVE;
+    });
+    ulong handler = view.notify["info"].connect (() => {
+        if (view.info == null || view.info.image_index != previous_index) {
+            loop.quit ();
+        }
+    });
+    watchdog.attach (context);
+    loop.run ();
+    watchdog.destroy ();
+    view.disconnect (handler);
+}
+
+/** Waits for the actual playback stop notification or the original deadline. */
+private void wait_for_playback_stop (ImageView view, int64 deadline) {
+    if (!view.playing) {
+        return;
+    }
+    var context = MainContext.ref_thread_default ();
+    var loop = new MainLoop (context);
+    var watchdog = new TimeoutSource (0);
+    watchdog.set_ready_time (deadline);
+    watchdog.set_callback (() => {
+        loop.quit ();
+        return Source.REMOVE;
+    });
+    ulong handler = view.notify["playing"].connect (() => {
+        if (!view.playing) {
+            loop.quit ();
+        }
+    });
+    watchdog.attach (context);
+    loop.run ();
+    watchdog.destroy ();
+    view.disconnect (handler);
 }
 
 /** Tests the actual snapshot render node rather than a separately calculated pixel buffer. */
@@ -661,10 +726,7 @@ private async void verify_sequence_view (ImageView view, string fixture_root) th
                      view.automatic_selection_for_test ()));
         }
         int64 restart_deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
-        while (view.info.image_index == 0 && get_monotonic_time () < restart_deadline) {
-            MainContext.default ().iteration (false);
-            Thread.usleep (1000);
-        }
+        wait_for_frame_change (view, 0, restart_deadline);
         assert (view.playing && view.info.image_index == 1);
     } finally {
         view.disconnect (playback_observer);
@@ -681,17 +743,11 @@ private async void verify_sequence_view (ImageView view, string fixture_root) th
     int64 started = get_monotonic_time ();
     view.play ();
     int64 deadline = started + 5 * TimeSpan.SECOND;
-    while (view.info.image_index == 1 && get_monotonic_time () < deadline) {
-        MainContext.default ().iteration (false);
-        Thread.usleep (1000);
-    }
+    wait_for_frame_change (view, 1, deadline);
     assert (view.info.image_index == 2 &&
             get_monotonic_time () - started >= 160 * TimeSpan.MILLISECOND);
     deadline = get_monotonic_time () + 15 * TimeSpan.SECOND;
-    while (view.playing && get_monotonic_time () < deadline) {
-        MainContext.default ().iteration (false);
-        Thread.usleep (1000);
-    }
+    wait_for_playback_stop (view, deadline);
     assert (!view.playing && view.info.image_index == 2 && view.load_state == LoadState.READY);
     // A hidden view may cancel an attempted wrap, but must not spend a play.
     yield view.select_image_async (2);
@@ -713,10 +769,7 @@ private async void verify_sequence_view (ImageView view, string fixture_root) th
     assert (wrapping.is_cancelled () && view.playing && view.info.image_index == 2);
     view.visible = true;
     deadline = get_monotonic_time () + 15 * TimeSpan.SECOND;
-    while (view.playing && get_monotonic_time () < deadline) {
-        MainContext.default ().iteration (false);
-        Thread.usleep (1000);
-    }
+    wait_for_playback_stop (view, deadline);
     view.disconnect (observer);
     assert (!view.playing && view.info.image_index == 2 && wraps == 2);
 

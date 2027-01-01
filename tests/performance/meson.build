@@ -25,3 +25,9 @@ sequence_meter = executable('measure-sequence-worker', 'measure-sequence-worker.
 test('Sequence performance evidence regression', python,
   args: isolated_runner + [python.full_path()] + files('test_sequence_profile.py') + [sequence_meter],
   suite: 'unit', timeout: 75)
+
+# Opt-in admission latency measurement, not a timing-sensitive CI gate.
+executable('benchmark-preparation-admission',
+  'benchmark-preparation-admission.c', '../../src/gtk/preparation-admission.c',
+  dependencies: glib_dep, include_directories: include_directories('../../src/gtk'),
+  build_by_default: false, install: false)

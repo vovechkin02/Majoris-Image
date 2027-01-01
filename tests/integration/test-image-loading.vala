@@ -147,14 +147,28 @@ private async void verify_input_transport () throws Error {
     }
 }
 
-/** Drives the GTK main context until an allocated, mapped view exists. */
+/** Waits for frame-clock geometry or the existing five-second watchdog. */
 private void wait_for_mapping (ImageView view) {
-    int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
-    while ((!view.get_mapped () || view.get_width () <= 0 || view.get_height () <= 0) &&
-           get_monotonic_time () < deadline) {
-        MainContext.default ().iteration (false);
-        Thread.usleep (1000);
+    if (view.get_mapped () && view.get_width () > 0 && view.get_height () > 0) {
+        return;
     }
+    var context = MainContext.ref_thread_default ();
+    var loop = new MainLoop (context);
+    var watchdog = new TimeoutSource (5000);
+    watchdog.set_callback (() => {
+        loop.quit ();
+        return Source.REMOVE;
+    });
+    uint tick = view.add_tick_callback ((widget, clock) => {
+        if (view.get_mapped () && view.get_width () > 0 && view.get_height () > 0) {
+            loop.quit ();
+        }
+        return Source.CONTINUE;
+    });
+    watchdog.attach (context);
+    loop.run ();
+    watchdog.destroy ();
+    view.remove_tick_callback (tick);
     assert (view.get_mapped () && view.get_width () > 0 && view.get_height () > 0);
 }
 
@@ -163,16 +177,24 @@ private Gsk.RenderNode? snapshot_view (ImageView view) {
     wait_for_mapping (view);
     var clock = view.get_frame_clock ();
     assert (clock != null);
+    var context = MainContext.ref_thread_default ();
+    var loop = new MainLoop (context);
+    var watchdog = new TimeoutSource (5000);
+    watchdog.set_callback (() => {
+        loop.quit ();
+        return Source.REMOVE;
+    });
     bool painted = false;
     ulong handler = clock.after_paint.connect (() => {
         painted = true;
+        loop.quit ();
     });
     view.queue_draw ();
-    int64 deadline = get_monotonic_time () + 5 * TimeSpan.SECOND;
-    while (!painted && get_monotonic_time () < deadline) {
-        MainContext.default ().iteration (false);
-        Thread.usleep (1000);
+    watchdog.attach (context);
+    if (!painted) {
+        loop.run ();
     }
+    watchdog.destroy ();
     clock.disconnect (handler);
     assert (painted);
     var snapshot = new Gtk.Snapshot ();
@@ -380,10 +402,14 @@ private async void verify_preparation_limit () throws Error {
         Thread.usleep (1000);
     }
     assert (ImageView.active_preparations_for_test () == 2);
+    Thread<void*>? cancellation_thread = null;
     var trigger = new TimeoutSource (100);
     trigger.set_callback (() => {
         assert (ImageView.active_preparations_for_test () == 2);
-        queued_token.cancel ();
+        cancellation_thread = new Thread<void*> ("queued-cancel", () => {
+            queued_token.cancel ();
+            return null;
+        });
         return Source.REMOVE;
     });
     trigger.attach (MainContext.ref_thread_default ());
@@ -399,6 +425,9 @@ private async void verify_preparation_limit () throws Error {
         }
     } finally {
         trigger.destroy ();
+        if (cancellation_thread != null) {
+            cancellation_thread.join ();
+        }
         first_token.cancel ();
         second_token.cancel ();
     }

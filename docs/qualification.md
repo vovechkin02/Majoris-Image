@@ -1,3 +1,10 @@
+# GLib Priority 2 closure candidate — 0.1.39
+
+The attach-before-publication correction, six admission cases and repeated
+performance evidence are documented in [GLib Priority 2](glib-priority2.md).
+Native qualification is pending;
+the record below remains the latest completed native software qualification.
+
 # GLib Priority 1 qualification — 0.1.39
 
 Implementation `089d44910429ccf1a66595e769768df00d29c160` integrates the GLib Priority 1 archive

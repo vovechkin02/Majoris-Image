@@ -21,6 +21,7 @@ image_sources = files(
   '../core/input-memory.c',
   'image-view.vala',
   'request-task.c',
+  'preparation-admission.c',
   'texture-color.c',
   'tone-map.c',
   'output-feedback.c',

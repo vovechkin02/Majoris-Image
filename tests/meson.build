@@ -80,6 +80,12 @@ request_task_test = executable('test-request-task', 'unit/test-request-task.c',
   dependencies: [glib_dep, gobject_dep, gio_dep])
 test('ImageView async result identity', python,
   args: isolated_runner + [request_task_test], suite: 'unit', timeout: 75)
+preparation_test = executable('test-preparation-admission', 'unit/test-preparation-admission.c',
+  '../src/gtk/preparation-admission.c',
+  include_directories: include_directories('../src/gtk'),
+  dependencies: [glib_dep, gobject_dep, gio_dep], c_args: ['-DIMAGEVIEW_TEST'])
+test('ImageView preparation admission notifications', python,
+  args: isolated_runner + [preparation_test], suite: 'unit', timeout: 75)
 test('Standard raster decoder pixels and rejection', python,
   args: isolated_runner + [python.full_path()] + files('unit/test_decode_worker.py') +
     [decode_worker, fixture_root], suite: 'unit', timeout: 75)

@@ -12,6 +12,11 @@ qualification, Debian packaging, installed-only checks and
 machine-isolated installed API autopkgtest passed.
 [Qualification record](qualification.md)
 
+GLib Priority 2 is an implementation closure candidate with event-driven
+preparation admission, attach-before-publication ordering and selected
+integration synchronization changes. Its focused evidence is recorded in
+[GLib Priority 2](glib-priority2.md); native software qualification is pending.
+
 | Priority | Deliverable | Status in 0.1.39 |
 | --- | --- | --- |
 | 1 | Project foundation, initial widget, Meson, standards, README, build checks | Implemented; native release build, declaration documentation and mandatory tests passed. |

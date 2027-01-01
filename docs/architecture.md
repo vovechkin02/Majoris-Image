@@ -374,8 +374,11 @@ EOF/limit probe at capacity, and transfers the same allocation into immutable
 GBytes. Bulk input allocation failure reports RESOURCE_LIMIT to the caller;
 small GLib object and async bookkeeping allocations retain GLib's ordinary
 policy. A canceled pipeline retains its slot until cleanup completes;
-waiting requests check their existing cancellation/deadline with a short
-25 ms asynchronous wait. There is no separate worker service or queue. The
+waiting requests suspend on a disarmed timeout source and resume on capacity
+release or cancellation, on the initiating context. Registration rechecks capacity
+under the same lock as release. Notifications never reserve a slot; each resumed
+request checks cancellation and attempts admission in its owning coroutine.
+There is no separate worker service or queue of decoding jobs. The
 limit is a process-local transient preparation policy, not an aggregate memory
 cap: ready textures, caller-owned buffers, vector/collection source bytes, and
 a prepared animation frame waiting for presentation can remain resident.

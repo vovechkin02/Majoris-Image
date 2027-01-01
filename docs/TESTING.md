@@ -13,6 +13,7 @@
 | EXIF orientation pixel fidelity | unit | Exact pixel tuples, geometry and metadata for all eight EXIF orientations, in-place ownership and allocation failure handling |
 | Bounded encoded input allocation | unit | Actual worker input reader; exact bytes at growth boundaries and both encoded limits, small-input allocation size, short reads, I/O errors, allocation failure and release |
 | Host encoded input allocation and ownership | unit | Initial and growth allocation denial, original pointer preservation, zero-copy immutable transfer, final-reference destruction using the private host allocator |
+| ImageView preparation admission notifications | unit | Two-slot cap, cross-context release, release-before-registration, armed-poll wakeup, real cross-thread and already-pending cancellation, concurrent release/cancellation and slot recovery |
 | ImageView async result identity | unit | Headless GTask source tags, all 12 mismatched finish combinations, and preservation of recorded success and timeout after caller cancellation |
 | Standard raster decoder pixels and rejection | unit | 31 frozen raster oracles, seven decoded lossy references, 18 supplemental cases, default sequence and malformed inputs |
 | Legacy bitmap decoder pixels and rejection | unit | All 18 frozen legacy inputs plus focused numerical and rejection groups covering every family, including maxval, alpha, palettes, padding, XPM2 LF/CRLF raster boundaries, weak-signature precedence and resource bounds |

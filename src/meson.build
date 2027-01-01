@@ -10,11 +10,12 @@ image_lib = shared_library(
   vala_header: 'majoris-image.h',
   vala_vapi: 'majoris-image.vapi',
   vala_gir: 'MajorisImage-0.1.gir',
-  vala_args: ['--hide-internal', '--shared-library=libmajoris-image.so.0'],
+  vala_args: ['--hide-internal', '--shared-library=libmajoris-image.so.1'],
   link_args: ['-Wl,--version-script=' + (meson.current_source_dir() / 'gtk' / 'exports.map')],
   link_depends: files('gtk/exports.map'),
-  version: meson.project_version(),
-  soversion: '0',
+  # Native ABI 1 is independent of the product's 0.x release version.
+  version: '1.0.0',
+  soversion: '1',
   install: true,
   install_dir: [
     get_option('libdir'),

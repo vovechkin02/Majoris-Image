@@ -1,5 +1,5 @@
-#ifndef MAJORIS_ENCODED_INPUT_H
-#define MAJORIS_ENCODED_INPUT_H
+#ifndef IMAGE_WORKER_ENCODED_INPUT_H
+#define IMAGE_WORKER_ENCODED_INPUT_H
 
 #include <stddef.h>
 #include <stdint.h>

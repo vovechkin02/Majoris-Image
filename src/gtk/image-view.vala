@@ -572,7 +572,7 @@ namespace Majoris.Image {
                                                      throws Error;
 
         /** Performs a selection for the explicit GTask that owns its final error. */
-        internal async void select_image_request_async (int index, Task task) throws Error {
+        internal async void select_request_async (int index, Task task) throws Error {
             var cancellable = task.get_cancellable ();
             if (disposed || detaching || info == null || index < 0 || index >= info.image_count) {
                 throw new ImageError.INVALID_DATA ("Image index is outside the current collection");

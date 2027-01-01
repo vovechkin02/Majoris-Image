@@ -1,3 +1,101 @@
+# Identifier naming migration — 0.1.40 Priority 1 closure candidate
+
+This closure changes only installed-binding validation, its existing regression
+suite and this qualification record. Vala 0.56.18 generates a filename-derived
+C include guard (for example `__MAJORIS_IMAGE_H__`, including path-derived
+variants). The former substring check for uppercase package prefixes rejected
+that legitimate generated guard. The installed-binding gate now checks
+standalone legacy macros, preserving the guard while continuing to reject
+legacy C types, symbols and macros. It also rejects private load-source and
+selection-request async/finish declarations in the installed C header and VAPI.
+No generated artifact is rewritten to conceal a failure.
+
+Local verification: 1,473/1,473 recognized declarations documented; 8/8
+documentation, 26/26 foundation tooling and 25/25 fixture infrastructure
+regressions passed. The new positive and negative binding tests cover
+filename/path-derived guards, the retained Vala namespace, old symbols and
+macros, and all four private bridge entries in C and Vala. In-memory mutation
+checks detected both restoration of the former substring check and removal of
+the private bridge checks; the restored tests passed. The request bridge
+(one case) and admission (six cases) also passed again in normal and NDEBUG
+reduced C builds using the same GLib SDK/runtime.
+
+All production sources, export map, ABI version, build/packaging metadata,
+standards and fixture files are unchanged from the naming migration below.
+The 31 mandatory Meson test registrations are unchanged. Actual Vala-generated
+artifacts, complete native Meson/GTK integration, installed ABI 1 and Debian
+qualification remain pending on the target host. The synthetic bindings test
+the gate, not the compiler output; neither this closure nor the earlier
+ABI 0 record substitutes for native qualification.
+
+# Identifier naming migration — 0.1.40 Priority 1 candidate
+
+Base: the supplied Engineering Standards v1.10 Priority 1 archive
+(0.1.39). This candidate deliberately migrates the public native C/GType
+identities and adds no viewing or decoding functionality. The Vala namespace
+`Majoris.Image` and GIR namespace `MajorisImage` (0.1) remain unchanged.
+An empty C prefix on the nested Vala namespace generates concise type and
+function names, including private decoder types and request bridge entries.
+The private selection bridge is now `image_view_select_request_async/finish`.
+Native headers, export allowlist, binding filters, installed tests and Debian
+metadata use the new names. The previous 44 permitted exports map one-to-one
+to 44 renamed exports; no legacy aliases are provided.
+
+The product version is 0.1.40 and the incompatible native SONAME is
+`libmajoris-image.so.1`. The Debian runtime package is `libmajoris-image-1`,
+which conflicts with and replaces the old runtime because they share the
+installed worker path. The source-level member API, worker protocol, codec
+implementations, fixtures and resource limits are unchanged. Consumers must
+rebuild/relink native code and migrate GtkBuilder GType names. See
+[API compatibility](api.md#compatibility) and [packaging](packaging.md).
+
+Local candidate checks:
+- 1,470/1,470 recognized declarations documented.
+- 8 documentation, 24 foundation tooling and 25 fixture infrastructure
+  regressions passed, including the synthetic ELF export boundary, rejection
+  of legacy GIR identities and the private-header filter.
+- The real GLib request bridge (one case) and preparation admission (six
+  cases) passed in normal and NDEBUG reduced C builds, with private Vala
+  operations stubbed for the bridge test. GCC 14.2.0 and GLib 2.84.4 were used.
+- Vala 0.56.18 compiler source was inspected for namespace prefix, generated
+  method/finish naming, GType and GIR behavior. This is not a compilation test.
+
+Full native Vala/Meson/GTK compilation, generated C header, VAPI, GIR and
+typelib inspection, actual dynamic export/SONAME verification, the 31 mandatory
+Meson tests, strict corpus and Debian packaging/installed-only/autopkgtest
+qualification remain required on the target host. The local environment
+does not provide the native Vala, GTK and Meson development toolchain.
+Do not claim the previous ABI 0 native qualification as evidence of ABI 1.
+Physical HDR and licensing remain outside the naming migration.
+
+# Engineering Standards v1.10 alignment — Priority 1 candidate
+
+Base: `3f7c202582860fea5c6aa2e0e2946adef6f23132`, the completed native
+GLib Priority 2 qualification. The supplied v1.10 standard replaces v1.9
+without editing its provisions. The contributor policy records bounded
+naming and compatibility exceptions, the README status summarizes the
+latest native result, and the handwritten task bridge declarations
+document parameters, ownership, context, callbacks and errors.
+
+The alignment changes documentation only; no implementations, declarations,
+public identifiers, build configuration, exports, tests, fixtures or previous
+qualification evidence are changed. All 1,469 recognized declaration comments,
+8 documentation, 23 foundation tooling and 25 fixture regression checks
+passed. The six admission and one request-task cases passed in both normal
+and NDEBUG reduced native builds. The request-task object matched the base
+byte for byte in each build; the export map and 31 mandatory test registrations
+were unchanged. The reduced build used GCC 14.2.0, GLib/GObject/GIO 2.84.4
+runtime and matching upstream headers with locally generated configuration
+and visibility headers.
+
+Fresh full Meson/Vala/GTK, native display, installed API and Debian package
+qualification of this documentation-only candidate was not run locally;
+the GLib Priority 2 record below remains the latest completed native matrix.
+Remaining minimum-SDK and performance-probe reproducibility verification,
+optional callback-based test wait refinements, and any organization-wide
+standards revision are separate work. Physical output qualification and
+project licensing remain separate decisions.
+
 # GLib Priority 2 qualification — 0.1.39
 
 Implementation `91f387ea9b01df19fa43b711880ac1ddd548d4d4` passed the full native release and

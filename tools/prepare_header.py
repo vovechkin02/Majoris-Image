@@ -9,9 +9,9 @@ def main() -> None:
     """Copy the generated header, excluding the two private decoder types."""
     source, output = map(Path, sys.argv[1:])
     private_type = re.compile(
-        r"MajorisImage(?:DecodedImage|ImageLoader)(?:Class)?\b|"
-        r"majoris_image_(?:decoded_image|image_loader)_|"
-        r"MAJORIS_IMAGE_(?:\w+_)?(?:DECODED_IMAGE|IMAGE_LOADER)\b"
+        r"(?:DecodedImage|ImageLoader)(?:Class|Private)?\b|"
+        r"(?:decoded_image|image_loader)_|"
+        r"(?:[A-Z_]+_)?(?:DECODED_IMAGE|IMAGE_LOADER)(?:_[A-Z_]+)?\b"
     )
     lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
     output.write_text(

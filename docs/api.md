@@ -1,4 +1,4 @@
-# Public API — 0.1.39
+# Public API — 0.1.40
 
 The public surface describes the implemented source contract; native generation
 and installed ABI verification remain outstanding.
@@ -8,14 +8,14 @@ and installed ABI verification remain outstanding.
 | Vala namespace | `Majoris.Image` |
 | Widget | `ImageView : Gtk.Widget` |
 | Constructor | `public ImageView ()` |
-| Expected GType | `MajorisImageImageView` |
-| Expected C constructor | `majoris_image_image_view_new()` |
+| Expected GType | `ImageView` |
+| Expected C constructor | `image_view_new()` |
 | Header | `majoris-image/majoris-image.h` under the include directory |
 | VAPI and dependency list | `majoris-image.vapi`, `majoris-image.deps` in `share/vala/vapi` |
 | pkg-config | `majoris-image` |
 | Introspection namespace/version | `MajorisImage`, `0.1` |
 | GIR / typelib | `MajorisImage-0.1.gir` / `MajorisImage-0.1.typelib` |
-| Shared library | `libmajoris-image.so.0` |
+| Shared library | `libmajoris-image.so.1` |
 | Private runtime worker | `majoris-image-decode` under configured libexec directory |
 
 Create and use widgets on the GTK main context. Normal GTK parenting and
@@ -163,12 +163,25 @@ No source writing or encoding, image editing, or video functionality is exposed.
 
 The initial API and ABI may evolve deliberately during 0.x development. Record
 changes to namespace, GType, public members, installed paths and SONAME in this
-contract and its tests. Priority 13 adds compiler-generated introspection and
-private Debian packaging, retaining SONAME 0 and the established Vala/C/GType
-identities. Only the public API is exported; private implementation and test
-hooks are not part of the ABI. See [packaging](packaging.md). Actual installed
-ABI and binding qualification remain pending. No unrelated earlier image API
-is inherited.
+contract and its tests. Version 0.1.40 deliberately migrates native naming
+and increases the SONAME from 0 to 1. The Vala and GIR namespace, public
+member names, property names and behavior remain unchanged.
+
+- C consumers must replace the former namespace-prefixed types and calls
+  with `ImageView`, `ImageInfo`, `ImageFormat`, `ImageError`, `LoadState`
+  and their responsibility-prefixed functions (e.g. `image_view_new()`).
+  The type-check macros use the concise generated names (e.g. `IMAGE_VIEW`
+  and `TYPE_IMAGE_VIEW`).
+- GtkBuilder markup must use `class="ImageView"`, after type registration.
+- Recompile and relink C and Vala consumers; never load both ABI generations
+  in the same process. The GType names and error-domain quark are changed,
+  including `image-error-quark`. Do not register conflicting GType names.
+- No old C symbols or alias GTypes are exported. The worker protocol and
+  package discovery identities remain unchanged.
+
+Only the public API is exported; private implementation and test hooks are
+not part of the ABI. See [packaging](packaging.md). Native generation and
+installed ABI/binding qualification of this migration remain pending.
 
 
 ## Animation and multi-image viewing

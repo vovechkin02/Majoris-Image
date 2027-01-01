@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "release"))
 from check_qualification import (  # noqa: E402
     ALLOWED_EXPORTS, REQUIRED_TESTS, NATIVE_FORMATS, catalog_plan, require_frozen_corpus, require_pinned_sources,
     measure_sdr_preparation, verify_installed_raster_measurements, verify_catalog_results, verify_concurrent_hdr_measurements, verify_exports, verify_gir,
-    verify_results,
+    verify_binding, verify_results,
 )
 from prepare_gir import CORE, NAMESPACES, READ_ONLY, prepare  # noqa: E402
 import run_isolated  # noqa: E402
@@ -288,15 +288,21 @@ class InstalledContractTests(unittest.TestCase):
         self.destination = Path(self.temporary.name) / "public.gir"
         root = ET.Element(f"{{{CORE}}}repository", version="1.2")
         self.namespace = ET.SubElement(root, f"{{{CORE}}}namespace", {
-            "name": "MajorisImage", "version": "0.1", "shared-library": "libmajoris-image.so.0"})
+            "name": "MajorisImage", "version": "0.1", "shared-library": "libmajoris-image.so.1",
+            f"{{{NAMESPACES['c']}}}prefix": "Majoris",
+            f"{{{NAMESPACES['c']}}}identifier-prefixes": "Majoris",
+            f"{{{NAMESPACES['c']}}}symbol-prefixes": "majoris"})
         for name, properties in READ_ONLY.items():
             cls = ET.SubElement(self.namespace, f"{{{CORE}}}class", {
                 "name": name,
                 "parent": "Gtk.Widget" if name == "ImageView" else "GObject.Object",
-                f"{{{NAMESPACES['glib']}}}type-name": "MajorisImage" + name,
+                f"{{{NAMESPACES['glib']}}}type-name": name,
+                f"{{{NAMESPACES['c']}}}type": name,
+                f"{{{NAMESPACES['glib']}}}get-type":
+                    ("image_view_get_type" if name == "ImageView" else "image_info_get_type"),
             })
-            prefix = ("majoris_image_image_view_" if name == "ImageView"
-                      else "majoris_image_image_info_")
+            prefix = ("image_view_" if name == "ImageView"
+                      else "image_info_")
             for prop in properties:
                 ET.SubElement(cls, f"{{{CORE}}}property", name=prop, writable="1")
                 getter = "get_" + prop.replace("-", "_")
@@ -305,16 +311,23 @@ class InstalledContractTests(unittest.TestCase):
                 })
         self.view = self.namespace.find(f"{{{CORE}}}class[@name='ImageView']")
         ET.SubElement(self.view, f"{{{CORE}}}constructor", {
-            "name": "new", f"{{{NAMESPACES['c']}}}identifier": "majoris_image_image_view_new",
+            "name": "new", f"{{{NAMESPACES['c']}}}identifier": "image_view_new",
         })
         for name in ("load_async", "load_finish", "load_stream_async", "load_stream_finish",
                      "load_bytes_async", "load_bytes_finish", "select_image_async",
                      "select_image_finish", "clear", "fit_to_view", "zoom_to", "pan_by",
                      "rotate", "play", "pause", "flip_horizontal", "flip_vertical"):
             ET.SubElement(self.view, f"{{{CORE}}}method", {"name": name,
-                f"{{{NAMESPACES['c']}}}identifier": "majoris_image_image_view_" + name})
-        for name in ("ImageFormat", "LoadState", "ImageError"):
-            ET.SubElement(self.namespace, f"{{{CORE}}}enumeration", name=name)
+                f"{{{NAMESPACES['c']}}}identifier": "image_view_" + name})
+        for name, prefix in (("ImageFormat", "image_format"), ("LoadState", "load_state"),
+                             ("ImageError", "image_error")):
+            node = ET.SubElement(self.namespace, f"{{{CORE}}}enumeration", {
+                "name": name, f"{{{NAMESPACES['c']}}}type": name,
+                f"{{{NAMESPACES['glib']}}}type-name": name,
+                f"{{{NAMESPACES['glib']}}}get-type": prefix + "_get_type",
+            })
+            if name == "ImageError":
+                node.set(f"{{{NAMESPACES['glib']}}}error-domain", "image-error-quark")
         self.tree = ET.ElementTree(root)
 
     def test_gir_read_only_normalization(self) -> None:
@@ -354,7 +367,9 @@ class InstalledContractTests(unittest.TestCase):
         verify_gir(self.destination)
         valid = self.destination.read_bytes()
         for case in ("identifier", "extra", "duplicate", "getter", "constructor",
-                     "info-constructor", "static", "non-introspectable", "record"):
+                     "info-constructor", "static", "non-introspectable", "record",
+                     "legacy-type", "legacy-symbol", "legacy-soname", "legacy-enum",
+                     "legacy-domain", "legacy-prefix"):
             with self.subTest(case=case):
                 root = ET.fromstring(valid)
                 namespace = root.find(f"{{{CORE}}}namespace")
@@ -363,23 +378,37 @@ class InstalledContractTests(unittest.TestCase):
                 method = view.find(f"{{{CORE}}}method[@name='load_async']")
                 constructor = view.find(f"{{{CORE}}}constructor")
                 identifier = f"{{{NAMESPACES['c']}}}identifier"
-                if case == "identifier":
-                    method.set(identifier, "majoris_image_image_view_load_finish")
+                if case == "legacy-type":
+                    view.set(f"{{{NAMESPACES['glib']}}}type-name", "MajorisImageImageView")
+                elif case == "legacy-symbol":
+                    method.set(identifier, "majoris_image_image_view_load_async")
+                elif case == "legacy-soname":
+                    namespace.set("shared-library", "libmajoris-image.so.0")
+                elif case == "legacy-prefix":
+                    namespace.set(f"{{{NAMESPACES['c']}}}prefix", "Majoris")
+                elif case == "legacy-enum":
+                    node = namespace.find(f"{{{CORE}}}enumeration[@name='LoadState']")
+                    node.set(f"{{{NAMESPACES['c']}}}type", "MajorisImageLoadState")
+                elif case == "legacy-domain":
+                    node = namespace.find(f"{{{CORE}}}enumeration[@name='ImageError']")
+                    node.set(f"{{{NAMESPACES['glib']}}}error-domain", "majoris-image-image-error-quark")
+                elif case == "identifier":
+                    method.set(identifier, "image_view_load_finish")
                 elif case == "extra":
                     ET.SubElement(view, f"{{{CORE}}}method", {
-                        "name": "unexpected", identifier: "majoris_image_image_view_unexpected",
+                        "name": "unexpected", identifier: "image_view_unexpected",
                     })
                 elif case == "duplicate":
                     view.append(ET.fromstring(ET.tostring(method)))
                 elif case == "getter":
                     info.remove(info.find(f"{{{CORE}}}method[@name='get_width']"))
                 elif case == "constructor":
-                    constructor.set(identifier, "majoris_image_image_view_construct")
+                    constructor.set(identifier, "image_view_construct")
                 elif case == "info-constructor":
                     info.append(ET.fromstring(ET.tostring(constructor)))
                 elif case == "static":
                     ET.SubElement(view, f"{{{CORE}}}function", {
-                        "name": "hidden", identifier: "majoris_image_image_view_construct",
+                        "name": "hidden", identifier: "image_view_construct",
                     })
                 elif case == "record":
                     record = ET.SubElement(namespace, f"{{{CORE}}}record", name="Extra")
@@ -417,10 +446,13 @@ class InstalledContractTests(unittest.TestCase):
         probe = Path(self.temporary.name) / "probe.c"
         library = probe.with_suffix(".so")
         private = {
-            "majoris_image_image_view_active_preparations_for_test",
-            "majoris_image_image_info_get_unexpected",
-            "majoris_image_image_loader_decode_async",
+            "image_view_active_preparations_for_test",
+            "image_info_get_unexpected",
+            "image_loader_decode_async",
             "image_tone_map_apply",
+            "majoris_image_image_view_new",
+            "image_view_select_request_async",
+            "image_view_load_source_finish",
         }
         probe.write_text("\n".join(f"void {name}(void) {{}}"
                                    for name in sorted(ALLOWED_EXPORTS | private)) + "\n")
@@ -437,6 +469,14 @@ class InstalledContractTests(unittest.TestCase):
         """Keep the DNG generator build-only and include standard GIR metadata."""
         root = Path(__file__).resolve().parents[1]
         source, runtime, typelib, development = (root / "debian/control").read_text().split("\n\n")
+        self.assertIn("Package: libmajoris-image-1", runtime)
+        self.assertIn("Conflicts: libmajoris-image-0", runtime)
+        self.assertIn("Replaces: libmajoris-image-0", runtime)
+        self.assertIn("libmajoris-image-1 (= ${binary:Version})", typelib)
+        self.assertIn("libmajoris-image-1 (= ${binary:Version})", development)
+        self.assertIn("usr/lib/*/libmajoris-image.so.1",
+                      (root / "debian/libmajoris-image-1.install").read_text())
+        self.assertFalse((root / "debian/libmajoris-image-0.install").exists())
         self.assertIn("python3-tifffile", source)
         for stanza in (runtime, typelib, development):
             self.assertNotIn("python3-tifffile", stanza)
@@ -444,9 +484,68 @@ class InstalledContractTests(unittest.TestCase):
         self.assertIn("Provides: ${gir:Provides}", development)
         self.assertIn("Depends: ${misc:Depends}, ${gir:Depends}", development)
 
+    def test_header_filters_private_types(self) -> None:
+        """Keep concise public C names and remove private Vala forward declarations."""
+        root = Path(__file__).resolve().parents[1]
+        source = self.source.with_suffix(".h")
+        dest = self.destination.with_suffix(".h")
+        public = "typedef struct _ImageView ImageView;\n#define TYPE_IMAGE_VIEW (image_view_get_type())\n"
+        source.write_text(public + "typedef struct _DecodedImage DecodedImage;\n"
+                          "typedef struct _ImageLoader ImageLoader;\n"
+                          "#define TYPE_IMAGE_LOADER (image_loader_get_type())\n"
+                          "GType decoded_image_get_type(void);\n")
+        subprocess.run([sys.executable, str(root / "tools/prepare_header.py"),
+                        str(source), str(dest)], check=True, timeout=10)
+        self.assertEqual(dest.read_text(), public)
+
+    def test_binding_accepts_generated_header_guard(self) -> None:
+        """Accept filename-derived Vala guards and the retained Vala namespace."""
+        header = self.source.with_suffix(".h")
+        for guard in ("__MAJORIS_IMAGE_H__", "__BUILD_SRC_MAJORIS_IMAGE_H__"):
+            with self.subTest(guard=guard):
+                header.write_text(f"#ifndef {guard}\n#define {guard}\n"
+                                  "typedef struct _ImageView ImageView;\n"
+                                  "#define TYPE_IMAGE_VIEW (image_view_get_type())\n"
+                                  "void image_view_select_image_async(void);\n"
+                                  f"#endif /* {guard} */\n")
+                verify_binding(header)
+        vapi = self.source.with_suffix(".vapi")
+        vapi.write_text('namespace Majoris.Image { public class ImageView {} }\n')
+        verify_binding(vapi)
+
+    def test_binding_rejects_legacy_and_private_names(self) -> None:
+        """Reject old macros, native type names and private C/Vala bridge entries."""
+        header = self.source.with_suffix(".h")
+        guard = "#ifndef __MAJORIS_IMAGE_H__\n#define __MAJORIS_IMAGE_H__\n"
+        for identifier in (
+                "MAJORIS_IMAGE_TYPE_IMAGE_VIEW", "MAJORIS_IMAGE_IMAGE_VIEW",
+                "MAJORIS_IMAGE_LOAD_STATE_READY", "MAJORIS_IMAGE_IMAGE_FORMAT_PNG",
+                "MAJORIS_IMAGE_IMAGE_ERROR_INVALID_DATA", "majoris_image_image_view_new",
+                "_MajorisImageImageView", "MajorisImageLoadState"):
+            with self.subTest(identifier=identifier):
+                header.write_text(guard + f"/* {identifier} */\n#endif\n")
+                with self.assertRaisesRegex(ValueError, "Legacy native identifier"):
+                    verify_binding(header)
+        for identifier in (
+                "ImageLoader", "DecodedImage", "image_loader_decode", "decoded_image_get_info",
+                "image_info_new", "image_info_construct", "image_view_active_for_test",
+                "image_view_select_request_async", "image_view_select_request_finish",
+                "image_view_load_source_async", "image_view_load_source_finish"):
+            with self.subTest(identifier=identifier):
+                header.write_text(guard + f"void {identifier}(void);\n#endif\n")
+                with self.assertRaisesRegex(ValueError, "Private implementation"):
+                    verify_binding(header)
+        vapi = self.source.with_suffix(".vapi")
+        for method in ("select_request_async", "select_request_finish",
+                       "load_source_async", "load_source_finish"):
+            with self.subTest(method=method):
+                vapi.write_text(f"namespace Majoris.Image {{ public void {method} (); }}\n")
+                with self.assertRaisesRegex(ValueError, "Private implementation"):
+                    verify_binding(vapi)
+
     def test_public_export_boundary(self) -> None:
         """Accept the intended C ABI and fail on missing or extra implementation symbols."""
-        prefix = "majoris_image_image_view_"
+        prefix = "image_view_"
         exports = {prefix + name for name in (
             "get_type", "new", "load_async", "load_finish", "load_stream_async",
             "load_stream_finish", "load_bytes_async", "load_bytes_finish",
@@ -454,11 +553,11 @@ class InstalledContractTests(unittest.TestCase):
             "pan_by", "rotate", "play", "pause", "flip_horizontal", "flip_vertical", "get_load_state", "get_info", "get_fit_mode",
             "get_zoom", "get_rotation", "get_playing", "get_flipped_horizontal",
             "get_flipped_vertical", "construct")}
-        exports.update("majoris_image_image_info_get_" + name for name in (
+        exports.update("image_info_get_" + name for name in (
             "type", "format", "width", "height", "bit_depth", "has_alpha", "is_hdr",
             "image_count", "image_index", "frame_duration_ms", "play_count", "is_animated"))
-        exports.update({"majoris_image_image_format_get_type", "majoris_image_load_state_get_type",
-                        "majoris_image_image_error_quark"})
+        exports.update({"image_format_get_type", "load_state_get_type",
+                        "image_error_quark"})
         verify_exports(exports)
         for bad in (exports - {prefix + "load_finish"},
                     exports | {"image_tone_map_apply"},

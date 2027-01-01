@@ -45,10 +45,10 @@ def main():
         raise RuntimeError('Installed GI consumer requires a GTK display')
     GObject.type_ensure(MajorisImage.ImageView.__gtype__)
     builder = Gtk.Builder.new_from_string(
-        '<interface><object class="MajorisImageImageView" id="view"/></interface>', -1)
+        '<interface><object class="ImageView" id="view"/></interface>', -1)
     view = builder.get_object('view')
     assert isinstance(view, MajorisImage.ImageView)
-    assert GObject.type_name(view.__gtype__) == 'MajorisImageImageView'
+    assert GObject.type_name(view.__gtype__) == 'ImageView'
     for name in ('load-state', 'info', 'fit-mode', 'zoom', 'rotation', 'playing', 'flipped-horizontal', 'flipped-vertical'):
         prop = view.find_property(name)
         assert prop is not None and prop.flags & GObject.ParamFlags.READABLE

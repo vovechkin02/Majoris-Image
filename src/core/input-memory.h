@@ -1,5 +1,5 @@
-#ifndef MAJORIS_INPUT_MEMORY_H
-#define MAJORIS_INPUT_MEMORY_H
+#ifndef IMAGE_CORE_INPUT_MEMORY_H
+#define IMAGE_CORE_INPUT_MEMORY_H
 
 #include <glib.h>
 

@@ -1,5 +1,5 @@
-#ifndef MAJORIS_TONE_MAP_H
-#define MAJORIS_TONE_MAP_H
+#ifndef IMAGE_GTK_TONE_MAP_H
+#define IMAGE_GTK_TONE_MAP_H
 
 #include <stddef.h>
 #include <stdint.h>

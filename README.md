@@ -9,14 +9,14 @@ the full requested format inventory.
 
 | Item | Value |
 | --- | --- |
-| Product version | 0.1.39 |
+| Product version | 0.1.40 |
 | Milestone | Priority 14 — complete format and hardware qualification |
 | Platform baseline | Debian 13 (Trixie), GTK 4.18, GLib 2.82 |
 | Development environment | Debian under Windows 11 WSL; Windows HDR enabled |
 | Public namespace | `Majoris.Image` (provisional 0.x API) |
-| Shared library | `libmajoris-image.so.0` (ABI major 0) |
+| Shared library | `libmajoris-image.so.1` (ABI major 1) |
 | License | Pending project-owner selection; see [LICENSE](LICENSE) |
-| Status | Sequence Optimization Priority 2 passed native Debian 13 release compilation, all 29 mandatory tests, the foundation and strict gates, Debian packaging, installed-only qualification and the machine-isolated installed API autopkgtest. GIF mapped playback reached 41.3 ms on WSLg Wayland and 41.4 ms on Xvfb, with JPEG XL retaining its Priority 1 cadence. See [GIF optimization](docs/sequence-optimization-priority2.md), [JPEG XL optimization](docs/sequence-optimization-priority1.md) and [qualification](docs/qualification.md). The [automatic playback measurement correction](docs/sequence-measurement-priority1.md) passed native Debian 13 qualification. The event-driven probe measured patterned APNG at about 40.6 ms on WSLg Wayland and Xvfb with the existing decoder and renderer. [Playback tail reporting](docs/sequence-measurement-priority2.md) passed native Debian 13 qualification and reassessment of the retained Wayland and Xvfb reports. AVIF late-frame medians were about 66 ms on both displays. [AVIF bounded lookahead](docs/sequence-optimization-avif.md) passed native Debian 13 release, strict and installed package qualification. Late-frame medians reached about 40 ms on Wayland and Xvfb. Cold range starts still dominate the late-frame p95. Linear HDR Parser Correctness Priority 1 passed native Debian 13, strict fixture, Debian packaging and installed qualification. The restored zero-white-x bypass was detected by the new RGBE regression. Netpbm collection selection now validates every raster and materializes only the selected image. Netpbm delimiter correctness passed native Debian 13, strict fixture, Debian package and installed qualification. Matched worker measurements found no material regression against the preceding Netpbm optimization. Netpbm Collection Performance Evidence Priority 2 passed native Debian 13, strict and installed qualification. All measured collection selections improved in median elapsed and CPU time, and the native single-image controls showed no material regression. BMP fixed-byte decoding passed native Debian 13 release, strict and installed package qualification. Median BGRX elapsed time fell 37–39% in the matched native runs. XPM2 CRLF raster correctness passed native Debian 13 release, strict and installed package qualification. The native differential audit corrected 12 valid inputs and preserved the remaining 46 focused responses. PCX raw scanline access passed native Debian 13 release, strict and installed package qualification. Matched native measurements confirmed the raw scanline improvement and preserved exact output. PSD/PSB opaque RGB8 Priority 1 passed native Debian 13 release, strict and installed package qualification. Median opaque RGB8 elapsed time fell 51–61%, and native merged-alpha CPU time fell 6.7–7.3% against the original baseline. The [roadmap](docs/roadmap.md) reflects the latest native qualification and candidate status. GLib Priority 2 passed all 31 mandatory tests in release and NDEBUG on Xvfb and Wayland, and passed strict and installed Debian qualification. Event-driven admission improved queued file and stream completion. Physical HDR scanout remains unverified. |
+| Status | ABI 1 naming migration awaiting native qualification. The preceding GLib Priority 2 release passed native release and NDEBUG qualification (31 mandatory tests on Xvfb and Wayland), strict fixture qualification, Debian packaging, installed-only checks and machine-isolated autopkgtest. Physical HDR/SDR output, physical input and target scaling remain unverified. See [current roadmap](docs/roadmap.md) and [qualification history](docs/qualification.md). |
 
 ## Contents
 
@@ -392,7 +392,7 @@ See [testing](docs/TESTING.md) for fixture and hardware requirements and
 ## Documentation and contribution
 
 Follow [CONTRIBUTING.md](CONTRIBUTING.md) and the supplied
-[Engineering Standards v1.9](docs/engineering-standards.md). See the
+[Engineering Standards v1.10](docs/engineering-standards.md). See the
 [implementation roadmap](docs/roadmap.md) for the ordered milestones.
 
 ## License

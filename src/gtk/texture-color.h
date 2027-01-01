@@ -1,5 +1,5 @@
-#ifndef MAJORIS_TEXTURE_COLOR_H
-#define MAJORIS_TEXTURE_COLOR_H
+#ifndef IMAGE_GTK_TEXTURE_COLOR_H
+#define IMAGE_GTK_TEXTURE_COLOR_H
 
 #include <gtk/gtk.h>
 

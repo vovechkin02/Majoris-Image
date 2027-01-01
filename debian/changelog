@@ -1,3 +1,12 @@
+majoris-image (0.1.40) unstable; urgency=medium
+
+  * Migrate generated and handwritten C identifiers and GTypes to concise
+    responsibility-based names; retain Vala and GIR namespace identities.
+  * Bump the native ABI to 1 and replace the incompatible ABI 0 runtime.
+  * Keep decoding, viewing, worker protocol and resource limits unchanged.
+
+ -- Majoris Project <packaging@majoris.invalid>  Fri, 01 Jan 2027 21:00:00 +1100
+
 majoris-image (0.1.39) unstable; urgency=medium
 
   * Require approved external fixture identity, location, size and provenance.

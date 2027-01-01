@@ -10,15 +10,17 @@ installed-consumer execution must be qualified on the target Debian 13 host.
 | --- | --- |
 | Vala | `Majoris.Image.ImageView`, `majoris-image.vapi` and `.deps` |
 | C | `<majoris-image.h>` through `pkg-config majoris-image` |
-| GTK Builder | `MajorisImageImageView` after registering its GType |
+| GTK Builder | `ImageView` after registering its GType |
 | GObject introspection | `MajorisImage-0.1.gir` and `MajorisImage-0.1.typelib` |
-| Shared object | `libmajoris-image.so.0` (ABI major 0) |
+| Shared object | `libmajoris-image.so.1` (ABI major 1) |
 | Private decoder | `/usr/libexec/majoris-image-decode` for Debian builds |
 
 The GIR is compiler-generated. Its flat namespace uses `MajorisImage.ImageView`,
-not a different widget or an alias GType. The Vala namespace and C identifiers
-remain unchanged. The build corrects the Vala 0.56 GIR writer's private-setter
-property flags; the runtime GObject properties are already read-only. It does
+not a different widget or an alias GType. The Vala and GIR namespaces remain
+unchanged; native C identifiers and GTypes now use concise names (ABI 1).
+The build removes the writer's inapplicable outer namespace C prefix hints
+and corrects the Vala 0.56 GIR writer's private-setter property flags; the
+runtime GObject properties are already read-only. It does
 not maintain a second handwritten GIR or change property mutation behavior.
 The linker export map explicitly lists the 44 allowed C symbols (42 required
 and two compiler-support symbols permitted when generated). New symbols with
@@ -56,7 +58,8 @@ instrumentation are private. Host applications must not invoke them directly.
 ## Private Debian build recipes
 
 The `debian/` directory uses debhelper compatibility level 13 and the native
-source package format. The initial package version matches the Meson version.
+source package format. The package version matches the Meson project version; the shared-library
+version tracks its independent ABI major.
 The standard Debian architecture-specific library directory is selected by
 `dh_auto_configure`; no multiarch co-installation claim is made. The decoder
 has a single absolute path, and the runtime and development package versions
@@ -67,11 +70,16 @@ dependency generator does not emit these imported namespace dependencies for
 the generated MajorisImage typelib. The development package consumes
 `${gir:Depends}` and `${gir:Provides}`, including the standard
 GIR development package identity. Actual substitutions must be verified in the
-binary-package build. The packages are Linux-only.
+binary-package build. The packages are Linux-only. ABI 1 deliberately replaces the ABI 0 runtime:
+both generations use the same absolute worker path and cannot be installed or
+loaded together. The new runtime declares `Conflicts` and `Replaces` against
+`libmajoris-image-0`. Upgrade/rebuild consumers together, including any
+GtkBuilder markup using the former GType name. No legacy alias library is
+provided.
 
 | Package | Contents |
 | --- | --- |
-| `libmajoris-image-0` | Versioned library and SONAME symlink; private decoder; runtime codec and sandbox dependencies |
+| `libmajoris-image-1` | Versioned library and SONAME symlink; private decoder; runtime codec and sandbox dependencies |
 | `libmajoris-image-dev` | Unversioned linker symlink, public header, `.pc`, `.vapi`, `.deps`, GIR XML and API/packaging documentation |
 | `gir1.2-majorisimage-0.1` | Architecture-specific typelib and introspection runtime dependencies |
 

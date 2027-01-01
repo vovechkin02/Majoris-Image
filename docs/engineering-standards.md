@@ -1,10 +1,11 @@
 # Majoris Cross-Project Engineering Standards
 
-**Document version:** 1.9
+**Document version:** 1.10  
 **Status:** Organization-wide engineering standard  
 **Applies to:** Majoris applications, reusable libraries, system components, command-line tools, build tooling, tests, and Debian packaging  
 **Primary languages:** C, C++, Vala, Python, Meson, XML, and shell  
 **Language for all original source and documentation:** American English (`en-US`)  
+**Revision 1.10:** Makes package-independent implementation naming mandatory, prohibits redundant package and scope qualifiers, and defines narrow linkage and compatibility exceptions with review requirements. Preserves all earlier policies.
 **Revision 1.9:** Expands all 23 design patterns into individual implementation profiles covering participants, module boundaries, naming, ownership, GLib idioms, failure semantics, verification and when to avoid the pattern. Adds detailed GLib/GObject/GIO usage, test design and code structure, independent reference data, asynchronous and installed-boundary tests, reproducible performance qualification, and executable-mode verification. Preserves the substantive v1.8 declaration documentation, README, Vala, API/ABI, formatting and earlier policies. Adoption remains bounded and behavior-preserving.
 **Revision 1.8:** Establishes mandatory, tool-recognizable declaration-level documentation for all handwritten classes/types, methods/functions, constructors, properties, signals, and externally accessible members, regardless of visibility. Defines language-specific Valadoc, gtk-doc/gi-docgen, Doxygen, and PEP 257 conventions, migration requirements, meaningful-content checks, documentation coverage reporting, and compatibility safeguards. Preserves the v1.7 README template, v1.6 design-pattern and Vala `var` policies, and all earlier standards.
 **Revision 1.7:** Defines a consistent, source-verifiable README structure for all Majoris projects, including real build instructions, supported features and formats, public API and usage references, compatibility, packaging, security, testing, documentation and status. Library, application, service and CLI differences are explicitly accommodated. Preserves all v1.6 design-pattern and Vala `var` policies.
@@ -111,14 +112,29 @@ Use American spelling in **new project-owned** names, comments, logs, documentat
 
 Prefer descriptive, action-oriented function names: `parse_request()`, `validate_options()`, `invalidate_cache()`, `cancel_operation()`. Name predicates `is_ready`, `has_changes`, `can_write`, and `supports_feature`. Use `create_`, `load_`, `find_`, `get_`, `set_`, `update_`, `remove_`, and `release_` consistently where meanings warrant them.
 
-Avoid generic exported C names such as `open`, `render`, `utils_init`, or `helper`. Exported C functions **MUST carry a unique library/subsystem prefix** to avoid link collisions. The prefix can be subsystem-specific and brand-neutral (for example, `taskstore_load_record`) while the distributed product remains branded Majoris. Private `static` helpers need no unnecessary product prefix.
+Avoid generic exported C names such as `open`, `render`, `utils_init`, or `helper`. Exported C functions **MUST carry a unique library/subsystem prefix** to avoid link collisions. Use a concise, unique, responsibility-oriented prefix (for example, `taskstore_load_record`) in accordance with §2.3. Private `static` helpers MUST NOT carry package or product prefixes merely to identify their origin.
 
 Avoid redundant naming such as `TaskRecord.task_record_id`; prefer `TaskRecord.id` when the meaning is clear. Do not use single-letter names beyond brief index/math scopes. Do not encode types in names (`str_name`, `i_count`) when the type system already communicates them.
 
 ### 2.3 Product identity vs. implementation identity
 
 - Product/repository names, Debian package identifiers, desktop IDs, D-Bus names, executable names, application IDs, install paths, and copyright notices MAY retain `Majoris`.
-- Internal functions, methods, private classes, and local variables SHOULD describe their responsibility without unnecessary branding.
+- **Package-independent identifiers are mandatory.** Project-owned functions, methods, parameters, local/global variables, fields, properties, constants, and private types MUST describe their responsibility rather than their package, product, repository, or distribution identity.
+- MUST NOT embed package names, branding, abbreviations, or normalized variants as prefixes, suffixes, or other qualifiers merely to identify the owning project. This applies across snake_case, PascalCase, UPPER_SNAKE_CASE, and other identifier conventions.
+- MUST NOT repeat context already supplied by a namespace, module, owning type, or required symbol prefix. Use the shortest descriptive name that remains unambiguous; meaningful domain terminology is permitted even when it also occurs in a package name.
+- In C and other flat linkage environments, externally linked symbols MUST retain a unique prefix where required for collision avoidance. Use a concise, responsibility-oriented library/subsystem or owning-type prefix once; do not concatenate package identity with redundant domain or type qualifiers. Framework-required and generated names are permitted where necessary for the actual contract. New public prefixes SHOULD be brand-neutral where compatible with the established API and toolchain.
+
+Illustrative examples (assuming a fictional package named `Acme-Storage`):
+
+| Context | Avoid | Prefer |
+|---|---|---|
+| Method on `RecordStore` | `acme_storage_record_store_load_async()` | `load_async()` |
+| Local variable | `acme_storage_record_count` | `record_count` |
+| Field on `RecordStore` | `record_store_cache` | `cache` |
+| Private helper | `acme_storage_validate_record()` | `validate_record()` |
+| New exported C function | `acme_storage_storage_record_load()` | `record_store_load()` (if unique) |
+
+Reviewers MUST reject new redundant package qualifiers and repeated scope names. For existing code, classify identifiers by visibility and compatibility impact before renaming; update references, declarations, tests, and documentation together and run applicable build, linkage, API/ABI and introspection checks. Retain established public or framework-required names when renaming would violate a contract; document any necessary bounded exception under §0.2. Do not perform blind textual replacement or alter package metadata to satisfy this rule.
 - Public namespaces, GType names, exported C symbols, VAPI names, GIR namespaces, and `.pc` filenames are **compatibility surfaces**. Renaming them requires an explicit ABI/API migration, not a cosmetic sweep.
 - Preserve upstream/library naming exactly, even when its spelling or casing differs.
 
@@ -143,7 +159,7 @@ Specify units in ambiguous values: `timeout_ms`, `duration_us`, `cache_bytes`, `
 | Observer | Name event source, listener contract, or concrete listener by purpose | `TaskListener`, `StatusObserver` |
 | Composite / leaf | Use the domain model, not mandatory `Composite`/`Leaf` suffixes | `FolderNode`, `FileNode` |
 
-- C/C++/Vala class/interface names MUST use `PascalCase`; members and filenames MUST follow §2.2. Do not add redundant product prefixes to internal symbols.
+- C/C++/Vala class/interface names MUST use `PascalCase`; members and filenames MUST follow §2.2. Internal symbols MUST comply with the package-independent naming rules in §2.3.
 - A pattern does **not** impose mandatory suffixes such as `Strategy`, `Factory`, `Singleton`, `Manager`, `Impl`, `Base`, `Concrete`, or `Handler`. Require a suffix only if it conveys a useful, accurate role distinction.
 - **Public compatibility names prevail.** Public namespaces, GType names, C symbols, GIR/VAPI interfaces, signals, properties, D-Bus names, schema keys, serialized discriminator strings, filenames at installed paths, and worker protocol tokens MUST NOT be renamed for pattern purity.
 - String tokens that represent a **protocol identity** are not equivalent to local behavioral switches: retain serialized compatibility even when private code uses an enum, capability, or interface. Do not replace a public-facing name or wire token without a versioned migration.
@@ -447,7 +463,7 @@ The following MUST NOT be introduced without a documented, narrowly scoped excep
 
 #### 3.5.8 Detailed implementation profiles (all 23 patterns)
 
-These profiles are normative **when the corresponding design is applicable**. Each defines the reason to use the pattern, the code shape, participant naming, ownership and behavioral boundaries, and evidence required for acceptance. Examples are illustrative, not reserved names or requirements to create classes. Use §2 and §4–§8 language conventions: e.g., Vala `RecordSource`, C `MajorisRecordSource` with `majoris_record_source_read()`, kebab-case native source filenames, and snake_case Python modules. Public types use the project's established namespace. A participant MAY be a function, immutable value, operation table, composition, or native framework facility rather than a class where that form faithfully implements the contract. Keep a cohesive private implementation in its owning module; split files to reflect responsibility, not to match diagram boxes. Apply §5.4 to GLib-facing implementations and §17.16–§17.25 to their tests. Never rename stable API/ABI merely to fit these examples.
+These profiles are normative **when the corresponding design is applicable**. Each defines the reason to use the pattern, the code shape, participant naming, ownership and behavioral boundaries, and evidence required for acceptance. Examples are illustrative, not reserved names or requirements to create classes. Use §2 and §4–§8 language conventions: e.g., Vala `RecordSource`, C `RecordSource` with `record_source_read()` (assuming a unique prefix), kebab-case native source filenames, and snake_case Python modules. Public types use the project's established namespace. A participant MAY be a function, immutable value, operation table, composition, or native framework facility rather than a class where that form faithfully implements the contract. Keep a cohesive private implementation in its owning module; split files to reflect responsibility, not to match diagram boxes. Apply §5.4 to GLib-facing implementations and §17.16–§17.25 to their tests. Never rename stable API/ABI merely to fit these examples.
 
 ##### 3.5.8.1 Abstract Factory
 
@@ -875,7 +891,7 @@ GLib is the preferred foundation for Majoris code already built on the GNOME sta
 - Prefer `GObject` for public objects with properties, signals, introspection or framework lifecycle; use plain structs, boxed types, immutable values or functions for lightweight private data. Use existing `GInterface`/Vala interfaces for substitutable capabilities, not an interface per object. Use `GApplication`/GTK application facilities for their defined purpose.
 - Keep GTK/Adwaita presentation dependencies out of core libraries and workers. GIO is useful for portable asynchronous I/O and subprocess management; native codec, GPU, POSIX security or low-level protocol calls remain appropriate at their actual boundaries.
 - Use `gboolean`, `gsize`, `gssize`, `gint64`, `guint64`, and GLib ABI types consistently at GLib-facing interfaces. Use explicit fixed-width integers and explicit byte order for external binary data; do not serialize native structs or assume `gint` or `gsize` defines wire width. Use GLib format macros (e.g., `G_GSIZE_FORMAT`) for matching types. Never substitute types across a released ABI just to improve style.
-- Name API functions with the library prefix and owning type, e.g., `majoris_record_store_load_async()`, `majoris_record_store_load_finish()`; use GLib-native names for imported facilities.
+- Name exported C API functions with a unique, concise prefix representing the library/subsystem or owning type, without repeating package or type context, e.g., `record_store_load_async()`, `record_store_load_finish()` (assuming a unique prefix); follow §2.3 and preserve GLib-native names for imported facilities.
 
 #### 5.4.2 Allocation, ownership, and resource admission
 
@@ -2483,7 +2499,7 @@ These are examples: source globs may omit nested files, warning policy may requi
 - [ ] `main()` and other process entry points remain thin bootstrap/dispatch boundaries; substantive work is in cohesive, testable components.
 - [ ] Startup/shutdown order, error exits, and ownership are explicit; no hidden side effects occur on import or initialization.
 - [ ] Comments document intent, safety, invariants, and public contracts rather than obvious statements.
-- [ ] No redundant product prefix appears in private implementation identifiers.
+- [ ] Project-owned identifiers contain no redundant package, product, repository, or scope qualifiers; required linkage prefixes occur only once, and compatibility exceptions are documented (§2.3).
 - [ ] Tests are placed by responsibility, with subdirectories only where their size and complexity warrant them.
 - [ ] Test implementation languages match their target APIs; complex orchestration is not buried in shell scripts.
 - [ ] Test `main()` functions, assertions, imports/includes, and test-only helpers follow the same engineering standards as production code.

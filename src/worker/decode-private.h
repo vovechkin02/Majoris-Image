@@ -1,5 +1,5 @@
-#ifndef MAJORIS_DECODE_PRIVATE_H
-#define MAJORIS_DECODE_PRIVATE_H
+#ifndef IMAGE_WORKER_DECODE_PRIVATE_H
+#define IMAGE_WORKER_DECODE_PRIVATE_H
 #include <stddef.h>
 #include <stdint.h>
 #ifdef __cplusplus

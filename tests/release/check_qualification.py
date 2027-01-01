@@ -136,8 +136,8 @@ VIEW_OPERATIONS = {
     "rotate", "play", "pause", "flip_horizontal", "flip_vertical",
 }
 CLASS_PREFIXES = {
-    "ImageView": "majoris_image_image_view_",
-    "ImageInfo": "majoris_image_image_info_",
+    "ImageView": "image_view_",
+    "ImageInfo": "image_info_",
 }
 PUBLIC_METHODS = {
     name: {"get_" + prop.replace("-", "_") for prop in properties}
@@ -148,12 +148,12 @@ REQUIRED_EXPORTS = {
     CLASS_PREFIXES[name] + method
     for name, methods in PUBLIC_METHODS.items() for method in methods | {"get_type"}
 } | {
-    "majoris_image_image_view_new", "majoris_image_image_format_get_type",
-    "majoris_image_load_state_get_type", "majoris_image_image_error_quark",
+    "image_view_new", "image_format_get_type",
+    "load_state_get_type", "image_error_quark",
 }
 # Vala may emit these supporting public symbols; neither is a viewing feature.
 ALLOWED_EXPORTS = REQUIRED_EXPORTS | {
-    "majoris_image_image_view_construct", "majoris_image_image_error_get_type",
+    "image_view_construct", "image_error_get_type",
 }
 
 
@@ -162,19 +162,26 @@ def verify_gir(path: Path) -> None:
     ns = {"g": CORE, "c": NAMESPACES["c"], "glib": NAMESPACES["glib"]}
     identifier = f"{{{ns['c']}}}identifier"
     type_name = f"{{{ns['glib']}}}type-name"
+    c_type = f"{{{ns['c']}}}type"
+    get_type = f"{{{ns['glib']}}}get-type"
     root = ET.parse(path).getroot()
     namespace = root.find("g:namespace", ns)
     if (namespace is None or namespace.get("name") != "MajorisImage" or
             namespace.get("version") != "0.1" or
-            namespace.get("shared-library") != "libmajoris-image.so.0"):
+            namespace.get("shared-library") != "libmajoris-image.so.1"):
         raise ValueError("Unexpected installed GIR identity")
+    if any(f"{{{ns['c']}}}{attribute}" in namespace.attrib
+           for attribute in ("prefix", "identifier-prefixes", "symbol-prefixes")):
+        raise ValueError("Unexpected GIR namespace C prefix")
     class_nodes = namespace.findall("g:class", ns)
     classes = {node.get("name"): node for node in class_nodes}
     if set(classes) != set(PUBLIC_METHODS) or len(class_nodes) != len(classes):
         raise ValueError("Unexpected or duplicate public GIR classes")
     for name, parent in (("ImageView", "Gtk.Widget"), ("ImageInfo", "GObject.Object")):
         cls = classes[name]
-        if (cls.get("parent") != parent or cls.get(type_name) != "MajorisImage" + name
+        if (cls.get("parent") != parent or cls.get(type_name) != name
+                or cls.get(c_type) != name
+                or cls.get(get_type) != CLASS_PREFIXES[name] + "get_type"
                 or cls.get("introspectable", "1") != "1"):
             raise ValueError(f"Unexpected GIR class identity: {name}")
         nodes = cls.findall("g:method", ns)
@@ -218,6 +225,15 @@ def verify_gir(path: Path) -> None:
     enums = {node.get("name") for node in enum_nodes}
     if enums != {"ImageFormat", "LoadState", "ImageError"} or len(enum_nodes) != 3:
         raise ValueError("Unexpected or missing public GIR enums or error domain")
+    for node in enum_nodes:
+        name = node.get("name")
+        prefix = {"ImageFormat": "image_format", "LoadState": "load_state",
+                  "ImageError": "image_error"}[name]
+        if (node.get(c_type) != name or node.get(type_name) != name or
+                node.get(get_type) != prefix + "_get_type"):
+            raise ValueError(f"Unexpected GIR enum identity: {name}")
+        if name == "ImageError" and node.get(f"{{{ns['glib']}}}error-domain") != "image-error-quark":
+            raise ValueError("Unexpected GIR error domain")
 
 
 def verify_exports(exported: set[str]) -> None:
@@ -390,6 +406,25 @@ def measure_hdr_preparation(executable: Path, work: Path, env: dict) -> None:
     print(output)
 
 
+def verify_binding(path: Path) -> None:
+    """Reject private declarations and legacy identifiers in installed bindings."""
+    content = path.read_text()
+    private_markers = (
+        "_for_test", "ImageLoader", "DecodedImage", "image_loader_", "decoded_image_",
+        "image_info_new", "image_info_construct",
+        "select_request_async", "select_request_finish", "load_source_async",
+        "load_source_finish",
+    )
+    if any(marker in content for marker in private_markers):
+        raise ValueError(f"Private implementation leaked into {path.name}")
+    # Vala generates an include guard from the output filename, such as
+    # __MAJORIS_IMAGE_H__. Match standalone legacy macros, not that guard.
+    if (any(marker in content for marker in (
+            "majoris_image_", "MajorisImageImage", "MajorisImageLoadState"))
+            or re.search(r"\bMAJORIS_IMAGE_[A-Z0-9_]+\b", content)):
+        raise ValueError(f"Legacy native identifier in {path.name}")
+
+
 def verify_install(prefix: Path, source: Path, work: Path, env: dict[str, str],
                    strict_catalog: Path | None = None, *, libdir: str = "lib") -> None:
     """Check installed identities and run independent C, Vala and GI consumers."""
@@ -401,7 +436,7 @@ def verify_install(prefix: Path, source: Path, work: Path, env: dict[str, str],
     for path in (gir, typelib, include / "majoris-image.h", vapi / "majoris-image.vapi",
                  vapi / "majoris-image.deps",
                  library / "pkgconfig" / "majoris-image.pc",
-                 library / "libmajoris-image.so", library / "libmajoris-image.so.0",
+                 library / "libmajoris-image.so", library / "libmajoris-image.so.1",
                  prefix / "libexec" / "majoris-image-decode"):
         if not path.is_file():
             raise ValueError(f"Missing installed artifact: {path}")
@@ -411,11 +446,7 @@ def verify_install(prefix: Path, source: Path, work: Path, env: dict[str, str],
         raise ValueError("Installed VAPI dependencies differ from the public contract")
     verify_gir(gir)
     for binding in (include / "majoris-image.h", vapi / "majoris-image.vapi"):
-        content = binding.read_text()
-        if any(marker in content for marker in ("_for_test", "ImageLoader", "DecodedImage",
-                "majoris_image_image_loader_", "majoris_image_decoded_image_",
-                "majoris_image_image_info_new", "majoris_image_image_info_construct")):
-            raise ValueError(f"Private implementation leaked into {binding.name}")
+        verify_binding(binding)
     env = env.copy()
     env["GI_TYPELIB_PATH"] = str(typelib.parent)
     env["PKG_CONFIG_PATH"] = str(library / "pkgconfig")
@@ -433,12 +464,12 @@ def verify_install(prefix: Path, source: Path, work: Path, env: dict[str, str],
     flags = shlex.split(run(package + ["--cflags", "--libs"], env, work))
     if f"-I{include}" not in flags or f"-L{library}" not in flags:
         raise ValueError("pkg-config does not identify installed headers/library")
-    dynamic = run(["readelf", "-d", str(library / "libmajoris-image.so.0")], env, work,
+    dynamic = run(["readelf", "-d", str(library / "libmajoris-image.so.1")], env, work,
                   log=work / "installed-soname.log")
-    if "(SONAME)" not in dynamic or "[libmajoris-image.so.0]" not in dynamic:
+    if "(SONAME)" not in dynamic or "[libmajoris-image.so.1]" not in dynamic:
         raise ValueError("Unexpected library SONAME")
     symbols = run(
-        ["nm", "-D", "--defined-only", str(library / "libmajoris-image.so.0")],
+        ["nm", "-D", "--defined-only", str(library / "libmajoris-image.so.1")],
         env, work, log=work / "installed-exports.log"
     )
     exported = {line.split()[-1] for line in symbols.splitlines() if line.split()}
@@ -458,9 +489,9 @@ def verify_install(prefix: Path, source: Path, work: Path, env: dict[str, str],
     for executable in ("consumer-c", "consumer-vala"):
         linked = run(["ldd", str(work / executable)], env, work)
         matches = [line.split("=>", 1)[1].strip().split()[0]
-                   for line in linked.splitlines() if "libmajoris-image.so.0 =>" in line]
+                   for line in linked.splitlines() if "libmajoris-image.so.1 =>" in line]
         if len(matches) != 1 or Path(matches[0]).resolve() != \
-                (library / "libmajoris-image.so.0").resolve():
+                (library / "libmajoris-image.so.1").resolve():
             raise ValueError(f"{executable} did not resolve the installed library")
         command = [str(work / executable)]
         if executable == "consumer-vala":
@@ -583,7 +614,7 @@ def main() -> int:
                     shutil.copyfile(report, destination / report.name)
             (destination / "qualification.json").write_text(json.dumps({
                 "catalog_sha256": digest(args.catalog.read_bytes()),
-                "source_version": "0.1.39",
+                "source_version": "0.1.40",
                 "scope": "Automated tests only; no physical display or Debian binary proof",
                 "mode": "installed-only" if args.installed_prefix else
                         "foundation" if args.foundation_only else "strict",

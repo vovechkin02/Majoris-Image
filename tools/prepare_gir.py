@@ -1,4 +1,4 @@
-"""Normalize Vala 0.56 private-setter GIR metadata to the public contract."""
+"""Normalize Vala 0.56 GIR metadata to the public contract."""
 
 import sys
 import xml.etree.ElementTree as ET
@@ -18,13 +18,18 @@ READ_ONLY = {
 
 
 def prepare(source: Path, destination: Path) -> None:
-    """Preserve compiler-generated signatures and correct only property flags."""
+    """Preserve generated signatures; correct property flags and namespace prefixes."""
     for prefix, uri in NAMESPACES.items():
         ET.register_namespace(prefix, uri)
     tree = ET.parse(source)
     namespace = tree.getroot().find(f'{{{CORE}}}namespace')
     if namespace is None or namespace.get('name') != 'MajorisImage':
         raise ValueError('Unexpected compiler-generated GIR namespace')
+    # The Vala namespace remains branded, but its C types have no common
+    # identifier or symbol prefix. The writer derives these from the outer
+    # namespace, so remove those optional, inapplicable metadata hints.
+    for attribute in ("prefix", "identifier-prefixes", "symbol-prefixes"):
+        namespace.attrib.pop(f"{{{NAMESPACES['c']}}}{attribute}", None)
     for name, expected in READ_ONLY.items():
         cls = namespace.find(f'{{{CORE}}}class[@name="{name}"]')
         if cls is None:

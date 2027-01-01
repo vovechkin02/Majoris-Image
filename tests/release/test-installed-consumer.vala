@@ -205,7 +205,7 @@ private async void exercise (string root, string mode) throws Error {
     var type = typeof (ImageView);
     type.ensure ();
     var builder = new Gtk.Builder.from_string (
-        "<interface><object class=\"MajorisImageImageView\" id=\"view\"/></interface>", -1);
+        "<interface><object class=\"ImageView\" id=\"view\"/></interface>", -1);
     var view = builder.get_object ("view") as ImageView;
     assert (view != null && view is Gtk.Widget);
     var window = new Gtk.Window ();

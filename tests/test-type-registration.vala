@@ -4,7 +4,10 @@ using GLib;
 private void test_type_registration () {
     var type = typeof (Majoris.Image.ImageView);
     assert (type.is_a (typeof (Gtk.Widget)));
-    assert (type.name () == "MajorisImageImageView");
+    assert (type.name () == "ImageView");
+    assert (typeof (Majoris.Image.ImageInfo).name () == "ImageInfo");
+    assert (typeof (Majoris.Image.ImageFormat).name () == "ImageFormat");
+    assert (typeof (Majoris.Image.LoadState).name () == "LoadState");
 }
 
 /** Runs the display-independent GObject contract test. */

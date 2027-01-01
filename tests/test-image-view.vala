@@ -18,7 +18,7 @@ private void test_builder () {
     var type = typeof (Majoris.Image.ImageView);
     type.ensure ();
     var builder = new Gtk.Builder.from_string (
-        "<interface><object class=\"MajorisImageImageView\" id=\"view\"/></interface>", -1
+        "<interface><object class=\"ImageView\" id=\"view\"/></interface>", -1
     );
     var view = builder.get_object ("view") as Majoris.Image.ImageView;
     assert (view != null && view.get_focusable () && view.fit_mode && view.zoom == 1);

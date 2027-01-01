@@ -1,5 +1,6 @@
 # Vala 0.56 emits writable GIR properties for private setters even though
-# their GObject param specs are read-only. Correct only that metadata.
+# their GObject param specs are read-only. Correct that metadata and omit
+# outer namespace C prefix hints (ABI 1 uses responsibility-based names).
 # Meson's library dependency tracks the generated GIR in Ninja.
 custom_target('majoris-image-public-header',
   output: 'majoris-image.h',

@@ -2,9 +2,9 @@
 
 /** Completes the private load immediately to isolate the real public GTask bridge. */
 void
-majoris_image_image_view_load_source_async(MajorisImageImageView *view, GFile *file,
-                                          GInputStream *stream, GBytes *bytes, GTask *task,
-                                          GAsyncReadyCallback callback, gpointer user_data)
+image_view_load_source_async(ImageView *view, GFile *file,
+                             GInputStream *stream, GBytes *bytes, GTask *task,
+                             GAsyncReadyCallback callback, gpointer user_data)
 {
     (void)file;
     (void)stream;
@@ -14,8 +14,8 @@ majoris_image_image_view_load_source_async(MajorisImageImageView *view, GFile *f
 
 /** Supplies a successful load result independent of the caller's cancellation token. */
 void
-majoris_image_image_view_load_source_finish(MajorisImageImageView *view,
-                                           GAsyncResult *result, GError **error)
+image_view_load_source_finish(ImageView *view,
+                              GAsyncResult *result, GError **error)
 {
     (void)view;
     (void)result;
@@ -24,9 +24,9 @@ majoris_image_image_view_load_source_finish(MajorisImageImageView *view,
 
 /** Completes selection through the bridge's separate private callback. */
 void
-majoris_image_image_view_select_image_request_async(MajorisImageImageView *view, int index,
-                                                   GTask *task, GAsyncReadyCallback callback,
-                                                   gpointer user_data)
+image_view_select_request_async(ImageView *view, int index,
+                                GTask *task, GAsyncReadyCallback callback,
+                                gpointer user_data)
 {
     (void)index;
     callback(G_OBJECT(view), G_ASYNC_RESULT(task), user_data);
@@ -34,8 +34,8 @@ majoris_image_image_view_select_image_request_async(MajorisImageImageView *view,
 
 /** Supplies a deadline error that must survive later caller cancellation. */
 void
-majoris_image_image_view_select_image_request_finish(MajorisImageImageView *view,
-                                                    GAsyncResult *result, GError **error)
+image_view_select_request_finish(ImageView *view,
+                                 GAsyncResult *result, GError **error)
 {
     (void)view;
     (void)result;
@@ -46,13 +46,13 @@ majoris_image_image_view_select_image_request_finish(MajorisImageImageView *view
 static void
 check_result(GObject *source, GAsyncResult *result, gpointer user_data)
 {
-    static void (*const finishes[])(MajorisImageImageView *, GAsyncResult *, GError **) = {
-        majoris_image_image_view_load_finish,
-        majoris_image_image_view_load_stream_finish,
-        majoris_image_image_view_load_bytes_finish,
-        majoris_image_image_view_select_image_finish,
+    static void (*const finishes[])(ImageView *, GAsyncResult *, GError **) = {
+        image_view_load_finish,
+        image_view_load_stream_finish,
+        image_view_load_bytes_finish,
+        image_view_select_image_finish,
     };
-    MajorisImageImageView *view = (MajorisImageImageView *)source;
+    ImageView *view = (ImageView *)source;
     guint *completed = user_data;
     GError *error = NULL;
 
@@ -79,7 +79,7 @@ static void
 test_finish_identity(void)
 {
     // The bridge only requires a GObject identity. Private Vala operations are stubbed above.
-    MajorisImageImageView *view = g_object_new(G_TYPE_OBJECT, NULL);
+    ImageView *view = g_object_new(G_TYPE_OBJECT, NULL);
     GFile *file = g_file_new_for_path("unused");
     GBytes *bytes = g_bytes_new_static("a", 1);
     GInputStream *stream = g_memory_input_stream_new_from_bytes(bytes);
@@ -88,19 +88,19 @@ test_finish_identity(void)
         GCancellable *caller = g_cancellable_new();
         switch (i) {
             case 0:
-                majoris_image_image_view_load_async(view, file, caller, check_result, &completed);
+                image_view_load_async(view, file, caller, check_result, &completed);
                 break;
             case 1:
-                majoris_image_image_view_load_stream_async(view, stream, caller,
-                                                           check_result, &completed);
+                image_view_load_stream_async(view, stream, caller,
+                                             check_result, &completed);
                 break;
             case 2:
-                majoris_image_image_view_load_bytes_async(view, bytes, caller,
-                                                          check_result, &completed);
+                image_view_load_bytes_async(view, bytes, caller,
+                                            check_result, &completed);
                 break;
             case 3:
-                majoris_image_image_view_select_image_async(view, 0, caller,
-                                                            check_result, &completed);
+                image_view_select_image_async(view, 0, caller,
+                                              check_result, &completed);
                 break;
         }
         g_cancellable_cancel(caller);

@@ -22,8 +22,10 @@ Build-Depends: debhelper-compat (= 13),
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 
-Package: libmajoris-image-0
+Package: libmajoris-image-1
 Architecture: linux-any
+Conflicts: libmajoris-image-0
+Replaces: libmajoris-image-0
 Depends: ${shlibs:Depends}, ${misc:Depends}, bubblewrap, util-linux,
  libheif-plugin-libde265, libheif-plugin-dav1d, fontconfig, fonts-dejavu-core
 Description: reusable GTK4 image viewing control
@@ -34,7 +36,7 @@ Description: reusable GTK4 image viewing control
 Package: gir1.2-majorisimage-0.1
 Architecture: linux-any
 Section: introspection
-Depends: ${misc:Depends}, ${gir:Depends}, libmajoris-image-0 (= ${binary:Version}),
+Depends: ${misc:Depends}, ${gir:Depends}, libmajoris-image-1 (= ${binary:Version}),
  gir1.2-gtk-4.0 (>= 4.18), gir1.2-glib-2.0 (>= 2.82)
 Description: GObject introspection typelib for Majoris Image
  Runtime introspection metadata for the Majoris Image GTK4 viewing control.
@@ -43,7 +45,7 @@ Package: libmajoris-image-dev
 Architecture: linux-any
 Section: libdevel
 Provides: ${gir:Provides}
-Depends: ${misc:Depends}, ${gir:Depends}, libmajoris-image-0 (= ${binary:Version}),
+Depends: ${misc:Depends}, ${gir:Depends}, libmajoris-image-1 (= ${binary:Version}),
  gir1.2-majorisimage-0.1 (= ${binary:Version}), libglib2.0-dev (>= 2.82),
  libgtk-4-dev (>= 4.18)
 Description: development files for the Majoris Image GTK4 control

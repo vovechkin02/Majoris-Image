@@ -1,6 +1,7 @@
 [CCode (gir_namespace = "MajorisImage", gir_version = "0.1")]
 namespace Majoris {
-    // GIR is flat; retain the existing nested Vala and C identities.
+    // Preserve the nested Vala API and flat GIR namespace; C names use the type alone.
+    [CCode (cprefix = "", lower_case_cprefix = "")]
     [GIR (name = "")]
     namespace Image {
         /** Identifies an implemented raster reader family. */

@@ -3,7 +3,7 @@
 This is the clean-slate roadmap. Each milestone is assessed against its own
 viewing scope, not work from another image project.
 
-## Current status — 0.1.39
+## Current status — 0.1.40
 
 The latest native software qualification covers GLib Priority 2 at
 implementation `91f387ea9b01df19fa43b711880ac1ddd548d4d4`. Both release and NDEBUG builds passed 31/31
@@ -12,7 +12,7 @@ queued file and stream completion. Foundation, strict, Debian packaging,
 installed-only and machine-isolated installed API gates passed.
 [GLib Priority 2 results](glib-priority2.md)
 
-| Priority | Deliverable | Status in 0.1.39 |
+| Priority | Deliverable | Latest qualified scope (0.1.39) |
 | --- | --- | --- |
 | 1 | Project foundation, initial widget, Meson, standards, README, build checks | Implemented; native release build, declaration documentation and mandatory tests passed. |
 | 2 | Fixture generation, reference management and testing infrastructure | Implemented; 100 frozen cases across 37 families; strict corpus of 119 cases and 138 independent comparisons passed. |
@@ -35,8 +35,9 @@ qualify every possible format variant, prove physical HDR output or authorize
 public distribution. Project license and maintainer metadata remain owner
 decisions; see [packaging](packaging.md).
 
-The Vala/C development interfaces and versioned ABI retain SONAME 0. Debian
-runtime and development package names are `libmajoris-image-0` and
+The naming migration changes the native SONAME to 1; the Vala/GIR namespace
+identities remain unchanged. Native qualification is pending. Debian runtime
+and development package names are `libmajoris-image-1` and
 `libmajoris-image-dev`, with `gir1.2-majorisimage-0.1` for the typelib.
 No earlier API or implementation is inherited. Historical evidence remains
 in the milestone-specific reports linked from [qualification](qualification.md).

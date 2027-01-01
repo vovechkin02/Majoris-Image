@@ -16,7 +16,7 @@ the full requested format inventory.
 | Public namespace | `Majoris.Image` (provisional 0.x API) |
 | Shared library | `libmajoris-image.so.1` (ABI major 1) |
 | License | Pending project-owner selection; see [LICENSE](LICENSE) |
-| Status | ABI 1 naming migration awaiting native qualification. The preceding GLib Priority 2 release passed native release and NDEBUG qualification (31 mandatory tests on Xvfb and Wayland), strict fixture qualification, Debian packaging, installed-only checks and machine-isolated autopkgtest. Physical HDR/SDR output, physical input and target scaling remain unverified. See [current roadmap](docs/roadmap.md) and [qualification history](docs/qualification.md). |
+| Status | ABI 1 naming migration passed native release and NDEBUG qualification on Xvfb and Wayland, strict fixture qualification, Debian packaging, installed-only checks and machine-isolated autopkgtest. Physical HDR/SDR output, physical input and target scaling remain unverified. See [current roadmap](docs/roadmap.md) and [qualification history](docs/qualification.md). |
 
 ## Contents
 
@@ -302,7 +302,7 @@ PyGObject consumer checks on Debian 13.
 ## Public API reference
 
 See [API contract](docs/api.md) for the public types, loading and viewing methods,
-state, errors, ownership requirements and installation identities. API/ABI are provisional until qualified.
+state, errors, ownership requirements and installation identities. The 0.1.40 native ABI 1 contract passed installed qualification.
 
 ## Architecture and source layout
 

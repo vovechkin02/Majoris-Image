@@ -180,8 +180,8 @@ member names, property names and behavior remain unchanged.
   package discovery identities remain unchanged.
 
 Only the public API is exported; private implementation and test hooks are
-not part of the ABI. See [packaging](packaging.md). Native generation and
-installed ABI/binding qualification of this migration remain pending.
+not part of the ABI. See [packaging](packaging.md). ABI 1 passed native and installed binding
+qualification with C, Vala and PyGObject consumers. [Qualification record](qualification.md)
 
 
 ## Animation and multi-image viewing

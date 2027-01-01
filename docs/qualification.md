@@ -1,3 +1,54 @@
+# Identifier naming migration — 0.1.40 Priority 1 native qualification
+
+Implementation `5ca30e6e1b3970281a026fda1e96a09b506b1814` was qualified against GitHub main
+baseline `3f7c202582860fea5c6aa2e0e2946adef6f23132`. The supplied
+800-file archive passed CRC and SHA-256 verification. The integration
+retained Engineering Standards v1.10, previously hydrated LFS assets,
+historical evidence and executable Debian entry points. It removed the
+obsolete ABI 0 runtime install manifest.
+
+Native builds used Debian 13.5 amd64 under WSL2 6.18.58.1, GCC 14.2.0,
+Vala 0.56.18, Meson 1.7.0, Ninja 1.12.1, GTK 4.18.6 and GLib/GObject/GIO
+2.84.4. Qualification used the existing pinned codec SDKs, Bubblewrap
+namespaces, Xvfb, WSLg Wayland, D-Bus and the fixture Python environment.
+Compiler commands confirmed NDEBUG only in the designated build and
+GLib assertions active in both. The warning changes were limited
+to renamed identifiers in existing Vala diagnostics.
+
+Both release and NDEBUG passed 31/31 mandatory tests on Xvfb and on
+Wayland, with zero skips or timeouts. Declaration documentation passed
+1,473/1,473, documentation regressions 8/8, qualification tooling 26/26
+and fixture infrastructure 25/25. Binding checks accepted generated
+include guards and rejected legacy native and private bridge names.
+
+The generated public C types and constructor, private loader and
+decoded-image types, and all four native bridge declarations matched
+the naming contract. GType and GtkBuilder tests passed. The installed
+header, VAPI and dependency list, GIR and typelib kept the intended
+public boundary and Vala and GIR namespaces. The actual 44 dynamic
+symbols matched the export map and the library advertised SONAME
+`libmajoris-image.so.1`. A newly linked consumer requires ABI 1.
+The ABI 0 consumer requires `libmajoris-image.so.0` and its legacy
+constructor fails to link against ABI 1. Consumers must rebuild
+and relink.
+
+Foundation and strict passed on both display backends with 119 cases
+across 37 format families, 138 independent numerical comparisons
+and 138 staged-install GTK presentations per strict run. Installed C,
+Vala and PyGObject consumers, sandbox and resource checks passed.
+
+Debian packaging passed all 31 tests. The new runtime
+`libmajoris-image-1` conflicts with and replaces `libmajoris-image-0`.
+The exact runtime, development and GIR packages passed installed-only
+foundation and strict qualification and the machine-isolated
+`installed-api` test in Debian 13 QEMU. The packaged export inventory,
+SONAME, worker path and development and introspection files were
+verified. The implementation needed no follow-up changes.
+
+Priority 1 is closed for native software. Physical HDR scanout remains
+unverified. Detailed toolchain, build, test, ABI and package evidence
+is retained in `build-naming-evidence/`.
+
 # Identifier naming migration — 0.1.40 Priority 1 closure candidate
 
 This closure changes only installed-binding validation, its existing regression

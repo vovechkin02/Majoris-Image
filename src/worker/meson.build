@@ -47,7 +47,7 @@ decode_worker = executable(
    'psd-reader.c', 'svg-reader.c', 'raw-reader.c', 'apng-reader.c'],
   dependencies: [png_dep, zlib_dep, lcms_dep, jpeg_dep, tiff_dep, webp_dep,
                  webp_demux_dep, gif_dep, math_dep, avif_dep, heif_dep, jxl_dep, exr_dep, uhdr_dep,
-                 zstd_dep, ktx_dep, astc_dep, detex_dep, openjpeg_dep, raw_dep, rsvg_dep, cairo_dep],
+                 zstd_dep, ktx_dep, astc_dep, detex_dep, openjpeg_dep, raw_dep, rsvg_dep, gobject_dep, cairo_dep],
   install: true,
   install_dir: get_option('libexecdir'),
 )

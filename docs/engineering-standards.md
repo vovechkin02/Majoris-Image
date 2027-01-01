@@ -1,13 +1,14 @@
 # Majoris Cross-Project Engineering Standards
 
-**Document version:** 1.8  
+**Document version:** 1.9
 **Status:** Organization-wide engineering standard  
 **Applies to:** Majoris applications, reusable libraries, system components, command-line tools, build tooling, tests, and Debian packaging  
 **Primary languages:** C, C++, Vala, Python, Meson, XML, and shell  
 **Language for all original source and documentation:** American English (`en-US`)  
-**Revision 1.8:** Establishes mandatory, tool-recognizable declaration-level documentation for all handwritten classes/types, methods/functions, constructors, properties, signals, and externally accessible members, regardless of visibility. Defines language-specific Valadoc, gtk-doc/gi-docgen, Doxygen, and PEP 257 conventions, migration requirements, meaningful-content checks, documentation coverage reporting, and compatibility safeguards. Preserves the v1.7 README template, v1.6 GoF and Vala `var` policies, and all earlier standards.
-**Revision 1.7:** Defines a consistent, source-verifiable README structure for all Majoris projects, including real build instructions, supported features and formats, public API and usage references, compatibility, packaging, security, testing, documentation and status. Library, application, service and CLI differences are explicitly accommodated. Preserves all v1.6 GoF and Vala `var` policies.
-**Revision 1.6:** Makes intent-driven Gang of Four (GoF) design-pattern governance enforceable across Majoris repositories, including participant naming, interface and composition boundaries, a complete applicability catalog, architecture review evidence, safe migration, and anti-pattern detection. Establishes Vala `var` as the default for clearly inferred local variables with mandatory explicit-type exceptions for contracts, ownership, nullability, and numeric intent. Preserves the v1.5 testing and GUI geometry rules, the v1.4 formatting policy, and all earlier standards.
+**Revision 1.9:** Expands all 23 design patterns into individual implementation profiles covering participants, module boundaries, naming, ownership, GLib idioms, failure semantics, verification and when to avoid the pattern. Adds detailed GLib/GObject/GIO usage, test design and code structure, independent reference data, asynchronous and installed-boundary tests, reproducible performance qualification, and executable-mode verification. Preserves the substantive v1.8 declaration documentation, README, Vala, API/ABI, formatting and earlier policies. Adoption remains bounded and behavior-preserving.
+**Revision 1.8:** Establishes mandatory, tool-recognizable declaration-level documentation for all handwritten classes/types, methods/functions, constructors, properties, signals, and externally accessible members, regardless of visibility. Defines language-specific Valadoc, gtk-doc/gi-docgen, Doxygen, and PEP 257 conventions, migration requirements, meaningful-content checks, documentation coverage reporting, and compatibility safeguards. Preserves the v1.7 README template, v1.6 design-pattern and Vala `var` policies, and all earlier standards.
+**Revision 1.7:** Defines a consistent, source-verifiable README structure for all Majoris projects, including real build instructions, supported features and formats, public API and usage references, compatibility, packaging, security, testing, documentation and status. Library, application, service and CLI differences are explicitly accommodated. Preserves all v1.6 design-pattern and Vala `var` policies.
+**Revision 1.6:** Makes intent-driven design-pattern governance enforceable across Majoris repositories, including participant naming, interface and composition boundaries, a complete applicability catalog, architecture review evidence, safe migration, and anti-pattern detection. Establishes Vala `var` as the default for clearly inferred local variables with mandatory explicit-type exceptions for contracts, ownership, nullability, and numeric intent. Preserves the v1.5 testing and GUI geometry rules, the v1.4 formatting policy, and all earlier standards.
 **Revision 1.5:** Adds cross-project rules for test filenames and case names, Meson test names and stable qualification identifiers, meaningful test granularity, and deterministic GUI test-window geometry. Retains the v1.4 multiline formatting rules, v1.3 test structure policy, and all prior standards.
 
 > **Purpose.** Establish one maintainable set of engineering conventions across Majoris repositories. This document governs source organization, identifiers, ordering, formatting, API/ABI stability, comments, ownership, error handling, security, performance, tests, build systems, packaging, and review. It is intended to be included with Codex implementation and audit tasks.
@@ -70,7 +71,9 @@ This standard applies equally to desktop applications, command-line programs, sy
 8. **Respect language idioms.** Uniformity should not replace proven GLib, GObject, Vala, C++, Python, Meson, or Debian conventions.
 9. **Keep boundaries stable.** Public libraries must not expose internal implementation details unnecessarily.
 10. **Favor existing infrastructure.** Reuse shared services and established GNOME libraries instead of creating competing implementations.
-11. **Apply design patterns by intent.** Follow the GoF principles and the responsibilities of any applicable chosen pattern strictly, while refusing gratuitous pattern classes or renaming that would break compatibility. See §3.5.
+11. **Apply design patterns by intent.** Follow the design-pattern principles and the responsibilities of any applicable chosen pattern strictly, while refusing gratuitous pattern classes or renaming that would break compatibility. See §3.5.
+12. **Use GLib deliberately.** Follow §5.4 in GLib-facing code; keep narrower native dependencies where justified.
+13. **Design tests as contracts.** Apply §17 to test implementation, naming, independent evidence and qualification; never trade correctness for a passing count.
 
 ---
 
@@ -123,9 +126,9 @@ Avoid redundant naming such as `TaskRecord.task_record_id`; prefer `TaskRecord.i
 
 Specify units in ambiguous values: `timeout_ms`, `duration_us`, `cache_bytes`, `width_px`, `scale_factor`, `retry_count`. Do not mix units silently. Prefer typed enums over magic integers for status, policy, priority, format, and capability values.
 
-### 2.5 GoF participant and implementation naming
+### 2.5 Design-pattern participant and implementation naming
 
-**Rule: name a type for the responsibility it actually implements, not for the pattern an author wishes it resembled.** Where a GoF pattern is deliberately adopted, its participant names and module boundaries MUST make the intended contract discoverable without exposing unnecessary implementation details.
+**Rule: name a type for the responsibility it actually implements, not for the pattern an author wishes it resembled.** Where a design pattern is deliberately adopted, its participant names and module boundaries MUST make the intended contract discoverable without exposing unnecessary implementation details.
 
 | Participant | Preferred naming principle | Examples (illustrative only) |
 |---|---|---|
@@ -306,11 +309,11 @@ Tests SHOULD cover successful startup, help/version and invalid arguments, missi
 
 A review MUST ask: **Can a maintainer understand how the process starts, runs, and stops by reading the entry point and its clearly named lifecycle calls—without finding the application's feature logic implemented there?**
 
-### 3.5 Gang of Four design-pattern governance (mandatory where applicable)
+### 3.5 Design-pattern implementation and governance (mandatory where applicable)
 
-**Purpose.** Majoris code MUST honor the GoF principles and participant contracts whenever a pattern addresses a real variation or recurring design problem. "Strict adherence" means **faithful intent, correct structure, naming, ownership, substitutability, and observable behavior**; it does **not** mean instantiate all 23 patterns, introduce interfaces for one immutable implementation, or construct pattern hierarchies to meet a checklist. Avoiding an inapplicable pattern is often the compliant choice.
+**Purpose.** Majoris code MUST honor the design-pattern principles and participant contracts whenever a pattern addresses a real variation or recurring design problem. "Strict adherence" means **faithful intent, correct structure, naming, ownership, substitutability, and observable behavior**; it does **not** mean instantiate all 23 patterns, introduce interfaces for one immutable implementation, or construct pattern hierarchies to meet a checklist. Avoiding an inapplicable pattern is often the compliant choice.
 
-#### 3.5.1 Governing GoF principles and related SOLID constraints
+#### 3.5.1 Governing design-pattern principles and related SOLID constraints
 
 1. **Program to interfaces, not implementations:** when consumers need interchangeable behavior, depend on a stable interface/abstract contract and inject or select implementations at a cohesive boundary. Direct concrete dependencies are permitted where implementation choice is intentionally fixed, interop constrains the API, or indirection would add measurable cost without a variation point.
 2. **Favor object composition over class inheritance:** compose independent capabilities; inherit where a genuine, substitutable `is-a` relationship and framework contract require it (for example, GTK/GObject types). Do not use inheritance merely to reuse unrelated implementation details.
@@ -323,13 +326,13 @@ A review MUST ask: **Can a maintainer understand how the process starts, runs, a
 9. **One source of truth:** capability lists, implementation IDs, serialized tokens, and operation constants MUST be defined or mapped deliberately, not duplicated as unrelated strings and numerical values throughout consumers.
 10. **Readability and performance:** choose the simplest idiomatic implementation that satisfies the problem. Avoid a virtual dispatch in a pixel/sample hot loop when it can be resolved once before the loop; avoid allocation-heavy pattern wrappers where a direct function is more reliable.
 
-A design review MUST distinguish a **true GoF pattern instance**, a **pattern-like idiom**, an **intentionally simple conditional**, and **no applicable pattern**. Do not label normal status enums as the GoF State pattern, ordinary request records as Command, or a worker API wrapper as a full Proxy unless it satisfies the defining intent.
+A design review MUST distinguish a **true design-pattern instance**, a **pattern-like idiom**, an **intentionally simple conditional**, and **no applicable pattern**. Do not label normal status enums as the State pattern, ordinary request records as Command, or a worker API wrapper as a full Proxy unless it satisfies the defining intent.
 
-#### 3.5.2 Complete applicability catalog (all 23 GoF patterns)
+#### 3.5.2 Complete applicability catalog (all 23 design patterns)
 
-This table is a decision reference, **not** a requirement to implement each pattern. Apply the structural constraints in §3.5.3 only after the stated force exists. All examples are domain-neutral.
+This table is a decision reference, **not** a requirement to implement each pattern. Apply the structural constraints in §3.5.3 and individual profiles in §3.5.8 only after the stated force exists. All examples are domain-neutral.
 
-| Family | GoF pattern | Apply when | Do not add solely for |
+| Family | Design pattern | Apply when | Do not add solely for |
 |---|---|---|---|
 | Creational | Abstract Factory | Interchangeable, internally consistent families of related objects | One concrete family or a plain constructor |
 | Creational | Builder | Construction has optional/validated steps or requires staged assembly | A handful of obvious constructor arguments |
@@ -376,7 +379,7 @@ This table is a decision reference, **not** a requirement to implement each patt
 **Behavioral:**
 
 - A Strategy MUST express the common operation and its pre/postconditions in an interface or equivalent private contract. Selection occurs outside the operation's hot path where possible; consumers MUST NOT branch on a human-readable implementation label to invoke backend-specific operations.
-- A State implementation MUST own state-dependent behavior and transitions if using the GoF pattern. A simple enum + clear transition logic remains correct when state classes would add no value.
+- A State implementation MUST own state-dependent behavior and transitions if using the State pattern. A simple enum + clear transition logic remains correct when state classes would add no value.
 - A Command MUST represent an actionable operation with defined execution, result/errors, and optional undo/queue semantics; a serialized request body is not necessarily a Command.
 - An Observer MUST define subscription ownership, delivery context, disconnection, event ordering, reentrancy, and lifetime. Prefer native GObject properties/signals, GTK notify, and GLib event facilities where applicable.
 - A Chain of Responsibility MUST define pass/handle behavior, order, termination, cancellation, and whether partial side effects are allowed. Do not relabel fixed error recovery as a generic chain.
@@ -400,7 +403,7 @@ This table is a decision reference, **not** a requirement to implement each patt
 
 #### 3.5.5 Vala, GObject, C/C++ and Python idioms
 
-- Vala interfaces (`interface`), GObject signals/properties, GLib async methods and GTK controller/lifecycle constructs SHOULD be preferred over hand-rolled equivalents when they express the needed GoF responsibility.
+- Vala interfaces (`interface`), GObject signals/properties, GLib async methods and GTK controller/lifecycle constructs SHOULD be preferred over hand-rolled equivalents when they express the needed pattern responsibility.
 - In Vala, implement object construction and ownership with the correct `Object`/GObject lifetime semantics; do not apply C# garbage-collection assumptions to reference cycles or borrowed data. A private non-GObject helper may be appropriate when a public GType would be unnecessary.
 - In C, opaque structs plus function tables/callbacks may express Strategy, Adapter or Bridge without fabricating GObject types; keep C ABI exports namespaced and ownership annotated.
 - In C++, RAII and standard containers often satisfy lifetime or Iterator concerns. Do not create wrapper classes to replace existing language facilities.
@@ -409,10 +412,10 @@ This table is a decision reference, **not** a requirement to implement each patt
 
 #### 3.5.6 Required architecture decision record for each actual pattern instance
 
-Each repository adopting or modifying a meaningful GoF pattern SHOULD maintain a concise design record in its existing architecture documentation (for example `docs/architecture.md`, not a mandatory new file). Record:
+Each repository adopting or modifying a meaningful design pattern SHOULD maintain a concise design record in its existing architecture documentation (for example `docs/architecture.md`, not a mandatory new file). Record:
 
 1. **Problem/variation:** what changes independently, and which concrete callers are affected.
-2. **Pattern and intent:** the precise GoF name, or state "idiomatic pattern-like design" rather than misclassifying the structure.
+2. **Pattern and intent:** the precise pattern name, or state "idiomatic pattern-like design" rather than misclassifying the structure.
 3. **Participants:** abstraction, concrete implementations, creator/selector, client, and lifetime owner, as applicable; identify actual types/files.
 4. **Dependencies:** which module depends on which interface; identify cross-layer and process boundaries.
 5. **Compatibility:** public symbols/types, GIR/VAPI, GObject properties/signals, wire tokens, schemas, persisted data, and installed paths that cannot change.
@@ -420,14 +423,14 @@ Each repository adopting or modifying a meaningful GoF pattern SHOULD maintain a
 7. **Applicability rationale:** why the selected pattern is simpler/safer than the nearest direct alternative, and whether another implementation is genuinely anticipated.
 8. **Verification:** targeted tests, benchmarks when relevant, ABI checks, and any bounded exceptions.
 
-Do not write one design document per trivial helper. A concise table of significant pattern instances is usually sufficient. Do not claim full GoF State/Command/Proxy based only on enum names, operation records, or asynchronous IPC.
+Do not write one design document per trivial helper. A concise table of significant pattern instances is usually sufficient. Do not claim full State/Command/Proxy based only on enum names, operation records, or asynchronous IPC.
 
 #### 3.5.7 Strict review checklist and prohibited anti-patterns
 
 A design-pattern compliance review MUST answer:
 
 - What concrete variation does the chosen pattern encapsulate? Is it a **real requirement** rather than a speculative future?
-- Are the claimed GoF participants and contracts actually present? Are the names truthful?
+- Are the claimed design-pattern participants and contracts actually present? Are the names truthful?
 - Can an alternative implementation honor the interface without extra client-side `instanceof`, backend-name string comparisons, or downcasts?
 - Does the abstraction preserve output, failure semantics, cancellation, ownership, thread context, and applicable security guarantees?
 - Is state/selection policy centralized at its correct boundary? Are capability checks defined once?
@@ -439,8 +442,196 @@ A design-pattern compliance review MUST answer:
 
 The following MUST NOT be introduced without a documented, narrowly scoped exception: "God" managers owning unrelated lifecycles; interface-per-class proliferation; meaningless `I`/`Abstract`/`Concrete` naming; unjustified Singleton service locators; decorative Factories/Builders; silent fallback; duplicated event buses; human-readable labels as behavioral discriminators across multiple consumers; abstraction layers in hot loops without evidence; cosmetic renames of compatibility surfaces.
 
-**Adoption is incremental:** preserve a compliant existing composition even if it has no named GoF pattern. If the only reason for a rewrite is that a class diagram looks more like a textbook, do not perform it.
+**Adoption is incremental:** preserve a compliant existing composition even if it has no named design pattern. If the only reason for a rewrite is that a class diagram looks more like a textbook, do not perform it.
 
+
+#### 3.5.8 Detailed implementation profiles (all 23 patterns)
+
+These profiles are normative **when the corresponding design is applicable**. Each defines the reason to use the pattern, the code shape, participant naming, ownership and behavioral boundaries, and evidence required for acceptance. Examples are illustrative, not reserved names or requirements to create classes. Use §2 and §4–§8 language conventions: e.g., Vala `RecordSource`, C `MajorisRecordSource` with `majoris_record_source_read()`, kebab-case native source filenames, and snake_case Python modules. Public types use the project's established namespace. A participant MAY be a function, immutable value, operation table, composition, or native framework facility rather than a class where that form faithfully implements the contract. Keep a cohesive private implementation in its owning module; split files to reflect responsibility, not to match diagram boxes. Apply §5.4 to GLib-facing implementations and §17.16–§17.25 to their tests. Never rename stable API/ABI merely to fit these examples.
+
+##### 3.5.8.1 Abstract Factory
+
+- **Intent:** construct compatible families of related products when families can vary independently of consumers. Select one family at a configuration or composition boundary.
+- **Code structure:** define focused product contracts (e.g., `RecordReader`, `RecordWriter`) and a family contract `RecordStoreFactory` with `create_reader()` and `create_writer()`. Concrete `LocalRecordStoreFactory` and `RemoteRecordStoreFactory` each produce their own compatible family. Consumers receive the factory or the completed family; they do not branch on concrete types. Keep product configuration and capability validation in the owning factory, not each caller. A C operation table with typed creation functions or a Vala interface may suffice.
+- **Naming and files:** `record-store-factory.vala`, `local-record-store-factory.vala` where separate files are justified; use `create_*` for owned results and document transfer. Name products by capabilities, not `AbstractProductA`.
+- **Contract:** family members agree on protocol, configuration, version, and lifecycle. Roll back partially constructed products on failure; validate required capabilities before publication. The factory MUST define whether products are shared or independently owned; it must not conceal a global instance or silently mix families.
+- **Tests:** register `test_factory_creates_compatible_family`, `test_factory_rejects_unsupported_configuration` and construction rollback, then run equivalent product-contract cases against supported families. Do not introduce this pattern for one product, a single fixed family, or ordinary object creation.
+
+##### 3.5.8.2 Builder
+
+- **Intent:** assemble a valid product in stages when optional parameters, ordering, cross-field validation, or ownership make a direct constructor unwieldy.
+- **Code structure:** `RequestBuilder` owns draft fields; methods such as `set_destination()`, `set_timeout_ms()`, `add_header()` express real domain operations; `build()` validates the complete draft and returns an independent `Request`. Keep defaults in one place. A separate director is justified only if multiple reusable assembly sequences exist; ordinary helper functions or a validated options record often suffice.
+- **Naming and files:** `request-builder.vala` or a private builder next to `request.c`; use `build()` for final construction, `reset()` only if documented reuse is supported. Distinguish replacing versus accumulating setters.
+- **Contract:** define mandatory fields, permitted ordering, reuse after success/failure, ownership of supplied values, and whether final output is immutable. Never publish a partially valid product or retain mutable aliases into a supposedly immutable result. Use standard GLib builders (e.g., `GVariantBuilder`) for their intended value types rather than wrapping them mechanically; use fallible/bounded storage for untrusted sizes.
+- **Tests:** defaults, missing fields, conflicting options, repeated setters, failure cleanup, builder reuse or explicit rejection, and independent products after mutation. Avoid a builder that merely mirrors a small constructor or adds needless intermediate objects.
+
+##### 3.5.8.3 Factory Method
+
+- **Intent:** a creator's stable workflow delegates a product-creation decision to an interchangeable creator implementation or explicit creation hook.
+- **Code structure:** `ImportJob` owns the common workflow and calls a narrow virtual `create_source()`; `LocalImportJob` and `RemoteImportJob` provide products conforming to `RecordSource`. Keep the core workflow independent of which concrete product is returned. C may use a documented callback/operation table; Vala/GObject may use an appropriate protected abstract or virtual method. Do not add a derivable public type only for a private selector.
+- **Naming and files:** use domain names for both creator and product, `create_source()` or `create_reader()` for the actual hook. Separate creator implementations only when they vary independently. A free `create_reader(format)` selecting a closed set is a simple factory helper, not this pattern.
+- **Contract:** specify result transfer, supported capabilities, failure handling and whether creation is lazy. Keep construction free of unsafe virtual calls during partially initialized object lifecycle. A failed product creation terminates or follows an explicitly documented fallback, not an implicit alternate path.
+- **Tests:** exercise each supported creator through the shared workflow; prove identical lifecycle, error, and cleanup guarantees; exercise unsuccessful creation. Prefer a direct constructor or simple factory if there is no genuinely variable creation hook.
+
+##### 3.5.8.4 Prototype
+
+- **Intent:** create independent objects from an existing configured exemplar where copying its state is clearer than reassembling it.
+- **Code structure:** define `RecordOptions.copy()` or `record_options_copy()` near the value's implementation; for genuinely polymorphic prototypes define a narrow copy contract and preserve the concrete dynamic type. Construct the new instance through a controlled initializer. Keep external resource duplication explicit rather than copying pointers blindly.
+- **Naming and files:** prefer `copy()`, `clone()` when established by the project, or `dup_*` for a newly owned duplicate; use `snapshot()` only for a state representation, not an ambiguous clone. Document deep versus shared immutable components rather than encode them in arbitrary type suffixes.
+- **Contract:** define identity, mutable subobjects, reference-counted immutable data, resource handles, and failure atomicity. Do not bit-copy a GObject, mutex, stream, signal handler, or file descriptor. Ref immutable `GBytes` where appropriate instead of duplicating payload; use explicit boxed copy/free functions for value types. Never claim independence for shared mutable fields.
+- **Tests:** copy equivalence, independent mutation, immutable sharing if promised, subtype preservation, allocation/resource failure and destruction in either order. A reference increment alone is not a prototype; prefer direct value copying or construction for simple data.
+
+##### 3.5.8.5 Singleton
+
+- **Intent:** exactly one controlled instance for a documented scope where multiple live instances would violate a real invariant. Process uniqueness is not system-wide uniqueness.
+- **Code structure:** private initialization, explicit access/lifecycle boundary `get_default()` or `get_instance()`, and no alternate construction path that defeats uniqueness. Prefer application-owned services passed explicitly to consumers; use framework-owned `GApplication` semantics for application identity rather than an invented global service locator. A C `g_once_init_enter()` / `g_once_init_leave()` pair is appropriate only for one-time publication with a valid nonzero result and no reset requirement.
+- **Naming and files:** `ApplicationSession` or `SessionRegistry`, not `SingletonManager`; keep initialization in the owning module. Name default accessors to distinguish borrowed and owned returns according to project conventions.
+- **Contract:** define scope, failure/retry policy, concurrency, lifetime, context and teardown. Do not assume initialization makes mutable contents thread-safe; do not block/reenter initialization recursively. If shutdown/reset is supported, design it explicitly rather than reset a once guard. No ambient mutable dependencies or hidden cross-test state.
+- **Tests:** concurrent first access if supported, repeated access, initialization failure policy, context, lifetime and process/test isolation. Do not use a singleton for ordinary services, caches, configuration objects, or conveniences that can be passed explicitly.
+
+##### 3.5.8.6 Adapter
+
+- **Intent:** translate an existing incompatible API, representation, or lifecycle to a stable consumer contract without modifying the external implementation.
+- **Code structure:** `RecordSource` is the target; `LegacyStoreAdapter` wraps the external store and maps `read_record()` to its native call. Keep format, status, unit, ownership, encoding, cancellation and threading conversions in this boundary. A C function wrapper is sufficient for narrow adaptations; implement GInterface only if several implementations genuinely share the target.
+- **Naming and files:** name the adapted system and purpose, e.g., `legacy-store-adapter.c`, `legacy_store_adapter_read_record()`; preserve external API naming inside the adapter, not across consumers. Use conversion verbs `to_*`, `from_*`, `map_*` for pure mapping helpers.
+- **Contract:** document which capabilities cannot be translated faithfully, preserve error classification and numeric accuracy, and specify whether the adaptee is borrowed, owned, or externally managed. Never hide an unsupported operation behind a success return. Native handle cleanup uses its originating API.
+- **Tests:** exercise representative successful mappings and every meaningful failure/cancellation/unit boundary, compare direct native and adapted outputs against an independent oracle, and verify cleanup. Avoid a forwarding adapter whose only purpose is to rename an already suitable API.
+
+##### 3.5.8.7 Bridge
+
+- **Intent:** allow two independent dimensions of variation to evolve without multiplying combinations of subclasses.
+- **Code structure:** `DocumentPresenter` owns presentation policy and delegates basic drawing to `RenderBackend`; `PagedPresenter` and `ContinuousPresenter` are abstraction variants; native backend types implement an independently selected backend contract. Compose a backend at construction; keep backend-specific resource creation and capabilities inside it. Each dimension must carry real independent variation, not one-to-one pairs masquerading as a bridge.
+- **Naming and files:** use domain names such as `document-presenter.vala`, `render-backend.vala`, `software-render-backend.c`; avoid `BridgeImpl` or names combining every possible pairing. Use a focused method vocabulary on each side.
+- **Contract:** define supported combinations, backend lifetime/context, resource affinity, negotiation and unsupported combinations. Validate once at the boundary; do not spread backend type tests throughout the abstraction. Do not add per-item virtual dispatch when one selection can govern a whole batch.
+- **Tests:** verify representative supported cross-product combinations, unsupported pairs, identical high-level invariants, teardown and backend change only if promised. Prefer a direct adapter or strategy when there is only one varying dimension.
+
+##### 3.5.8.8 Composite
+
+- **Intent:** represent a genuine part-whole tree with uniform operations over individual leaves and nested groups.
+- **Code structure:** `DocumentNode` defines shared operations; `TextNode` is a leaf and `DocumentGroup` owns children. Keep child-management methods on composites unless every node can meaningfully implement them. Define ordering and traversal; use `GPtrArray` with an appropriate destroy function or an existing model implementation where useful. Avoid duplicated parallel trees.
+- **Naming and files:** domain node/group names; `append_child()`, `remove_child()`, `get_n_children()`, `get_child()` with clear transfer and bounds semantics. Use a dedicated traversal helper where several operations need identical traversal rules.
+- **Contract:** specify parent/child ownership, whether sharing is allowed, acyclicity, insertion/removal, mutation during traversal, aggregate failure, and depth/size limits. Parent back-references normally must not form owning cycles; handle untrusted nesting with bounded depth or iterative traversal.
+- **Tests:** leaf, empty group, nested group, ordered aggregate result, insert/remove, cycle and depth rejection, cleanup and traversal error. Prefer a flat collection or direct tree data structure if uniform node polymorphism is unnecessary.
+
+##### 3.5.8.9 Decorator
+
+- **Intent:** add a composable responsibility to a component while preserving its externally documented contract.
+- **Code structure:** `RecordSource` defines operations; `CachingRecordSource` or `MeasuredRecordSource` implements that contract and delegates to a wrapped source. Keep the added responsibility in one wrapper; delegate unaffected methods and preserve capabilities. Specify wrapping order where multiple decorators are composed; construct the chain at the composition boundary.
+- **Naming and files:** name the behavior, e.g., `caching-record-source.vala`; `Decorator` suffix is optional only when it clarifies the role. Name the wrapped field `source` or `delegate`, not `object`.
+- **Contract:** define owned/borrowed delegate, cache key and invalidation, thread context, cancellation, freshness and whether side effects occur before or after delegation. Do not change errors, output, access rights or timing guarantees covertly. Bound caches, avoid duplicate payload copies, and keep instrumentation optional where overhead matters.
+- **Tests:** apply the component contract to both direct and wrapped instances, verify added behavior and ordering, hit/miss or instrumentation failure, cancellation, release and resource growth. Do not wrap every call just for logging; prefer direct options or a function when layering is not needed.
+
+##### 3.5.8.10 Facade
+
+- **Intent:** offer a focused, higher-level entry point over a cohesive subsystem with several internal steps or dependencies.
+- **Code structure:** `DocumentService` coordinates validation, reading and publication; private components retain their own resource/error responsibilities and do not depend back on the facade. Public methods describe user-visible tasks such as `load_document_async()`; private steps remain private. Prefer one narrow facade per cohesive responsibility, not one universal manager.
+- **Naming and files:** `document-service.vala`, `document_service_load_async()` / `_finish()`; use `Facade` only when that is normal vocabulary. Do not expose private implementation types in public signatures.
+- **Contract:** define transaction/publication boundaries, error translation, cancellation, resource admission and lifecycle. Preserve explicit thread/main-context and ownership guarantees. A facade may be the supported entry point without reimplementing underlying algorithms or duplicating state.
+- **Tests:** test public flows plus failure at each consequential internal stage, cancellation, partial-result suppression, and cleanup. Test lower-level units directly as appropriate. Avoid facade methods that merely forward every internal method or accumulate unrelated services.
+
+##### 3.5.8.11 Flyweight
+
+- **Intent:** share immutable intrinsic data among many logical instances when duplication causes measured memory or creation cost.
+- **Code structure:** `SharedStyle` stores intrinsic values; each `DocumentItem` retains its own position and other extrinsic state. Intern via a scoped `StylePool` using normalized immutable keys and an appropriate hash/equality function. Publish shared values only after complete validation. Prefer `GBytes` or a ref-counted immutable value when sharing payload rather than inventing an object pool.
+- **Naming and files:** `shared-style.c`, `style-pool.c`; name lookup/acquire functions `lookup_*`, `intern_*` or `ref_*` according to actual ownership. Distinguish shared data from per-instance data in field names.
+- **Contract:** specify canonical equality, reference lifetime, maximum entries/bytes, eviction and concurrent lookup policy. Never share mutable per-instance state. Avoid permanent interning of arbitrary untrusted strings; `g_intern_string()` is unsuitable for unbounded externally controlled values.
+- **Tests:** equivalent-key deduplication, distinct keys, independent extrinsic state, concurrent access if supported, eviction/release and peak-memory comparison with direct representation. Do not introduce pooling solely to make small or infrequently allocated values canonical.
+
+##### 3.5.8.12 Proxy
+
+- **Intent:** control access to a real subject through a substitutable representative (e.g., remote access, lazy initialization or explicit authorization).
+- **Code structure:** `RecordSource` is the subject contract; `RemoteRecordSourceProxy` communicates with the remote subject through a narrow transport and returns the same documented result shape. Resolve lazy initialization or access policy in the proxy, not callers. A private IPC client is not automatically a proxy unless it actually represents a subject with a substitutable contract. Use `GDBusProxy` where its actual D-Bus semantics match requirements.
+- **Naming and files:** `remote-record-source-proxy.vala` or domain-specific remote source; name transport helpers by operation, not generic `send()` if ambiguity exists.
+- **Contract:** define authentication, protocol/input validation, timeout, cancellation, retry/idempotency, remote failure classification and teardown. Do not hide remote latency, weaken permissions, assume subprocess isolation is a sandbox, or leak transport errors into unrelated public internals. Bound in-flight operations.
+- **Tests:** compare direct and proxied contract, check malformed replies, unavailable subject, denied access, deadline, cancellation, duplicate/stale replies, cleanup and real transport integration. Avoid proxy layers without actual mediation.
+
+##### 3.5.8.13 Chain of Responsibility
+
+- **Intent:** route a request through an ordered set of independently meaningful handlers where each can handle, decline, or explicitly fail.
+- **Code structure:** `RequestHandler` exposes a typed `try_handle()` contract; e.g., `LocalRequestHandler` and `RemoteRequestHandler`. The owning dispatcher holds a deliberate ordered collection or linked chain, not scattered retries. Use a simple closed ordered table of functions if classes are unnecessary. Represent handled, declined and failed distinctly.
+- **Naming and files:** `request-handler.vala`, `request-dispatcher.c`; `try_handle()`, `dispatch()`, and explicit outcome names such as `NOT_HANDLED`. Name the handler by the condition/responsibility it handles.
+- **Contract:** document order, terminal rejection, fallback policy, capability detection, side effects, cancellation and ownership. Declining must leave state suitable for the next handler; a recognized malformed input must not silently fall through as an unrelated format. Bound attempts and detect cycles if chains can be configured. An all-stages-must-run pipeline is not this pattern.
+- **Tests:** first/middle/last handler, all decline, recognized failure, precedence for overlapping capabilities, cancellation between handlers and exactly-once side effects. Prefer a direct conditional for a small stable decision set.
+
+##### 3.5.8.14 Command
+
+- **Intent:** represent an actionable operation as a first-class object/value when queueing, scheduling, retry, history, undo or decoupled execution is genuinely required.
+- **Code structure:** `Command` defines `execute()` or `execute_async()`; `SaveRecordCommand` captures validated parameters and invokes the receiver's domain operation. A `CommandQueue` or dispatcher controls ordering/admission; the receiver owns business rules. An immutable tagged record with typed dispatch may be suitable for a closed operation set. Use `GAction` for applicable UI action contracts rather than duplicate its machinery.
+- **Naming and files:** action-oriented `save-record-command.vala`, `execute()`, `undo()` only if semantically supported; avoid turning ordinary request DTOs into commands by renaming them.
+- **Contract:** specify receiver lifetime, execution state, cancellation, single-use or replay, idempotency, bounded queue, failure/transaction semantics and authorization at execution. Undo must restore a defined state, not promise reversal of irreversible external effects. Do not capture stale mutable UI state inadvertently.
+- **Tests:** queue order, execution exactly as specified, cancellation before/during execution, failure and retry policy, undo/redo if supported, receiver release and admission limit. Avoid command buses for direct synchronous calls or records without executable intent.
+
+##### 3.5.8.15 Interpreter
+
+- **Intent:** evaluate a clearly defined small language or grammar when users or protocols require composable expressions.
+- **Code structure:** separate lexer/parser from evaluation; `Expression`, `LiteralExpression`, `BinaryExpression` or a typed AST represent syntax; `EvaluationContext` contains explicit inputs, and `evaluate()` executes allowed semantics. Keep parsing and validation independent of effects. An enum AST with direct dispatch may be simpler than a class per production.
+- **Naming and files:** `expression-parser.c`, `expression-evaluator.c`, `parse_expression()`, `evaluate_expression()`; use grammar/domain names rather than `TerminalImpl`. Reuse an upstream parser for a standard format where it supports the exact required grammar.
+- **Contract:** define grammar/version, precedence, source offsets, numeric overflow, encoding, error classification, maximum tokens/depth/work and evaluation capabilities. Never pass untrusted expression text to shell or general language evaluation. Use bounded iterative parsing where deep input is possible; keep parser ownership and cleanup explicit.
+- **Tests:** independent expected AST/results, precedence, invalid tokens, truncation, depth and resource boundaries, overflow, unsupported operations, and fuzzing when exposed to untrusted data. Avoid an interpreter for a simple fixed list of operations or one configuration value.
+
+##### 3.5.8.16 Iterator
+
+- **Intent:** traverse a collection or stream without exposing its representation, where traversal state or lazy access is required.
+- **Code structure:** `RecordIterator` retains position and required lifetime; expose `next()` with unambiguous end/error semantics, or standard language/framework iteration. Use `GHashTableIter`, `GVariantIter`, GIO streaming or standard C++ iterators where appropriate. A Vala collection may implement its natural foreach contract; do not wrap a basic array traversal.
+- **Naming and files:** `record-iterator.c` only when independently meaningful; `next()`, `get_current()`, `has_next()` when their semantics justify them; use `iter_init()` for stack iterator initialization.
+- **Contract:** document order, end-of-stream, mutation invalidation, ownership of yielded items, lifetime of borrowed values, repeatability, cancellation and resource use. Do not retain raw collection pointers beyond owner lifetime or allocate an object per element needlessly. A streaming iterator must distinguish an error from normal exhaustion.
+- **Tests:** empty/single/multiple items, ordering, repeated exhaustion, invalidation or stable snapshot, cancellation, malformed stream, independent concurrent iterators if supported, and bounded memory. Prefer direct indexing or a standard traversal mechanism if adequate.
+
+##### 3.5.8.17 Mediator
+
+- **Intent:** coordinate meaningful interactions among peers so they need not know each other's concrete implementation or duplicate coordination rules.
+- **Code structure:** `WorkspaceCoordinator` receives domain events from components such as editor and selection model and invokes focused participant contracts. Keep direct component behavior local; the mediator owns cross-component sequencing, not every operation. GObject signals can supply notifications, with explicit connections at the owning coordinator; use direct calls for required command/result flow.
+- **Naming and files:** `workspace-coordinator.vala`, `on_selection_changed()`, `apply_selection()`; names identify events/actions rather than arbitrary message strings. No globally reachable mediator by default.
+- **Contract:** document participant lifetime, connection/disconnection, main context, ordering, reentrancy, feedback-loop prevention and failure handling. Avoid holding locks while emitting synchronous signals or calling participants; do not let notification cause recursive contradictory writes.
+- **Tests:** representative cross-component sequences, independent participant behavior, exactly-once updates, reentrancy/loop avoidance, disposal, unregistered participants if supported. Prefer a direct parent controller or signal connection for small simple interactions; do not create a universal event bus.
+
+##### 3.5.8.18 Memento
+
+- **Intent:** capture and restore a defined object's state while protecting representation and invariants.
+- **Code structure:** `DocumentSession` (originator) exposes `create_snapshot()` and `restore_snapshot()`; `DocumentSnapshot` is an immutable value or opaque handle; `SessionHistory` (caretaker) manages bounded history without inspecting private fields. Keep snapshot serialization separate when persistence is required; version it deliberately.
+- **Naming and files:** prefer `document-snapshot.vala`, `session-history.c`; use `snapshot`, `restore`, `checkpoint` for the defined state scope rather than undefined `save_state()`.
+- **Contract:** specify capture atomicity, scope, compatibility, resource limits, immutable sharing (e.g., `GBytes`), lifetime, security of saved data and invalid restore behavior. Restore validates before modifying observable state, publishes coherent notifications, and does not claim rollback of external effects. Avoid copying external handles or signal connections into snapshots.
+- **Tests:** capture/mutate/restore equivalence, independent snapshots, invalid/incompatible snapshot, bounded history, restoration failure leaving valid prior state, notification and memory behavior. Use direct values for small transient state; do not implement history without a requirement.
+
+##### 3.5.8.19 Observer
+
+- **Intent:** notify interested dependents of meaningful observable changes without hard-wiring all receivers into the producer.
+- **Code structure:** use GObject properties with `notify::property-name` for state changes and typed signals for domain events; a plain C callback with user data and destroy notifier may suffice for private non-object code. Name methods `on_status_changed()` for handlers; connect at the lifecycle owner and keep handler IDs where disconnection is required. Do not create a duplicate observer framework over GObject.
+- **Naming and files:** producer and consumer use domain names; properties/signals use canonical kebab-case, C/Vala handlers snake_case. Use state-oriented property names and event-oriented signal names; do not conflate commands with notifications.
+- **Contract:** define emission timing, synchronous/reentrant behavior, ordering, callback context, initial state, duplicate notification policy and disconnection/disposal. Use explicit notify where required; freeze/thaw batches coherent changes but is not a cross-thread transaction. Guard stale async notifications by request identity; avoid strong-reference cycles.
+- **Tests:** exact relevant values/counts and documented ordering, no-op assignments, reentrant handlers, disconnect/disposal, stale result suppression, correct context and multiple observers. Do not introduce notifications for a direct one-to-one call needing a return value.
+
+##### 3.5.8.20 State
+
+- **Intent:** encapsulate genuinely state-dependent behavior when independent states have enough differing rules to warrant substitutable state implementations.
+- **Code structure:** `Session` maintains a `SessionState` contract; e.g., `ActiveSessionState` and `ClosedSessionState` implement operations valid for their state. Centralize transition authority and represent the transition table explicitly. For a small closed lifecycle use an enum and validated transition function instead; an enum does not imply the object-oriented pattern.
+- **Naming and files:** `session-state.vala`, `transition_to()`, `enter()`, `leave()` only if required; state names describe actual domain state, not UI labels. Use distinct operation status vs state where they represent different concepts.
+- **Contract:** define initial/terminal states, allowed transitions and events, entry/exit effects, invalid transitions, resource ownership, reentrancy and concurrency. Publish state and dependent data coherently; cancellation/deadline races must have deterministic precedence or a specified first-cause policy. Never rely on caller-side state-class tests.
+- **Tests:** transition-table coverage (allowed and denied), terminal/repeated events, failure during transition, cancellation race, stale completion, coherent notifications and cleanup. Reject state-class proliferation for a small enum with straightforward rules.
+
+##### 3.5.8.21 Strategy
+
+- **Intent:** select among genuinely interchangeable algorithms or policies while keeping the consumer independent of implementation details.
+- **Code structure:** `SelectionPolicy` defines the minimum selection contract; `NearestSelectionPolicy` and `ExactSelectionPolicy` implement it; `RecordSelector` receives or resolves a policy once at a cohesive boundary. Use a typed function pointer, delegate, enum dispatch or operation table instead of classes when the set is closed and the contract small. Use the shared contract to govern results, not a common base full of invalid defaults.
+- **Naming and files:** `selection-policy.vala`, `nearest-selection-policy.c` or a cohesive private policy module; name operations `select()`, `compare()`, `transform()`; name variants by algorithm/policy, not `StrategyA`.
+- **Contract:** document preconditions, precision, capabilities, error/cancellation semantics, scratch storage, ownership and thread safety. Resolve dispatch outside hot loops; keep selection consistent throughout the operation. Do not promise equal semantics if policy intentionally changes output.
+- **Tests:** common invariants across policies plus independent expected results per policy, invalid policy/capability, resource limits and matched performance evidence for changed hot paths. Do not introduce an abstraction solely for one fixed function.
+
+##### 3.5.8.22 Template Method
+
+- **Intent:** keep an invariant multi-step algorithm in one owner while allowing a limited number of legitimate implementation-specific steps.
+- **Code structure:** `ImportJob.run()` enforces admission, validation, execution, publication and cleanup; an override hook such as `read_payload()` varies only that step. Non-overridable or private orchestration protects invariants; subclass hooks may not bypass admission or release. In C, an explicit shared function with a typed operation table is a suitable equivalent where inheritance is unnecessary.
+- **Naming and files:** `import-job.vala`, implementation-specific job modules; name mandatory hooks `validate_input()` or `read_payload()`, optional hooks by timing such as `after_publish()`. Document allowed overrides. Do not call overridable methods from partially constructed/destructed objects.
+- **Contract:** define step ordering, pre/postconditions, required hooks vs defaults, context, failure cleanup, cancellation and exactly-once publication. Make common fallback or error handling explicit and keep public ABI stable if exposing derivable types. Prefer composition when steps vary independently.
+- **Tests:** shared workflow with each implementation, step order and failure at each important hook, cleanup not bypassed, cancellation and invariant preservation. Avoid abstract workflow frameworks for a single implementation or small helper extraction.
+
+##### 3.5.8.23 Visitor
+
+- **Intent:** add distinct operations over a stable family of element types without scattering type checks or putting every operation into the elements.
+- **Code structure:** `DocumentNode.accept(DocumentVisitor)` dispatches to a typed `visit_text_node()` or `visit_group_node()`; `ValidationVisitor` and `ExportVisitor` hold operation-specific state. Define whether traversal is controlled by the visitor or element; do not traverse twice. A tagged union and exhaustive switch may be preferable for stable private C ASTs; avoid public double-dispatch if it harms extension.
+- **Naming and files:** `document-visitor.vala`, `validation-visitor.c`; visit methods identify actual element types; result-returning vs mutating visitor contracts are distinct. Keep operation data in visitor, not temporary unrelated fields on elements.
+- **Contract:** document element lifetimes, visitor ownership, ordering, mutation permission, result accumulation, error/cancellation and maximum traversal depth. Adding an element type changes the visitor contract; protect ABI and explicitly decide how unknown types are handled. Avoid per-node allocation and downcasts in hot traversals.
+- **Tests:** every supported element type, nested and empty structures, traversal order, operation result, early termination, failure cleanup and extension behavior. Prefer direct methods/functions or an exhaustive switch when there are few operations or element types change frequently.
 
 ---
 
@@ -673,6 +864,100 @@ calculate_buffer_size (size_t count,
 ```
 
 Use the actual domain/error code appropriate to the project; the example illustrates validation structure, not a mandated universal error mapping.
+
+### 5.4 GLib, GObject, and GIO implementation standard (cross-language)
+
+GLib is the preferred foundation for Majoris code already built on the GNOME stack. Use its established primitives rather than maintain parallel implementations of ownership, collections, asynchronous tasks, errors, event sources, diagnostics, and object lifecycle. This policy applies to C, Vala, and GLib-facing C++ code. It does **not** require every module to link GLib: pure computation, tightly sandboxed workers, protocol-only C, and native-library integration MAY use a constrained libc/C++/vendor API when that is the simplest supported implementation. Dependency direction, sandbox size, ABI, performance and interoperability take precedence over mechanical uniformity.
+
+#### 5.4.1 Dependency and API selection
+
+- Declare direct `glib-2.0`, `gobject-2.0`, and `gio-2.0` dependencies in Meson only for targets requiring them. Do not rely on GTK transitively supplying all headers or linker flags. Declare the actual minimum supported dependency version and use APIs available in that version. Test the minimum supported environment and normal release environment.
+- Prefer `GObject` for public objects with properties, signals, introspection or framework lifecycle; use plain structs, boxed types, immutable values or functions for lightweight private data. Use existing `GInterface`/Vala interfaces for substitutable capabilities, not an interface per object. Use `GApplication`/GTK application facilities for their defined purpose.
+- Keep GTK/Adwaita presentation dependencies out of core libraries and workers. GIO is useful for portable asynchronous I/O and subprocess management; native codec, GPU, POSIX security or low-level protocol calls remain appropriate at their actual boundaries.
+- Use `gboolean`, `gsize`, `gssize`, `gint64`, `guint64`, and GLib ABI types consistently at GLib-facing interfaces. Use explicit fixed-width integers and explicit byte order for external binary data; do not serialize native structs or assume `gint` or `gsize` defines wire width. Use GLib format macros (e.g., `G_GSIZE_FORMAT`) for matching types. Never substitute types across a released ABI just to improve style.
+- Name API functions with the library prefix and owning type, e.g., `majoris_record_store_load_async()`, `majoris_record_store_load_finish()`; use GLib-native names for imported facilities.
+
+#### 5.4.2 Allocation, ownership, and resource admission
+
+- Every pointer/reference boundary MUST define nullable versus required, transfer none/full/container where applicable, allocator family, owner lifetime, and whether mutable storage is shared. Keep a borrowed reference within its guaranteed lifetime; take a reference or copy only if it must outlive that lifetime. `const` does not itself define lifetime or thread safety.
+- Use `g_new()`/`g_new0()`, `g_malloc()`/`g_malloc0()` and `g_free()` for ordinary GLib-owned bounded allocations. Ordinary GLib allocation functions terminate the process on allocation failure. For user-influenced large allocations with a recoverable resource-limit contract, use checked arithmetic followed by `g_try_malloc_n()`, `g_try_malloc0_n()`, `g_try_realloc_n()` or an already established fallible native allocation path. Do not assume container growth, object construction or ordinary `g_bytes_new()` is recoverably fallible.
+- Reject unreasonable counts, lengths and sizes **before** materialization, copying, I/O or decoding; check each addition, multiplication, alignment, conversion and offset against representable and policy bounds. Decide zero-length behavior explicitly (a zero-size allocation may return NULL without exhaustion). For resize retain the original allocation until success or use a helper with equivalent guarantees. Account for in-flight operations, staging, copies, output, cache and child-process allocations at the appropriate admission boundary. An isolated individual allocation cap is not a whole-request memory budget.
+- Match allocation families: GLib allocation with `g_free()`, native resources with their documented deallocator, C++ objects with their RAII deleter, `GObject` with `g_object_unref()`, `GBytes` with `g_bytes_unref()`, `GError` with `g_error_free()`, and GIO streams with their documented close and unref lifecycle. Do not assume allocator interchangeability across APIs. For existing slice-allocated objects honor their API's matching release.
+- In C with supported compiler use `g_autoptr(Type)` for typed cleanup, `g_autofree` for GLib-owned memory, `g_steal_pointer()` for intentional transfer, `g_clear_object()` and `g_clear_pointer()` for repeatable teardown. Define a custom auto-cleanup function only where the type has a real matching destroy operation. Scope auto-cleanups carefully when transferring to asynchronous tasks or returning ownership. Avoid a second manual unref/free for the same auto-cleaned pointer.
+- `g_set_object()` safely replaces owned object references; use it where replacement semantics fit. Floating references apply to initially unowned types, not ordinary GObjects. Sink a floating reference only at the correct ownership boundary (`g_object_ref_sink()`); follow GTK container ownership rather than assume every widget and object must be manually unreferenced the same way.
+- For Vala, preserve explicit `owned`, `unowned`, `weak`, `out`, `ref`, and nullable annotations when they convey a contract. Use `(owned)` only when intentionally moving ownership; do not hide missing lifetime guarantees with casts or incorrect binding annotations. Review generated C when fixing leaks, large allocation behavior or interop ownership. Use C glue when a required must-not-abort operation cannot safely be expressed with the generated operations. For C++ use scoped RAII with matching GLib/custom deleters, and never propagate an exception through a C callback or ABI.
+
+#### 5.4.3 Collections, strings, data, and iteration
+
+Choose the primitive by data semantics and access patterns. Do not add a wrapper unless it enforces a meaningful invariant that the primitive does not.
+
+| Need | Preferred facility when suitable | Key implementation concern |
+|---|---|---|
+| Contiguous mutable elements | `GArray` or native typed array | Reallocation invalidates data pointers; checked lengths and element lifetime |
+| Owned object/pointer collection | `GPtrArray` | Use destroy function; distinguish removal/steal and borrowed access |
+| Mutable byte accumulation | `GByteArray` | Growth may abort; bound externally influenced sizes or use fallible buffer |
+| Immutable data shared across layers | `GBytes` | Reference/share rather than duplicate; correct take/static/free-function constructors |
+| Keyed lookup | `GHashTable` | Correct hash/equal functions, key/value destroy policies; no guaranteed iteration order |
+| FIFO/deque | `GQueue`, `GAsyncQueue` where appropriate | Define ownership, bounds, and shutdown; `GQueue` is not thread-safe by itself |
+| Ordered linked list | `GList` / `GSList` only when useful | Avoid repeated length/index/append traversal and quadratic loops |
+| GTK observable list | `GListModel`, `GListStore` | Document items-changed semantics, identity and context |
+| Typed serialized data | `GVariant` when protocol fits | Expected type, normal form/trust, size limits; not a substitute for validation |
+| Text construction | `GString`, `g_strdup_printf()`, `g_strjoinv()` | Correct encoding, checked input bounds, matching cleanup |
+
+Use `g_bytes_new()` when copying is intended, `g_bytes_new_take()` only for storage that may be freed by GLib, `g_bytes_new_static()` only for storage with sufficient static lifetime, or `g_bytes_new_with_free_func()` for custom release. Do not mutate shared bytes after publication. Keep the owning bytes object alive while using its data pointer; a slice may retain its parent allocation. Treat arbitrary binary data separately from NUL-terminated strings. Check UTF-8 with `g_utf8_validate()` at text boundaries; use proper Unicode operations, not byte indexing for characters. Avoid locale-dependent parsing of machine-readable numbers (e.g., use `g_ascii_strtod()` with end/range validation where relevant). Never treat untrusted strings as format strings; use explicit formats. Use `GFile` rather than hand-concatenated URI strings when URI/file semantics are needed.
+
+Use standard iterator APIs; do not mutate a container during traversal except through its documented supported operations. Choose deterministic sorting explicitly if output or tests depend on order. Container reference counting does not synchronize mutable contents. No unbounded cache or interning of arbitrary external keys.
+
+#### 5.4.4 Errors, assertions, and logging
+
+- Use `GError` for recoverable failures at natural C/GLib boundaries, with project-specific error domains and stable enum codes where existing domains do not describe the failure. Use `G_IO_ERROR` codes for actual GIO errors where appropriate. Provide error quarks and document relevant codes. Vala error domains and `throws` must reflect actual failure possibilities. Use success/status values without errors only for deliberate nonerror outcomes (e.g., end of stream).
+- `GError **error` is conventionally last and optional; callers pass NULL or a pointer whose current value is NULL. On failure set at most one error; on success leave it unset. Use `g_set_error()` or `g_set_error_literal()`, `g_propagate_error()` to transfer a local error, and `g_prefix_error()` for meaningful context. Return a coherent failure status even if diagnostics were not requested. Do not dereference the error pointer without testing it.
+- Distinguish caller programming errors from externally invalid input and operational failure. `g_return_val_if_fail()`/ `g_return_if_fail()` document developer preconditions; they are not validation of external files or protocol messages. Assertions may be disabled or fatal and MUST NOT perform required side effects. Reject malformed/untrusted data through normal control flow with explicit error classification.
+- Use structured GLib logging or established `g_debug()`, `g_message()`, `g_warning()`, `g_critical()` severity semantics. Avoid per-item logging in hot paths, duplicate logging at every layer, leaking confidential paths/data, or treating expected invalid input as a critical programming error. Diagnose operation and stage; stable domain/code is the contract, not localized error-message text. Use monotonic clocks for durations, not wall-clock timestamps.
+- Preserve errors across native-library, worker and public API boundaries; distinguish invalid data, unsupported inputs, resource limits, cancellation, timeout and process/protocol failure where the interface distinguishes them. Log once at the owning reporting boundary. Never report success with incomplete or contradictory output.
+
+#### 5.4.5 GObject types, properties and signals
+
+- Use `G_DECLARE_FINAL_TYPE` and `G_DEFINE_TYPE` (or suitable private-data/interface variants) for new C types with a normal final contract. Declare derivable types only for supported subclassing; reserve intentional extension points and follow ABI rules. Keep instance fields private; don't expose implementation structures in installed headers. Vala classes follow the agreed public visibility and inheritance design.
+- Prefix type macros and C identifiers per §2. Name properties and signals with canonical lower-case kebab-case (e.g., `request-status`, `load-finished`), C/Vala variables and handlers with snake_case. Register `GParamSpec` with the documented type, range, default and read/write/construct flags. Install and dispatch property IDs consistently; use the same defaults in initialization and metadata. Avoid unnecessary property duplication with manual side channels.
+- Use `G_PARAM_EXPLICIT_NOTIFY` when a setter deliberately decides whether/when to emit; update backing state before notification and use `g_object_notify_by_pspec()` where an installed pspec is available. No-op assignments must follow the documented notification contract. In Vala verify generated property/notification behavior; do not emit twice by combining manual and automatic notify.
+- Publish interdependent properties coherently. `g_object_freeze_notify()` and `g_object_thaw_notify()` can coalesce queued notifications; they do not lock state, make publication atomic across threads, or suppress arbitrary signals. Do not rely on notification order implicitly (queued notifications can be emitted in reverse order). Balance freeze/thaw on all paths. State should already be valid before any observable callback runs.
+- Signals communicate domain events or framework contracts. Document emission context, parameters, ordering if contractual, and whether reentrant calls are supported. Normal GObject signal emission is synchronous; do not emit with a lock held where handlers may reenter. Use a direct operation if an immediate result/command acknowledgment is required; avoid duplicate signal buses.
+- Connect handlers at the owning lifecycle boundary, store handler IDs where needed, disconnect before dependent state is destroyed, and guard handler-triggered reentry. Use managed lifetime connection facilities where appropriate and supported. Neither raw user-data pointers nor ordinary weak pointers are a cross-thread lifetime mechanism. Use `GWeakRef` with `g_weak_ref_get()` and release the acquired strong reference when crossing threads, or confine to a context.
+- `dispose` releases owned object references, connections, owned sources and dependent lifecycles; make it repeatable and chain to the parent. `finalize` frees remaining instance resources and chains to the parent. Construction and disposal must tolerate the applicable initialized state. Avoid relying on finalization to break a strong cycle; arrange earlier teardown. In Vala use the appropriate construction/disposal hooks and verify generated lifecycle behavior; do not assume a destructor alone handles references captured by callbacks. Do not block an event loop during disposal waiting for callbacks on that same loop.
+
+#### 5.4.6 Main contexts, event sources, and GTK ownership
+
+- Every async-facing object MUST establish its owning context and thread-affinity contract. Confine GTK widgets, GDK resources requiring UI-thread access, and their mutations to the UI thread. Do not treat thread-default context, global default context, and UI thread as interchangeable.
+- A source created with `g_timeout_source_new()`, `g_idle_source_new()` or another source constructor can be attached to its explicit `GMainContext` using `g_source_attach()`. Own/destroy/unref it according to its lifetime. Convenience functions such as `g_timeout_add()` attach to the global default context; do not use them when the request belongs to another context. Avoid stale integer source IDs after source removal or ID reuse; clear state promptly, prefer owned source handles where lifecycle is complex.
+- Use `g_main_context_invoke_full()`/appropriate async dispatch for context handoff; invocation may execute inline if the caller already owns or can legally acquire the relevant context. If deferred execution is required, explicitly attach an appropriate source. Pass owned callback data or a safe lifetime token and a destroy notifier. Never assume posting implies a later turn or protects against reentrancy.
+- Use `g_get_monotonic_time()`, deadlines, and the framework's actual completion/event signals. Timeouts are not precision timers; handlers may run late under load. Avoid arbitrary delays or polling in production and tests when a completion or readiness event exists. Bound any unavoidable polling and document why no event is available.
+- Keep UI main loops responsive: no blocking stream reads, decode loops, unbounded traversal, synchronous child waits, or join of callbacks that require the current context. Use appropriate async GIO methods or bounded worker execution. Use GTK layout, model, frame clock and accessibility mechanisms rather than parallel custom systems unless a measurable requirement justifies them.
+
+#### 5.4.7 Async APIs, cancellation, and concurrency
+
+- Use paired `<operation>_async()` / `<operation>_finish()` for conventional C GIO-style APIs, with `GCancellable *`, callback and user data in their established order; finish validates result/source identity and propagates a typed result/error. In Vala use the normal `async`, `.begin()` and `.end()` contract. Never bypass completion on errors or cancellation; exactly one terminal outcome per accepted request. Document any synchronous argument precondition failure separately.
+- Use `GTask` when implementing a GIO-style task from lower-level work. The task captures the creating thread's thread-default context for callback delivery. Set source object/tag/task data and destroy notifier as appropriate; `g_task_return_pointer()` receives an appropriate result destroy function and `g_task_propagate_pointer()` transfers the result. Finish methods must use matching propagation. Do not complete a task twice or propagate the result more than once.
+- GTask's normal cancellable checking can cause cancellation to override a returned result. Keep the default when it matches the API contract. Disable it with `g_task_set_check_cancellable(task, FALSE)` **only** for a documented alternate result classification (e.g., a distinct first-cause deadline) with explicit cancellation handling and race tests. This setting does not itself cancel or stop worker execution. Do not use return-on-cancel behavior unless underlying work and data remain safe until actual completion.
+- Use `g_task_run_in_thread()` or an existing bounded worker facility for suitable synchronous work; not a new detached thread per untrusted request. Implement explicit job/byte admission and consider nested task starvation. Use caller cancellables as input, never cancel a caller-owned token implicitly to cancel unrelated work; use private child/request cancellation when required. Check cancellation at meaningful work and I/O boundaries, including before publication.
+- `g_cancellable_connect()` safely handles cancellation racing with connection and may invoke the handler synchronously if already cancelled (returning zero in that case). Keep handler data alive, use `g_cancellable_disconnect()` correctly; it can wait for an in-progress handler, so do not call it from that same cancellation handler. Do not hold locks that the handler needs while disconnecting. Do not reset a token while operations may use it.
+- If requests supersede earlier requests, track identity/generation and the current accepted request. Suppress stale completion, including errors and progress, without leaking old request resources. For deadline vs cancellation distinguish documented precedence or atomically recorded first cause; a later signal must not reclassify an already committed terminal outcome. Cancel, terminate, reap or finish underlying work independently of stale-publication suppression.
+- Reference-count operations being thread-safe does not mean object contents are thread-safe. Prefer context confinement and immutable result handoff; use `GMutex`, `GRWLock`, `GCond` or GLib atomics only for defined shared invariants. Document guarded fields, lock order and memory-visibility rules. Wait on condition predicates in a loop. Avoid invoking external callbacks, synchronous signal emission, I/O or thread joins while holding locks. Do not mix unsynchronized loads with atomic writes to a shared variable. Never use `volatile` as a synchronization strategy.
+
+#### 5.4.8 GIO streams, files, subprocesses and IPC
+
+- Prefer GIO stream/file APIs for application-level asynchronous I/O when appropriate; preserve native APIs at security-critical low-level boundaries. `g_input_stream_read()` may return fewer bytes than requested; distinguish positive count, EOF and error, and handle exact-length contracts with checked loops or read-all APIs with actual byte counts. Handle partial writes and flush/close errors at durable publication boundaries. Do not assume that a successful close is a durable atomic write.
+- Validate lengths and budgets before allocation, read, decode or subprocess reply materialization. Use bounded chunks and explicit progress/EOF, cancellation and truncation checking. Avoid unconditional whole-file/string reads or communicate-all APIs on unbounded input. Keep stream ownership/close responsibility explicit; close and unref on every terminal path where owned. Handle cancellation during cleanup without leaking the resource.
+- Use `GSubprocess` / `GSubprocessLauncher` with explicit argument vectors, controlled environment and appropriate pipes where suitable; no interpolation of untrusted command strings into shell. Handle stdout/stderr volume without deadlock, validate reply schema/length/status, and bound child resource use. A successful transport does not prove a successful operation. A subprocess is not itself a sandbox; apply OS isolation at the actual trust boundary.
+- Cancellation of `g_subprocess_wait_async()` stops the wait, not necessarily the child. When required explicitly terminate/force-exit and wait for actual process termination/reaping, close owned pipe ends, release admission and report the original classified outcome. Define handling for subprocess groups if applicable rather than assuming a single child's exit terminates descendants.
+- For D-Bus/GVariant protocols specify expected type and trust of serialized data, version, authentication/authorization, maximum size and unknown-field semantics. Validate before use; never accept privileged requests simply because the transport is local. Do not introduce IPC for a direct in-process operation absent a safety or architectural requirement.
+
+#### 5.4.9 Interoperability, ABI, verification and adoption
+
+- Document transfer, nullability, array lengths, callback scope and destroy notify using introspection annotations where applicable. Verify generated GIR, VAPI and installed headers, not merely the source annotation. Keep C names/GType names/property names/signal signatures/error domains/enum values stable. Use the released ABI as baseline; do not expose private GLib-only implementation details unnecessarily.
+- Prefer standard `g_test_*` assertions, fixtures and subprocess traps in GLib-native tests (§17.18). Test allocation/admission failures through supported seams and boundary limits, signal/property coherence, cancellation both before and during an operation, captured non-default contexts where supported, stale completion, cleanup and independent instances. Test integration with installed C/Vala consumers when API applies.
+- Build with applicable compiler diagnostics and verify warning-free new code, supported GLib versions and available sanitizers. Treat fatal GLib criticals/warnings in test runs according to the harness, asserting deliberate diagnostic paths explicitly. Do not suppress warnings or disable cancellation checks to make tests pass.
+- Existing correct private C/C++ code, native allocations, direct loops and enum-driven state machines need not be replaced. Convert hand-rolled replacements of standard GLib facilities only where it improves correctness/maintainability, preserving exact ownership, failure and performance contracts. Measure copies, allocations, child peak memory and latency where affected (§16, §17.24). No GLib-use quota, no blanket migration, no unnecessary dependency or wrapper layer.
 
 ---
 
@@ -1077,6 +1362,13 @@ These values may differ. Never rename public namespace/GType/C symbols or change
 ### 10.3 Release verification
 
 Build in a clean Debian 13 environment, run Lintian, inspect package contents and ELF dependencies, install and remove/reinstall packages, compile an external C/Vala consumer, validate GTK XML instantiation, and check worker/resource paths. Report nonstandard runtime requirements and available/unavailable optional dependency profiles.
+
+### 10.4 Executable permissions and source delivery integrity
+
+- Keep directly executed project-owned scripts (including packaging rules, maintainer scripts and installed test entry points) in Git with mode `100755`; ordinary source files and non-executed scripts normally use `100644`. Scripts invoked explicitly as interpreter arguments need not be executable merely because of their extension.
+- Preserve intended executable bits, symlinks where applicable, and paths in source ZIP/tar exports. Verify the actual archive attributes and extracted modes on a Unix-capable filesystem; verify the Git index after importing an archive (`git ls-files --stage`, `git diff --summary`). Do not assume a ZIP extraction application restores permissions. If extraction cannot preserve modes, document the precise required paths and restoration method before build/test.
+- Run the direct execution contract in a clean environment and ensure package test metadata references the actual entry point. Do not weaken a direct-execution package test to mask missing source permissions. Check package contents and modes using the project's normal package inspection tools.
+- No blanket recursive chmod, blanket executable policy, or source-mode-only change that alters runtime behavior. Keep packaging repairs narrowly scoped; include actual package/build/test evidence when performed.
 
 ---
 
@@ -1743,7 +2035,7 @@ For existing projects, treat test renames and GUI-size cleanup as a **focused, n
 6. Run formatting, build, fast, extended, security, backend/scale, installed-consumer, and release checks that apply. Compare pre/post test inventories, effective assertions, target paths, skips, failure behavior, and API/ABI effects.
 7. Record any unavailable environment or hardware verification as **not run**. Do not claim platform-specific visual consistency from source inspection alone.
 
-### 17.15 GoF and Vala-declaration conformance tests
+### 17.15 Design-pattern and Vala-declaration conformance tests
 
 - Pattern compliance reviews SHOULD include static dependency direction checks, a documented participant/intent map, and targeted behavioral tests for at least two implementations where a genuinely interchangeable contract exists.
 - For Adapter/Proxy/Decorator/Strategy substitutions, verify equivalent outputs, errors, cancellation, ownership and source freshness. For Observer and State-related changes, verify subscriptions/disconnects, ordering, stale callback suppression and disposal. For Singleton, verify controlled initialization and test isolation.
@@ -1752,6 +2044,323 @@ For existing projects, treat test renames and GUI-size cleanup as a **focused, n
 - A project MAY use a source-aware lint rule to report obviously redundant local explicit declarations, but MUST NOT rewrite types automatically, impose a `var` percentage, or flag required explicit types as violations.
 - Acceptance evidence includes the public API/ABI inventory, generated C comparisons where relevant, complete existing regression checks, and matched memory/latency benchmarks for touched hot paths. **Not run** is not **passed**.
 
+
+### 17.16 Test specification and behavioral design
+
+A test is an executable specification of a contract, not a demonstration that implementation lines ran. Define the observable behavior and the expected result independently before choosing a framework or implementation seam. Apply the existing layer, naming, fixture, and migration requirements in §17.1–§17.15; the following sections provide the detailed implementation standard.
+
+- For each changed behavior identify the public or internal contract, relevant inputs/configuration, output/state/error invariants, resource limits, and the appropriate verification layer. Include the prior failing case for a bug fix. A regression test SHOULD fail on the old implementation for the intended reason and pass after the fix; record why if the old code cannot be executed.
+- Cover normal cases, meaningful equivalence classes, boundaries, unsupported or malformed inputs, lifecycle and failure cleanup. For a bounded quantity test just below, at, and just above the bound where valid/feasible; do not allocate maliciously large fixtures when a small deterministic limit seam tests the same check. Include zero, one, empty, maximum, overflow-derived values, and truncation where applicable. Use pairwise/targeted combinations for interacting dimensions; require exhaustive combinations only when the contract warrants them.
+- Assert externally observable results first: returned value, complete payload and metadata, stable error domain/code, documented signals/properties, state transition, persisted content, resource outcome. Verify control flow or private representation only when it is itself a necessary invariant (e.g., release of scarce admission resources). Avoid assertions that duplicate the implementation's algorithm.
+- Unit tests target cohesive code with deterministic dependencies; protocol tests exercise actual wire boundaries; integration tests exercise real components/processes; installed tests exercise the package as consumers receive it. Do not substitute in-process mocks for real integration or declare a smoke test exhaustive correctness coverage.
+- Select the smallest test layer that proves each claim, with at least one real boundary test for consequential integration behavior. A single targeted case may be enough for a simple fix; don't impose an arbitrary test count, coverage percentage, class/test ratio or all-combinations matrix. No new harness/configuration unless it materially improves repeatability, coverage or evidence.
+
+### 17.17 Test file anatomy, registration, and naming
+
+#### 17.17.1 Source and function structure
+
+Within a native test file, prefer the following logical order, consistent with the production rules:
+
+1. Own/tested public or private header and framework headers; standard/external/project includes in §5–§7 order; imports for Vala/Python.
+2. Constants with units, small immutable test input/expected tables, case-data types, fixture types (only if reused).
+3. Focused fixture setup/teardown and assertion/operation helpers, near the behavior they support.
+4. Individually registered/discovered test functions grouped by behavior, from basic contract through boundaries, failures and lifecycle; separate unrelated integration scenarios.
+5. Registration and entry point at the bottom (or framework convention); registration MUST preserve exact case IDs and correctly map to actual functions. No setup with global side effects merely from importing a module.
+
+Each case follows **arrange → act → assert → cleanup**. Arrange only the data and dependencies needed for this contract. Act on the implementation through the selected test seam. Assert the primary result and closely related secondary invariants, including no partial publication for rejected operations. Release resources on normal completion and supported nonfatal failure paths; let the framework capture fatal assertion diagnostics. Use scoped cleanup or framework fixtures; avoid empty lifecycle functions, repetitive phase comments, or a fixture class for a single local variable. Test functions should not call one another or depend on the execution order of cases.
+
+Prefer focused helpers `assert_record_equal()`, `assert_error_code()`, `write_truncated_input()`, `wait_for_completion()` with domain-specific diagnostics; helpers that create resources must document ownership/cleanup. Do not hide the main action and all assertions in a generic `run_case()` when individual case contracts become unreadable. A data-driven helper is appropriate when the equivalent test procedure is identical and all inputs/expected values remain obvious at registration.
+
+#### 17.17.2 Naming at each layer
+
+Use the established §17.12 conventions. The following is one coherent example mapping, not a demand to rename existing exact automation identifiers:
+
+| Role | Convention | Example |
+|---|---|---|
+| Native test source / file | `test-<feature>.c/.cpp/.vala` (kebab-case) | `test-record-store.c` |
+| Python discoverable file | `test_<feature>.py` | `test_record_store.py` |
+| Native executable target | stable descriptive kebab-case, project convention | `test-record-store` |
+| Meson display/qualification name | sentence case, behavior or contract | `Record store validation` |
+| Meson suite | existing stable layer/category | `unit` |
+| C/C++/Vala test function | `test_<component>_<behavior>[_<condition>]` (framework equivalent accepted) | `test_record_store_rejects_empty_key()` |
+| GLib case path | `/<component>/<behavior>/<condition>` in lower-case kebab-case, omit redundant levels | `/record-store/validation/empty-key` |
+| Python test method/function | `test_<behavior>[_<condition>]` within feature module/class | `test_rejects_empty_key()` |
+| Python unittest class | PascalCase, meaningful `Test...` class | `TestRecordStoreValidation` |
+| Native fixture / case data | domain-specific PascalCase type | `RecordStoreFixture`, `RecordCase` |
+| Fixture helpers | `<component>_setup`, `<component>_teardown` or actionable local names | `record_store_setup()`, `record_store_teardown()` |
+| Assertion helpers | `assert_<observable>` | `assert_record_equal()` |
+| Generator or runner | precise action, no false test prefix | `make-fixtures.c`, `run_integration.py` |
+| Parameter ID | stable input/condition (not array index) | `empty-key`, `max-length-plus-one` |
+
+Use names that describe expected behavior, including rejection or cancellation, not simply the function under test (e.g., `test_load_rejects_truncated_header()`, not `test_load_2()`). Test paths need not duplicate the Meson suite or full project prefix. Use meaningful named dataset keys in logs, subtests and parameterized registrations; a failed iteration must identify the exact case, not just a loop index. Do not use dates, incidental issue IDs or implementation class names as the sole identifier. Existing externally consumed paths and names remain stable unless migrated under §17.10 and §17.12.
+
+#### 17.17.3 Test documentation and diagnostics
+
+Apply §15.2 to handwritten test declarations as to production declarations, with concise comments documenting contract/input and expected outcome; avoid mechanically repeating the identifier. For callback/fixture helpers document lifetime and user data. In failure diagnostics include case ID, input variant, expected/actual (with units) and failing stage; if large, report first meaningful mismatch, position/count and path to full evidence rather than megabytes on stdout. Never log secret inputs. Use assertion APIs with value comparisons (e.g., `g_assert_cmpuint()`, `assertEqual()`) rather than opaque booleans whenever possible. Avoid broad catches that turn an unrelated exception into a pass.
+
+### 17.18 GLib-native C, Vala and C++ test implementation
+
+- Prefer the GLib test framework for existing GLib/GObject native projects: `g_test_init()` before registration, `g_test_add_func()` for independent cases, `g_test_add()` for reusable typed fixture/setup/teardown, `g_test_add_data_func()` or equivalent for data-driven cases, `g_test_run()` as entry point's return. Use appropriate GTK initialization for widget tests and explicitly provide the required display backend. Vala can use corresponding `GLib.Test` APIs. C++ MAY use existing native test frameworks if appropriate; do not add a second one solely for consistency.
+- Use `g_assert_nonnull()`, `g_assert_null()`, `g_assert_true()`, `g_assert_false()`, `g_assert_cmpint()`, `g_assert_cmpuint()`, `g_assert_cmpstr()`, `g_assert_no_error()` and `g_assert_error()` for appropriate types. For byte buffers assert lengths before comparison, then compare contents; for floating point specify meaningful finite/tolerance/NaN semantics rather than accepting arbitrary error. Avoid raw `assert()` or effectful `g_assert()` expressions whose evaluation can disappear in configurations that disable assertions. Tests must not be built with test assertions disabled.
+- Use typed fixture initialization for owned objects, release each object/stream/source/signals in teardown, reset per-test global settings if unavoidable. GLib fixture storage is zero-initialized, but initialization should explicitly establish nonzero defaults and required resources. Pass static immutable case data or data with a valid lifetime and appropriate destroy notifier; do not register addresses of stack records that expire before execution.
+- Where a program intentionally triggers a fatal assertion, expected message or process-level exit, use an appropriate test subprocess/trap (`g_test_trap_subprocess()` with bounded timeout, `g_test_trap_assert_passed()` / `g_test_trap_assert_failed()` and relevant output assertions). Use `g_test_expect_message()` / `g_test_assert_expected_messages()` for deliberately expected messages where supported; never globally suppress unexpected diagnostics. Tests of recoverable untrusted-input rejection must check normal errors, not depend on process abort.
+- Ensure actual operation errors use stable domain/code; don't assert full localized diagnostic strings unless message text is the contract. In C++ catch/translate native exceptions at the same C ABI boundaries as production, but avoid catching assertions or masking unexpected failures.
+
+Illustrative, self-contained C GLib test using the real GLib key-file parser as the operation under test. A Majoris repository should call its own applicable production API instead. The example demonstrates typed fixture, case naming, stable error assertion, ownership, and registration.
+
+```c
+#include <glib.h>
+
+/**
+ * KeyFileFixture:
+ *
+ * Owns the parser used in a single validation case.
+ */
+typedef struct {
+    GKeyFile *key_file;
+} KeyFileFixture;
+
+/**
+ * key_file_setup:
+ * @fixture: zero-initialized fixture storage
+ * @user_data: unused case data
+ *
+ * Creates an independent parser.
+ */
+static void
+key_file_setup(KeyFileFixture *fixture, gconstpointer user_data)
+{
+    (void) user_data;
+
+    fixture->key_file = g_key_file_new();
+}
+
+/**
+ * key_file_teardown:
+ * @fixture: case fixture
+ * @user_data: unused case data
+ *
+ * Releases the owned parser.
+ */
+static void
+key_file_teardown(KeyFileFixture *fixture, gconstpointer user_data)
+{
+    (void) user_data;
+
+    g_clear_pointer(&fixture->key_file, g_key_file_unref);
+}
+
+/**
+ * test_key_file_rejects_invalid_group:
+ * @fixture: initialized case fixture
+ * @user_data: unused case data
+ *
+ * Verifies rejection of an unterminated group header.
+ */
+static void
+test_key_file_rejects_invalid_group(KeyFileFixture *fixture,
+                                    gconstpointer user_data)
+{
+    (void) user_data;
+
+    const gchar input[] = "[broken\nkey=value\n";
+    g_autoptr(GError) error = NULL;
+
+    const gboolean loaded = g_key_file_load_from_data(
+        fixture->key_file, input, sizeof(input) - 1,
+        G_KEY_FILE_NONE, &error);
+
+    g_assert_false(loaded);
+    g_assert_error(error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_PARSE);
+}
+
+/**
+ * main:
+ * @argc: argument count
+ * @argv: argument vector
+ *
+ * Registers and runs the native test case.
+ *
+ * Returns: the GLib test runner status
+ */
+int
+main(int argc, char **argv)
+{
+    g_test_init(&argc, &argv, NULL);
+
+    g_test_add("/key-file/validation/invalid-group",
+               KeyFileFixture,
+               NULL,
+               key_file_setup,
+               test_key_file_rejects_invalid_group,
+               key_file_teardown);
+
+    return g_test_run();
+}
+```
+
+Test accepted input in a separate case. For a project operation that promises no partial result, assert that result contract too; do not assert undocumented parser internals. Use a one-off `g_test_add_func()` when setup is trivial; the fixture example is not a requirement to use fixtures universally.
+
+#### 17.18.1 Vala-native test example
+
+A Vala test executable follows the same registration and ownership conventions. Keep test functions private where possible; use native Vala syntax and Valadoc. For example, this independent GLib value-contract test illustrates how to register a named case and assert the result without introducing a fixture class.
+
+```vala
+using GLib;
+
+/**
+ * Verifies the string value survives construction as a typed variant.
+ */
+private static void test_variant_preserves_string () {
+    var value = new Variant.string ("ready");
+
+    assert (value.is_of_type (VariantType.STRING));
+    unowned string actual = value.get_string ();
+
+    assert (actual == "ready");
+}
+
+/**
+ * Registers and runs the native test cases.
+ *
+ * @param args application arguments
+ * @return GLib test runner status
+ */
+public static int main (string[] args) {
+    Test.init (ref args);
+    Test.add_func ("/variant/value/preserves-string",
+                   test_variant_preserves_string);
+
+    return Test.run ();
+}
+```
+
+The borrowed string remains valid while the variant is owned by the function. Use a typed error catch and fail on unexpected errors for operations that throw; do not catch and ignore them. GTK widget tests initialize the required toolkit and run in the actual supported context; use event-driven bounded waits and teardown as in §17.21. These small examples intentionally exercise library contracts; project tests must exercise the actual production operations being changed.
+
+### 17.19 Python test and orchestration implementation
+
+- Use the existing runner/framework (e.g., Python standard-library `unittest` or an already adopted pytest configuration); use Python for protocol cases, fixture generation, orchestration, independent comparisons, release gates and data analysis. Do not add a framework dependency solely to gain parametrization. Give an executable runner a thin `main()` that parses options, invokes an explicit operation, reports outcomes and returns an accurate exit code.
+- For discoverable tests prefer focused `test_*` functions/methods with independently created fixture data. Use `TemporaryDirectory`, context managers, `addCleanup()`, framework fixtures or `try/finally` for resource lifetime. Use `setUp()` only for real recurring setup and deterministic isolation. Prefer concrete exception assertions over blanket `except Exception: pass`; only catch expected exceptions and distinguish timeout from ordinary nonzero exit.
+- Use `subprocess.run()` with an argument list, isolated environment where needed, timeout, and deliberate return-code/stdout/stderr assertions. For child lifecycle or bounded large-output tests use the appropriate streaming/process-group controls instead of accumulating unlimited output. A helper must not swallow failed exit status. Honor the runner's timeout and ensure spawned children are terminated/reaped by the owner.
+- Parameterize equivalent cases with meaningful IDs; prove each expected result independently. Verify error and output shapes together rather than matching an incidental stderr substring. Avoid depending on ambient HOME, working directory, network access, interactive input, or installed system tools beyond declared requirements.
+
+Example of deterministic case IDs, independent expected values and scoped file fixtures using the standard library. In an actual repository replace the illustrative file read with the project operation or protocol invocation.
+
+```python
+"""Verify exact binary input preservation."""
+
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+class TestBinaryInput(unittest.TestCase):
+    """Verify preservation of byte sequences including delimiters."""
+
+    def test_preserves_bytes(self) -> None:
+        """Read each case independently and preserve all payload bytes."""
+        cases = (
+            ("empty", b""),
+            ("embedded-nul", b"A\x00B"),
+            ("crlf", b"A\r\nB"),
+        )
+
+        for case_id, expected in cases:
+            with self.subTest(case=case_id), TemporaryDirectory() as directory:
+                path = Path(directory) / "input.bin"
+                path.write_bytes(expected)
+
+                actual = path.read_bytes()
+
+                self.assertEqual(actual, expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
+```
+
+Use framework discovery when appropriate; register the executable or discovery invocation in Meson and provide explicit source/build fixture paths. The entry point must not perform undeclared network fetches or turn failures into successful exit codes.
+
+### 17.20 Fixtures, reference data, and independent oracles
+
+- Separate source fixtures, authored expected data, deterministic fixture generators, temporary outputs and release evidence (§17.5). Name fixtures by format and behavior, e.g., `records-empty-key.bin`, `records-truncated-header.bin`, `expected-records.json`. Put fixtures specific to one case near its test only when organization improves; share a catalog when many tests use it. Do not create a directory per trivial fixture.
+- Record provenance, license/redistribution permission, generation recipe/tool version, meaningful parameters and expected result, and fixture hash for independently qualified data. Large fixtures MAY use the project's declared large-file storage; qualification MUST use actual bytes, not pointer metadata. Verify fixture identity and fail/explicitly report missing prerequisites. Build and test offline after prerequisites are supplied.
+- Avoid circular oracles: do not generate expected output with the same production implementation under test and then use that result as sole correctness proof. Prefer independently constructed small analytically known cases, specification-derived values, vetted independent implementation/tool outputs, or reviewed immutable reference artifacts. Document oracle limitations and disagreements instead of adjusting expected data merely to pass.
+- Compare full contract results: exact bytes and relevant dimensions/counts/status/metadata where exactness is required; for numerical results use justified absolute/relative/ULP or domain-specific tolerances, finite-value and exceptional-value checks. A digest is appropriate for exact large data if the complete expected result identity is recorded; a few sample points cannot prove full equivalence. Do not widen tolerance to conceal a regression. Check complete response framing and reject trailing/truncated data if contract requires it.
+- Negative fixtures should isolate the intended invalid condition; if multiple violations exist, assert only the failure classification promised by the contract. Verify no partial externally visible result, no unintended fallback and safe cleanup. Include mutation cases derived independently from valid fixtures.
+- Fixture updates must be a reviewed change of input/expectation, with provenance and reason. Never rewrite canonical expected data during normal test execution. Avoid mutable shared fixtures, write into per-case temporary output directories, and remove generated outputs on cleanup unless explicitly retaining diagnostics.
+
+### 17.21 Async, cancellation, concurrency and GUI test design
+
+- Define the expected asynchronous sequence and terminal state. Start the operation, wait via a real completion signal/callback/source/main loop under the intended context, and use a finite watchdog for failure diagnosis. Connect observers before starting an operation that might complete synchronously. Make waiting robust to completion before loop entry. Do not use arbitrary sleeps as correctness synchronization. Where polling is unavoidable, poll a documented observable with a monotonic deadline and record why.
+- Test already-cancelled, in-flight cancellation, cancellation after completion where relevant, deadline, and competing causes under their documented precedence; arrange deterministic gates/barriers or controllable test inputs instead of hoping a scheduler creates a race. Stress testing may supplement, not replace, deterministic coverage of the boundary conditions. Confirm exactly one completion/terminal publication, correct context and error code; cancellation alone does not prove work stopped.
+- For supersession, arrange multiple request identities and explicitly deliver a stale earlier completion after the current request. Assert current state, published result, progress/error notifications and resource release. Test independent instances and repeated lifecycle operations. Verify disposal while supported async work is pending, disconnection and absence of late access. Test supported non-default main context explicitly; a default-context pass alone cannot establish that guarantee.
+- Exercise shared budget/admission with concurrent requests, rejected request, release slot/bytes after each failure/cancellation, and subsequent successful admission. Use observable counters or scoped private test instrumentation when necessary. For deterministic fault injection use narrow private seams, test-only builds or controllable stubs; never add production environment switches or public mutable hooks that weaken security purely for tests.
+- GUI tests MUST assert actual mapped geometry and observable GTK behavior using §17.13. Use real event-driven widget/window lifecycle; compare state after relevant allocation/frame/readiness events rather than arbitrary sleep. Exercise distinct supported display backends when appropriate (e.g., real X11 and Wayland sessions under suitable test infrastructure). Do not equate a headless fallback or mocked display with native backend qualification. Test coherent property notifications, reentrant observers, input/action behavior and teardown where relevant. Use programmatic geometry/state assertions rather than brittle pixel screenshots unless the rendered pixels are the contract.
+- For async test cleanup, remove watchdog sources, disconnect handlers, cancel owned operations, finish/reap subprocesses and tear down windows/objects in correct context order. Record the failing stage if watchdog fires. Do not leave the main loop running or leak pending callbacks into the next case. Respect §5.4.6–§5.4.7.
+
+### 17.22 Integration, worker, security and installed-package tests
+
+- Test real executable/protocol boundaries when present: version/magic, lengths, status codes, valid and malformed requests, unknown values, short reads/writes, partial or oversized replies, premature EOF, child exit, timeout/cancellation and cleanup. Validate full response payload and relevant metadata against an independent expected result; verify no trailing output or partial publication when prohibited. Verify that unsupported inputs are distinguished from recognized-invalid inputs when the API does so.
+- Separate protocol stubs from real-worker tests: a stub may inject otherwise difficult failures, but genuine supported operations must run against the actual worker/backend. Exercise actual process isolation, permissions, environment, dependency discovery and resource limits under the supported deployment where those are security requirements. Never claim sandbox assurance from a mocked worker or untested flags alone.
+- Apply targeted sanitizers and fuzzing for untrusted parsers or memory-critical changes where supported by toolchain. Use constrained input/work/time budgets, corpus provenance and deterministic regression fixtures from discovered failures. Fail on relevant sanitizer diagnostics, not just exit code. Document unavailable/unsupported configurations. Do not ship fault injection or relaxation of isolation in release builds.
+- Installed API tests must compile/link and execute outside the source/build tree using the installed headers, pkg-config, GIR/VAPI or actual supported consumer interface. Ensure no accidental build-tree rpath, environment leakage or undeclared dependencies. Test real packaged executable/worker/resource lookup, optional feature expectations, and permissions. If a packaging runner expects direct execution, verify shebang and executable mode in Git/source archive/installed artifact. See §10.4.
+- Use distinct build/install directories and clean package environment. Preserve package and installation tests in release scenarios, not only source-tree tests. Record relevant environment/version and exact command, actual pass/failure/skip, and required permissions. Never silently replace an installed consumer test with an in-tree example.
+
+### 17.23 Meson registration, runner isolation and qualification
+
+- Register the real test command via Meson `test()` with stable human-readable name, suite, explicit fixture/build target arguments, dependencies, appropriate timeout and deliberate environment. Use `benchmark()` or an explicitly identified performance suite for measurements. Keep common fixture generation dependencies at the correct shared build scope (§9.7). Do not rely on a test being executed before another.
+- Prefer one native executable per cohesive behavior group when useful; register separately if suites, environments/dependencies, timeout or qualification status differ. A registration is not necessarily one individual case; when mandatory individual cases must run, assert their actual inventory/results as well.
+- Illustrative Meson fragment assuming the project has a GLib dependency variable and the example native test file:
+
+```meson
+key_file_test = executable(
+  'test-key-file',
+  'test-key-file.c',
+  dependencies: glib_dep,
+)
+
+test(
+  'Key file validation',
+  key_file_test,
+  suite: 'unit',
+  timeout: 30,
+)
+```
+
+  Use the actual project's formatting and existing timeout policy; do not mechanically set every test to 30 seconds. Use intentional `is_parallel: false` only for a documented shared resource that cannot reasonably be isolated. No global serialization to hide races.
+
+- Run with clean independent temporary paths; explicitly pass fixture and executable paths using Meson source/build objects as appropriate. A common isolation runner MAY set test HOME/cache/config/runtime directories, locale, timezone and controlled environment in scoped child execution; do not alter the developer's global session. Make runner diagnostics show the actual failing command/stage. Avoid a new runner if framework/Meson options suffice.
+- The release qualification gate MUST enumerate exact mandatory test identifiers and require actual passing results, appropriate feature/dependency profiles and required fixture availability. Missing registration, duplicate/ambiguous identity, failed test, timeout, unexpected skip, or missing result are not passing qualification. Treat expected failures and explicitly permitted optional skips according to a documented policy; never classify them as executed passes. Distinguish local reduced smoke runs from release-required suites/backends/environment.
+- Preserve machine-readable registration and result inventories, raw logs and case counts, selected suites/options and build/commit identity. A run that executes zero tests or filters away required cases cannot pass the full gate. Reruns may diagnose flakes but do not erase prior failures; record them and resolve or explicitly document the blocker. Do not claim complete qualification from a partial test run.
+
+### 17.24 Performance, memory and resource regression tests
+
+Performance tests must establish both unchanged required behavior and measured cost for the actual workload. A single stopwatch run, best-of-only observation or a faster incorrect result is not proof.
+
+1. **Define workload and acceptance before measuring:** exact input/fixture identity, sizes, format/options, operation scope, output/metadata invariants, target metric (latency, throughput, allocation count, peak memory, dropped work, etc.) and relevant control workloads. Identify baseline and candidate commits/binaries, dependencies/toolchain/compiler flags, hardware, environment and execution method.
+2. **Verify correctness first and during evidence collection:** independently compare results with exact or justified tolerance semantics. Reject output mismatch, malformed trace, timed-out/failed run, partial measurement or unexpected fallback rather than silently omitting the sample. Measure equivalent work and identical contractual output.
+3. **Control variation:** use the same machine/toolchain/dependencies and comparable load/cache policy. Define warm-up, cold vs warm conditions, repeats, execution order, and sample inclusion criteria. Alternate or balance baseline/candidate ordering when practical; use fresh isolated paths where required, no leftover cached candidate artifact. Do not tune conditions to favor one implementation.
+4. **Measure the right boundary:** monotonic wall time, appropriate CPU metrics, allocations and memory in the process doing the work. For subprocess work, measure child/worker peak resident memory or a documented aggregate process-tree metric; parent-only RSS is not a child-memory measurement. Distinguish retained cache, peak transient, shared and per-request memory. For sequence/GUI latency use real frame/readiness/presentation events and clearly defined timestamps, not timer polling as a substitute.
+5. **Report complete evidence:** raw samples with units, repeat count, median and relevant dispersion/range/tail statistics; define percentile calculation and avoid presenting unstable tail estimates as strong evidence from tiny samples. Report baseline/candidate values, absolute/relative changes and control workloads, including negative results. Use meaningful tolerance/acceptance criteria tied to variance; don't impose fragile millisecond unit-test thresholds on shared CI unless justified.
+6. **Retain reproducibility:** machine-readable measurements and summary linked to fixture hashes, binary/build/commit identity, command/options, environment and oracle outcomes. A candidate run alone is not a matched comparison. Where exact prior binary or fixture is unavailable, state limitation and avoid unsupported regression claims.
+7. **Check resource safety:** include boundary cases, peak/transient memory and cancellation/failure cleanup as relevant. A speed gain that exceeds the admission budget or breaks correctness is a failure. Profile first; optimize only evidenced hot spots. Avoid general-purpose benchmarking frameworks for a small existing measurement script with adequate evidence.
+
+Performance qualification is separate from ordinary deterministic correctness gates when environment variance warrants it. Preserve fast controls for basic invariants in unit/integration tests. Release-required performance work must satisfy its own documented evidence contract or be explicitly reported incomplete; do not treat a missing workload as a pass.
+
+### 17.25 Test design and review closure
+
+For each meaningful change, reviewers and Codex MUST record what the tests actually demonstrate, not merely a test count:
+
+- [ ] Behavior/contract, correct test layer, meaningful case names, independent expected result and relevant normal/negative/boundary cases.
+- [ ] Clear setup/action/assertion/cleanup, scoped data, no order dependence, deterministic registration, meaningful failure diagnostics, correct declaration documentation.
+- [ ] Ownership, resource admission, error classification, cancellation/timeout, stale completion, notification and teardown cases where applicable.
+- [ ] Real native/backend/worker/installed boundaries tested when the claim depends on them; test doubles restricted to specific controlled failures.
+- [ ] Fixture provenance/availability and complete output comparison; exact test and qualification inventory, passes/failures/skips explicitly accounted for.
+- [ ] Matched performance evidence and controls for changed hot paths, with scope and limitations disclosed.
+- [ ] No unrelated test rewrites, weakening of assertions, broadened tolerances, accidental suite omissions or speculative test infrastructure.
+
+Adopt these rules incrementally. Preserve existing reliable tests, public identifiers and release gates; fill a demonstrated coverage/design gap in a bounded patch. No additional frameworks, private accessors, mock abstractions or duplicated tests simply to conform to a textbook structure.
 
 ---
 
@@ -1911,10 +2520,10 @@ These are examples: source globs may omit nested files, warning policy may requi
 - [ ] Extended and hardware-only checks are explicitly recorded as run, skipped, or unavailable.
 - [ ] The change report lists functional changes separately from formatting-only changes.
 
-### 19.4 GoF architecture and Vala type-inference acceptance
+### 19.4 Design-pattern architecture and Vala type-inference acceptance
 
-- [ ] Applicable GoF patterns have an identifiable problem, correct participant roles, dependency direction, ownership contract and meaningful names (§2.5, §3.5).
-- [ ] Inapplicable GoF patterns were **not** introduced merely to satisfy a catalog; false pattern labels were corrected or documented as pattern-like idioms.
+- [ ] Applicable design patterns have an identifiable problem, correct participant roles, dependency direction, ownership contract and meaningful names (§2.5, §3.5).
+- [ ] Inapplicable design patterns were **not** introduced merely to satisfy a catalog; false pattern labels were corrected or documented as pattern-like idioms.
 - [ ] Public API and serialized identifiers remain stable; implementation names do not leak across unrelated modules.
 - [ ] Backend-specific behavior is encapsulated behind an appropriate private capability/strategy/adapter boundary where extensibility genuinely requires it; a simpler fixed selection is permitted when justified.
 - [ ] Composition, interface substitution, lifecycle and signal disconnection rules are followed; no unnecessary class hierarchies, Manager classes, or global service locators appeared.
@@ -1932,6 +2541,14 @@ These are examples: source globs may omit nested files, warning policy may requi
 - [ ] Documentation-coverage tooling identifies missing declarations and exemptions without mistaking filler comments for valid documentation.
 - [ ] Changes to documentation have not altered executable behavior, ABI, GIR/VAPI, protocol fields, dependencies, concurrency, packaging or benchmark-sensitive operations.
 - [ ] Compiler/documentation toolchain checks and existing tests are reported as **passed**, **failed** or **not run**, never inferred from source inspection.
+
+### 19.6 Detailed pattern, GLib and test design verification
+
+- [ ] Each applicable significant pattern satisfies the individual §3.5.8 profile; alternatives, names, dependencies, ownership, failure semantics and targeted evidence are documented without speculative abstractions.
+- [ ] GLib-facing code uses suitable existing facilities, correct allocation/transfer families and bounded admission; no gratuitous dependency, incompatible type conversion or unmeasured hot-loop wrappers (§5.4).
+- [ ] GObject lifecycle, async result/cancel semantics, notification, context affinity, resource cleanup and native interop were reviewed where relevant; exceptions to framework defaults are explicit and tested.
+- [ ] Test implementation meets the applicable structure, naming, fixture, independent oracle and lifecycle rules; required registration and actual outcomes were verified (§17.16–§17.25).
+- [ ] Real packaging modes, installed interfaces and applicable release/performance qualification were verified or explicitly reported unavailable (§10.4, §17.22–§17.24).
 
 ---
 
@@ -1959,7 +2576,7 @@ A project MAY maintain a short `docs/standards-exceptions.md` listing intentiona
 
 Codex tasks SHOULD target one pass or bounded subsystem at a time rather than asking for a single massive unreviewable rewrite.
 
-### GoF/`var` adoption rule for mature repositories
+### Design-pattern/`var` adoption rule for mature repositories
 
 A request for strict pattern adherence or preferred `var` style MUST start with an **inventory**, not a mass rewrite. Identify true pattern instances and missing variation boundaries; mark patterns without an applicable force as **non-applicable**. Refactor only a bounded, evidenced mismatch, preserving released APIs and hot-path behavior. Standardize inferred local declarations with a language-aware conversion review, leaving explicit types where required by §7.5. If equivalent behavior and resource use cannot be proved, retain the current design as a documented bounded exception and complete the release; do not reopen the same hypothetical issue in every audit.
 
@@ -1976,12 +2593,20 @@ These standards are Majoris project policy informed by, but not identical to, up
 - **Vala variable declarations and inferred local types:** https://gnome.pages.gitlab.gnome.org/vala/manual/statements.html
 - **Vala compiler style guidance (`var` commonly used):** https://docs.vala.dev/guides/compiler-guide/02-00-environment-setup.html
 - **Vala memory ownership (`owned`/`unowned`/`weak`):** https://docs.vala.dev/guides/memory-management.html
-- **Gang of Four source:** Erich Gamma, Richard Helm, Ralph Johnson, and John Vlissides, *Design Patterns: Elements of Reusable Object-Oriented Software* (Addison-Wesley, 1994). The 23-pattern vocabulary is a reference catalog, not a list of mandatory implementations.
 - **Python PEP 8:** https://peps.python.org/pep-0008/
 - **Ruff configuration:** https://docs.astral.sh/ruff/configuration/
 - **Clang-format options:** https://clang.llvm.org/docs/ClangFormatStyleOptions.html
 - **Meson built-in options:** https://mesonbuild.com/Builtin-options.html
 - **Meson feature options:** https://mesonbuild.com/Build-options.html
 - **Debian Policy — shared libraries:** https://www.debian.org/doc/debian-policy/ch-sharedlibs.html
+
+- **GLib memory allocation and ownership:** https://docs.gtk.org/glib/memory.html
+- **GLib API reference and main-context dispatch:** https://docs.gtk.org/glib/ and https://docs.gtk.org/glib/method.MainContext.invoke.html
+- **GObject API reference and property notification:** https://docs.gtk.org/gobject/ and https://docs.gtk.org/gobject/vfunc.Object.notify.html
+- **GIO API reference and task creation:** https://docs.gtk.org/gio/ and https://docs.gtk.org/gio/ctor.Task.new.html
+- **GIO cancellation connection/disconnection:** https://docs.gtk.org/gio/method.Cancellable.connect.html and https://docs.gtk.org/gio/method.Cancellable.disconnect.html
+- **GIO subprocess termination:** https://docs.gtk.org/gio/method.Subprocess.force_exit.html
+- **GLib testing registration and subprocess traps:** https://docs.gtk.org/glib/func.test_add_func.html and https://docs.gtk.org/glib/func.test_trap_subprocess.html
+- **Meson unit tests:** https://mesonbuild.com/Unit-tests.html
 
 **Maintenance policy:** Review this standard when adopting a new toolchain, new GTK/GNOME generation, new Debian base, new public ABI, or another major repository architecture. Update the version and summarize policy changes; do not silently rewrite the standard while code tasks are in progress.

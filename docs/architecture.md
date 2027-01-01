@@ -266,7 +266,10 @@ is forcibly stopped and reaped on cancellation or transport failure. The deadlin
 only cancels the still-current, uncancelled request. A caller cancellation and
 deadline preserve the first recorded cause, even while cleanup is pending.
 The public load and selection methods use a private C bridge to create GLib
-tasks with automatic finish-time cancellation disabled. Vala owns the request
+tasks with automatic finish-time cancellation disabled. Each task carries the
+originating public async function as its source tag. Finish methods check both
+the source widget and the operation tag before consuming a result.
+Vala owns the request
 processing and explicit classification, including notification reentrancy.
 A caller's
 custom input stream must honor GIO cancellation. File streams opened by the

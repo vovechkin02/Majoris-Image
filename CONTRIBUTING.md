@@ -1,6 +1,6 @@
 # Contributing
 
-Apply the supplied [Majoris Cross-Project Engineering Standards v1.8](docs/engineering-standards.md)
+Apply the supplied [Majoris Engineering Standards v1.9](docs/engineering-standards.md)
 to all original code, build tooling, tests and documentation. The project is a
 clean-slate implementation; no previous image-viewer implementation or API is
 an input to this repository.

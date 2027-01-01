@@ -392,7 +392,7 @@ See [testing](docs/TESTING.md) for fixture and hardware requirements and
 ## Documentation and contribution
 
 Follow [CONTRIBUTING.md](CONTRIBUTING.md) and the supplied
-[Engineering Standards v1.8](docs/engineering-standards.md). See the
+[Engineering Standards v1.9](docs/engineering-standards.md). See the
 [implementation roadmap](docs/roadmap.md) for the ordered milestones.
 
 ## License

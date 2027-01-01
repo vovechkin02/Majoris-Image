@@ -1,8 +1,10 @@
-#include <assert.h>
+#include "tone-map.h"
+
+#include <glib.h>
+
 #include <float.h>
 #include <math.h>
 #include <string.h>
-#include "tone-map.h"
 
 /** Simulates a cancelled request without a GTK or GIO dependency. */
 static int
@@ -13,8 +15,9 @@ cancelled(void *data)
 
 /** Verifies strip boundaries preserve the full-image shoulder, precision and alpha. */
 static void
-verify_strips(void)
+test_strips(void)
 {
+    gboolean success;
     enum { WIDTH = 3, HEIGHT = 5, STRIDE = 16 };
     float pixels[HEIGHT * STRIDE] = {0};
     uint16_t contiguous[WIDTH * HEIGHT * 4];
@@ -31,31 +34,37 @@ verify_strips(void)
     pixels[(HEIGHT - 1) * STRIDE] = 6;
     pixels[0] = 100;
     pixels[3] = 0;
-    assert(image_tone_map_sdr(pixels, STRIDE, WIDTH, HEIGHT, 8,
-        contiguous, NULL, NULL));
+    success = image_tone_map_sdr(pixels, STRIDE, WIDTH, HEIGHT, 8,
+        contiguous, NULL, NULL);
+    g_assert_true(success);
     double peak = 1.0;
     for (unsigned int y = 0; y < HEIGHT; y += 2) {
         unsigned int rows = HEIGHT - y < 2 ? HEIGHT - y : 2;
-        assert(image_tone_map_measure(pixels + y * STRIDE, STRIDE, WIDTH, rows,
-            &peak, NULL, NULL));
+        success = image_tone_map_measure(pixels + y * STRIDE, STRIDE, WIDTH, rows,
+            &peak, NULL, NULL);
+        g_assert_true(success);
     }
-    assert(peak == 6);
+    g_assert_cmpfloat(peak, ==, 6);
     for (unsigned int y = 0; y < HEIGHT; y += 2) {
         unsigned int rows = HEIGHT - y < 2 ? HEIGHT - y : 2;
-        assert(image_tone_map_apply(pixels + y * STRIDE, STRIDE, WIDTH, rows,
-            peak, 8, strips + y * WIDTH * 4, NULL, NULL));
+        success = image_tone_map_apply(pixels + y * STRIDE, STRIDE, WIDTH, rows,
+            peak, 8, strips + y * WIDTH * 4, NULL, NULL);
+        g_assert_true(success);
     }
-    assert(memcmp(contiguous, strips, sizeof strips) == 0);
+    g_assert_cmpmem(contiguous, sizeof contiguous, strips, sizeof strips);
     int stop = 1;
-    assert(!image_tone_map_measure(pixels, STRIDE, WIDTH, 2, &peak, cancelled, &stop));
-    assert(!image_tone_map_apply(pixels, STRIDE, WIDTH, 2, peak, 8, strips,
-        cancelled, &stop));
+    success = image_tone_map_measure(pixels, STRIDE, WIDTH, 2, &peak, cancelled, &stop);
+    g_assert_false(success);
+    success = image_tone_map_apply(pixels, STRIDE, WIDTH, 2, peak, 8, strips,
+        cancelled, &stop);
+    g_assert_false(success);
     pixels[(HEIGHT - 1) * STRIDE + 1] = INFINITY;
-    assert(!image_tone_map_measure(pixels + (HEIGHT - 1) * STRIDE, STRIDE, WIDTH, 1,
-        &peak, NULL, NULL));
+    success = image_tone_map_measure(pixels + (HEIGHT - 1) * STRIDE, STRIDE, WIDTH, 1,
+        &peak, NULL, NULL);
+    g_assert_false(success);
 }
 
-/** Reference sRGB encoder from the pre-optimisation numerical contract. */
+/** Reference sRGB encoder from the pre-optimization numerical contract. */
 static uint16_t
 reference_encode(double value)
 {
@@ -110,6 +119,7 @@ static void
 verify_reference_rows(const float *pixels, uint32_t width, uint32_t height,
     size_t stride, double hint, uint16_t *output)
 {
+    gboolean success;
     double expected_peak = 1;
     for (uint32_t y = 0; y < height; y++) {
         for (uint32_t x = 0; x < width; x++) {
@@ -120,22 +130,25 @@ verify_reference_rows(const float *pixels, uint32_t width, uint32_t height,
         }
     }
     double peak = 1;
-    assert(image_tone_map_measure(pixels, stride, width, height, &peak, NULL, NULL));
-    assert(peak == expected_peak);
-    assert(image_tone_map_apply(pixels, stride, width, height, peak, hint,
-        output, NULL, NULL));
+    success = image_tone_map_measure(pixels, stride, width, height, &peak, NULL, NULL);
+    g_assert_true(success);
+    g_assert_cmpfloat(peak, ==, expected_peak);
+    success = image_tone_map_apply(pixels, stride, width, height, peak, hint,
+        output, NULL, NULL);
+    g_assert_true(success);
     for (uint32_t y = 0; y < height; y++) {
         for (uint32_t x = 0; x < width; x++) {
             uint16_t expected[4];
             reference_pixel(pixels + (size_t)y * stride + x * 4, expected_peak, hint, expected);
-            assert(memcmp(output + ((size_t)y * width + x) * 4, expected, sizeof expected) == 0);
+            g_assert_cmpmem(output + ((size_t)y * width + x) * 4, sizeof expected,
+                            expected, sizeof expected);
         }
     }
 }
 
-/** Tests finite random bit patterns, ordinary colours, hidden highlights and rounding edges. */
+/** Tests finite random bit patterns, ordinary colors, hidden highlights and rounding edges. */
 static void
-verify_exact_output(void)
+test_exact_output(void)
 {
     enum { WIDTH = 257, HEIGHT = 17, STRIDE = WIDTH * 4 + 4 };
     float pixels[HEIGHT * STRIDE];
@@ -209,8 +222,9 @@ cancel_after_row(void *data)
 
 /** Verifies rejected samples, transactional peak and untouched output after cancellation. */
 static void
-verify_validation(void)
+test_validation(void)
 {
+    gboolean success;
     float pixels[] = {2, 1, 0, 1, 4, 0, 1, 0};
     uint16_t output[8] = {0};
     for (unsigned int c = 0; c < 4; c++) {
@@ -219,8 +233,9 @@ verify_validation(void)
             float previous = pixels[4 + c];
             pixels[4 + c] = invalid[i];
             double peak = 1;
-            assert(!image_tone_map_measure(pixels, 4, 1, 2, &peak, NULL, NULL));
-            assert(peak == 1);
+            success = image_tone_map_measure(pixels, 4, 1, 2, &peak, NULL, NULL);
+            g_assert_false(success);
+            g_assert_cmpfloat(peak, ==, 1);
             pixels[4 + c] = previous;
         }
     }
@@ -228,61 +243,95 @@ verify_validation(void)
     for (unsigned int i = 0; i < 2; i++) {
         pixels[7] = bad_alpha[i];
         double peak = 1;
-        assert(!image_tone_map_sdr(pixels, 4, 1, 2, 0, output, NULL, NULL));
-        assert(!image_tone_map_measure(pixels, 4, 1, 2, &peak, NULL, NULL));
-        assert(peak == 1);
+        success = image_tone_map_sdr(pixels, 4, 1, 2, 0, output, NULL, NULL);
+        g_assert_false(success);
+        success = image_tone_map_measure(pixels, 4, 1, 2, &peak, NULL, NULL);
+        g_assert_false(success);
+        g_assert_cmpfloat(peak, ==, 1);
     }
     pixels[7] = 0;
     double peak = 1;
     unsigned int calls = 0;
-    assert(!image_tone_map_measure(pixels, 4, 1, 2, &peak, cancel_after_row, &calls));
-    assert(calls == 2 && peak == 1);
-    assert(image_tone_map_measure(pixels, 4, 1, 2, &peak, NULL, NULL));
-    assert(peak == 2);
+    success = image_tone_map_measure(pixels, 4, 1, 2, &peak, cancel_after_row, &calls);
+    g_assert_false(success);
+    g_assert_true(calls == 2 && peak == 1);
+    success = image_tone_map_measure(pixels, 4, 1, 2, &peak, NULL, NULL);
+    g_assert_true(success);
+    g_assert_cmpfloat(peak, ==, 2);
     calls = 0;
     memset(output, 0xa5, sizeof output);
-    assert(!image_tone_map_apply(pixels, 4, 1, 2, peak, 0, output, cancel_after_row, &calls));
-    assert(calls == 2);
+    success = image_tone_map_apply(pixels, 4, 1, 2, peak, 0, output, cancel_after_row, &calls);
+    g_assert_false(success);
+    g_assert_cmpuint(calls, ==, 2);
     for (unsigned int c = 4; c < 8; c++) {
-        assert(output[c] == 0xa5a5);
+        g_assert_cmpuint(output[c], ==, 0xa5a5);
     }
 }
 
 /** Exercises the bounded SDR fallback independently of GTK or a monitor. */
-int
-main(void)
+static void
+test_sdr_output(void)
 {
-    verify_strips();
-    verify_exact_output();
-    verify_validation();
+    gboolean success;
     float pixels[] = {0.25f, 0.25f, 0.25f, 0.5f, 1, 1, 1, 1, 2, 2, 2, 1, 4, 4, 4, 1};
     uint16_t output[16];
-    assert(image_tone_map_sdr(pixels, 16, 4, 1, 4, output, NULL, NULL));
-    assert(output[0] < output[4] && output[4] < output[8] && output[8] < output[12]);
-    assert(output[3] == 32768 && output[7] == 65535);
-    assert(image_tone_map_sdr(pixels, 16, 1, 1, 10, output, NULL, NULL));
-    assert(output[0] == 35199 || output[0] == 35200);
+    success = image_tone_map_sdr(pixels, 16, 4, 1, 4, output, NULL, NULL);
+    g_assert_true(success);
+    g_assert_true(output[0] < output[4] && output[4] < output[8] && output[8] < output[12]);
+    g_assert_true(output[3] == 32768 && output[7] == 65535);
+    success = image_tone_map_sdr(pixels, 16, 1, 1, 10, output, NULL, NULL);
+    g_assert_true(success);
+    g_assert_true(output[0] == 35199 || output[0] == 35200);
     // A wide-gamut red with a negative green must compress toward neutral, not clip independently.
     const float wide[] = {0.9f, -0.1f, 0.5f, 0.25f};
-    assert(image_tone_map_sdr(wide, 4, 1, 1, 0, output, NULL, NULL));
-    assert(output[0] < 62000 && output[1] == 0 && output[2] > 0 && output[3] == 16384);
+    success = image_tone_map_sdr(wide, 4, 1, 1, 0, output, NULL, NULL);
+    g_assert_true(success);
+    g_assert_true(output[0] < 62000 && output[1] == 0 && output[2] > 0 && output[3] == 16384);
     const float sdr[] = {0.25f, 0.5f, 0.75f, 1};
-    assert(image_tone_map_sdr(sdr, 4, 1, 1, 10, output, NULL, NULL));
-    assert(output[0] == 35199 || output[0] == 35200);
-    assert(output[1] == 48192 && output[2] == 57725 && output[3] == 65535);
+    success = image_tone_map_sdr(sdr, 4, 1, 1, 10, output, NULL, NULL);
+    g_assert_true(success);
+    g_assert_true(output[0] == 35199 || output[0] == 35200);
+    g_assert_true(output[1] == 48192 && output[2] == 57725 && output[3] == 65535);
     int stop = 1;
-    assert(!image_tone_map_sdr(sdr, 4, 1, 1, 10, output, cancelled, &stop));
+    success = image_tone_map_sdr(sdr, 4, 1, 1, 10, output, cancelled, &stop);
+    g_assert_false(success);
     pixels[0] = NAN;
-    assert(!image_tone_map_sdr(pixels, 16, 4, 1, 4, output, NULL, NULL));
+    success = image_tone_map_sdr(pixels, 16, 4, 1, 4, output, NULL, NULL);
+    g_assert_false(success);
     pixels[0] = 0;
     pixels[3] = 2;
-    assert(!image_tone_map_sdr(pixels, 16, 4, 1, 4, output, NULL, NULL));
-    // Unknown, HDR, and SDR reports may arrive successively on the same surface.
-    assert(!image_output_has_hdr(0, 0, 0, 0));
-    assert(image_output_has_hdr(1, 0, 203, 1000));
-    assert(!image_output_has_hdr(1, 0, 203, 203));
-    assert(!image_output_has_hdr(1, 0, 203, 0));
-    assert(!image_output_has_hdr(1, 1, 203, 1000));
-    assert(!image_output_has_hdr(0, 0, 203, 1000));
-    return 0;
+    success = image_tone_map_sdr(pixels, 16, 4, 1, 4, output, NULL, NULL);
+    g_assert_false(success);
+}
+
+/** Only explicit HDR feedback with positive headroom enables HDR output. */
+static void
+test_hdr_feedback(void)
+{
+    gboolean success;
+    success = image_output_has_hdr(0, 0, 0, 0);
+    g_assert_false(success);
+    success = image_output_has_hdr(1, 0, 203, 1000);
+    g_assert_true(success);
+    success = image_output_has_hdr(1, 0, 203, 203);
+    g_assert_false(success);
+    success = image_output_has_hdr(1, 0, 203, 0);
+    g_assert_false(success);
+    success = image_output_has_hdr(1, 1, 203, 1000);
+    g_assert_false(success);
+    success = image_output_has_hdr(0, 0, 203, 1000);
+    g_assert_false(success);
+}
+
+/** Registers the numerical and output-selection contracts for release builds. */
+int
+main(int argc, char **argv)
+{
+    g_test_init(&argc, &argv, NULL);
+    g_test_add_func("/tone-map/strips/whole-image-peak", test_strips);
+    g_test_add_func("/tone-map/output/scalar-reference", test_exact_output);
+    g_test_add_func("/tone-map/validation/samples-and-cancellation", test_validation);
+    g_test_add_func("/tone-map/output/sdr", test_sdr_output);
+    g_test_add_func("/tone-map/output/hdr-feedback", test_hdr_feedback);
+    return g_test_run();
 }

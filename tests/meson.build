@@ -74,6 +74,12 @@ input_memory_test = executable('test-input-memory', 'unit/test-input-memory.c',
   c_args: ['-DIMAGEVIEW_TEST'])
 test('Host encoded input allocation and ownership', python,
   args: isolated_runner + [input_memory_test], suite: 'unit', timeout: 75)
+request_task_test = executable('test-request-task', 'unit/test-request-task.c',
+  '../src/gtk/request-task.c',
+  include_directories: include_directories('../src/gtk'),
+  dependencies: [glib_dep, gobject_dep, gio_dep])
+test('ImageView async result identity', python,
+  args: isolated_runner + [request_task_test], suite: 'unit', timeout: 75)
 test('Standard raster decoder pixels and rejection', python,
   args: isolated_runner + [python.full_path()] + files('unit/test_decode_worker.py') +
     [decode_worker, fixture_root], suite: 'unit', timeout: 75)
@@ -157,7 +163,7 @@ test('Source color and gain map fidelity', python,
   env: ['MAJORIS_IMAGE_TEST_WORKER=' + decode_worker.full_path()],
   suite: 'unit', timeout: 180)
 tone_test = executable('test-tone-map', 'unit/test-tone-map.c', '../src/gtk/tone-map.c',
-  include_directories: include_directories('../src/gtk'), dependencies: math_dep)
+  include_directories: include_directories('../src/gtk'), dependencies: [glib_dep, math_dep])
 test('SDR fallback numerical fidelity', python,
   args: isolated_runner + [tone_test], suite: 'unit', timeout: 75)
 

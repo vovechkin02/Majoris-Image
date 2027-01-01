@@ -31,6 +31,7 @@ REQUIRED_TESTS = (
     "EXIF orientation pixel fidelity",
     "Bounded encoded input allocation",
     "Host encoded input allocation and ownership",
+    "ImageView async result identity",
     "Standard raster decoder pixels and rejection",
     "HDR and modern decoder pixels and rejection",
     "Legacy bitmap decoder pixels and rejection",

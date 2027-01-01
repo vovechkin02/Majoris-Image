@@ -1,3 +1,56 @@
+# GLib Priority 1 qualification — 0.1.39
+
+Implementation `089d44910429ccf1a66595e769768df00d29c160` integrates the GLib Priority 1 archive
+on base `650efe4`. All 789 archive files passed CRC verification and
+matched the working tree after accounting for line endings and hydrated
+Git LFS assets. Archive SHA-256 is
+`7d9fbbab562e606a30a028c06828f90c9ce0c4f085d962e79efc53b6981b5220`.
+Engineering Standards v1.9 replaces the current standard and removes
+the obsolete pattern attribution. Both directly executed Debian
+packaging files have Git mode `100755`.
+
+The native builds used Debian 13.5 amd64 under WSL2 6.18.58.1, GCC
+14.2.0, Vala 0.56.18, Meson 1.7.0, Ninja 1.12.1, GLib 2.84.4 and
+GTK 4.18.6. The established codec SDKs and Bubblewrap namespaces were
+available. The release and NDEBUG builds introduced no new compiler
+diagnostics. Declaration documentation passed 1,425/1,425. Documentation
+regressions passed 8/8, qualification tooling 23/23 and fixture
+infrastructure 25/25.
+
+All 30 mandatory tests passed on Xvfb and WSLg Wayland. Both release
+builds passed five tone-mapping, four input-memory and one headless
+request-identity GLib cases. The request test checked all 12 mismatched
+async finish combinations and verified that late cancellation leaves
+recorded success and timeout results intact. The NDEBUG mutation runs
+detected missing tag validation, an incorrect tag, automatic GTask
+cancellation, and acceptance of zero HDR headroom. The restored focused
+tests passed in the disposable tree.
+
+Existing worker resource, sequence performance evidence and maximum
+rendering controls passed. The release worker and production tone-map
+object matched the preceding qualified build byte for byte. The only
+production C change tags and validates the existing public tasks, and
+the worker build explicitly lists GObject. The public header, VAPI,
+GIR and typelib matched the previous release build. The library retained
+44 exported symbols and SONAME `libmajoris-image.so.0`.
+
+Foundation passed. Strict passed on Xvfb and Wayland using the established
+fixture Python environment, with 119 fixtures across 37 format families,
+138 independent comparisons and 138 staged-install presentations on each
+backend. Installed C, Vala and PyGObject consumers, sandbox operation and
+maximum raster and HDR controls passed.
+
+Debian binary packaging passed all 30 mandatory package-build tests.
+The resulting runtime, development and GIR packages passed installed-only
+foundation, installed-only strict and the machine-isolated
+`installed-api` autopkgtest in Debian 13 QEMU with working Bubblewrap
+namespaces. The packages retain the expected API files, runtime
+dependencies and private worker in `/usr/libexec`. Build, test,
+mutation, performance and package evidence is retained in
+`build-glib-priority1-evidence/`.
+
+Physical HDR scanout remains unverified.
+
 # PSD/PSB native qualification closure — 0.1.39
 
 Candidate `8045efaabc2bb9602f31a7c6364e9d05551d7c97` was committed

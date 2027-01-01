@@ -5,14 +5,12 @@ viewing scope, not work from another image project.
 
 ## Current status — 0.1.39
 
-The latest native software qualification covers PSD/PSB Priority 1
-closure at implementation `8045efaabc2bb9602f31a7c6364e9d05551d7c97`.
-The merged-alpha CPU regression recovered in both native runs against
-each baseline, and the opaque RGB8 improvement was preserved. All 29
-mandatory tests passed on Xvfb and Wayland, along with foundation, strict,
-Debian package, installed-only and machine-isolated installed API gates.
-The coverage includes all 37 required format families within their
-documented representation boundaries. [Qualification record](qualification.md)
+The latest native software qualification covers GLib Priority 1 at
+implementation `089d44910429ccf1a66595e769768df00d29c160`. All 30 mandatory tests passed on Xvfb and
+Wayland. The focused release and NDEBUG suites, foundation and strict
+qualification, Debian packaging, installed-only checks and
+machine-isolated installed API autopkgtest passed.
+[Qualification record](qualification.md)
 
 | Priority | Deliverable | Status in 0.1.39 |
 | --- | --- | --- |

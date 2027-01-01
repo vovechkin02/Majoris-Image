@@ -1,3 +1,141 @@
+# PSD/PSB partial-opacity qualification coverage — 0.1.39
+
+This qualification pass adds one partial-opacity RGB8 PSD workload to
+the existing opt-in profiler and one full input/output contract check to
+the registered Sequence performance evidence regression. No production
+decoder, API, ABI, dependency, resource limit, fixture or test registration
+changed from the integer-sample closure candidate below. The modified
+reader retains Git blob identity `e96da5315e2797ecd7ba7b4d7c5cdacf24cd127d`.
+
+The new 3072-by-2048 raw PSD control repeats eight exact white-matte
+sample pairs, of which six have fractional alpha (51, 85 or 170),
+one has zero alpha and one is opaque. It exercises clamping and
+nontrivial matte removal. The encoded length is 25,165,870 bytes,
+within the ordinary 32 MiB limit. Its complete metadata and pixel oracle
+matched the original baseline, previous implementation, closure
+candidate and UBSan reduced-worker builds. All four historical workload
+source and response SHA-256 values are unchanged. No historical result
+was replaced.
+
+Three fresh 21-round matched measurements use the same retained
+GCC 14.2.0 -O3 reduced-worker builds and meter described below:
+[original baseline](evidence/psd-partial-alpha-reduced-baseline.json),
+[previous implementation](evidence/psd-partial-alpha-reduced-current.json)
+and [repeat](evidence/psd-partial-alpha-reduced-current-repeat.json).
+All 630 measured invocations had exact complete wire responses.
+The reports include all raw metrics, source and response hashes,
+binary identities and meter hashes. The original baseline is
+`4e064f7d5811bc7946c98247c89127e9ec94f698`; the previous
+implementation evidence commit is
+`fa032975d7384d6b2a446497ecc40255ab8354e9`.
+The reduced harness stubs ICC, so these results are not native release
+qualification.
+
+Median elapsed/CPU time in milliseconds (baseline / candidate);
+median peak RSS in KiB was unchanged in every comparison:
+
+| Workload | Original elapsed | Original CPU | Previous elapsed | Previous CPU | Repeat elapsed | Repeat CPU | RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| raw-rgb-psd | 214.15 / 53.45 | 194.71 / 37.40 | 52.10 / 53.62 | 36.40 / 35.62 | 55.42 / 52.04 | 36.68 / 36.11 | 43,776 |
+| rgb-zip-psb | 207.82 / 50.17 | 202.36 / 42.72 | 46.62 / 47.81 | 41.29 / 42.16 | 51.75 / 47.76 | 42.16 / 42.12 | 43,776 |
+| gray16-control | 206.20 / 196.95 | 181.22 / 174.38 | 199.77 / 196.98 | 182.25 / 178.46 | 201.78 / 194.33 | 178.80 / 172.75 | 62,208 |
+| alpha8-control | 248.54 / 236.67 | 225.50 / 211.98 | 247.92 / 239.08 | 220.50 / 215.86 | 233.98 / 236.46 | 220.07 / 218.16 | 49,920 |
+| partial-alpha8-control | 358.40 / 339.60 | 332.76 / 317.69 | 353.14 / 348.73 | 334.09 / 315.54 | 351.24 / 339.08 | 319.10 / 319.38 | 49,920 |
+
+Against the original qualified baseline, the new partial-opacity
+control improved 5.25% elapsed and 4.53% CPU. Against the previous
+implementation it improved 1.25–3.46% elapsed; CPU improved 5.55%
+in the first run and increased 0.09% in the repeat. The historical
+binary-alpha control improved CPU by 0.87–2.11% against the previous
+implementation, while elapsed was mixed (3.57% faster and 1.06% slower).
+ZIP RGB CPU rose 2.10% in the first previous-implementation comparison
+and fell 0.10% in the repeat; raw RGB elapsed rose 2.92% then fell
+6.10%. No change in median RSS was observed. These results retain
+the large original RGB improvements and support proceeding to native
+measurement, but cannot establish recovery of the native regression.
+
+Local declaration documentation passed 1,414/1,414; documentation
+regressions 8/8, qualification tooling 23/23, fixture infrastructure
+25/25 and sequence evidence 25/25 (including the compiled meter).
+All 100 bundled fixtures and their references passed across 37 families.
+All 12 prior exhaustive integer-sample regressions passed again on
+the four retained reduced builds. Strict LFS content, native ICC,
+full native build, mandatory native tests, sandbox, package and
+installed gates were not run here. Native tools and SDKs are unavailable.
+
+Native performance and full release qualification remain pending.
+Run the five-workload matched profiler against both baselines using
+the documented release build procedure, with fresh reports and repeat
+measurements if any controls fluctuate. Do not change thresholds,
+omit a control, or close the native gate using the reduced results.
+If native performance still shows a repeatable material regression,
+investigate that specific path before claiming qualification.
+
+# PSD/PSB integer-sample closure candidate — 0.1.39
+
+Based on evidence commit `fa032975d7384d6b2a446497ecc40255ab8354e9`,
+whose production implementation is `10ec4643eafee4203b5b4138e3048c2583c9108a`.
+The sole production change specializes existing normalized reads for
+8-bit and 16-bit samples, avoiding a dynamic byte count per sample.
+The opaque RGB8 fast path, normalization, alpha semantics, ICC path,
+representation boundaries, API, ABI and limits remain unchanged.
+
+The existing mandatory additional-worker test now exercises every RGB8
+sample/alpha pair and every grayscale16 sample, across PSD and PSB raw,
+ZIP and ZIP-predicted composites (12 requests, 65,536 pixels each).
+An independent binary32 oracle checks exact output. All 262 non-ICC
+requests (113 valid, 149 rejected) matched across the original qualified
+baseline, current production implementation, candidate and candidate
+UBSan reduced-worker builds. The native ICC regression remains in the
+mandatory suite but was not exercised by these local builds.
+
+Three 21-round matched measurements used the existing worker meter,
+four 3072-by-2048 workloads, and the same GCC 14.2.0 -O3 reduced harness
+described in the prior implementation record below (504 verified worker
+invocations). Reports retain raw observations, response hashes and build
+identities: [original qualified baseline](evidence/psd-closure-reduced-baseline.json),
+[current implementation](evidence/psd-closure-reduced-current.json) and
+[independent current repeat](evidence/psd-closure-reduced-current-repeat.json).
+The original qualified baseline is
+`4e064f7d5811bc7946c98247c89127e9ec94f698`. The candidate identity is
+the Git blob SHA-1 of the modified reader.
+
+Median elapsed and CPU times in ms (respective baseline / candidate);
+median peak RSS in KiB was unchanged:
+
+| Workload | Original elapsed | Original CPU | Current elapsed | Current CPU | Repeat elapsed | Repeat CPU | RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| raw-rgb-psd | 220.66 / 62.18 | 202.54 / 41.84 | 55.28 / 50.04 | 37.16 / 35.30 | 60.27 / 55.20 | 37.26 / 37.09 | 43,776 |
+| rgb-zip-psb | 212.46 / 53.88 | 202.34 / 45.96 | 49.89 / 49.64 | 43.58 / 41.31 | 48.61 / 48.80 | 42.24 / 43.06 | 43,776 |
+| gray16-control | 212.38 / 199.96 | 189.67 / 176.02 | 200.90 / 196.56 | 181.52 / 177.58 | 197.21 / 191.62 | 175.72 / 172.17 | 62,208 |
+| alpha8-control | 251.94 / 242.55 | 231.65 / 216.86 | 244.20 / 235.74 | 218.37 / 214.41 | 237.66 / 234.48 | 214.58 / 216.61 | 49,920 |
+
+The original RGB8 performance gains are retained and grayscale control
+CPU improves against both baselines. Merged-alpha elapsed improves in
+both current comparisons, but CPU improves about 1.8% in the first run
+and worsens about 0.9% in the repeat. ZIP RGB CPU also worsens about 1.9%
+in the repeat against current production. These reduced results do not
+establish recovery of the previously observed native merged-alpha CPU
+regression. Native closure therefore remains open. Repeat matched native
+release measurements against the original qualified baseline and the
+current implementation, then run the documented full release gates with
+hydrated strict fixtures; do not mark performance qualified if a
+repeatable material control regression remains.
+
+Local declaration documentation passed 1,413/1,413, documentation
+regressions 8/8, qualification tooling 23/23, fixture infrastructure
+25/25 and sequence evidence 24/24. All 100 bundled fixtures across
+37 families and 24 strict LFS pointer identities passed verification.
+Actual strict LFS objects were not hydrated. The reader compiled with
+-Wall -Wextra -Werror. Native SDK/build tools were unavailable;
+no native, installed, sandbox or packaging gates are claimed for this
+candidate.
+
+The roadmap, README and testing guidance distinguish existing native
+software qualification from the open control performance gate and
+unqualified closure candidate. All prior native evidence is retained
+unchanged below.
+
 # PSD/PSB opaque RGB8 performance Priority 1 — 0.1.39
 
 Based on qualified commit `4e064f7d5811bc7946c98247c89127e9ec94f698`,

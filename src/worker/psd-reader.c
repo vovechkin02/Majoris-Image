@@ -272,8 +272,10 @@ psd_sample(const uint8_t *row, size_t x, unsigned int depth)
         memcpy(&value, &bits, sizeof value);
         return value;
     }
-    unsigned int bytes = depth / 8;
-    return (float)psd_number(row + x * bytes, bytes) / (depth == 8 ? 255 : 65535);
+    if (depth == 8) {
+        return (float)row[x] / 255;
+    }
+    return (float)psd_number(row + x * 2, 2) / 65535;
 }
 
 /** Decodes only the stored flattened PSD/PSB image, never layer content or effects. */

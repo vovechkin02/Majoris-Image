@@ -14,6 +14,7 @@ from unittest.mock import patch
 from profile_netpbm import (NetpbmCase, encoded as netpbm_encoded,
                             expected_response as netpbm_response,
                             profile as profile_netpbm, workloads as netpbm_workloads)
+from profile_psd import workload as psd_workload
 from profile_sequences import (HEADER, LIMITS, PLAYBACK_STEPS, Sequence, color,
                                add_playback_summaries, expected_pixels, parse_view,
                                profile, run_worker, validate_worker)
@@ -54,6 +55,31 @@ class SequenceProfileTests(unittest.TestCase):
         self.case = Sequence('apng', b'', 128, 0, width=4, height=4)
         self.header = [4, 4, 1, 0, 8, 8, 0, 1, 13, 0, 0, 0, 0, 0, 0, 128, 0, 40, 0]
         self.pixels = expected_pixels(self.case, 0)
+
+    def test_psd_partial_alpha_workload(self):
+        """Verify the bounded partial-opacity control and its complete wire oracle."""
+        source, expected = psd_workload('partial-alpha8-control')
+        width, height = 3072, 2048
+        repetitions = width * height // 8
+        self.assertLessEqual(len(source), 32 * 1024 * 1024)
+        self.assertEqual(source[:26], struct.pack('>4sH6sHIIHH', b'8BPS', 1,
+                                                 bytes(6), 4, height, width, 8, 3))
+        self.assertEqual(source[26:46], struct.pack('>IIIIhH', 0, 0, 6, 2, -1, 0))
+        # Planes contain six fractional-alpha pixels and two endpoint pixels.
+        for channel, pattern in enumerate(((255, 85, 204, 170, 0, 255, 31, 204),
+                                          (170, 255, 229, 255, 85, 255, 226, 204),
+                                          (212, 171, 255, 170, 255, 255, 47, 255),
+                                          (85, 170, 51, 85, 170, 0, 255, 51))):
+            offset = 46 + channel * width * height
+            self.assertEqual(source[offset:offset + width * height],
+                             bytes(pattern) * repetitions)
+        self.assertEqual(len(source), 46 + 4 * width * height)
+        self.assertEqual(struct.unpack('<15I', expected[:60]),
+                         (width, height, 1, 32, 8, 8, 0, 1, 13, 0, 0, 0, 0, 0, 0))
+        rgba = bytes((255, 0, 126, 85, 0, 255, 129, 170, 0, 125, 255, 51,
+                      0, 255, 0, 85, 0, 0, 255, 170, 0, 0, 0, 0,
+                      31, 226, 47, 255, 0, 0, 255, 51))
+        self.assertEqual(expected[60:], rgba * repetitions)
 
     def test_complete_worker(self):
         """Accept exact metadata and RGBA, including explicit JXL intensity."""

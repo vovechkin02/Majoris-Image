@@ -1,4 +1,4 @@
-"""Measure opaque PSD/PSB RGB byte conversion against a matched baseline worker."""
+"""Measure PSD/PSB RGB byte conversion and controls against a matched worker."""
 
 import argparse
 import hashlib
@@ -42,13 +42,25 @@ def workload(name: str) -> tuple[bytes, bytes]:
                              0, 0, 0, 0, 0, 0)
         return source(version, 16, 1, [plane]), header + pixels
 
-    alpha = name == 'alpha8-control'
-    pattern = [(index * 31, 255 - index * 29, (index * 47) % 256,
-                0 if alpha and index == 3 else 255) for index in range(8)]
+    alpha = name in ('alpha8-control', 'partial-alpha8-control')
+    if name == 'partial-alpha8-control':
+        # Exact white-matte pairs: alpha 85, 170 and 51 admit integer colors
+        # with no ambiguous output rounding. Include endpoints and clamping.
+        pattern = [(255, 170, 212, 85), (85, 255, 171, 170),
+                   (204, 229, 255, 51), (170, 255, 170, 85),
+                   (0, 85, 255, 170), (255, 255, 255, 0),
+                   (31, 226, 47, 255), (204, 204, 255, 51)]
+        straight = [(255, 0, 126, 85), (0, 255, 129, 170),
+                    (0, 125, 255, 51), (0, 255, 0, 85),
+                    (0, 0, 255, 170), (0, 0, 0, 0),
+                    (31, 226, 47, 255), (0, 0, 255, 51)]
+    else:
+        pattern = [(index * 31, 255 - index * 29, (index * 47) % 256,
+                    0 if alpha and index == 3 else 255) for index in range(8)]
+        straight = [pixel if pixel[3] else (0, 0, 0, 0) for pixel in pattern]
     planes = [bytes(pixel[channel] for pixel in pattern) * (WIDTH * HEIGHT // 8)
               for channel in range(4 if alpha else 3)]
-    pixels = b''.join(bytes(pixel if pixel[3] else (0, 0, 0, 0))
-                      for pixel in pattern) * (WIDTH * HEIGHT // 8)
+    pixels = b''.join(bytes(pixel) for pixel in straight) * (WIDTH * HEIGHT // 8)
     header = struct.pack('<15I', WIDTH, HEIGHT, int(alpha), 31 + version, 8, 8, 0, 1, 13,
                          0, 0, 0, 0, 0, 0)
     return source(version, 8, 3, planes, 2 if version == 2 else 0, alpha), header + pixels
@@ -92,7 +104,8 @@ def main() -> None:
                   binaries={label: dict(identity=getattr(args, f'{label}_identity'),
                                         worker_sha256=sha256(worker))
                             for label, worker in variants}, cases={})
-    for name in ('raw-rgb-psd', 'rgb-zip-psb', 'gray16-control', 'alpha8-control'):
+    for name in ('raw-rgb-psd', 'rgb-zip-psb', 'gray16-control', 'alpha8-control',
+                 'partial-alpha8-control'):
         source, expected = workload(name)
         if len(source) > 32 * 1024 * 1024:
             raise ValueError(f'{name}: workload exceeds the ordinary encoded-input limit')

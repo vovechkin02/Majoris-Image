@@ -5,15 +5,26 @@ viewing scope, not work from another image project.
 
 ## Current status — 0.1.39
 
-The software qualification recorded in
-[qualification](qualification.md) covers the native Debian 13 release build,
-all 29 mandatory tests, foundation and strict release gates, and all 37
-required format families within their documented representation boundaries.
-The latest event-driven sequence measurement qualification is recorded at
-commit `ac880e77ff3ccf8338e9c976bf1d7d7e544d76b0`. Debian binary packaging,
-installed-only qualification and the machine-isolated installed API
-autopkgtest passed for the preceding qualified production implementation;
-those gates were not rerun for the measurement-only change.
+The latest native software qualification is recorded in
+[qualification](qualification.md) for implementation
+`10ec4643eafee4203b5b4138e3048c2583c9108a` (evidence commit
+`fa032975d7384d6b2a446497ecc40255ab8354e9`). That implementation passed
+the Debian 13 release build, all 29 mandatory tests on both Xvfb and
+Wayland, the foundation and strict gates, Debian binary packaging,
+installed-only qualification and machine-isolated installed API
+autopkgtest. Coverage includes all 37 required format families within
+their documented representation boundaries. The native opaque RGB8
+PSD/PSB improvement was substantial, but the merged-alpha performance
+control remained open.
+
+The current PSD/PSB closure candidate simplifies normalized integer sample
+reads without changing format coverage, API, ABI or resource limits. Local
+verification and matched reduced-worker measurements, including a new
+partial-opacity control, are recorded in [qualification](qualification.md).
+Native control-performance confirmation
+and repeat release qualification for this candidate remain pending.
+The table below records the most recent native evidence, not a claim of
+completed native testing of the current candidate.
 
 | Priority | Deliverable | Status in 0.1.39 |
 | --- | --- | --- |
@@ -28,8 +39,8 @@ those gates were not rerun for the measurement-only change.
 | 9 | Additional formats, vector images and camera RAW | Implemented; native JP2/J2K, stored PSD/PSB, SVG/SVGZ, synthetic DNG and twelve pinned real-camera RAW cases passed. Other RAW models require individual qualification. |
 | 10 | Viewing interactions and GUI tests | Implemented; mapped GTK interaction and resolution tests passed. Physical input delivery and target display scaling remain hardware observations. |
 | 11 | Animation and multi-image viewing | Implemented; native indexed fidelity, wraparound, cancellation and mapped playback tests passed. Timed HEIF tracks remain unsupported by the pinned item API. |
-| 12 | Performance, security and lifecycle qualification | Implemented; resource limits, sandbox, transport, admission, fallback/cancellation and measured sequence/renderer qualification passed. Results are workload- and renderer-specific, not global memory or latency guarantees. |
-| 13 | Public API integration, GIR and Debian packaging | Implemented; foundation C/Vala/PyGObject consumers, GIR/typelib, ABI and SONAME passed. The preceding production qualification also passed Debian binary construction, installed-only checks and machine-isolated autopkgtest. |
+| 12 | Performance, security and lifecycle qualification | Implemented; resource limits, sandbox, transport, admission, fallback/cancellation and measured sequence/renderer qualification passed. PSD/PSB merged-alpha control closure remains pending native verification. Results are workload- and renderer-specific, not global memory or latency guarantees. |
+| 13 | Public API integration, GIR and Debian packaging | Implemented; foundation C/Vala/PyGObject consumers, GIR/typelib, ABI and SONAME passed. The latest native qualification also passed Debian binary construction, installed-only checks and machine-isolated autopkgtest. |
 | 14 | Complete format and hardware qualification | Software gates passed: 119 qualified cases across 37 families, 138 independent comparisons and 138 staged-install presentations, including twelve pinned RAW assets. Physical HDR/SDR output, physical input and target scaling observations remain outstanding. |
 
 The [required format catalog](formats.md) and [architecture](architecture.md)

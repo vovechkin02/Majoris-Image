@@ -260,6 +260,43 @@ def photoshop_rgb8(worker):
     print('PASS PSD/PSB RGB8 truncated and trailing composite rejection')
 
 
+def binary32(value: float) -> float:
+    """Round one reference calculation to IEEE single precision."""
+    return struct.unpack('=f', struct.pack('=f', value))[0]
+
+
+def photoshop_integer_samples(worker):
+    """Check every integer gray sample and every RGB8 sample/alpha combination."""
+    samples = bytes(range(256)) * 256
+    alpha = bytes(value for value in range(256) for _ in range(256))
+    normalized = [binary32(value / 255) for value in range(256)]
+    # Independently compute the conventional white-matte removal, including
+    # single-precision rounding at the format's normalized sample boundaries.
+    straight = []
+    for opacity in normalized:
+        row = bytearray(256)
+        if opacity > 0:
+            for sample, color in enumerate(normalized):
+                unmatte = min(1, max(0, (color - (1 - opacity)) / opacity))
+                scaled = binary32(binary32(unmatte) * 255)
+                row[sample] = int(scaled + 0.5)
+        straight.append(bytes(row))
+    rgb = [samples, samples[::-1], bytes(value ^ 0x55 for value in samples)]
+    rgba = bytes(value for r, g, b, a in zip(*rgb, alpha)
+                 for value in (straight[a][r], straight[a][g], straight[a][b], a))
+    gray = struct.pack('>65536H', *range(65536))
+    gray_rgba = b''.join(struct.pack('=4H', value, value, value, 65535)
+                         for value in range(65536))
+    for version, family in ((1, 'PSD'), (2, 'PSB')):
+        for compression in (0, 2, 3):
+            data = psd(version, 256, 256, 8, 3, rgb + [alpha], compression, alpha=True)
+            check(worker, f'{family} exhaustive RGB8 alpha compression={compression}',
+                  data, family, 256, 256, 8, rgba, alpha=True)
+            data = psd(version, 256, 256, 16, 1, [gray], compression)
+            check(worker, f'{family} exhaustive gray16 compression={compression}',
+                  data, family, 256, 256, 16, gray_rgba, storage=16)
+
+
 def vectors(worker):
     """Exercise viewport inference, transparent output and isolation policy."""
     data = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1">'
@@ -389,6 +426,7 @@ def main():
     jpeg2000(worker)
     photoshop(worker)
     photoshop_rgb8(worker)
+    photoshop_integer_samples(worker)
     vectors(worker)
     raw_orientation(worker, root)
     return 0

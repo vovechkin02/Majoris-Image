@@ -27,7 +27,7 @@
 | Indexed images and animation fidelity | unit | Frozen frame/page/representation pixels, timings, loops, APNG disposal and blending, texture offsets, all Netpbm raster encodings, unselected-raster validation and binary collection delimiter disambiguation, JPEG XL, bounded AVIF ranges and index bounds |
 | Worker resource and performance qualification | unit | Synthetic 24/30.72 MP DNG under AS/CPU caps, large integer stills and exact 256 MiB payload boundaries, reference ICC v2 and equivalent/nonmatching v4 profiles across eligible still codecs, colored AVIF RGBA8, HEIF 10-bit RGBA in 16-bit storage, and JPEG XL RGBA16 reference-ICC samples, conflicting PQ/HLG with ICC, asymmetric 48 MP JPEG and PNG samples, color-state and sample fidelity, ordinary and RAW limits, APNG latency, long APNG/GIF/WebP/TIFF indexed fidelity and malformed-input probes |
 | HDR memory evidence regression | unit | Stage order, memory counters, large-workload dimensions, paint/readback separation, bounded admission, retained evidence and invalid transcript rejection |
-| Sequence performance evidence regression | unit | Complete worker header and pixel checks, positive resource metrics, native meter input-size isolation, ordered wraparound, minimum holds, exact publication deadline, paint/memory evidence consistency and additive playback tail summaries |
+| Sequence performance evidence regression | unit | Complete worker header and pixel checks, positive resource metrics, native meter input-size isolation, ordered wraparound, minimum holds, exact publication deadline, paint/memory evidence consistency, additive playback tail summaries and exact PSD partial-opacity benchmark workload |
 | SVG raster resolution and limits | unit | Native SVG/SVGZ sampling density, intrinsic CSS viewport, invalid arguments, nonvector and resource-limit rejection |
 | ImageView viewing interactions | integration | Mapped fit, actual size, anchored scroll and drag controller signals, keyboard, view rotation, clipping, child resize, HDR/SDR transform parity, SVG/SVGZ refresh and supersession, reentrant playback and same-frame selection superseding manual selection, cancellation from a playing notification, real manual frame transition |
 | ImageView sandbox failure is closed | integration | Missing worker fails without fallback |
@@ -253,22 +253,33 @@ compression modes, three geometries and three to five stored channels.
 Only the first three channels are displayed when merged alpha is absent.
 The 128-by-2 cases exercise all 256 byte values in every channel.
 Truncated and trailing composite data must be rejected without output.
-No fixture regeneration or new mandatory test registration is required.
+The closure regression adds 12 exact responses across PSD and PSB raw,
+ZIP and ZIP prediction: every 8-bit sample/alpha pair and all 65,536
+16-bit grayscale values, including single-precision rounding and merged
+white-matte removal. The existing embedded ICC and other representation
+controls are retained. No fixture regeneration or new mandatory test
+registration is required.
 
 The opt-in `tests/performance/profile_psd.py` compares matched release
-workers with the existing meter. Four 3072-by-2048 workloads fit the
+workers with the existing meter. Five 3072-by-2048 workloads fit the
 ordinary 32 MiB encoded-input limit: raw opaque RGB PSD, ZIP opaque RGB
-PSB, 16-bit grayscale and 8-bit merged-alpha controls. Every response
-must match its independent complete metadata and pixel oracle.
+PSB, 16-bit grayscale, the original binary merged-alpha control, and
+a partial-opacity RGB8 control. The latter repeats exact white-matte
+pairs at alpha 51, 85 and 170, including opaque and transparent endpoints
+and clamping. The four historical source and response identities are
+unchanged. Every response must match its independent complete metadata
+and pixel oracle. The registered Sequence performance evidence regression
+checks the new control's full input and expected output.
 
 The native [first run](evidence/psd-native-release.json),
 [repeat](evidence/psd-native-release-repeat.json) and
 [CPU-pinned check](evidence/psd-native-release-control-check.json) retain
 the individual measurements. The [qualification record](qualification.md#native-release-qualification)
-documents the open merged-alpha control gate.
+documents the original open merged-alpha control gate. For closure, compare the new candidate against both the original pre-fast-path baseline and the previously tested implementation (evidence commit `fa032975d7384d6b2a446497ecc40255ab8354e9`).
 
 Use the same machine, release options and installed SDKs for both builds,
-with fresh build and report paths:
+with fresh build and report paths. Commit the candidate before recording
+its Git identity; do not identify an uncommitted build by its parent HEAD:
 
 ```sh
 git worktree add --detach ../majoris-psd-baseline 4e064f7d5811bc7946c98247c89127e9ec94f698
@@ -288,10 +299,20 @@ python3 -B tests/performance/profile_psd.py \
     --rounds 21 --output build-psd-perf/matched-psd.json
 ```
 
+For the second comparison, add a fresh detached worktree at
+`fa032975d7384d6b2a446497ecc40255ab8354e9`, build the same worker with
+the same release options, and use its worker and commit ID as the
+baseline arguments in the same profiler. Use a new output path for
+each run. Retain the original baseline comparison as well; the closure
+candidate must preserve the large RGB8 gains and recover the repeatable
+merged-alpha slowdown, not merely improve relative to the regressed
+implementation.
+
 Retain all raw samples, input/response hashes, worker and meter identities,
 elapsed/CPU medians and separate child RSS. Confirm opaque RGB improvement
-without increased worker RSS or a repeatable material regression in either
-control. Repeat with a fresh report when controls fluctuate. Do not assert
+without increased worker RSS or a repeatable material regression in any
+of the three controls. Repeat with a fresh report when
+controls fluctuate, including a matched CPU-pinned run if necessary. Do not assert
 timing thresholds in ordinary unit tests. Run the existing native mandatory
 suite, including actual embedded ICC conversion, and the established
 foundation, strict, package and installed release gates separately. The

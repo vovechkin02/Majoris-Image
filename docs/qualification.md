@@ -1,3 +1,97 @@
+# PSD/PSB native qualification closure — 0.1.39
+
+Candidate `8045efaabc2bb9602f31a7c6364e9d05551d7c97` was committed
+before measurement. The [original baseline](evidence/psd-closure-native-original-1.json)
+is `4e064f7d5811bc7946c98247c89127e9ec94f698`. The
+[previous baseline](evidence/psd-closure-native-previous-1.json) is
+`fa032975d7384d6b2a446497ecc40255ab8354e9`, which retains the production
+reader from `10ec4643eafee4203b5b4138e3048c2583c9108a`. The closure ZIP
+passed CRC and SHA-256 verification and matched the 784 files in the
+checkout, accounting for line endings and hydrated LFS assets.
+
+All three workers used matched Meson release builds with prefix `/usr`
+on Debian 13.5 amd64, WSL2 kernel 6.18.58.1, GCC 14.2.0, Vala 0.56.18,
+Meson 1.7.0 and Ninja 1.12.1. The SDK included GTK 4.18.6, GLib 2.84.4,
+Little CMS 2.16, zlib 1.3.1, libavif 1.2.1, libheif 1.23.6,
+libjxl 0.11.2, libuhdr 2.0.2, KTX 4.4.2 and ASTC 5.2. Native
+display probes selected GTK's GL renderer with llvmpipe and Mesa 25.0.7
+on Xvfb and WSLg 1.0.79 Wayland. Bubblewrap namespaces worked.
+
+Both baseline workers matched the candidate on all 262 focused
+non-ICC requests. The 113 valid requests matched the complete wire
+response, including the twelve exhaustive integer-sample cases. All
+149 malformed requests matched the expected status and emitted zero
+output. The real embedded ICC case matched across all three workers,
+with linear RGBA approximately
+`(0.215867579, 0.215863898, 0.215861633, 1.0)` and identical metadata.
+
+Four sequential 21-round runs on logical CPU 2 of the Ryzen 7 7700X
+verified 840 complete worker responses. The original baseline reports
+are [run 1](evidence/psd-closure-native-original-1.json) and
+[run 2](evidence/psd-closure-native-original-2.json). The previous
+baseline reports are [run 1](evidence/psd-closure-native-previous-1.json)
+and [run 2](evidence/psd-closure-native-previous-2.json). Median values
+are shown as baseline → candidate.
+
+| Baseline and run | Workload | Elapsed (ms) | CPU (ms) | Peak RSS (KiB) |
+| --- | --- | ---: | ---: | ---: |
+| original-1 | raw-rgb-psd | 148.87 → 73.04 (-50.9%) | 123.31 → 46.54 (-62.3%) | 60,292 → 60,336 |
+| original-1 | rgb-zip-psb | 126.14 → 49.76 (-60.6%) | 119.80 → 43.32 (-63.8%) | 60,296 → 60,396 |
+| original-1 | gray16-control | 159.98 → 159.58 (-0.3%) | 120.84 → 119.97 (-0.7%) | 78,724 → 78,732 |
+| original-1 | alpha8-control | 180.61 → 169.70 (-6.0%) | 148.03 → 137.26 (-7.3%) | 66,436 → 66,424 |
+| original-1 | partial-alpha8-control | 233.54 → 225.75 (-3.3%) | 200.68 → 192.32 (-4.2%) | 66,460 → 66,424 |
+| original-2 | raw-rgb-psd | 151.05 → 74.08 (-51.0%) | 124.92 → 48.03 (-61.5%) | 60,280 → 60,300 |
+| original-2 | rgb-zip-psb | 129.34 → 51.58 (-60.1%) | 123.11 → 45.30 (-63.2%) | 60,340 → 60,360 |
+| original-2 | gray16-control | 161.18 → 158.76 (-1.5%) | 122.08 → 119.88 (-1.8%) | 78,744 → 78,728 |
+| original-2 | alpha8-control | 180.51 → 170.69 (-5.4%) | 148.20 → 138.28 (-6.7%) | 66,452 → 66,456 |
+| original-2 | partial-alpha8-control | 233.72 → 226.10 (-3.3%) | 201.01 → 192.79 (-4.1%) | 66,444 → 66,424 |
+| previous-1 | raw-rgb-psd | 74.54 → 73.90 (-0.9%) | 48.11 → 47.43 (-1.4%) | 60,304 → 60,320 |
+| previous-1 | rgb-zip-psb | 51.77 → 50.89 (-1.7%) | 45.62 → 44.88 (-1.6%) | 60,368 → 60,340 |
+| previous-1 | gray16-control | 149.09 → 145.72 (-2.3%) | 123.31 → 120.06 (-2.6%) | 78,744 → 78,716 |
+| previous-1 | alpha8-control | 186.83 → 172.26 (-7.8%) | 154.24 → 139.18 (-9.8%) | 66,456 → 66,456 |
+| previous-1 | partial-alpha8-control | 236.25 → 223.96 (-5.2%) | 203.11 → 191.18 (-5.9%) | 66,496 → 66,480 |
+| previous-2 | raw-rgb-psd | 74.17 → 74.04 (-0.2%) | 47.49 → 47.48 (-0.0%) | 60,292 → 60,256 |
+| previous-2 | rgb-zip-psb | 51.49 → 51.12 (-0.7%) | 45.07 → 44.83 (-0.5%) | 60,384 → 60,380 |
+| previous-2 | gray16-control | 164.30 → 161.57 (-1.7%) | 124.16 → 121.86 (-1.9%) | 78,732 → 78,792 |
+| previous-2 | alpha8-control | 187.44 → 172.35 (-8.1%) | 154.09 → 138.57 (-10.1%) | 66,424 → 66,440 |
+| previous-2 | partial-alpha8-control | 237.99 → 223.76 (-6.0%) | 203.99 → 191.19 (-6.3%) | 66,456 → 66,500 |
+
+Against the original baseline, opaque RGB8 elapsed time fell 50.9–60.6%
+and CPU time fell 61.5–63.8%. Merged-alpha CPU time fell 6.7–7.3%
+against the original baseline and 9.8–10.1% against the previously
+regressed implementation. Grayscale and partial-opacity controls
+improved against both baselines. The maximum absolute median RSS
+difference was 100 KiB, below 0.17% of the paired baseline. The
+performance gate passed.
+
+Declaration coverage passed 1,414/1,414. Documentation regressions
+passed 8/8, qualification tooling 23/23, fixture infrastructure 25/25
+and native performance evidence regressions 25/25. Release compilation
+introduced no new compiler diagnostics. The public C header, VAPI,
+GIR, typelib and shared library matched the previous native release
+artifacts byte for byte. The shared library retained 44 exports and
+SONAME `libmajoris-image.so.0`. No follow-up production changes were
+needed.
+
+All 29 mandatory tests passed on Xvfb and again on WSLg Wayland with
+separate retained test logs. Foundation and strict release qualification
+passed, including sandbox and resource limits, installed C, Vala and
+PyGObject consumers, and maximum raster and HDR checks. Strict verified
+119 qualified cases across 37 families, including twelve pinned RAW
+assets, 138 independent comparisons and 138 staged-install
+presentations. The independent checks used the established fixture
+Python environment with OpenCV.
+
+The amd64 runtime, development and GIR packages built after dependency
+verification, with all 29 package-build tests passing. The packaged
+runtime retained the 44 exports, matching SONAME and executable private
+worker. Debian 13 QEMU installed those exact packages and passed the
+machine-isolated `installed-api` test and the installed-only foundation
+and strict gates. Package identities, testbed metadata and complete
+native and guest logs are retained in the build evidence directory.
+
+PSD/PSB Priority 1 is complete. Physical HDR scanout remains unverified.
+
 # PSD/PSB partial-opacity qualification coverage — 0.1.39
 
 This qualification pass adds one partial-opacity RGB8 PSD workload to

@@ -308,6 +308,10 @@ candidate must preserve the large RGB8 gains and recover the repeatable
 merged-alpha slowdown, not merely improve relative to the regressed
 implementation.
 
+The [native closure measurements](qualification.md#psdpsb-native-qualification-closure--0139)
+record two 21-round runs against each baseline with all workers and
+the meter pinned to logical CPU 2. All five workloads passed.
+
 Retain all raw samples, input/response hashes, worker and meter identities,
 elapsed/CPU medians and separate child RSS. Confirm opaque RGB improvement
 without increased worker RSS or a repeatable material regression in any
